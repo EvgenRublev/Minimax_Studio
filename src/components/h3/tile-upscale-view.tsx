@@ -182,6 +182,9 @@ export function TileUpscaleView() {
       denoise: params.denoise,
       steps: params.steps,
       syncTiles: params.syncTiles,
+      // (правка 1158) «Детализация» — сила refiner-LoRA Open-Regenerate 2K
+      // именно в этом режиме (своё значение, не из gen-store).
+      refinerDetail: params.detail,
       // (правка 1089) bounded attention — выбор из общих настроек («Оптимизация VRAM»)
       boundedAttentionMode: useGenStore.getState().video.boundedAttention,
       // (правка 1095) token_chunk из общих настроек (0 = 4096)
@@ -367,6 +370,24 @@ export function TileUpscaleView() {
             step={0.05}
             onChange={(v) => patchParams({ denoise: v })}
             formatValue={(v) => v.toFixed(2)}
+            disabled={busy}
+          />
+
+          {/* (правка 1158) Детализация — сила refiner-LoRA Open-Regenerate 2K,
+              тот же ползунок, что в Refine и в Pass 2, но значение своё.
+              Держим в основных параметрах (не в «Дополнительных»): это рычаг
+              качества, а не тонкая настройка тайлов. */}
+          <SettingSlider
+            label={t("Детализация")}
+            labelTitle={t(
+              "Сила refiner-LoRA Open-Regenerate 2K при тайловом апскейле: выше — больше микродетализации и резкости, ниже — мягче и ближе к исходнику. По умолчанию 50%: на полной силе лора перешарпивает кожу и ткани. 0% — лора не подключается вовсе и не тратит VRAM. Работает вместе с «Денойз»: без денойза новых деталей не появляется, поэтому при 0.05–0.1 держите 30–70%. Значение отдельное — ползунки в Refine и Pass 2 не меняются.",
+            )}
+            value={Math.round(params.detail * 100)}
+            min={0}
+            max={200}
+            step={5}
+            onChange={(v) => patchParams({ detail: v / 100 })}
+            formatValue={() => `${Math.round(params.detail * 100)}%`}
             disabled={busy}
           />
 

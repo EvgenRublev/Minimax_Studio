@@ -7,6 +7,7 @@
  * событие 'h3:goto-tile-upscale'. TileUpscaleView забирает цель.
  */
 import { create } from 'zustand'
+import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 
 export interface TileUpscaleTarget {
   filename: string
@@ -43,6 +44,10 @@ export interface TileUpscaleUiParams {
   anchorStrength: number
   /** (правка 481) SyncTile: per-step синхронизация тайлов (швы без мерцания). */
   syncTiles: boolean
+  /** (правка 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
+   *  «Детализация» (0..2, default 0.5). Отдельное значение: Refine и Pass 2
+   *  держат свою силу в своих сторах. 0 — узла LoRA в графе нет. */
+  detail: number
 }
 
 const DEFAULT_PARAMS: TileUpscaleUiParams = {
@@ -56,6 +61,7 @@ const DEFAULT_PARAMS: TileUpscaleUiParams = {
   temporalOverlap: 34,
   anchorStrength: 0.999,
   syncTiles: true,
+  detail: REFINER_LORA_STRENGTH_DEFAULT, // (правка 1158) «Детализация», 50%
 }
 
 interface TileUpscaleState {

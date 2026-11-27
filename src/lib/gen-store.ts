@@ -12,6 +12,7 @@ import { persist } from 'zustand/middleware'
 import type { CropRect } from '@/lib/crop' // (правка 908)
 import { createMirrorStorage } from '@/lib/settings-storage' // (правка 804)
 import { MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template' // (правка 890)
+import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 
 /* ──────────────────────────── Video Gen ──────────────────────────── */
 
@@ -165,9 +166,11 @@ export interface VideoGenState {
   pass1Scheduler: string
   /** (правка 70) Влияние турбо-лоры (default 1.0). */
   turboLoraStrength: number
-  /** (правка 1153) Сила refiner-LoRA Open-Regenerate 2K — ползунок
-   *  «Детализация» (0..2, default 1). Действует ТОЛЬКО в Pass 2
-   *  двухпроходной генерации (pipeline 'full'); в draft не применяется. */
+  /** (правки 1153, 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
+   *  «Детализация» (0..2, default 0.5). Здесь хранится значение ТОЛЬКО для
+   *  Pass 2 двухпроходной генерации (pipeline 'full'); в draft не применяется.
+   *  Refine и Tile Upscale держат силу в своих сторах — режимы не тянут
+   *  настройки друг друга. */
   refinerDetail: number
   /** (правка 168) Разреженное внимание (Sol-Attn): ускоряет длинные последовательности. */
   sparseAttention: boolean
@@ -273,7 +276,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   pass1Sampler: 'euler',
   pass1Scheduler: 'simple',
   turboLoraStrength: 1.0,
-  refinerDetail: 1, // (правка 1153) ползунок «Детализация», 100%
+  refinerDetail: REFINER_LORA_STRENGTH_DEFAULT, // (правки 1153, 1158) ползунок «Детализация», 50%
   // (правка 809) SOL-Attn по умолчанию ВЫКЛЮЧЕН (раньше был ON — правка 575).
   // Заводской сброс тоже возвращает OFF; шаблоны уже трактуют «не true» как OFF.
   sparseAttention: false,
@@ -444,7 +447,12 @@ export const useGenStore = create<GenStoreState>()(
       // (правка 1012) version 10: дефолт вида лупа — 1 (движение/rotate),
       // а не 2 (звук). Старый дефолт 2 мигрируем один раз; осознанный выбор
       // 2 после миграции сохраняется.
-      version: 12,
+      // (правка 1158) version 13: заводской дефолт «Детализации» (сила
+      // refiner-LoRA Open-Regenerate 2K) стал 50% вместо 100%: на полной силе
+      // лора перешарпивает кожу/ткани. Сбрасываем ТОЛЬКО значение, равное
+      // старому дефолту (1) — оно означает «ползунок не трогали». Осознанные
+      // 0.6…2.0 сохраняются.
+      version: 13,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -520,6 +528,12 @@ export const useGenStore = create<GenStoreState>()(
           if (v.lowVramHeadChunks === 4) patch.lowVramHeadChunks = 0
           if (typeof v.autoContextWindows !== 'boolean') patch.autoContextWindows = true
           if (Object.keys(patch).length) state.video = { ...v, ...patch }
+        }
+        // (правка 1158) version 13: «Детализация» — старый дефолт 1.0 → 0.5.
+        // Только значение, равное старому дефолту (пользователь ползунок не
+        // трогал); осознанные 0.6…2.0 и явный 0 остаются как есть.
+        if (oldVersion < 13 && state?.video && state.video.refinerDetail === 1) {
+          state.video = { ...state.video, refinerDetail: REFINER_LORA_STRENGTH_DEFAULT }
         }
         return state
       },

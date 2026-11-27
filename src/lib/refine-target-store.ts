@@ -82,7 +82,7 @@ const DEFAULT_PARAMS: RefineUiParams = {
   // двухпроходной генерации (σ 0.9035 → 0.6316 → 0.3158 → 0). Раньше стояло
   // «просто 0.9 влияние», и лестница чуть отличалась от эталонной.
   strength: REFINE_PASS2_SIGMA,
-  detail: REFINER_LORA_STRENGTH_DEFAULT, // (правка 1153) 100%
+  detail: REFINER_LORA_STRENGTH_DEFAULT, // (правки 1153, 1158) «Детализация», 50%
   refDetail: 'match', // (правка 1117) дефолт Match, как в генерации
   targetMp: 2.0, // (правка 494)
   tessera: false, // (правка 1057) по умолчанию — обычный оконный «Частями»

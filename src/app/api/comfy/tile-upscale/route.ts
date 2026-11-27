@@ -14,6 +14,8 @@ import { readPromptChain, readMetaImageRefs, resolveSourceLatent } from '@/lib/r
 import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
+import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1158)
+import { modelExists } from '@/lib/model-downloader' // (правка 1158)
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -62,6 +64,8 @@ export async function POST(req: NextRequest) {
       boundedAttentionMode?: unknown
       /** (правка 1095) token_chunk bounded attention (0 = 4096). */
       boundedTokenChunk?: number
+      /** (правка 1158) Сила refiner-LoRA «Детализация» (0..2), своя для вкладки. */
+      refinerDetail?: number
     }
 
     if (!body?.sourceFilename && !body?.inputSource) {
@@ -107,6 +111,24 @@ export async function POST(req: NextRequest) {
     const customLoras = customLoraEntries.length > 0
       ? customLoraEntries.map((e) => ({ name: e.name, strength: e.strength }))
       : undefined
+    // (правка 1158) Refiner-LoRA Open-Regenerate 2K — ползунок «Детализация»
+    // этой вкладки (своё значение, не из gen-store). Как в Refine/Pass 2:
+    // 0 или файла нет на диске → узла в графе нет вовсе (VRAM не тратится).
+    // Триггерные слова не добавляем: у refiner-лоры их нет.
+    const refinerStrength = clampRefinerStrength(body.refinerDetail)
+    const refinerOn = refinerStrength > 0 && modelExists('lora_open_regenerate_2k')
+    if (refinerStrength > 0 && !refinerOn) {
+      console.warn(
+        `[tile-upscale] «Детализация» ${Math.round(refinerStrength * 100)}%: файла ${REFINER_LORA_NAME} нет в models/loras — ` +
+        'refiner-LoRA пропущена (прокачать можно на вкладке «Модели»)',
+      )
+    }
+    // Что реально легло в модель — для сайдкара: по нему видно, была ли
+    // refiner-LoRA в прогоне и с какой силой.
+    const appliedLoras = [
+      ...(customLoras ?? []),
+      ...(refinerOn ? [{ name: REFINER_LORA_NAME, strength: refinerStrength }] : []),
+    ]
     const loraSuffix = loraTriggerSuffix(customLoraEntries)
     // Промпт для генерации: чистый промпт + триггеры; если промпта нет
     // вовсе, а триггеры есть — базой служит дефолтный enhance-промпт.
@@ -143,7 +165,11 @@ export async function POST(req: NextRequest) {
       pass1_steps: body.steps ?? 2,
       steps: body.steps ?? 2,
       ...(body.syncTiles === true && { sync_tiles: true }),
-      ...(customLoras ? { lora: customLoras.map((l) => l.name).join(', ') } : {}),
+      // (правка 1158) lora — как и раньше, список имён; в него теперь попадает и
+      // refiner-LoRA, если она реально легла в модель (по сайдкару видно, что
+      // прогон был с «Детализацией», и с какой силой).
+      ...(appliedLoras.length ? { lora: appliedLoras.map((l) => l.name).join(', ') } : {}),
+      ...(refinerOn ? { refiner_detail: refinerStrength } : {}),
     }
 
     // ─── Файл с диска (inputSource) ───
@@ -200,6 +226,7 @@ export async function POST(req: NextRequest) {
             steps: body.steps,
             syncTiles: body.syncTiles,
             ...(customLoras ? { customLoras } : {}), // (правка 483)
+            ...(refinerOn ? { refinerLoraStrength: refinerStrength } : {}), // (правка 1158)
             boundedAttention, // (правка 1089)
             vramTotalGb: vramGb, // (правка 1132)
             previewEnabled: cfg.livePreview, // (правка 1133)
@@ -369,6 +396,7 @@ export async function POST(req: NextRequest) {
           steps: body.steps,
           syncTiles: body.syncTiles,
           ...(customLoras ? { customLoras } : {}), // (правка 483)
+          ...(refinerOn ? { refinerLoraStrength: refinerStrength } : {}), // (правка 1158)
           boundedAttention, // (правка 1089)
           vramTotalGb: vramGb, // (правка 1132)
           previewEnabled: cfg.livePreview, // (правка 1133)

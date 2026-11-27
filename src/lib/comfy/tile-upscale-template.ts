@@ -1,6 +1,7 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
 import { clampPreviewFrames } from './preview-limit'
 import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) превью: 8 fps реального времени
+import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora' // (правка 1158)
 /**
  * Tile Upscale — латентный tiled-апскейл готового видео
  * (MMH3UltimateUpscale — монолитная нода: temporal chunks → latent upscale →
@@ -100,6 +101,14 @@ export interface TileUpscaleParams {
   /** (правка 483) LoRA из настроек — цепочкой customLoras (включая
    *  турбо-лору, если она включена), до AdaLN-фикса и SigmaShift. */
   customLoras?: Array<{ name: string; strength: number }>
+  /**
+   * (правка 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
+   * «Детализация» вкладки Tile Upscale (0..2). Как в Refine и Pass 2:
+   * 0 (или файла нет на диске) → отдельного узла в графе нет, VRAM не тратится.
+   * Ставится ПОСЛЕ пользовательских лор: они идут из loras.json и задают стиль,
+   * refiner же только додетализирует.
+   */
+  refinerLoraStrength?: number
   /**
    * (правка 1089) Bounded attention: поблочный QKV/attention/out_proj по
    * токенам — срезает пик VRAM сэмплинга тайлов (чанк 136 кадров × тайл
@@ -304,6 +313,22 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
     modelSrc = [id, 0]
   })
 
+  // (правка 1158) Refiner-LoRA Open-Regenerate 2K — ползунок «Детализация».
+  // Отдельный узел (как '46:39r' в Pass 2), а не запись в customLoras: так
+  // видно силу в заголовке узла и так refiner не зависит от порядка loras.json.
+  const refinerStrength = clampRefinerStrength(p.refinerLoraStrength)
+  if (refinerStrength > 0) {
+    modelNodes['tu_refiner'] = {
+      inputs: {
+        model: modelSrc,
+        lora_name: REFINER_LORA_NAME,
+        strength_model: refinerStrength,
+      },
+      class_type: 'LoraLoaderModelOnly',
+      _meta: { title: `Refiner LoRA (Open-Regenerate 2K · ${refinerStrength.toFixed(2)})` },
+    }
+    modelSrc = ['tu_refiner', 0]
+  }
   // (правка 1089) Bounded attention — как на «Генерации»/Refine: режет
   // QKV/attention/out_proj по токенам внутри per-tile сэмплинга
   // MMH3UltimateUpscale. Патч ложится на блоки диффуза, которые нода берёт

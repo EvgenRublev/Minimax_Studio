@@ -258,7 +258,7 @@ export function LoraSettingsPanel() {
 
       {/* (правка 1153) Refiner-LoRA в списке нет намеренно: у неё свой ползунок */}
       <p className="px-3.5 pb-2 text-[10px] leading-snug text-muted-foreground/80">
-        {t("Refiner-LoRA Open-Regenerate 2K не в списке: ею управляет ползунок «Детализация» — в Refine и в Pass 2 двухпроходной генерации.")}
+        {t("Refiner-LoRA Open-Regenerate 2K не в списке: ею управляет ползунок «Детализация» — в Refine, в Pass 2 двухпроходной генерации и в Tile Upscale.")}
       </p>
 
       {/* LoRA list */}

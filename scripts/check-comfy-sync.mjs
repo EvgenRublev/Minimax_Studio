@@ -738,10 +738,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
 }
 
 
-// 13h. (правка 1153) Refiner-LoRA Open-Regenerate 2K: только Refine (целиком и
-//      «Частями») и Pass 2 двухпроходной генерации. Если её случайно положат
-//      в общий customLoras-список или в шаблоны Tile/Face/Extend — LoRA начнёт
-//      влиять на обычную генерацию (там её быть не должно).
+// 13h. (правки 1153, 1158) Refiner-LoRA Open-Regenerate 2K: Refine (целиком и
+//      «Частями»), Pass 2 двухпроходной генерации и Tile Upscale. Сила —
+//      ползунок «Детализация», у каждого режима СВОЁ значение (иначе режимы
+//      тянули бы настройки друг друга). Если LoRA случайно попадёт в обычный
+//      customLoras-список или в шаблоны Face/ControlNet — она начнёт влиять на
+//      обычную генерацию, где её быть не должно.
 {
   const gen = read('src/lib/comfy/minimax-h3-template.ts')
   expect(/REFINER_LORA_NAME/.test(gen), 'minimax-h3-template: импортирует REFINER_LORA_NAME')
@@ -762,12 +764,56 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'generate/route: refiner-LoRA только для pipeline !== draft')
   expect(/refinerDetail/.test(generate), 'generate/route: принимает refinerDetail')
 
+  // (правка 1158) Tile Upscale: отдельный узел tu_refiner в model-цепочке.
+  const tileTpl = read('src/lib/comfy/tile-upscale-template.ts')
+  expect(/import \{ REFINER_LORA_NAME, clampRefinerStrength \}/.test(tileTpl),
+    'tile-upscale-template: импортирует REFINER_LORA_NAME/clampRefinerStrength')
+  expect(/refinerLoraStrength\?: number/.test(tileTpl),
+    'tile-upscale-template: параметр refinerLoraStrength опционален (старые вызовы не ломаются)')
+  expect(/if \(refinerStrength > 0\) \{/.test(tileTpl) && /modelNodes\['tu_refiner'\] = \{/.test(tileTpl),
+    'tile-upscale-template: узел tu_refiner ставится только при силе > 0')
+  expect(/modelSrc = \['tu_refiner', 0\]/.test(tileTpl),
+    'tile-upscale-template: цепочка модели идёт через tu_refiner (иначе LoRA не применится)')
+  const tile = read('src/app/api/comfy/tile-upscale/route.ts')
+  expect(/refinerDetail/.test(tile) && /clampRefinerStrength/.test(tile),
+    'tile-upscale/route: принимает силу «Детализации»')
+  expect(/modelExists\('lora_open_regenerate_2k'\)/.test(tile),
+    'tile-upscale/route: refiner-LoRA только если файл есть на диске')
+  expect(/refinerLoraStrength: refinerStrength/.test(tile),
+    'tile-upscale/route: сила передаётся в шаблон')
+
+  // (правка 1158) Значения силы — отдельные на каждый режим.
+  expect(/refinerDetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/gen-store.ts')),
+    'gen-store: дефолт «Детализации» берётся из REFINER_LORA_STRENGTH_DEFAULT')
+  expect(/\bdetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/refine-target-store.ts')),
+    'refine-target-store: своя «Детализация» вкладки Refine')
+  expect(/\bdetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/tile-upscale-target-store.ts')),
+    'tile-upscale-target-store: своя «Детализация» вкладки Tile Upscale')
+  expect(/export const REFINER_LORA_STRENGTH_DEFAULT = 0\.5/.test(read('src/lib/comfy/refiner-lora.ts')),
+    'refiner-lora: заводская сила 0.5 (50%), а не 1.0')
+  // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
+  // ищем слайдер ДО переключателя showAdvanced.
+  const tileView = read('src/components/h3/tile-upscale-view.tsx')
+  const iDetail = tileView.indexOf('label={t("Детализация")}')
+  const iAdv = tileView.indexOf('setShowAdvanced(!showAdvanced)')
+  expect(iDetail > 0 && iAdv > 0 && iDetail < iAdv,
+    'tile-upscale-view: ползунок «Детализация» уехал в «Дополнительные параметры»')
+  expect(/refinerDetail: params\.detail/.test(tileView),
+    'tile-upscale-view: сила не уходит в запрос')
+
   // Запрет: в остальных режимах refiner-LoRA быть не должно
-  for (const f of ['src/lib/comfy/tile-upscale-template.ts', 'src/lib/comfy/face-refine-template.ts', 'src/lib/comfy/controlnet-template.ts']) {
+  for (const f of ['src/lib/comfy/face-refine-template.ts', 'src/lib/comfy/controlnet-template.ts']) {
     expect(!/REFINER_LORA_NAME|refinerLoraStrength/.test(read(f)), `${f}: refiner-LoRA не подключена (режим не поддерживает)`)
   }
-  const tile = read('src/app/api/comfy/tile-upscale/route.ts')
-  expect(!/refinerDetail|REFINER_LORA_NAME/.test(tile), 'tile-upscale/route: refiner-LoRA не подключена')
+  // refiner-LoRA не должна попадать в обычный список loras.json: там она
+  // управлялась бы свитчем, а не ползунком (и легла бы в Face/ControlNet).
+  // Фильтр стоит на точках чтения (loras.json + авто-обход models/loras),
+  // поэтому enabledCustomLoras() получает уже чистый список.
+  const lorasCfg = read('src/lib/loras-config.ts')
+  expect(/export function isRefinerLoraName/.test(lorasCfg),
+    'loras-config: нет фильтра isRefinerLoraName')
+  expect((lorasCfg.match(/!isRefinerLoraName/g) || []).length >= 2,
+    'loras-config: refiner-LoRA фильтруется только в одном месте (loras.json ИЛИ обход папки), значит из второго она протечёт в Tile/Face/ControlNet')
 }
 
 if (problems.length) {

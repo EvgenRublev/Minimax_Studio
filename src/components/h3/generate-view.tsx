@@ -37,6 +37,7 @@ import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 // (правка 829) «Зациклено»: фактическое число кадров — та же формула, что у
 // узла 46:19 и в метаданных (сетка 17n+5).
 import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_MAX_MP, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
+import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useGenProgress } from '@/lib/gen-progress-store'
@@ -2099,22 +2100,24 @@ export function GenerateView() {
                 </div>
                 )}
 
-              {/* (правка 1153) Детализация — сила refiner-LoRA Open-Regenerate 2K.
-                  Ползунок виден всегда, но активен только в двухпроходном
-                  режиме: в однопроходном LoRA не подключается (Pass 2 нет). */}
+              {/* (правки 1153, 1158) Детализация — сила refiner-LoRA
+                  Open-Regenerate 2K. Ползунок в основных параметрах (не в
+                  «Дополнительных»): это рычаг качества. Активен только в
+                  двухпроходном режиме: в однопроходном Pass 2 нет. Значение
+                  хранится отдельно от Refine и Tile Upscale. */}
               <div className={cn(!isDraft ? 'space-y-1' : 'space-y-1 opacity-60')}>
                 <SettingSlider
                   label={tt("Детализация")}
                   labelTitle={tt(
-                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
+                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 50%: на полной силе лора перешарпивает кожу и ткани. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
                   )}
-                  value={Math.round((video.refinerDetail ?? 1) * 100)}
+                  value={Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}
                   min={0}
                   max={200}
                   step={5}
                   disabled={isDraft}
                   onChange={(v) => patchVideo({ refinerDetail: v / 100 })}
-                  formatValue={() => `${Math.round((video.refinerDetail ?? 1) * 100)}%`}
+                  formatValue={() => `${Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}%`}
                 />
                 {isDraft && (
                   <p className="text-[10px] text-muted-foreground">
