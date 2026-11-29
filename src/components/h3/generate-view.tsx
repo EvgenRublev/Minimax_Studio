@@ -1520,6 +1520,38 @@ export function GenerateView() {
             hint={tt("ползунок — до 29 с; больше — введите число в поле вручную")}
           />
 
+          {/* (правки 1153, 1158, 1160) Детализация — сила refiner-LoRA
+              Open-Regenerate 2K на Pass 2. (правка 1160) Ползунок вынесен из
+              «Дополнительных параметров» в основные — сразу под «Длительность»:
+              это рычаг качества, а не тонкая настройка. Активен только в
+              двухпроходном режиме; значение своё, отдельно от Refine и Tile
+              Upscale. */}
+          {(() => {
+            const isDraftPass = video.pipeline === 'draft' && video.mode !== 'extend'
+            return (
+              <div className={cn('space-y-1', isDraftPass && 'opacity-60')}>
+                <SettingSlider
+                  label={tt("Детализация")}
+                  labelTitle={tt(
+                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 50%: на полной силе лора перешарпивает кожу и ткани. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
+                  )}
+                  value={Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}
+                  min={0}
+                  max={200}
+                  step={5}
+                  disabled={isDraftPass}
+                  onChange={(v) => patchVideo({ refinerDetail: v / 100 })}
+                  formatValue={() => `${Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}%`}
+                />
+                {isDraftPass && (
+                  <p className="text-[10px] text-muted-foreground">
+                    {tt("Доступно только в двухпроходном режиме")}
+                  </p>
+                )}
+              </div>
+            )
+          })()}
+
           <Separator className="bg-border opacity-50" />
 
           {/* Reference manager — содержимое зависит от режима (правка 146) */}
@@ -2105,26 +2137,9 @@ export function GenerateView() {
                   «Дополнительных»): это рычаг качества. Активен только в
                   двухпроходном режиме: в однопроходном Pass 2 нет. Значение
                   хранится отдельно от Refine и Tile Upscale. */}
-              <div className={cn(!isDraft ? 'space-y-1' : 'space-y-1 opacity-60')}>
-                <SettingSlider
-                  label={tt("Детализация")}
-                  labelTitle={tt(
-                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 50%: на полной силе лора перешарпивает кожу и ткани. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
-                  )}
-                  value={Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}
-                  min={0}
-                  max={200}
-                  step={5}
-                  disabled={isDraft}
-                  onChange={(v) => patchVideo({ refinerDetail: v / 100 })}
-                  formatValue={() => `${Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}%`}
-                />
-                {isDraft && (
-                  <p className="text-[10px] text-muted-foreground">
-                    {tt("Доступно только в двухпроходном режиме")}
-                  </p>
-                )}
-              </div>
+              {/* (правка 1160) Ползунок перенесён в основные параметры — сразу под
+                  «Длительность» (см. выше). Здесь оставлено только закрытие
+                  блока «Дополнительные параметры». */}
               </>
 
                   )

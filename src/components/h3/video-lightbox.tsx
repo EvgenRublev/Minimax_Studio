@@ -143,6 +143,57 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
     clearTimeout(controlsTimer.current)
   }, [showDeleteConfirm])
 
+  /**
+   * (правка 1159) Плеер не подчиняется масштабу интерфейса.
+   *
+   * Жалоба: «1080p в нашем плеере меньше, чем тот же файл в плеере Windows».
+   * Причина: масштаб UI (по умолчанию 80%, правка 579) применяется нативным
+   * зумом Chromium и делит ВСЁ, включая видео: 1920 CSS px × 0.8 = 1536
+   * физических вместо 1920. Поэтому размер кадра считаем от физических
+   * пикселей: 1 пиксел ролика = 1 пиксел экрана (как в проводнике/плеере
+   * Windows), а в маленьком окне ужимаем по границе. Масштаб UI уже учтён в
+   * window.devicePixelRatio (Chromium включает в него зум страницы), т.е.
+   *   1 CSS px = devicePixelRatio физических px
+   * и «натуральный» CSS-размер ролика = videoWidth / devicePixelRatio.
+   */
+  const areaRef = useRef<HTMLDivElement>(null)
+  const [fit, setFit] = useState<{ w: number; h: number } | null>(null)
+  const computeFit = useCallback(() => {
+    const v = videoRef.current
+    const area = areaRef.current
+    if (!v || !area) return
+    const vw = v.videoWidth
+    const vh = v.videoHeight
+    if (!vw || !vh) return
+    const dpr = window.devicePixelRatio || 1
+    const aw = area.clientWidth
+    const ah = area.clientHeight
+    if (!aw || !ah) return
+    // 1/dpr — «100%» (пиксел в пиксел); aw/vw и ah/vh — вписать в окно.
+    const s = Math.min(1 / dpr, aw / vw, ah / vh)
+    const w = Math.max(1, Math.round(vw * s))
+    const h = Math.max(1, Math.round(vh * s))
+    setFit((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }))
+  }, [])
+
+  useEffect(() => {
+    const area = areaRef.current
+    if (!area) return
+    computeFit()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(computeFit) : null
+    ro?.observe(area)
+    window.addEventListener('resize', computeFit)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', computeFit)
+    }
+  }, [computeFit])
+
+  // Новый файл — старый размер не тащим: пересчитаем по loadedmetadata.
+  useEffect(() => {
+    setFit(null)
+  }, [index, retryCount])
+
   // Страховка: если текущий файл исчез из списка (удалён извне), закрываем
   // модалку явно — рендер null оставил бы её «зависшей» без возможности Esc.
   const hasFile = index >= 0 && index < files.length
@@ -247,6 +298,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
     >
       {/* Video area */}
       <div
+        ref={areaRef}
         className="flex-1 relative flex items-center justify-center cursor-none group min-h-0 min-w-0"
         style={{ cursor: showControls ? 'default' : 'none' }}
         onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
@@ -263,6 +315,8 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
           playsInline
           preload="metadata"
           className="max-w-full max-h-full object-contain"
+          style={fit ? { width: `${fit.w}px`, height: `${fit.h}px` } : undefined}
+          onLoadedMetadata={computeFit}
           onClick={togglePlay}
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
