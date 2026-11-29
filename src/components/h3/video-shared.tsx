@@ -16,6 +16,7 @@ import { useGenStore } from '@/lib/gen-store'
 import type { ModelOptions } from '@/hooks/use-model-options'
 import { uploadInputFile } from '@/lib/upload'
 import { framesForDuration } from '@/lib/comfy/minimax-h3-template'
+import { H3_RESOLUTION_PRESETS } from '@/lib/comfy/resolution-tiers' // (правка 1164)
 import { useTranslation } from 'react-i18next' // (правка 955)
 import { HintIcon } from '@/components/h3/settings-ui' // (правка 969)
 
@@ -36,12 +37,11 @@ export function alignFrames(value: number, min: number, max: number, step: numbe
  * короткая сторона = «p», длинная = короткая × (A:B) до чётного.
  * Генерация идёт чуть крупнее (кратное 32), в конце — кроп ровно до
  * номинала (16:9 1080p → 1920×1080). Не путать с gen-размером!
+ * (правка 1164) Таблица больше не дублируется — берётся из общего справочника
+ * `resolution-tiers.ts`, того же, что читает /api/comfy/model-options. Поэтому
+ * тиры 1440p/2160p есть и здесь: пока опции грузятся, список не «усыхает».
  */
-export const FALLBACK_H3_PRESETS: Record<string, Record<string, string>> = {
-  '480p': { '16:9': '854x480', '9:16': '480x854', '1:1': '480x480', '4:3': '640x480', '3:4': '480x640', '21:9': '1120x480' },
-  '720p': { '16:9': '1280x720', '9:16': '720x1280', '1:1': '720x720', '4:3': '960x720', '3:4': '720x960', '21:9': '1680x720' },
-  '1080p': { '16:9': '1920x1080', '9:16': '1080x1920', '1:1': '1080x1080', '4:3': '1440x1080', '3:4': '1080x1440', '21:9': '2520x1080' },
-}
+export const FALLBACK_H3_PRESETS: Record<string, Record<string, string>> = { ...H3_RESOLUTION_PRESETS }
 
 /** Derive (quality, aspect) from a nominal resolution string like "1280x720". (правка 124) */
 export function parseResolution(res: string, presets: Record<string, Record<string, string>>): { quality: string; aspect: string } {

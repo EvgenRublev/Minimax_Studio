@@ -21,7 +21,9 @@ import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists } from '@/lib/model-downloader'
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, FREE_MAX_MP, EXTEND_CLIP_MAX_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096)
+import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164)
+// (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
+import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
 import { planH3Vram, formatH3VramPlan } from '@/lib/comfy/h3-vram-plan' // (правка 1131)
 import { st } from '@/lib/i18n/server'
@@ -507,9 +509,23 @@ export async function POST(req: NextRequest) {
     // (правка 1095) Плюс авто считает длину последовательности: на 480p/коротких
     // кликах поблочный attention дороже, чем экономит (память закрывают
     // head_chunks и чанки FFN), поэтому он не ставится.
+    // (правка 1164) Объём VRAM нужен ДО расчёта канвы: потолок «Свободного
+    // разрешения» зависит от карты (4 Мп по умолчанию, 8.3 Мп = 4K на картах от
+    // 16 ГБ, см. resolution-tiers). Зажимаем body.finalResolution именно здесь,
+    // чтобы одно значение видели и оценка токенов ниже, и воркфлоу-шаблон (он
+    // читает p.finalResolution), и сайдкар.
+    const vramGb = await gpuVramTotalGb()
+    const freeCapMp = freeMaxMpForVram(vramGb)
+    if (body.targetDimensions === undefined && Number(body.finalResolution) > freeCapMp) {
+      console.warn(
+        `[generate] свободное разрешение ${body.finalResolution} Мп ограничено до ${freeCapMp} Мп: ` +
+        `на карте ${vramGb?.toFixed(1) ?? '?'} ГБ VRAM большая канва не помещается`,
+      )
+      body.finalResolution = freeCapMp
+    }
     const genCanvasMP = body.targetDimensions
       ? (body.targetDimensions.width * body.targetDimensions.height) / 1e6
-      : Math.min(FREE_MAX_MP, Number(body.finalResolution) || 0)
+      : Math.min(freeCapMp, Math.max(0, Number(body.finalResolution) || 0))
     const genCanvas = body.targetDimensions
       ? { w: Number(body.targetDimensions.width), h: Number(body.targetDimensions.height) }
       : (() => {
@@ -535,7 +551,7 @@ export async function POST(req: NextRequest) {
       console.warn('[generate] Veda Sparse Attention недоступна на ядре ' + (cfg.comfyCore || '?') + ' — выключена')
       body.vedaAttention = false
     }
-    const vramGb = await gpuVramTotalGb()
+    // (правка 1164) vramGb считаем выше, до расчёта канвы.
     body.boundedAttention = resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,

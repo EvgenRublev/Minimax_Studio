@@ -192,7 +192,9 @@ export async function POST(req: NextRequest) {
         chunk_ff_chunks: body.chunkFFChunks ?? 2,
         chunk_ff_threshold: body.chunkFFThreshold ?? 4096,
       }),
-      ...(customLoras ? { lora: customLoras.map((l) => l.name).join(', ') } : {}),
+      // (правка 1163) и структурированный список (имя + сила): строка имён силу
+      // не переносит, и в метаданных лоры рисовались с ×1.00.
+      ...(customLoras ? { lora: customLoras.map((l) => l.name).join(', '), custom_loras: customLoras } : {}),
     }
 
     // Картинки-референсы: basename + проверка существования в input/

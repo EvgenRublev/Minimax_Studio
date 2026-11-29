@@ -12,6 +12,9 @@ import { useGenDurations } from '@/lib/gen-duration-store'
 import { useGenStore } from '@/lib/gen-store'
 import { notifyGenerationDone } from '@/lib/sound'
 import { finalDimsFromMegapixels, framesForDuration, flfNominalDimensions, flfNominalFromMegapixels, clampLowResMP, computePass1Canvas, resolveGenerationFinalDims, MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template'
+// (правка 1164) Потолок «Свободного разрешения» по объёму VRAM — тот же, что у сервера.
+import { getFreeResolutionCapMp } from '@/hooks/use-gpu-vram'
+import { RESOLUTION_TO_ASPECT } from '@/lib/comfy/resolution-tiers'
 import { t as tt } from '@/lib/i18n' // (правка 955)
 
 /** (правка 158) flf: вычисляем номинал из пресета + размеров кадра —
@@ -146,28 +149,10 @@ if (typeof window !== 'undefined') {
  * Ключи = ТОЧНЫЕ номиналы (финальные размеры): короткая сторона = «p»,
  * длинная = короткая × (A:B), чётные (yuv420p). Неизвестные значения
  * проходят эвристику соотношения ниже.
+ * (правка 1164) Карта собирается из общего справочника тиров, поэтому
+ * тиры 1440p/2160p в ней появляются сами — руками её поддерживать не нужно.
  */
-const RES_TO_ASPECT: Record<string, string> = {
-  '854x480': '16:9 (Widescreen)',
-  '480x854': '9:16 (Portrait Widescreen)',
-  '480x480': '1:1 (Square)',
-  '640x480': '4:3 (Standard)',
-  '480x640': '3:4 (Portrait Standard)',
-  '1120x480': '21:9 (Ultrawide)',
-  '1280x720': '16:9 (Widescreen)',
-  '720x1280': '9:16 (Portrait Widescreen)',
-  '720x720': '1:1 (Square)',
-  '960x720': '4:3 (Standard)',
-  '720x960': '3:4 (Portrait Standard)',
-  '1680x720': '21:9 (Ultrawide)',
-  '1920x1080': '16:9 (Widescreen)',
-  '1080x1920': '9:16 (Portrait Widescreen)',
-  '1080x1080': '1:1 (Square)',
-  // (правка 1128) 1080p 4:3 / 3:4 — было только у 480p/720p
-  '1440x1080': '4:3 (Standard)',
-  '1080x1440': '3:4 (Portrait Standard)',
-  '2520x1080': '21:9 (Ultrawide)',
-}
+const RES_TO_ASPECT: Record<string, string> = RESOLUTION_TO_ASPECT
 
 /**
  * (правки 121, 124) Итоговые размеры видео в режиме свободного разрешения
@@ -1144,8 +1129,14 @@ export function useVideoGen() {
         const videoLengthFrames = framesForDuration(duration, fps)
 
         // Final resolution: explicit override (>0) > quality-derived > default
+        // (правка 1164) Свободный MP-путь зажимается потолком по объёму VRAM —
+        // тем же, каким его зажимает сервер (freeMaxMpForVram). Без этого
+        // подпись в сайдкаре обещала бы канву больше, чем реально посчитал
+        // воркфлоу (например, значение 8.3 Мп, сохранённое с карты 24 ГБ, на
+        // машине со 12 ГБ). Пресетные размеры (qualityFinalRes) не трогаем:
+        // они едут через targetDimensions, а не через MP.
         const finalResolution = (params.finalResolution && params.finalResolution > 0)
-          ? params.finalResolution
+          ? Math.min(getFreeResolutionCapMp(), params.finalResolution)
           : qualityFinalRes ?? 0.7
         // (правка 124) Точные размеры — только для известного пресета и без
         // свободного режима. Шаблон (сервер) из них делает gen = ceil32 и

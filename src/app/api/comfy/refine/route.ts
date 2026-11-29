@@ -375,9 +375,20 @@ export async function POST(req: NextRequest) {
       : {}
     // (правка 722) Реально применённые кастомные LoRA — как в /api/comfy/generate
     // (там это делает bodyToMetaParams). Здесь роут сам знает список.
-    const loraMeta = customLoras
-      ? { lora: customLoras.map((l) => l.name).join(', ') }
-      : {}
+    // (правка 1163) Кроме имён пишем и структурированный список `custom_loras`
+    // (имя + сила), и `refiner_detail`: без этого сайдкар рефайна показывал
+    // refiner-LoRA с ×1.00 вместо реальной позиции ползунка «Детализация»
+    // (имена строкой силу не несут, а в loras.json refiner-лоры нет — ей
+    // управляет ползунок).
+    const loraMeta = {
+      ...(customLoras
+        ? {
+            lora: customLoras.map((l) => l.name).join(', '),
+            custom_loras: customLoras,
+          }
+        : {}),
+      ...(refinerOn ? { refiner_detail: refinerStrength } : {}),
+    }
     // (правка 1058) Тайловый режим: финальные значения ручек (те же климпы,
     // что в шаблоне) — в воркфлоу и в сайдкар, чтобы по мете было видно,
     // с каким швом/контекстом считали ролик.

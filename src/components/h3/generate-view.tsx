@@ -36,8 +36,11 @@ import { SettingSlider } from './setting-slider'
 import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 // (правка 829) «Зациклено»: фактическое число кадров — та же формула, что у
 // узла 46:19 и в метаданных (сетка 17n+5).
-import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_MAX_MP, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
+import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
+// (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
+// «Свободного разрешения» — из общего справочника.
+import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
 
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useGenProgress } from '@/lib/gen-progress-store'
@@ -1401,6 +1404,14 @@ export function GenerateView() {
               ? flfNominalFromMegapixels(flfFrame.w, flfFrame.h, mp)
               : computeOutputDimensions(curAspect, mp)
             const freeDims = freeDimsFor(freeMP)
+            // (правка 1164) Тиры 1440p/2160p и потолок «Свободного разрешения»
+            // считаются по объёму VRAM, который сообщает сервер (тот же
+            // справочник resolution-tiers.ts). Пока options не пришли — ничего
+            // не мешаем: список базовый, потолок прежний.
+            const gpuGb = (options?.gpu_vram_gb as number | null | undefined) ?? null
+            const freeCapMp = Number(options?.free_resolution_max_mp) > 0
+              ? Number(options?.free_resolution_max_mp)
+              : FREE_MAX_MP_BASE
             return (
               <div className="space-y-2.5">
                 <div className="grid grid-cols-2 gap-2">
@@ -1418,9 +1429,22 @@ export function GenerateView() {
                         <SelectValue placeholder={tt("Разрешение")} />
                       </SelectTrigger>
                       <SelectContent className="bg-[var(--surface-3)] border-border">
-                        {qualities.map((q) => (
-                          <SelectItem key={q} value={q}>{q}</SelectItem>
-                        ))}
+                        {/* (правка 1164) Тиры 1440p/2160p помечаются, а не
+                            прячутся: на слабой карте прогон почти наверняка
+                            уйдёт в shared memory, но решение остаётся за
+                            пользователем — например, когда он знает, что
+                            клип короткий. */}
+                        {qualities.map((q) => {
+                          const need = tierMinVramGb(q)
+                          const locked = need > 0 && !isTierAvailable(q, gpuGb)
+                          return (
+                            <SelectItem key={q} value={q}>
+                              {locked
+                                ? tt("{{tier}} — нужно ≥{{gb}} ГБ VRAM", { tier: q, gb: need })
+                                : q}
+                            </SelectItem>
+                          )
+                        })}
                       </SelectContent>
                     </Select>
                   </div>
@@ -1482,11 +1506,11 @@ export function GenerateView() {
                     <div className="space-y-1 px-1">
                       <SettingSlider
                         label={tt("Разрешение (MP)")}
-                        labelTitle={tt("Точный размер видео в мегапикселях. Рядом показано итоговое разрешение в пикселях; в поле справа можно ввести вручную до 4 MP.")}
+                        labelTitle={tt("Точный размер видео в мегапикселях. Рядом показано итоговое разрешение в пикселях; в поле справа можно ввести вручную до {{mp}} MP.", { mp: freeCapMp })}
                         value={freeMP}
-                        onChange={(v) => patchVideo({ finalResolution: Math.min(FREE_MAX_MP, Math.max(0.2, Math.round(v * 100) / 100)) })}
+                        onChange={(v) => patchVideo({ finalResolution: Math.min(freeCapMp, Math.max(0.2, Math.round(v * 100) / 100)) })}
                         min={0.2}
-                        max={3.0}
+                        max={freeCapMp}
                         step={0.05}
                         formatValue={(v) => {
                           // (правки 121, 124, 887) итог: gen кратная 32 + точный кроп;
@@ -1495,8 +1519,8 @@ export function GenerateView() {
                           return `${v.toFixed(2)} MP (${d.w}×${d.h})`
                         }}
                         inputMin={0.2}
-                        inputMax={FREE_MAX_MP}
-                        inputHint={`0.2–${FREE_MAX_MP} MP. Выше ${FREE_WARN_MP} MP — заметно больше VRAM и времени рендера`}
+                        inputMax={freeCapMp}
+                        inputHint={`0.2–${freeCapMp} MP. Выше ${FREE_WARN_MP} MP — заметно больше VRAM и времени рендера`}
                       />
                       {/* (правка 1092) Выше предупреждающего порога показываем,
                           что шаблон поднимет и черновой проход, и bounded attention. */}

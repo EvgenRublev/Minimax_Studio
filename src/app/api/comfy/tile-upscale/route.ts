@@ -168,7 +168,9 @@ export async function POST(req: NextRequest) {
       // (правка 1158) lora — как и раньше, список имён; в него теперь попадает и
       // refiner-LoRA, если она реально легла в модель (по сайдкару видно, что
       // прогон был с «Детализацией», и с какой силой).
-      ...(appliedLoras.length ? { lora: appliedLoras.map((l) => l.name).join(', ') } : {}),
+      // (правка 1163) плюс структурированный `custom_loras` (имя + сила):
+      // имена строкой силу не несут, и без этого рефайнер показывался ×1.00.
+      ...(appliedLoras.length ? { lora: appliedLoras.map((l) => l.name).join(', '), custom_loras: appliedLoras } : {}),
       ...(refinerOn ? { refiner_detail: refinerStrength } : {}),
     }
 

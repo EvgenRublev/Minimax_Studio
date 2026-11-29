@@ -146,14 +146,21 @@ type LayerClip = {
   hidden?: boolean
   /** (правка 876) картинные эффекты слоя — те же, что у клипа базовой дорожки */
   fx?: ShotFx
-  /** (правка 877) громкость звука слоя, 0..1; не задана = 1 */
+  /** (правка 877) громкость звука слоя, 0..1; не задана = 1
+   *  (правка 1166) новые клипы слоя звук несут отдельно (audioClipKey), поэтому
+   *  эти поля остались только для совместимости со старыми проектами. */
   vol?: number
   /** (правка 877) плавное появление звука слоя, сек; 0 = нет */
   fadeIn?: number
   /** (правка 877) плавное затухание звука слоя в конце, сек; 0 = нет */
   fadeOut?: number
-  /** (правка 877) выключить звук слоя (картинка остаётся) */
+  /** (правка 877) выключить звук слоя (картинка остаётся). (правка 1166) у
+   *  клипа со вынесенным звуком всегда true: носитель звука — аудиоклип. */
   muted?: boolean
+  /** (правка 1166) ключ аудиоклипа (A1+), в который вынесен звук этого слоя */
+  audioClipKey?: string
+  /** (правка 1166) есть ли в исходнике звуковая дорожка (undefined = неизвестно) */
+  hasAudio?: boolean
 }
 
 // (правка 874) аудиоклип звуковой дорожки (A1+): файл импортирован на сервер (.montage-audio)
@@ -173,6 +180,8 @@ type AudioClip = {
   muted?: boolean
   /** (правка 1064) аудио отделено от клипа видео — ключ этого клипа */
   fromShotKey?: string
+  /** (правка 1166) то же для клипа видео-слоя (V2+): ключ слоя */
+  fromLayerKey?: string
 }
 
 /** (правка 874, 883) снимок таймлайна для истории (отмена/повтор), включая число дорожек */
@@ -286,11 +295,16 @@ type SeqSettings = {
 
 const DEFAULT_SEQ: SeqSettings = { w: 0, h: 0, fps: 0, fit: 'stretch', quality: 'standard', codec: 'auto' }
 
-/** (правка 849) пресеты секвенции: разрешение + соотношения сторон */
+/** (правка 849) пресеты секвенции: разрешение + соотношения сторон
+ *  (правка 1164) добавлены 2560×1440 и 3840×2160 — те же 1440p/4K, что теперь
+ *  есть в «Генерации», Refine и тайловом апскейле. Монтаж — сборка готовых
+ *  клипов, GPU не нужен, но экспорт 4K заметно тяжелее по диску и времени. */
 const SEQ_SIZES: Array<{ label: string; w: number; h: number }> = [
   { label: 'Авто (как первый клип)', w: 0, h: 0 },
   { label: '1920×1080 (16:9)', w: 1920, h: 1080 },
   { label: '1280×720 (16:9)', w: 1280, h: 720 },
+  { label: '2560×1440 (16:9)', w: 2560, h: 1440 },
+  { label: '3840×2160 (16:9, 4K)', w: 3840, h: 2160 },
   { label: '1080×1920 (9:16, Reels/Shorts)', w: 1080, h: 1920 },
   { label: '1080×1080 (1:1)', w: 1080, h: 1080 },
 ]
@@ -1260,14 +1274,15 @@ export function MontageView() {
 
     const rows = new Map(seq.map((r) => [r.shot.key, r]))
     const want = new Map<string, { at: number; trimStart: number; trimEnd: number }>()
-    const unlink: string[] = []
+    const unlinkShots: string[] = []
+    const unlinkLayers: string[] = []
     for (const s of shots) {
       if (!s.audioClipKey) continue
       const r = rows.get(s.key)
       if (!r) continue
       if (Math.abs(shotSpeed(s) - 1) > 0.001) {
         // скорость изменилась — звук отвязываем, он остаётся независимым
-        unlink.push(s.key)
+        unlinkShots.push(s.key)
         continue
       }
       const eff = effRange(s)
@@ -1277,11 +1292,32 @@ export function MontageView() {
         trimEnd: s.duration > 0 ? Math.max(0, s.duration - eff.end) : 0,
       })
     }
+    // (правка 1166) то же для клипов видео-слоёв V2+: у слоя позиция абсолютная
+    // (l.at), подрезка — его trimStart/trimEnd, поэтому звук повторяет слой
+    // напрямую, без пересчёта через последовательность базы.
+    for (const l of layers) {
+      if (!l.audioClipKey) continue
+      if (Math.abs((l.speed || 1) - 1) > 0.001) {
+        unlinkLayers.push(l.key)
+        continue
+      }
+      want.set(l.audioClipKey, {
+        at: Math.max(0, l.at),
+        trimStart: Math.max(0, l.trimStart || 0),
+        trimEnd: l.duration > 0 ? Math.max(0, l.duration - (l.trimStart || 0) - layerLen(l)) : 0,
+      })
+    }
 
-    if (unlink.length) {
-      const set = new Set(unlink)
-      setShots((prev) => prev.map((s) => (set.has(s.key) ? { ...s, audioClipKey: undefined } : s)))
-      setAudios((prev) => prev.map((a) => (a.fromShotKey && set.has(a.fromShotKey) ? { ...a, fromShotKey: undefined } : a)))
+    if (unlinkShots.length || unlinkLayers.length) {
+      const ss = new Set(unlinkShots)
+      const ll = new Set(unlinkLayers)
+      if (ss.size) setShots((prev) => prev.map((s) => (ss.has(s.key) ? { ...s, audioClipKey: undefined } : s)))
+      if (ll.size) setLayers((prev) => prev.map((l) => (ll.has(l.key) ? { ...l, audioClipKey: undefined } : l)))
+      setAudios((prev) => prev.map((a) => {
+        if (a.fromShotKey && ss.has(a.fromShotKey)) return { ...a, fromShotKey: undefined }
+        if (a.fromLayerKey && ll.has(a.fromLayerKey)) return { ...a, fromLayerKey: undefined }
+        return a
+      }))
       showToast('Скорость клипа ≠ 1× — звук отвязан и остался на своей дорожке')
       return
     }
@@ -1290,7 +1326,7 @@ export function MontageView() {
     setAudios((cur) => {
       let changed = false
       const out = cur.map((a) => {
-        if (!a.fromShotKey) return a
+        if (!a.fromShotKey && !a.fromLayerKey) return a
         const w = want.get(a.key)
         if (!w) return a
         const at = +w.at.toFixed(3)
@@ -1302,7 +1338,7 @@ export function MontageView() {
       })
       return changed ? out : cur
     })
-  }, [seq, shots])
+  }, [seq, shots, layers, layerLen])
   /** (правка 879) полная длина композиции: учитывает все дорожки, не только V1 */
   const tlEndRef = useRef(0)
   useEffect(() => { tlEndRef.current = tlEnd }, [tlEnd])
@@ -1471,6 +1507,9 @@ export function MontageView() {
           fadeIn: Number.isFinite(x.fadeIn as number) ? Math.max(0, Math.min(30, x.fadeIn as number)) : undefined,
           fadeOut: Number.isFinite(x.fadeOut as number) ? Math.max(0, Math.min(30, x.fadeOut as number)) : undefined,
           muted: x.muted === true,
+          // (правка 1166) связь со звуком, вынесенным на A-дорожку
+          audioClipKey: typeof x.audioClipKey === 'string' ? x.audioClipKey : undefined,
+          hasAudio: x.hasAudio === true ? true : x.hasAudio === false ? false : undefined,
         }))
       setLayers(ls)
       const savedLT = Number.isFinite(s.layerTracks as number) ? Math.max(0, Math.min(MAX_TRACKS, Math.round(s.layerTracks as number))) : 0
@@ -1488,6 +1527,8 @@ export function MontageView() {
       const lt = Math.max(0, Math.min(MAX_TRACKS, Math.round(s.layerTracks as number)))
       setLayerTracks(lt > 1 ? lt : 0)
     }
+    // (правка 1165) Ключи живых аудиоклипов — чтобы проверить ссылки клипов.
+    let savedAudioKeys = new Set<string>()
     if (Array.isArray(s.audios)) {
       const as = s.audios
         .filter((x) => x && typeof x.key === 'string' && typeof x.file === 'string' && typeof x.url === 'string')
@@ -1508,14 +1549,30 @@ export function MontageView() {
           muted: x.muted === true,
           // (правка 1064) связь с видеоклипом, от которого отделён звук
           fromShotKey: typeof x.fromShotKey === 'string' ? x.fromShotKey : undefined,
+          // (правка 1166) то же для клипа видео-слоя
+          fromLayerKey: typeof x.fromLayerKey === 'string' ? x.fromLayerKey : undefined,
         }))
       setAudios(as)
+      savedAudioKeys = new Set(as.map((a) => a.key))
       const savedAT = Number.isFinite(s.audioTracks as number) ? Math.max(0, Math.min(MAX_TRACKS, Math.round(s.audioTracks as number))) : 0
       // (правка 1063) минимум A1 — аудиодорожка видна сразу, пустая
       setAudioTracks(Math.max(1, savedAT, as.reduce((m, a) => Math.max(m, a.track), 0)))
     } else if (Number.isFinite(s.audioTracks as number)) {
       setAudioTracks(Math.max(1, Math.min(MAX_TRACKS, Math.round(s.audioTracks as number))))
     }
+    // (правка 1165, 1166) Ссылка audioClipKey обязана вести на живой аудиоклип —
+    // и у клипа базы, и у клипа слоя. В проектах, сохранённых до этих правок,
+    // она могла пережить удаление аудиодорожки (removeAudioTrack/removeVideoTrack
+    // ссылки не чистили): клип «считал», что его звук на дорожке, и не предлагал
+    // отделить аудио заново.
+    setShots((prev) => {
+      if (!prev.some((x) => x.audioClipKey && !savedAudioKeys.has(x.audioClipKey))) return prev
+      return prev.map((x) => (x.audioClipKey && !savedAudioKeys.has(x.audioClipKey) ? { ...x, audioClipKey: undefined } : x))
+    })
+    setLayers((prev) => {
+      if (!prev.some((x) => x.audioClipKey && !savedAudioKeys.has(x.audioClipKey))) return prev
+      return prev.map((x) => (x.audioClipKey && !savedAudioKeys.has(x.audioClipKey) ? { ...x, audioClipKey: undefined } : x))
+    })
     if (typeof s.selectedKey === 'string') setSelectedKey(s.selectedKey)
     if (typeof s.folderFilter === 'string') setFolderFilter(s.folderFilter)
     if (Number.isFinite(s.pps)) setPps(Math.max(8, Math.min(240, s.pps as number)))
@@ -2235,11 +2292,12 @@ export function MontageView() {
   }, [])
 
   /* ------------------------------------------------------------------
-   * (правка 1064) Отделение звука от видео — как «Detach Audio» в Resolve.
+   * (правка 1064, 1165) Звук видео — отдельная сущность на A-дорожке.
    * Импортированное видео со звуком сразу раскладывается на видеоклип V1 и
    * аудиоклип A1 (синхронно, с теми же подрезками), а звук видеоклипа глушится.
-   * Обратно — «Присоединить аудио»: связанный аудиоклип удаляется, звук клипа
-   * включается снова. Связь хранится в shot.audioClipKey / audio.fromShotKey.
+   * «Присоединить аудио» — про привязку на таймлайне (звук едет вместе с клипом),
+   * а НЕ про возврат звука внутрь видеоклипа: настроек аудио у видеоклипа нет.
+   * Связь хранится в shot.audioClipKey / audio.fromShotKey.
    * ------------------------------------------------------------------ */
 
   /** первая аудиодорожка, где интервал [start, start+dur) свободен */
@@ -2251,28 +2309,97 @@ export function MontageView() {
     return Math.min(MAX_TRACKS, Math.max(1, maxT + 1))
   }, [audioTracks, audioLen])
 
-  /**
-   * После удаления аудиоклипов (removedKeys) включаем звук тем видеоклипам, у
-   * которых не осталось ни одного связанного аудиоклипа. Связь может быть как по
-   * key (shot.audioClipKey), так и по fromShotKey — например после разреза
-   * отделённого звука на две половинки.
-   */
-  const restoreShotAudio = useCallback((removedKeys: Set<string>) => {
+  /** (правка 1165, 1166) Снять ссылку audioClipKey у клипов (база V1 и слои
+   *  V2+), чей звук удалён. Только ссылку: звук видеоклипа мы НЕ включаем —
+   *  удалённый звук удалён. */
+  const clearAudioLinks = useCallback((removedKeys: Set<string>) => {
     if (!removedKeys.size) return
-    const rest = audiosRef.current.filter((a) => !removedKeys.has(a.key))
     setShots((prev) =>
-      prev.map((s) => {
-        if (!s.muted && !s.audioClipKey) return s
-        if (rest.some((a) => a.key === s.audioClipKey || a.fromShotKey === s.key)) return s
-        return s.audioClipKey || s.muted ? { ...s, muted: false, audioClipKey: undefined } : s
-      }),
+      prev.some((s) => s.audioClipKey && removedKeys.has(s.audioClipKey))
+        ? prev.map((s) => (s.audioClipKey && removedKeys.has(s.audioClipKey) ? { ...s, audioClipKey: undefined } : s))
+        : prev,
     )
+    setLayers((prev) =>
+      prev.some((l) => l.audioClipKey && removedKeys.has(l.audioClipKey))
+        ? prev.map((l) => (l.audioClipKey && removedKeys.has(l.audioClipKey) ? { ...l, audioClipKey: undefined } : l))
+        : prev,
+    )
+  }, [])
+
+  /**
+   * Удаление аудиоклипов с A-дорожки.
+   *
+   * (правка 1064) Раньше здесь же включался звук тем видеоклипам, у которых не
+   * осталось связанного звука («иначе клип молчал бы вечно»). На практике это
+   * выглядело багом: пользователь удаляет аудиоклип, а звук «переползает»
+   * обратно в видеоклип, и в его настройках ни с того ни с сего появляются
+   * громкость и фейды.
+   * (правка 1165) Видео и звук — разные сущности: удалён аудиоклип — звука нет,
+   * видеоклип остаётся ровно таким, каким был (со своим `muted`). Ссылку
+   * `shot.audioClipKey` снимаем обязательно: иначе клип считал бы, что его звук
+   * всё ещё на дорожке, и не предложил бы отделить его заново.
+   */
+  const dropAudioClips = useCallback((removedKeys: Set<string>) => {
+    if (!removedKeys.size) return
     setAudios((cur) => cur.filter((a) => !removedKeys.has(a.key)))
+    clearAudioLinks(removedKeys)
     setSelectedAudioKey((cur) => (cur && removedKeys.has(cur) ? null : cur))
     setSelExtra((p) => {
       const keep = p.audio.filter((k) => !removedKeys.has(k))
       return keep.length === p.audio.length ? p : { ...p, audio: keep }
     })
+  }, [clearAudioLinks])
+
+  /**
+   * (правка 1166) Аудиоклип, приклеенный к клипу видео — базы (V1) или слоя
+   * (V2+). Сначала ищем по ссылке клипа, потом по обратной связи клипа: после
+   * «Разъединить аудио» ссылка снята, но звук всё ещё несёт этот клип.
+   */
+  const gluedAudioOf = useCallback((owner: { shot?: string; layer?: string }): AudioClip | null => {
+    if (owner.shot) {
+      const s = shotsRef.current.find((x) => x.key === owner.shot)
+      const byKey = s?.audioClipKey ? audiosRef.current.find((a) => a.key === s.audioClipKey) : null
+      return byKey ?? audiosRef.current.find((a) => a.fromShotKey === owner.shot) ?? null
+    }
+    const l = layersRef.current.find((x) => x.key === owner.layer)
+    const byKey = l?.audioClipKey ? audiosRef.current.find((a) => a.key === l.audioClipKey) : null
+    return byKey ?? audiosRef.current.find((a) => a.fromLayerKey === owner.layer) ?? null
+  }, [])
+
+  /** (правка 1166) Все звуки, приклеенные к набору клипов данного типа. */
+  const gluedAudioKeys = useCallback((kind: 'shot' | 'layer', keys: Set<string>): Set<string> => {
+    const out = new Set<string>()
+    if (kind === 'shot') for (const s of shotsRef.current) if (keys.has(s.key) && s.audioClipKey) out.add(s.audioClipKey)
+    else for (const l of layersRef.current) if (keys.has(l.key) && l.audioClipKey) out.add(l.audioClipKey)
+    for (const a of audiosRef.current) {
+      if (a.fromShotKey && keys.has(a.fromShotKey)) out.add(a.key)
+      if (a.fromLayerKey && keys.has(a.fromLayerKey)) out.add(a.key)
+    }
+    return out
+  }, [])
+
+  /**
+   * (правка 1166) Копия приклеенного звука для копии клипа: тот же файл
+   * .montage-audio, новый ключ и новый хозяин. Позицию и подрезку допишет
+   * эффект синхронизации (правка 1123) — приклеенный звук идёт за своим клипом.
+   */
+  const copyGluedAudio = useCallback((srcAudioKey: string, owner: { shot?: string; layer?: string }): string | null => {
+    const a = audiosRef.current.find((x) => x.key === srcAudioKey)
+    if (!a || audiosRef.current.length >= MAX_AUDIO_CLIPS) return null
+    const copy: AudioClip = { ...a, key: newAudioKey(), fromShotKey: owner.shot, fromLayerKey: owner.layer }
+    setAudios((prev) => [...prev, copy])
+    setAudioTracks((cur) => Math.max(cur, copy.track))
+    return copy.key
+  }, [])
+
+  /**
+   * (правка 1166) Перевесить приклеенный звук на другого хозяина: клип базы ↔
+   * клип слоя. Заново не извлекаем — тот же носитель и те же подрезки.
+   */
+  const relinkGluedAudio = useCallback((audioKey: string, owner: { shot?: string; layer?: string }) => {
+    setAudios((prev) =>
+      prev.map((a) => (a.key === audioKey ? { ...a, fromShotKey: owner.shot, fromLayerKey: owner.layer } : a)),
+    )
   }, [])
 
   /**
@@ -2362,6 +2489,82 @@ export function MontageView() {
   }, [pickFreeAudioTrack, pushHistory])
 
   /**
+   * (правка 1166) Звук клипа видео-слоя (V2+) — тоже отдельный клип на
+   * A-дорожке, изначально привязанный к слою. Правила те же, что у базовой
+   * дорожки (правка 1064): только скорость 1×, подрезка наследуется слоем,
+   * связь хранится в layer.audioClipKey ↔ audio.fromLayerKey, а свой звук слоя
+   * глушится, чтобы он не играл дважды.
+   */
+  const detachLayerAudio = useCallback(async (layerKey: string, opts?: { auto?: boolean; layer?: LayerClip }) => {
+    const layer = opts?.layer ?? layersRef.current.find((l) => l.key === layerKey)
+    if (!layer) return
+    if (layer.audioClipKey) {
+      if (!opts?.auto) showToast('Звук этого клипа уже на отдельной дорожке')
+      return
+    }
+    if (layer.hasAudio === false) {
+      if (!opts?.auto) showToast('В этом видео нет звуковой дорожки', 'error')
+      return
+    }
+    if ((layer.speed || 1) !== 1) {
+      if (!opts?.auto) showToast('Отделить звук можно только у клипа со скоростью 1×', 'error')
+      return
+    }
+    if (audiosRef.current.length >= MAX_AUDIO_CLIPS) {
+      if (!opts?.auto) showToast(`Не более ${MAX_AUDIO_CLIPS} аудиоклипов`, 'error')
+      return
+    }
+    try {
+      const res = await fetch('/api/montage/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromVideo: { name: layer.filename, subfolder: layer.subfolder || undefined } }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || typeof data?.file !== 'string') {
+        if (data?.noAudio === true) {
+          // беззвучный исходник — запоминаем и не показываем блок «Отделить аудио»
+          setLayers((prev) => prev.map((l) => (l.key === layerKey ? { ...l, hasAudio: false } : l)))
+          if (!opts?.auto) showToast('В этом видео нет звуковой дорожки', 'error')
+          return
+        }
+        if (!opts?.auto) showToast(String(data?.error || 'Не удалось отделить звук'), 'error')
+        return
+      }
+      const dur = Number.isFinite(data.duration) && data.duration > 0 ? data.duration : (layer.duration || 0)
+      const ts = +Math.max(0, layer.trimStart || 0).toFixed(3)
+      const te = +Math.max(0, layer.trimEnd || 0).toFixed(3)
+      const at = +Math.max(0, layer.at || 0).toFixed(3)
+      const clip: AudioClip = {
+        key: newAudioKey(),
+        file: data.file,
+        name: typeof data.name === 'string' && data.name ? data.name : layer.name,
+        url: typeof data.url === 'string' ? data.url : `/api/montage/audio?f=${encodeURIComponent(data.file)}`,
+        at,
+        track: pickFreeAudioTrack(at, Math.max(0.05, dur - ts - te)),
+        trimStart: ts,
+        trimEnd: te,
+        // громкость/фейды слоя переезжают на аудиоклип — звук не меняется
+        vol: Math.round(clamp01(layer.vol ?? 1) * 100),
+        fadeIn: layer.fadeIn || 0,
+        fadeOut: layer.fadeOut || 0,
+        duration: dur,
+        fromLayerKey: layer.key,
+      }
+      pushHistory()
+      setAudios((prev) => [...prev, clip])
+      setAudioTracks((cur) => Math.max(cur, clip.track))
+      setLayers((prev) =>
+        prev.map((l) => (l.key === layerKey ? { ...l, muted: true, audioClipKey: clip.key, hasAudio: true } : l)),
+      )
+      setResult(null)
+      if (!opts?.auto) showToast(`Звук «${layer.name}» отделён на дорожку A${clip.track}`)
+    } catch (e) {
+      showToast(`Не удалось отделить звук: ${e instanceof Error ? e.message : String(e)}`, 'error')
+    }
+  }, [pickFreeAudioTrack, pushHistory])
+
+  /**
    * (правка 1064) «Присоединить аудио» = ПРИКЛЕИТЬ аудиоклип к видеоклипу на
    * таймлайне, а не убрать его с дорожки. Аудиоклип остаётся на своём месте со
    * всеми своими настройками, но обзаводится связью с клипом: при перестроении
@@ -2388,10 +2591,11 @@ export function MontageView() {
     setShots((prev) =>
       prev.map((s) => {
         // сущности раздельные: свой звук клипа не глушим и не включаем — привязка
-        // только про таймлайн. Разве что у прежнего хозяина возвращаем звук: его
-        // носитель теперь принадлежит другому клипу
+        // только про таймлайн. (правка 1165) У прежнего хозяина тоже НЕ включаем
+        // звук: его носитель теперь принадлежит другому клипу, а сам клип нем —
+        // «вернуть звук» можно только отделив аудио заново.
         if (s.key === shotKey) return { ...s, audioClipKey: audioKey }
-        if (prevOwner === s.key) return { ...s, audioClipKey: undefined, muted: false }
+        if (prevOwner === s.key) return { ...s, audioClipKey: undefined }
         return s
       }),
     )
@@ -2412,6 +2616,50 @@ export function MontageView() {
     setShots((prev) => prev.map((s) => (s.key === shotKey ? { ...s, audioClipKey: undefined } : s)))
     setResult(null)
     showToast(`Звук больше не привязан к клипу «${shot.name}»`)
+  }, [pushHistory])
+
+
+  /**
+   * (правка 1166) Те же «приклеить / разъединить» для клипа видео-слоя V2+.
+   * При приклеивании собственный звук слоя глушится: иначе он зазвучит дважды —
+   * из файла видео и из приклеенного аудиоклипа.
+   */
+  const glueLayerAudio = useCallback((layerKey: string, audioKey: string) => {
+    const layer = layersRef.current.find((l) => l.key === layerKey)
+    const audio = audiosRef.current.find((a) => a.key === audioKey)
+    if (!layer || !audio || layer.audioClipKey === audioKey) return
+    const at = +Math.max(0, layer.at || audio.at).toFixed(3)
+    const prevOwner = audio.fromLayerKey && audio.fromLayerKey !== layerKey ? audio.fromLayerKey : null
+    pushHistory()
+    setAudios((prev) =>
+      prev.map((a) => {
+        if (a.key === audioKey) return { ...a, fromLayerKey: layerKey, fromShotKey: undefined, at }
+        if (a.fromLayerKey === layerKey) return { ...a, fromLayerKey: undefined }
+        return a
+      }),
+    )
+    setLayers((prev) =>
+      prev.map((l) => {
+        if (l.key === layerKey) return { ...l, audioClipKey: audioKey, muted: true, hasAudio: true }
+        // (правка 1165) прежний хозяин звук не получает: его носитель теперь
+        // принадлежит другому клипу
+        if (prevOwner === l.key) return { ...l, audioClipKey: undefined }
+        return l
+      }),
+    )
+    setResult(null)
+    showToast(`Звук приклеен к клипу «${layer.name}»`)
+  }, [pushHistory])
+
+  /** (правка 1166) Снять привязку звука со слоя: клип остаётся на своей дорожке. */
+  const unglueLayerAudio = useCallback((layerKey: string) => {
+    const layer = layersRef.current.find((l) => l.key === layerKey)
+    if (!layer || !layer.audioClipKey) return
+    pushHistory()
+    setAudios((prev) => prev.map((a) => (a.fromLayerKey === layerKey ? { ...a, fromLayerKey: undefined } : a)))
+    setLayers((prev) => prev.map((l) => (l.key === layerKey ? { ...l, audioClipKey: undefined } : l)))
+    setResult(null)
+    showToast(`Звук больше не привязан к клипу «${layer.name}»`)
   }, [pushHistory])
 
 
@@ -2830,12 +3078,9 @@ export function MontageView() {
   const removeShot = useCallback((key: string) => {
     pushHistory()
     stopSeq(false)
-    // (правка 1123) Приклеенный звук — часть клипа: удаляем его вместе с видео,
-    // а не оставляем сиротой на дорожке (как было до правки).
-    const shotNow = shotsRef.current.find((s) => s.key === key)
-    const linkedAudio = new Set<string>()
-    if (shotNow?.audioClipKey) linkedAudio.add(shotNow.audioClipKey)
-    for (const a of audiosRef.current) if (a.fromShotKey === key) linkedAudio.add(a.key)
+    // (правка 1123, 1166) Приклеенный звук — часть клипа: удаляем его вместе с
+    // видео, а не оставляем сиротой на дорожке (как было до правки).
+    const linkedAudio = gluedAudioKeys('shot', new Set([key]))
     if (linkedAudio.size) {
       setAudios((prev) => prev.filter((a) => !linkedAudio.has(a.key)))
       setSelectedAudioKey((cur) => (cur && linkedAudio.has(cur) ? null : cur))
@@ -2862,7 +3107,7 @@ export function MontageView() {
     })
     setSelectedKey((cur) => (cur === key ? null : cur))
     setSelExtra((p) => (p.shot.includes(key) ? { ...p, shot: p.shot.filter((k) => k !== key) } : p))
-  }, [stopSeq, pushHistory])
+  }, [stopSeq, pushHistory, gluedAudioKeys])
 
   /** разрез шота под плейхедом на две части (S) */
   /**
@@ -2908,6 +3153,40 @@ export function MontageView() {
     return [left, right]
   }, [])
 
+  /**
+   * (правка 1166) Разрез приклеенного звука вместе с разрезаемым клипом (базы
+   * или слоя): левая половина звука остаётся у левого клипа, правый клип
+   * получает свой аудиоклип. Возвращает пару новых аудиоклипов, ключ, который
+   * надо заменить, и пару клипов со свежими связями; null — если звука у клипа
+   * нет или разрез ему не подходит (край, неизвестная длительность).
+   */
+  const splitGluedAudio = useCallback(
+    <C extends { key: string; audioClipKey?: string }>(
+      pair: [C, C],
+      kind: 'shot' | 'layer',
+      t: number,
+    ): { origKey: string; left: AudioClip; right: AudioClip; pair: [C, C] } | null => {
+      const src = pair[0].audioClipKey
+      const a = src ? audiosRef.current.find((x) => x.key === src) : null
+      if (!a) return null
+      const ap = splitAudioAt(a, t)
+      if (!ap) return null
+      const link = (x: AudioClip, ownerKey: string): AudioClip =>
+        kind === 'shot'
+          ? { ...x, fromShotKey: ownerKey, fromLayerKey: undefined }
+          : { ...x, fromLayerKey: ownerKey, fromShotKey: undefined }
+      const left = link(ap[0], pair[0].key)
+      const right = link(ap[1], pair[1].key)
+      return {
+        origKey: a.key,
+        left,
+        right,
+        pair: [{ ...pair[0], audioClipKey: left.key }, { ...pair[1], audioClipKey: right.key }],
+      }
+    },
+    [splitAudioAt],
+  )
+
   const splitAtPlayhead = useCallback(() => {
     const t = seqTRef.current
     const sq = seqRef.current
@@ -2930,9 +3209,22 @@ export function MontageView() {
         showToast(`Не более ${MAX_LAYER_CLIPS} клипов видео-слоёв`, 'error')
         return
       }
+      // (правка 1166) приклеенный звук слоя режется вместе с самим слоем
+      const g = splitGluedAudio(pair, 'layer', t)
+      if (g && audiosRef.current.length >= MAX_AUDIO_CLIPS) {
+        showToast(`Не более ${MAX_AUDIO_CLIPS} аудиоклипов`, 'error')
+        return
+      }
+      const finalPair = g ? g.pair : pair
+      if (lay.audioClipKey && !g) {
+        // звук слоя разрезать не удалось (длительность неизвестна) — правая
+        // половина остаётся без звука: свой звук клипа не включаем (правка 1165)
+        finalPair[1] = { ...finalPair[1], audioClipKey: undefined, muted: true }
+      }
       pushHistory()
-      setLayers((prev) => prev.flatMap((x) => (x.key === lay.key ? pair : [x])))
-      setSelectedLayerKey(pair[1].key)
+      if (g) setAudios((prev) => prev.flatMap((x) => (x.key === g.origKey ? [g.left, g.right] : [x])))
+      setLayers((prev) => prev.flatMap((x) => (x.key === lay.key ? finalPair : [x])))
+      setSelectedLayerKey(finalPair[1].key)
       setResult(null)
       return
     }
@@ -2942,8 +3234,9 @@ export function MontageView() {
         showToast('Длительность файла ещё не известна — попробуйте позже', 'error')
         return
       }
-      // (правка 1123) приклеенный звук режется вместе с видеоклипом
-      if (aud.fromShotKey) {
+      // (правка 1123, 1166) приклеенный звук (к клипу базы или слоя) режется
+      // только вместе со своим клипом
+      if (aud.fromShotKey || aud.fromLayerKey) {
         showToast('Звук приклеен к клипу — разрежьте видеоклип или сначала «Разъединить аудио»', 'error')
         return
       }
@@ -2967,30 +3260,33 @@ export function MontageView() {
     const baseEnd = sq.length ? sq[sq.length - 1].offset + sq[sq.length - 1].len : 0
     const loc = sq.length && t < baseEnd - 0.001 ? findAtTime(t) : null
     const row = loc && !loc.inGap ? sq[loc.idx] : null
-    const shotPair = row ? splitShotAt(row, t) : null
-    // (правка 1123) у разрезаемого клипа есть ПРИКЛЕЕННЫЙ звук → режем и его:
-    // левая половина остаётся у левого клипа, правой даём свой аудиоклип. Иначе
-    // один аудиоклип висел бы на двух клипах и разъезжался с обеими половинами.
-    let glued: { left: AudioClip; right: AudioClip; rightShotKey: string } | null = null
-    if (shotPair && row?.shot.audioClipKey) {
-      const a = audiosRef.current.find((x) => x.key === row.shot.audioClipKey)
-      const ap = a ? splitAudioAt(a, t) : null
-      if (a && ap) {
-        glued = { left: ap[0], right: ap[1], rightShotKey: shotPair[1].key }
-        shotPair[1] = { ...shotPair[1], audioClipKey: ap[1].key }
-      } else {
-        // аудио разрезать не удалось (длительность неизвестна) — правой половине
-        // возвращаем её собственный звук, иначе она осталась бы немой
-        shotPair[1] = { ...shotPair[1], audioClipKey: undefined, muted: false }
+    // (правка 1123, 1165, 1166) у разрезаемого клипа есть ПРИКЛЕЕННЫЙ звук →
+    // режем и его: левая половина звука остаётся у левого клипа, правый клип
+    // получает правую половину. До правки так делалось только для базы V1 —
+    // теперь и для слоёв V2+. Если звук разрезать не удалось, правая половина
+    // остаётся без звука: свой звук клипа мы не включаем (правка 1165).
+    const audioSwap = new Map<string, [AudioClip, AudioClip]>()
+    const splitOwner = <C extends { key: string; audioClipKey?: string; muted?: boolean }>(
+      pair: [C, C] | null,
+      kind: 'shot' | 'layer',
+    ): [C, C] | null => {
+      if (!pair) return null
+      const g = splitGluedAudio(pair, kind, t)
+      if (g) {
+        audioSwap.set(g.origKey, [g.left, g.right])
+        return g.pair
       }
+      if (pair[0].audioClipKey) return [pair[0], { ...pair[1], audioClipKey: undefined, muted: true }]
+      return pair
     }
+    const shotPair = splitOwner(row ? splitShotAt(row, t) : null, 'shot')
     const layPairs = layersRef.current
-      .map((l) => ({ key: l.key, pair: splitLayerAt(l, t) }))
+      .map((l) => ({ key: l.key, pair: splitOwner(splitLayerAt(l, t), 'layer') }))
       .filter((p): p is { key: string; pair: [LayerClip, LayerClip] } => !!p.pair)
+    const swapped = new Set(audioSwap.keys())
     const audPairs = audiosRef.current
-      // (правка 1123) приклеенный звук режется только вместе со своим клипом
-      // (это делает блок `glued` выше), отдельно его не трогаем
-      .filter((a) => !a.fromShotKey && (!glued || a.key !== glued.left.key))
+      // приклеенный звук режет splitOwner выше, отдельно его не трогаем
+      .filter((a) => !a.fromShotKey && !a.fromLayerKey && !swapped.has(a.key))
       .map((a) => ({ key: a.key, pair: splitAudioAt(a, t) }))
       .filter((p): p is { key: string; pair: [AudioClip, AudioClip] } => !!p.pair)
     if (!shotPair && !layPairs.length && !audPairs.length) {
@@ -3002,7 +3298,7 @@ export function MontageView() {
       showToast(`Не более ${MAX_LAYER_CLIPS} клипов видео-слоёв`, 'error')
       return
     }
-    if ((audPairs.length || glued) && audiosRef.current.length + audPairs.length + (glued ? 1 : 0) > MAX_AUDIO_CLIPS) {
+    if ((audPairs.length || audioSwap.size) && audiosRef.current.length + audPairs.length + audioSwap.size > MAX_AUDIO_CLIPS) {
       showToast(`Не более ${MAX_AUDIO_CLIPS} аудиоклипов`, 'error')
       return
     }
@@ -3027,13 +3323,11 @@ export function MontageView() {
       setLayers((prev) => prev.flatMap((x) => (lmap.has(x.key) ? lmap.get(x.key) as [LayerClip, LayerClip] : [x])))
       setSelectedLayerKey(layPairs[0].pair[1].key)
     }
-    if (glued) {
-      const g = glued
-      setAudios((prev) =>
-        prev.flatMap((x) =>
-          x.key === g.left.key ? [g.left, { ...g.right, fromShotKey: g.rightShotKey }] : [x],
-        ),
-      )
+    if (audioSwap.size) {
+      setAudios((prev) => prev.flatMap((x) => {
+        const p = audioSwap.get(x.key)
+        return p ? [p[0], p[1]] : [x]
+      }))
     }
     if (audPairs.length) {
       const amap = new Map(audPairs.map((p) => [p.key, p.pair]))
@@ -3041,7 +3335,7 @@ export function MontageView() {
       if (!shotPair && !layPairs.length) setSelectedAudioKey(audPairs[0].pair[1].key)
     }
     setResult(null)
-  }, [stopSeq, pushHistory, selectedLayerKey, selectedAudioKey, splitLayerAt, splitAudioAt, splitShotAt])
+  }, [stopSeq, pushHistory, selectedLayerKey, selectedAudioKey, splitLayerAt, splitAudioAt, splitShotAt, splitGluedAudio])
 
   /** копия шота сразу за оригиналом (D) */
   const duplicateShot = useCallback((key: string) => {
@@ -3054,6 +3348,15 @@ export function MontageView() {
     pushHistory()
     stopSeq(false)
     const copy: MontageShot = { ...src, key: newShotKey() }
+    // (правка 1166) у копии свой приклеенный звук: тот же файл .montage-audio,
+    // новый ключ и новый хозяин. До правки копия наследовала audioClipKey
+    // оригинала — двое клипов «владели» одним звуком, и молчал тот, за кем
+    // эффект синхронизации не успевал.
+    if (src.audioClipKey) {
+      const copyAudio = copyGluedAudio(src.audioClipKey, { shot: copy.key })
+      if (copyAudio) copy.audioClipKey = copyAudio
+      else copy.muted = true
+    }
     setShots((prev) => {
       const i = prev.findIndex((s) => s.key === key)
       if (i < 0) return prev
@@ -3063,7 +3366,7 @@ export function MontageView() {
     })
     selectClip('shot', copy.key)
     setResult(null)
-  }, [stopSeq, pushHistory, selectClip])
+  }, [stopSeq, pushHistory, selectClip, copyGluedAudio])
 
   /** (правка 720 v11) сдвинуть клип в последовательности (Alt+← / Alt+→) */
   const moveShot = useCallback((key: string | null, dir: -1 | 1) => {
@@ -3105,8 +3408,11 @@ export function MontageView() {
       getVideoDuration(f.url).then((d) => {
         if (d > 0 && mountedRef.current) setLayers((cur) => cur.map((x) => (x.key === lay.key ? { ...x, duration: d } : x)))
       })
+      // (правка 1166) звук слоя сразу становится отдельным клипом на A-дорожке,
+      // привязанным к этому слою: у самого слоя настроек аудио нет.
+      void detachLayerAudio(lay.key, { auto: true, layer: lay })
     },
-    [layerTracks, pushHistory],
+    [layerTracks, pushHistory, detachLayerAudio],
   )
 
   /**
@@ -3130,6 +3436,10 @@ export function MontageView() {
       const trimStart = Math.max(0, Math.min(r.start, duration))
       const trimEnd = Math.max(0, duration - r.end)
       const trk = Math.min(MAX_TRACKS, Math.max(1, track))
+      // (правка 1166) звук едет вместе с картинкой: если у шота уже есть
+      // приклеенный аудиоклип, он переводится на слой (тот же файл, те же
+      // подрезки), а не извлекается заново.
+      const carry = gluedAudioOf({ shot: key })
       const lay: LayerClip = {
         key: newLayerKey(),
         filename: shot.filename,
@@ -3145,9 +3455,19 @@ export function MontageView() {
         fit: 'contain',
         duration,
         fx: shot.fx,
-        vol: shot.vol,
-        fadeIn: shot.fadeIn,
-        fadeOut: shot.fadeOut,
+        vol: carry ? undefined : shot.vol,
+        fadeIn: carry ? undefined : shot.fadeIn,
+        fadeOut: carry ? undefined : shot.fadeOut,
+        hasAudio: shot.hasAudio,
+      }
+      if (carry) {
+        lay.audioClipKey = carry.key
+        lay.muted = true
+        lay.hasAudio = true
+      } else if (shot.muted) {
+        // (правка 1165) звук этого видео уже удаляли с A-дорожки: слой тоже нем,
+        // и заново извлекать его не нужно
+        lay.muted = true
       }
       if (opts?.history !== false) {
         pushHistory()
@@ -3174,6 +3494,9 @@ export function MontageView() {
       setSelectedKey(null)
       setSelectedAudioKey(null)
       setResult(null)
+      // (правка 1166) переклеиваем звук на новый клип либо выносим заново
+      if (carry) relinkGluedAudio(carry.key, { layer: lay.key })
+      else if (!shot.muted && shot.hasAudio !== false) void detachLayerAudio(lay.key, { auto: true, layer: lay })
       if (!(shot.duration > 0)) {
         getVideoDuration(shot.url).then((d) => {
           if (d > 0 && mountedRef.current) {
@@ -3188,7 +3511,7 @@ export function MontageView() {
         })
       }
     },
-    [pushHistory, stopSeq],
+    [pushHistory, stopSeq, gluedAudioOf, relinkGluedAudio, detachLayerAudio],
   )
 
   /**
@@ -3246,6 +3569,9 @@ export function MontageView() {
         showToast(`Максимум ${MAX_SHOTS} шотов на таймлайне`, 'error')
         return
       }
+      // (правка 1166) звук слоя переезжает вместе с картинкой: приклеенный
+      // аудиоклип становится звуком нового шота базы, а не новым извлечением
+      const carry = gluedAudioOf({ layer: key })
       const newShot: MontageShot = {
         key: newShotKey(),
         filename: layer.filename,
@@ -3255,12 +3581,15 @@ export function MontageView() {
         trimStart: ts > 0.001 ? ts.toFixed(3) : '',
         trimEnd: te > 0.001 ? te.toFixed(3) : '',
         duration,
-        vol: layer.vol,
-        fadeIn: layer.fadeIn,
-        fadeOut: layer.fadeOut,
+        vol: carry ? undefined : layer.vol,
+        fadeIn: carry ? undefined : layer.fadeIn,
+        fadeOut: carry ? undefined : layer.fadeOut,
         speed: sp,
         fx: layer.fx,
         gap: undefined,
+        hasAudio: layer.hasAudio,
+        muted: carry ? true : layer.muted,
+        audioClipKey: carry?.key,
       }
       segs.push({ shot: newShot, s: start, e: end })
       segs.sort((a, b) => a.s - b.s)
@@ -3280,6 +3609,8 @@ export function MontageView() {
       setSelectedKey(newShot.key)
       setSelectedAudioKey(null)
       setResult(null)
+      // (правка 1166) приклеенный звук слоя переводим на новый клип базы
+      if (carry) relinkGluedAudio(carry.key, { shot: newShot.key })
       if (!(layer.duration > 0)) {
         getVideoDuration(layer.url).then((d) => {
           if (d > 0 && mountedRef.current) {
@@ -3288,15 +3619,18 @@ export function MontageView() {
         })
       }
     },
-    [layerLen, pushHistory, stopSeq],
+    [layerLen, pushHistory, stopSeq, gluedAudioOf, relinkGluedAudio],
   )
 
   const removeLayerClip = useCallback((key: string) => {
     pushHistory()
+    // (правка 1166) приклеенный звук — часть клипа: удаляем его вместе со слоем
+    const linked = gluedAudioKeys('layer', new Set([key]))
+    if (linked.size) dropAudioClips(linked)
     setLayers((prev) => prev.filter((l) => l.key !== key))
     setSelectedLayerKey((cur) => (cur === key ? null : cur))
     setSelExtra((p) => (p.layer.includes(key) ? { ...p, layer: p.layer.filter((k) => k !== key) } : p))
-  }, [pushHistory])
+  }, [pushHistory, gluedAudioKeys, dropAudioClips])
 
   const duplicateLayerClip = useCallback((key: string) => {
     const src = layersRef.current.find((l) => l.key === key)
@@ -3307,9 +3641,15 @@ export function MontageView() {
     }
     pushHistory()
     const copy: LayerClip = { ...src, key: newLayerKey(), at: src.at + layerLen(src) }
+    // (правка 1166) копия слоя получает копию своего приклеенного звука
+    if (src.audioClipKey) {
+      const copyAudio = copyGluedAudio(src.audioClipKey, { layer: copy.key })
+      if (copyAudio) copy.audioClipKey = copyAudio
+      else copy.muted = true
+    }
     setLayers((prev) => [...prev, copy])
     selectClip('layer', copy.key)
-  }, [pushHistory, layerLen, selectClip])
+  }, [pushHistory, layerLen, selectClip, copyGluedAudio])
 
   /** (правка 874) импорт звука с диска (POST /api/montage/audio) + клип на ряд track по плейхеду */
   const importAndAddAudio = useCallback(
@@ -3364,9 +3704,9 @@ export function MontageView() {
 
   const removeAudioClip = useCallback((key: string) => {
     pushHistory()
-    // (правка 1064) restoreShotAudio и звук возвращает, и выделение снимает
-    restoreShotAudio(new Set([key]))
-  }, [pushHistory, restoreShotAudio])
+    // (правка 1165) удаляем звук целиком: звук видеоклипа обратно не включаем
+    dropAudioClips(new Set([key]))
+  }, [pushHistory, dropAudioClips])
 
   /**
    * (правка 1064) ПКМ по таймлайну: клип под курсором → контекстное меню
@@ -3446,13 +3786,36 @@ export function MontageView() {
           hint: tt("дорожка V{{p1}}", { p1: (l.track ?? 0) + 1 }),
           run: () => { pushHistory(); patchLayer(layerKey, { hidden: !l.hidden }) },
         },
-        {
-          id: 'mute',
-          label: l.muted ? tt("Включить звук") : tt("Выключить звук"),
-          run: () => { pushHistory(); patchLayer(layerKey, { muted: !l.muted }) },
-        },
-        { id: 'remove', label: tt("Удалить клип"), danger: true, run: () => removeLayerClip(layerKey) },
+        // (правка 1166) звук слоя — такой же отдельный клип на A-дорожке, как у
+        // базы: меню управляет им (вынести / разъединить), а не mute слоя
+        !l.audioClipKey
+          ? {
+              id: 'detach',
+              label: tt("Отделить аудио"),
+              hint: l.hasAudio === false ? tt("в клипе нет звука") : tt("на отдельную дорожку"),
+              disabled: l.hasAudio === false || (l.speed || 1) !== 1,
+              run: () => void detachLayerAudio(layerKey),
+            }
+          : {
+              id: 'unglue',
+              label: tt("Разъединить аудио"),
+              hint: tt("звук останется на своей дорожке"),
+              run: () => unglueLayerAudio(layerKey),
+            },
       ]
+      const audioSel = Array.from(sel.audio)
+      if (audioSel.length === 1 && audioSel[0] !== l.audioClipKey) {
+        const a = audiosRef.current.find((x) => x.key === audioSel[0])
+        if (a) {
+          items.push({
+            id: 'attach',
+            label: tt("Присоединить аудио"),
+            hint: a.name.length > 16 ? `${a.name.slice(0, 16)}…` : a.name,
+            run: () => glueLayerAudio(layerKey, a.key),
+          })
+        }
+      }
+      items.push({ id: 'remove', label: tt("Удалить клип"), danger: true, run: () => removeLayerClip(layerKey) })
       openCtxMenuAt(x, y, items)
       return
     }
@@ -3484,10 +3847,32 @@ export function MontageView() {
           run: () => unglueAudio(a.fromShotKey as string),
         })
       }
+      // (правка 1166) тот же выбор для слоя V2+: приклеить звук к нему или
+      // снять привязку, если он уже приклеен
+      const layerSel = Array.from(sel.layer)
+      if (!shotSel.length && layerSel.length === 1 && layerSel[0] !== a.fromLayerKey) {
+        const l2 = layersRef.current.find((x2) => x2.key === layerSel[0])
+        if (l2) {
+          items.push({
+            id: 'attach',
+            label: tt("Присоединить аудио"),
+            hint: l2.name.length > 16 ? `${l2.name.slice(0, 16)}…` : l2.name,
+            run: () => glueLayerAudio(l2.key, audioKey),
+          })
+        }
+      }
+      if (a.fromLayerKey) {
+        items.push({
+          id: 'unglue',
+          label: tt("Разъединить аудио"),
+          hint: tt("звук останется на своей дорожке"),
+          run: () => unglueLayerAudio(a.fromLayerKey as string),
+        })
+      }
       items.push({ id: 'remove', label: tt("Удалить аудио"), danger: true, run: () => removeAudioClip(audioKey) })
       openCtxMenuAt(x, y, items)
     }
-  }, [selectClip, openCtxMenuAt, glueAudio, unglueAudio, detachAudio, removeShot, removeAudioClip, removeLayerClip, patchLayer, pushHistory, tt])
+  }, [selectClip, openCtxMenuAt, glueAudio, unglueAudio, detachAudio, glueLayerAudio, unglueLayerAudio, detachLayerAudio, removeShot, removeAudioClip, removeLayerClip, patchLayer, pushHistory, tt])
 
   useEffect(() => { openClipMenuAtRef.current = openClipMenuAt }, [openClipMenuAt])
 
@@ -3538,24 +3923,26 @@ export function MontageView() {
       })
     }
     if (sel.layer.size) setLayers((prev) => prev.filter((l) => !sel.layer.has(l.key)))
-    // (правка 1064) видеоклип и его вынесенный звук — раздельные сущности: удаляя
-    // видеоклипы, аудиоклипы с дорожки не выбрасываем, только снимаем привязку.
-    // А у удалённых аудиоклипов возвращаем звук тем видеоклипам, у которых не
-    // осталось ни одного связанного звука (иначе клип молчал бы вечно).
+    // (правка 1064, 1123, 1165, 1166) Приклеенный звук — часть клипа: удаляя
+    // видеоклипы (базы V1 или слоёв V2+), их связанные аудиоклипы тоже убираем
+    // с дорожки, а не оставляем сиротами посреди таймлайна.
+    // (правка 1165) И наоборот: удаляя аудиоклипы, звук видеоклипам НЕ
+    // возвращаем — удалил звук на A-дорожке значит остался без звука.
     if (sel.shot.size) {
-      setAudios((prev) =>
-        prev.some((a) => a.fromShotKey && sel.shot.has(a.fromShotKey))
-          ? prev.map((a) => (a.fromShotKey && sel.shot.has(a.fromShotKey) ? { ...a, fromShotKey: undefined } : a))
-          : prev,
-      )
+      const linked = gluedAudioKeys('shot', sel.shot)
+      if (linked.size) dropAudioClips(linked)
     }
-    if (sel.audio.size) restoreShotAudio(sel.audio)
+    if (sel.layer.size) {
+      const linked = gluedAudioKeys('layer', sel.layer)
+      if (linked.size) dropAudioClips(linked)
+    }
+    if (sel.audio.size) dropAudioClips(sel.audio)
     setSelectedKey(null)
     setSelectedLayerKey(null)
     setSelectedAudioKey(null)
     setSelExtra({ shot: [], layer: [], audio: [] })
     return true
-  }, [stopSeq, pushHistory, restoreShotAudio])
+  }, [stopSeq, pushHistory, dropAudioClips, gluedAudioKeys])
 
   /**
    * (правка 883) удаление видеодорожки:
@@ -3571,7 +3958,10 @@ export function MontageView() {
         if (!shotsRef.current.length) return
         pushHistory()
         stopSeq(false)
+        // (правка 1166) чистим и приклеенные к этим клипам звуки
+        const linked = gluedAudioKeys('shot', new Set(shotsRef.current.map((s) => s.key)))
         setShots([])
+        if (linked.size) dropAudioClips(linked)
         setSelectedKey(null)
         setResult(null)
         showToast('Дорожка V1 очищена')
@@ -3585,13 +3975,18 @@ export function MontageView() {
         .sort((a, b) => a.at - b.at)
       let prevEnd = 0
       const promoted: MontageShot[] = []
+      // (правка 1166) приклеенный звук слоя переводится на новый клип базы
+      const carryTo = new Map<string, string>()
       for (const l of v2Clips) {
         const start = Math.max(prevEnd, l.at)
         const len = layerLen(l)
         const gap = Math.max(0, +(start - prevEnd).toFixed(3))
         prevEnd = start + len
+        const shotKey = newShotKey()
+        const carry = gluedAudioOf({ layer: l.key })
+        if (carry) carryTo.set(carry.key, shotKey)
         promoted.push({
-          key: newShotKey(),
+          key: shotKey,
           filename: l.filename,
           subfolder: l.subfolder || '',
           url: l.url,
@@ -3599,15 +3994,23 @@ export function MontageView() {
           trimStart: l.trimStart > 0.001 ? l.trimStart.toFixed(3) : '',
           trimEnd: l.trimEnd > 0.001 ? l.trimEnd.toFixed(3) : '',
           duration: l.duration,
-          vol: l.vol,
-          fadeIn: l.fadeIn,
-          fadeOut: l.fadeOut,
+          vol: carry ? undefined : l.vol,
+          fadeIn: carry ? undefined : l.fadeIn,
+          fadeOut: carry ? undefined : l.fadeOut,
           speed: l.speed,
           fx: l.fx,
           gap: gap < 0.01 ? undefined : gap,
+          hasAudio: l.hasAudio,
+          muted: carry ? true : l.muted,
+          audioClipKey: carry?.key,
         })
       }
       setShots(promoted)
+      if (carryTo.size) {
+        setAudios((prev) =>
+          prev.map((a) => (carryTo.has(a.key) ? { ...a, fromLayerKey: undefined, fromShotKey: carryTo.get(a.key) } : a)),
+        )
+      }
       setLayers((prev) => prev.filter((l) => l.track > 1).map((l) => ({ ...l, track: l.track - 1 })))
       setLayerTracks(Math.max(0, rowsNow - 1))
       setSelectedKey(null)
@@ -3620,6 +4023,9 @@ export function MontageView() {
     stopSeq(false)
     setResult(null)
     const removedKeys = new Set(layersRef.current.filter((l) => l.track === t).map((l) => l.key))
+    // (правка 1166) приклеенный звук удалённых клипов слоя уходит вместе с ними
+    const linked = gluedAudioKeys('layer', removedKeys)
+    if (linked.size) dropAudioClips(linked)
     setLayers((prev) =>
       prev
         .filter((l) => l.track !== t)
@@ -3628,7 +4034,7 @@ export function MontageView() {
     setLayerTracks(Math.max(0, rowsNow - 1))
     setSelectedLayerKey((cur) => (cur && removedKeys.has(cur) ? null : cur))
     showToast(`Удалена видеодорожка V${t + 1}`)
-  }, [pushHistory, stopSeq, layerLen])
+  }, [pushHistory, stopSeq, layerLen, gluedAudioKeys, gluedAudioOf, dropAudioClips])
 
   /**
    * (правка 883) удаление аудиодорожки A{t}: убирает её клипы, сдвигает
@@ -3646,10 +4052,13 @@ export function MontageView() {
         .filter((a) => a.track !== t)
         .map((a) => (a.track > t ? { ...a, track: a.track - 1 } : a)),
     )
+    // (правка 1165) У клипов, чей звук стоял на этой дорожке, снимаем ссылку —
+    // но звук им НЕ возвращаем: удалённая дорожка означает «звука нет».
+    clearAudioLinks(removedKeys)
     setAudioTracks(Math.max(0, rowsNow - 1))
     setSelectedAudioKey((cur) => (cur && removedKeys.has(cur) ? null : cur))
     showToast(`Удалена аудиодорожка A${t}`)
-  }, [pushHistory, stopSeq])
+  }, [pushHistory, stopSeq, clearAudioLinks])
 
   const duplicateAudioClip = useCallback((key: string) => {
     const src = audiosRef.current.find((a) => a.key === key)
@@ -4415,6 +4824,9 @@ export function MontageView() {
       const linkedShotKey = kind === 'audio' ? (clip as AudioClip).fromShotKey ?? null : null
       const linkedRow0 = linkedShotKey ? seqRef.current.find((r) => r.shot.key === linkedShotKey) ?? null : null
       const linkedGap0 = linkedRow0?.shot.gap ?? 0
+      // (правка 1166) то же для приклеенного звука клипа слоя V2+
+      const linkedLayerKey = kind === 'audio' ? (clip as AudioClip).fromLayerKey ?? null : null
+      const linkedLayerAt0 = linkedLayerKey ? layersRef.current.find((l) => l.key === linkedLayerKey)?.at ?? 0 : 0
       if (kind === 'audio') dragAudioKeyRef.current = clip.key
       const rows: Array<{ kind: 'layer' | 'audio'; track: number; top: number; bottom: number }> = []
       for (const el of Array.from(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-layer-row],[data-audio-row]') || [])) {
@@ -4522,6 +4934,14 @@ export function MontageView() {
             setShots((prev) =>
               prev.map((s) => (s.key === linkedShotKey ? { ...s, gap: g < 0.01 ? undefined : g } : s)),
             )
+          }
+        }
+        // (правка 1166) ...и клип слоя-хозяин (у слоя позиция абсолютная)
+        if (linkedLayerKey) {
+          const l0 = layersRef.current.find((x) => x.key === linkedLayerKey)
+          if (l0) {
+            const a = +Math.max(0, linkedLayerAt0 + (want - at0)).toFixed(3)
+            if (Math.abs(a - (l0.at || 0)) > 0.001) patchLayer(linkedLayerKey, { at: a })
           }
         }
         curAt = +want.toFixed(3)
@@ -5728,7 +6148,7 @@ export function MontageView() {
                           backgroundPosition: 'center',
                           backgroundRepeat: 'no-repeat',
                         }}
-                        title={tt("{{p1}} · дорожка V{{p2}} · старт {{p3}} с · длина {{p4}} с{{p5}}", { p1: l.name, p2: t + 1, p3: l.at.toFixed(2), p4: layerLen(l).toFixed(1), p5: l.muted ? ' · звук выключен' : ` · громкость ${Math.round((l.vol ?? 1) * 100)}%` })}
+                        title={tt("{{p1}} · дорожка V{{p2}} · старт {{p3}} с · длина {{p4}} с{{p5}}", { p1: l.name, p2: t + 1, p3: l.at.toFixed(2), p4: layerLen(l).toFixed(1), p5: l.audioClipKey ? ' · звук на A-дорожке' : l.muted ? ' · звук удалён' : ` · громкость ${Math.round((l.vol ?? 1) * 100)}%` })}
                       >
                         {!strip && (
                           <img
@@ -5762,7 +6182,7 @@ export function MontageView() {
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 bg-gradient-to-t from-black/85 via-black/55 to-transparent px-1.5 pb-0.5 pt-2 text-[10px] leading-4 text-white">
                           <span className="truncate font-medium">{l.name}</span>
                           <span className="shrink-0 font-mono text-[9px] text-white/80 tabular-nums">
-                            {layerLen(l).toFixed(1)}{tt("с")}{l.hidden ? tt("· скрыт") : ''}{l.muted ? tt("· без звука") : ''}
+                            {layerLen(l).toFixed(1)}{tt("с")}{l.hidden ? tt("· скрыт") : ''}{l.audioClipKey ? tt("· звук на A") : l.muted ? tt("· без звука") : ''}
                           </span>
                         </div>
                         <div
@@ -6274,69 +6694,41 @@ export function MontageView() {
                     ))}
                   </div>
                 </div>
-                {/* (правка 877) звук слоя — как у клипа базовой дорожки: громкость/фейды/mute */}
-                <div className="space-y-2.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between">
-                      <span className="text-[11px] font-medium text-foreground/80">{tt("Громкость слоя")}</span>
+                {/* (правка 1166) У клипа слоя настроек аудио нет: его звук —
+                    такой же отдельный клип на A-дорожке, и громкость, фейды и
+                    mute настраиваются у него. Здесь только объяснение и кнопка
+                    «Отделить аудио» для слоёв, у которых звук ещё не вынесен
+                    (старый проект) или был удалён с дорожки. У слоя без
+                    звуковой дорожки блока нет вовсе. */}
+                {selectedLayer.audioClipKey || selectedLayer.hasAudio === false ? null : (
+                  <div className="space-y-1.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
+                    <div className="text-[11px] font-medium text-foreground/80">{tt("Звук")}</div>
+                    <p className="text-[10px] leading-snug text-muted-foreground">
+                      {selectedLayer.muted
+                        ? tt("Собственный звук клипа выключен: звук теперь на A-дорожке. Если аудиоклип там удалён, верните звук кнопкой ниже.")
+                        : tt("Громкость и фейды настраиваются у аудиоклипа на A-дорожке. Здесь звук видео можно только вынести туда.")}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
-                        onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { vol: 1, muted: false }) }}
-                        className="font-mono text-[11px] text-[#A78BFA] hover:underline"
-                        title={tt("Клик — сбросить в 100%")}
+                        onClick={() => void detachLayerAudio(selectedLayer.key)}
+                        disabled={(selectedLayer.speed || 1) !== 1}
+                        className={cn(
+                          'rounded border px-2 py-1 text-[11px] transition-colors',
+                          (selectedLayer.speed || 1) !== 1
+                            ? 'cursor-not-allowed border-border text-muted-foreground/50'
+                            : 'border-[#A78BFA]/50 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/30',
+                        )}
                       >
-                        {Math.round((selectedLayer.vol ?? 1) * 100)}%
+                        {tt("Отделить аудио")}
                       </button>
+                      {(selectedLayer.speed || 1) !== 1 && (
+                        <span className="text-[10px] leading-snug text-muted-foreground">
+                          {tt("При скорости {{p1}}× звук на аудиодорожку не выносится — верните 1×.", { p1: selectedLayer.speed || 1 })}
+                        </span>
+                      )}
                     </div>
-                    <Slider
-                      min={0}
-                      max={100}
-                      step={1}
-                      value={[Math.round((selectedLayer.vol ?? 1) * 100)]}
-                      onPointerDown={pushHistory}
-                      onValueChange={([v]) => patchLayer(selectedLayer.key, { vol: v / 100 })}
-                    />
                   </div>
-                  <div className="space-y-1 pt-0.5">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{tt("Плавный вход звука (↑)")}</span>
-                      <button
-                        onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { fadeIn: 0 }) }}
-                        className="font-mono text-[#A78BFA] hover:underline"
-                        title={tt("Клик — выключить плавный вход")}
-                      >
-                        {(selectedLayer.fadeIn || 0).toFixed(1)} {' '}{tt("с")}
-                      </button>
-                    </div>
-                    <Slider
-                      min={0}
-                      max={Math.max(1, Math.min(10, +layerLen(selectedLayer).toFixed(1)))}
-                      step={0.1}
-                      value={[Math.min(10, selectedLayer.fadeIn || 0)]}
-                      onPointerDown={pushHistory}
-                      onValueChange={([v]) => patchLayer(selectedLayer.key, { fadeIn: Math.max(0, Math.min(30, v || 0)) })}
-                    />
-                  </div>
-                  <div className="space-y-1">
-                    <div className="flex items-center justify-between text-[11px]">
-                      <span className="text-muted-foreground">{tt("Затухание звука в конце (↓)")}</span>
-                      <button
-                        onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { fadeOut: 0 }) }}
-                        className="font-mono text-[#A78BFA] hover:underline"
-                        title={tt("Клик — выключить затухание")}
-                      >
-                        {(selectedLayer.fadeOut || 0).toFixed(1)} {' '}{tt("с")}
-                      </button>
-                    </div>
-                    <Slider
-                      min={0}
-                      max={Math.max(1, Math.min(10, +layerLen(selectedLayer).toFixed(1)))}
-                      step={0.1}
-                      value={[Math.min(10, selectedLayer.fadeOut || 0)]}
-                      onPointerDown={pushHistory}
-                      onValueChange={([v]) => patchLayer(selectedLayer.key, { fadeOut: Math.max(0, Math.min(30, v || 0)) })}
-                    />
-                  </div>
-                </div>
+                )}
                 {/* (правка 876) отражения слоя — как у клипа базовой дорожки */}
                 <div className="space-y-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
                   <div className="text-[11px] font-medium text-foreground/80">{tt("Отражение кадра")}</div>
@@ -6363,17 +6755,9 @@ export function MontageView() {
                     ))}
                   </div>
                 </div>
-                <div className="grid grid-cols-4 gap-1.5 pt-1">
-                  <button
-                    onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { muted: !selectedLayer.muted }) }}
-                    className={cn(
-                      'rounded border border-border bg-[var(--surface-2)] py-1.5 text-[11px] hover:border-[#A78BFA]',
-                      selectedLayer.muted ? 'text-[#A78BFA]' : 'text-foreground/80',
-                    )}
-                    title={tt("Выключить звук слоя в превью и сборке (картинка остаётся)")}
-                  >
-                    {selectedLayer.muted ? tt("Включить звук") : tt("Заглушить")}
-                  </button>
+                <div className="grid grid-cols-3 gap-1.5 pt-1">
+                  {/* (правка 1166) кнопки mute слоя нет: звук слоя живёт отдельным
+                      клипом на A-дорожке, там и глушится/настраивается */}
                   <button
                     onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { hidden: !selectedLayer.hidden }) }}
                     className={cn(
@@ -6419,22 +6803,33 @@ export function MontageView() {
                   {/* (правка 1064) это звук, отделённый от видеоклипа: он главный для
                       этого видео, но связь только на таймлайне — её можно вернуть */}
                   {(() => {
-                    const owner = selectedAudio.fromShotKey
+                    const ownerShot = selectedAudio.fromShotKey
                       ? shots.find((s) => s.key === selectedAudio.fromShotKey) || null
                       : null
+                    // (правка 1166) хозяин звука — и клип видео-слоя V2+
+                    const ownerLayer = !ownerShot && selectedAudio.fromLayerKey
+                      ? layers.find((l) => l.key === selectedAudio.fromLayerKey) || null
+                      : null
+                    const owner = ownerShot || ownerLayer
                     if (!owner) return null
                     return (
                       <div className="mt-1.5 flex items-center justify-between gap-2 rounded border border-border bg-[var(--surface-1)] px-2 py-1.5">
                         <span className="truncate text-[10px] text-muted-foreground" title={owner.name}>
                           {tt("звук клипа")} «{owner.name}»
+                          {ownerLayer ? ` · V${(ownerLayer.track ?? 0) + 1}` : ''}
                         </span>
                         <div className="flex shrink-0 items-center gap-1">
                           <button
                             type="button"
                             onClick={() => {
                               setSelectedAudioKey(null)
-                              setSelectedLayerKey(null)
-                              setSelectedKey(owner.key)
+                              if (ownerLayer) {
+                                setSelectedKey(null)
+                                setSelectedLayerKey(ownerLayer.key)
+                              } else {
+                                setSelectedLayerKey(null)
+                                setSelectedKey(owner.key)
+                              }
                             }}
                             className="rounded border border-border bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] text-foreground/85 transition-colors hover:border-[#A78BFA] hover:text-[#A78BFA]"
                             title={tt("Выделить видеоклип на таймлайне")}
@@ -6619,105 +7014,42 @@ export function MontageView() {
                   </div>
                 </div>
 
-                {/* звук клипа (громкость + ползунки плавного входа и затухания).
-                    (правка 1064) у видеоклипа с отделённым звуком блока аудио нет
-                    вообще: звук — самостоятельный клип на A-дорожке, все его
-                    настройки в панели именно этого клипа. Отделение/присоединение
-                    делаются контекстным меню на таймлайне. */}
-                {selected.muted || selected.audioClipKey ? null : (() => {
-                  const clipDur = Math.max(0.5, (effRange(selected).end - effRange(selected).start) / shotSpeed(selected))
-                  const maxFade = Math.max(1, Math.min(10, +clipDur.toFixed(1)))
-                  return (
-                    <div className="space-y-2.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-medium text-foreground/80">{tt("Громкость клипа")}</span>
-                          <button
-                            onClick={() => {
-                              pushHistory()
-                              setShots((prev) => prev.map((x) => (x.key === selected.key ? { ...x, vol: 1 } : x)))
-                            }}
-                            className="font-mono text-[11px] text-[#A78BFA] hover:underline"
-                            title={tt("Клик — сбросить в 100%")}
-                          >
-                            {Math.round((selected.vol ?? 1) * 100)}%
-                          </button>
-                        </div>
-                        <Slider
-                          min={0}
-                          max={100}
-                          step={1}
-                          value={[Math.round((selected.vol ?? 1) * 100)]}
-                          onPointerDown={pushHistory}
-                          onValueChange={([v]) => {
-                            const vol = v / 100
-                            setShots((prev) => prev.map((x) => (x.key === selected.key ? { ...x, vol } : x)))
-                          }}
-                        />
-                      </div>
-
-                      {/* (правка 860) Плавный вход аудио — ползунок */}
-                      <div className="space-y-1 pt-0.5">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-muted-foreground">{tt("Плавный вход звука (↑)")}</span>
-                          <button
-                            onClick={() => {
-                              pushHistory()
-                              setShots((prev) => prev.map((x) => (x.key === selected.key ? { ...x, fadeIn: undefined } : x)))
-                            }}
-                            className="font-mono text-[#A78BFA] hover:underline"
-                            title={tt("Клик — выключить плавный вход")}
-                          >
-                            {(selected.fadeIn || 0).toFixed(1)} {' '}{tt("с")}
-                          </button>
-                        </div>
-                        <Slider
-                          min={0}
-                          max={maxFade}
-                          step={0.1}
-                          value={[Math.min(maxFade, selected.fadeIn || 0)]}
-                          onPointerDown={pushHistory}
-                          onValueChange={([v]) => {
-                            const fadeIn = Math.max(0, Math.min(30, v || 0))
-                            setShots((prev) =>
-                              prev.map((x) => (x.key === selected.key ? { ...x, fadeIn: fadeIn < 0.05 ? undefined : +fadeIn.toFixed(1) } : x)),
-                            )
-                          }}
-                        />
-                      </div>
-
-                      {/* (правка 860) Затухание аудио — ползунок */}
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between text-[11px]">
-                          <span className="text-muted-foreground">{tt("Затухание звука в конце (↓)")}</span>
-                          <button
-                            onClick={() => {
-                              pushHistory()
-                              setShots((prev) => prev.map((x) => (x.key === selected.key ? { ...x, fadeOut: undefined } : x)))
-                            }}
-                            className="font-mono text-[#A78BFA] hover:underline"
-                            title={tt("Клик — выключить затухание")}
-                          >
-                            {(selected.fadeOut || 0).toFixed(1)} {' '}{tt("с")}
-                          </button>
-                        </div>
-                        <Slider
-                          min={0}
-                          max={maxFade}
-                          step={0.1}
-                          value={[Math.min(maxFade, selected.fadeOut || 0)]}
-                          onPointerDown={pushHistory}
-                          onValueChange={([v]) => {
-                            const fadeOut = Math.max(0, Math.min(30, v || 0))
-                            setShots((prev) =>
-                              prev.map((x) => (x.key === selected.key ? { ...x, fadeOut: fadeOut < 0.05 ? undefined : +fadeOut.toFixed(1) } : x)),
-                            )
-                          }}
-                        />
-                      </div>
+                {/* (правка 1064, 1165) Настроек аудио у видеоклипа НЕТ. Звук
+                    импортированного видео лежит отдельным клипом на A-дорожке,
+                    и все ручки — громкость, фейды, mute — у того клипа. Здесь
+                    только подсказка, где звук, и кнопка «Отделить аудио» для
+                    клипов, у которых звук ещё не вынесен (старый проект), или
+                    если аудиоклип удалили с дорожки. У видео без звуковой
+                    дорожки блока нет вовсе. */}
+                {selected.audioClipKey || selected.hasAudio === false ? null : (
+                  <div className="space-y-1.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
+                    <div className="text-[11px] font-medium text-foreground/80">{tt("Звук")}</div>
+                    <p className="text-[10px] leading-snug text-muted-foreground">
+                      {selected.muted
+                        ? tt("Собственный звук клипа выключен: звук теперь на A-дорожке. Если аудиоклип там удалён, верните звук кнопкой ниже.")
+                        : tt("Громкость и фейды настраиваются у аудиоклипа на A-дорожке. Здесь звук видео можно только вынести туда.")}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => void detachAudio(selected.key)}
+                        disabled={shotSpeed(selected) !== 1}
+                        className={cn(
+                          'rounded border px-2 py-1 text-[11px] transition-colors',
+                          shotSpeed(selected) !== 1
+                            ? 'cursor-not-allowed border-border text-muted-foreground/50'
+                            : 'border-[#A78BFA]/50 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/30',
+                        )}
+                      >
+                        {tt("Отделить аудио")}
+                      </button>
+                      {shotSpeed(selected) !== 1 && (
+                        <span className="text-[10px] leading-snug text-muted-foreground">
+                          {tt("При скорости {{p1}}× звук на аудиодорожку не выносится — верните 1×.", { p1: shotSpeed(selected) })}
+                        </span>
+                      )}
                     </div>
-                  )
-                })()}
+                  </div>
+                )}
 
                 {/* скорость */}
                 <div className="space-y-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">

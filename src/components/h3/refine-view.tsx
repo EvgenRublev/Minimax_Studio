@@ -67,6 +67,9 @@ import {
 } from '@/lib/comfy/refine-sigmas'
 import { useVideoGallery } from '@/components/h3/use-video-gallery'
 import { useRefineTarget, type RefineSource } from '@/lib/refine-target-store'
+// (правка 1164) Тиры 1440p/2160p и их границы по VRAM — общий справочник + замер памяти.
+import { isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
+import { useGpuVram } from '@/hooks/use-gpu-vram'
 import { useMontageReturn } from '@/lib/montage-return-store' // (правка 857)
 import {
   enqueueRefine,
@@ -126,6 +129,11 @@ export function RefineView() {
   const patchTesseraParams = useRefineTarget((s) => s.patchTesseraParams)
   const resetTesseraParams = useRefineTarget((s) => s.resetTesseraParams)
   const { target, steps, strength, mode, chunkSec, tessera, tesseraParams, refDetail, targetMp, detail } = params // (правка 1153) detail — refiner-LoRA
+  // (правка 1164) Цели 1440p/2160p помечаются по объёму VRAM: ниже порога
+  // прогон почти наверняка уходит в shared memory. Не прячем — пользователь
+  // может ждать (окна «Частями» режут пик) или у него короткий клип.
+  const gpu = useGpuVram()
+  const gpuGb = gpu?.gb ?? null
   // (правка 1058) «Параметры тайлов» свёрнуты: дефолты = рецепт 1057.
   const [showTesseraAdvanced, setShowTesseraAdvanced] = useState(false)
 
@@ -882,13 +890,29 @@ export function RefineView() {
             >
               {t("Целевое разрешение")}
             </Label>
-            <Select value={target} onValueChange={(v) => patchParams({ target: v as 'same' | '720' | '1080' | 'free' })}>
+            <Select value={target} onValueChange={(v) => patchParams({ target: v as 'same' | '720' | '1080' | '1440' | '2160' | 'free' })}>
               <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
                 <SelectValue placeholder={t("Разрешение")} />
               </SelectTrigger>
               <SelectContent className="bg-[var(--surface-3)] border-border">
-                <SelectItem value="720">{t("720p (быстрее, безопаснее по VRAM)")}</SelectItem>
-                <SelectItem value="1080">{t("1080p (медленнее, максимум детализации)")}</SelectItem>
+                {/* (правка 1164) 1440p и 2160p — те же короткие стороны, что у
+                    новых тиров «Генерации» и целей тайлового апскейла. Сервер
+                    и раньше пускал 144…2160, не хватало пунктов в списке. */}
+                {([720, 1080, 1440, 2160] as const).map((p) => {
+                  const need = tierMinVramGb(`${p}p`)
+                  const locked = need > 0 && !isTierAvailable(`${p}p`, gpuGb)
+                  return (
+                    <SelectItem key={p} value={String(p)}>
+                      {p === 720
+                        ? t("720p (быстрее, безопаснее по VRAM)")
+                        : p === 1080
+                          ? t("1080p (медленнее, максимум детализации)")
+                          : locked
+                            ? t("{{p}}p — нужно ≥{{gb}} ГБ VRAM", { p, gb: need })
+                            : `${p}p`}
+                    </SelectItem>
+                  )
+                })}
                 <SelectItem value="free">{t("Свободное (в Мп, до 4K)")}</SelectItem>
                 <SelectItem value="same">{t("Как в исходнике (только детализация)")}</SelectItem>
               </SelectContent>

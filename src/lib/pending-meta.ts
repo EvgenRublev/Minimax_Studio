@@ -46,25 +46,43 @@ function refinerStrengthFromParams(params: Record<string, unknown>): number {
 /**
  * (правка 1110) Что реально поехало в модель: список LoRA с силами и
  * триггерными словами. Источник имён — параметры задачи (`customLoras` у
- * генерации/рефайна/тайлов, `lora` строкой у Face Refine), силы и триггеры —
- * из `data/loras.json` по имени, чтобы сайдкар не зависел от того, какой
- * писатель его создал.
+ * генерации/рефайна/тайлов, `lora` строкой у Face Refine и тайлового апскейла),
+ * силы и триггеры — из `data/loras.json` по имени, чтобы сайдкар не зависел от
+ * того, какой писатель его создал.
  * (правка 1161) Refiner-LoRA в двухпроходной генерации идёт ОТДЕЛЬНЫМ узлом
  * только в Pass 2 и в `customLoras` не записывается (иначе легла бы дважды) —
  * поэтому дописываем её здесь, как это уже делают Refine и Tile Upscale.
- * Дедуп по имени (`push`) не даёт её задвоить, если роут добавил её сам.
+ * (правка 1163) Сила refiner-LoRA берётся ТОЛЬКО из параметров «Детализации»,
+ * а не из `loras.json`: лоры там нет (ей управляет ползунок), поэтому путь
+ * «имя строкой в `lora`» давал в сайдкаре ×1.00 вместо реальной позиции
+ * ползунка (0.5 по умолчанию). Дедуп по имени теперь не «съедает» правильную
+ * силу: если имя refiner-лоры встречается в списке, сила перезаписывается.
+ * (правка 1163) Экспортирована для офлайн-теста
+ * scratchpad/optresearch/meta-refiner-test.mjs.
  */
-function loraMetaList(params: Record<string, unknown>): Array<{ name: string; strength: number; trigger: string }> {
+export function loraMetaList(params: Record<string, unknown>): Array<{ name: string; strength: number; trigger: string }> {
   const byName = new Map(loadLoras().map((e) => [e.name, e]))
   const out: Array<{ name: string; strength: number; trigger: string }> = []
+  const refinerStrength = refinerStrengthFromParams(params)
   const push = (name: string, strength?: unknown) => {
     const n = name.trim()
-    if (!n || out.some((x) => x.name === n)) return
+    if (!n) return
+    const knownRefiner = n === REFINER_LORA_NAME && refinerStrength > 0
+    const existing = out.find((x) => x.name === n)
+    if (existing) {
+      // (правка 1163) refiner-LoRA уже могла попасть в список строкой имён с
+      // силой «по умолчанию 1.0» — переставляем её на фактическую силу ползунка.
+      if (knownRefiner && existing.strength !== Math.round(refinerStrength * 100) / 100) {
+        existing.strength = Math.round(refinerStrength * 100) / 100
+      }
+      return
+    }
     const entry = byName.get(n)
-    const s = typeof strength === 'number' && Number.isFinite(strength) ? strength : (entry?.strength ?? 1)
+    const rawStrength = knownRefiner ? refinerStrength : strength
+    const s = typeof rawStrength === 'number' && Number.isFinite(rawStrength) ? rawStrength : (entry?.strength ?? 1)
     out.push({ name: n, strength: Math.round(s * 100) / 100, trigger: (entry?.trigger ?? '').trim() })
   }
-  const raw = params.customLoras
+  const raw = params.customLoras ?? params.custom_loras
   if (Array.isArray(raw)) {
     for (const it of raw) {
       if (!it || typeof it !== 'object') continue
@@ -74,7 +92,6 @@ function loraMetaList(params: Record<string, unknown>): Array<{ name: string; st
   } else if (typeof params.lora === 'string') {
     for (const n of params.lora.split(',')) push(n)
   }
-  const refinerStrength = refinerStrengthFromParams(params)
   if (refinerStrength > 0) push(REFINER_LORA_NAME, refinerStrength)
   return out
 }

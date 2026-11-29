@@ -34,6 +34,14 @@ export interface ModelOptions {
   minimax_h3_runtime_advisory?: string | null
   resolution_presets?: Record<string, unknown> | null
   resolution_preset_order?: string[] | null
+  /**
+   * (правка 1164) Потолок «Свободного разрешения» в Мп: 4 базовый, 8.3 (4K)
+   * на картах от 16 ГБ. Клиент использует это как max ползунка и поля ввода;
+   * сервер пересчитывает значение сам, поэтому обещать больше он не обязан.
+   */
+  free_resolution_max_mp?: number | null
+  /** (правка 1164) Всего VRAM, ГБ; null — не определилось. */
+  gpu_vram_gb?: number | null
   supports_auto_aspect?: boolean
   no_negative_prompt?: boolean
   i2v_class?: boolean

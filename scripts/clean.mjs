@@ -32,6 +32,11 @@ const TOP_LEVEL = [
   'comfyui_startup.log',
   'start_error.log',
   'start_debug.log',
+  // (правка 1163) debug.log — лог crashpad Chromium: появляется в корне каждый
+  // раз, когда процессы Electron убивают снаружи (Stop-Process, «снять» задачу).
+  // Он и так в .gitignore (*.log), но проверялка релиза «в корне нет мусора»
+  // справедливо на него ругается — чистим здесь.
+  'debug.log',
 ];
 
 /**

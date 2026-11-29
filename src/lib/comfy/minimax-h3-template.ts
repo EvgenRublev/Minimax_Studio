@@ -2,6 +2,8 @@ import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { PREVIEW_MAX_FRAMES } from './preview-limit'
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
+// (правка 1164) Тиры разрешений и границы по VRAM — общий справочник API и UI.
+import { FREE_MAX_MP_4K } from './resolution-tiers'
 /**
  * MiniMax H3 Reference-to-Video — Two-Pass Latent Upscaler workflow.
  *
@@ -877,8 +879,15 @@ export function h3PreviewParams(
  * предупреждение. 4 Мп (≈2720×1536 для 16:9) — это уже ~151k токенов за
  * 5 с pass 2; ручное поле раньше пускало до 16 Мп (≈607k токенов, ×8
  * работы против пресета 1080p) без какой-либо защиты.
+ *
+ * (правка 1164) Это ТЕХНИЧЕСКИЙ потолок MP-пути — 8.3 Мп = 4K, тот же, что у
+ * «Свободного» в Refine. Реальный потолок для конкретной карты считает
+ * `freeMaxMpForVram()` (общий справочник resolution-tiers): 4 Мп по умолчанию
+ * и 8.3 Мп на картах от 16 ГБ. Роут /api/comfy/generate зажимает запрос этим
+ * значением, UI — потолком ползунка, поэтому число ниже не означает, что
+ * 4K доступно всем.
  */
-export const FREE_MAX_MP = 4
+export const FREE_MAX_MP = FREE_MAX_MP_4K
 /** (правка 1092) Выше этой цели pass 1 обязательно поднимаем до ¼ канвы. */
 export const FREE_WARN_MP = 2
 

@@ -1,5 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { st } from '@/lib/i18n/server'
+import { gpuVramTotalGb } from '@/lib/comfy/gpu-vram'
+import {
+  H3_RESOLUTION_PRESETS,
+  H3_RESOLUTION_TIERS,
+  freeMaxMpForVram,
+  isTierAvailable,
+  tierMegapixels,
+  tierMinVramGb,
+} from '@/lib/comfy/resolution-tiers'
 
 /**
  * GET /api/comfy/model-options?model_type=minimax_h3_ref2va
@@ -15,6 +24,12 @@ export async function GET(req: NextRequest) {
   if (!modelType.includes('minimax_h3')) {
     return NextResponse.json({}, { status: 404 })
   }
+
+  // (правка 1164) Объём VRAM нужен, чтобы помечать тиры 1440p/2160p и задать
+  // потолок «Свободного разрешения». Значение кэшируется на 10 минут (gpu-vram),
+  // поэтому цена — один запрос /system_stats на сессию; при недоступном ComfyUI
+  // берётся nvidia-smi, при неудаче — null (тиры не блокируем, потолок базовый).
+  const vramGb = await gpuVramTotalGb()
 
   return NextResponse.json({
     model_type: modelType,
@@ -39,44 +54,28 @@ export async function GET(req: NextRequest) {
     // = качество, соотношение точное). Генерация идёт чуть крупнее (каждая
     // ось поднята до кратного 32), в конце — кроп ровно до этого номинала:
     // 16:9 1080p → генерация 1920×1088 → итог 1920×1080.
-    resolution_presets: {
-      '480p': {
-        label: '480p',
-        values: {
-          '16:9': '854x480',
-          '9:16': '480x854',
-          '1:1': '480x480',
-          '4:3': '640x480',
-          '3:4': '480x640',
-          '21:9': '1120x480',
+    // (правка 1164) Таблица одна на всех: `resolution-tiers.ts`. Здесь к тиру
+    // добавляется `min_vram_gb` — нижняя граница памяти, с которой тир имеет
+    // смысл; клиент помечает такие тиры, а не прячет (выбор остаётся за
+    // пользователем). Тиры 1440p/2160p раньше были только в Tile Upscale.
+    resolution_presets: Object.fromEntries(
+      H3_RESOLUTION_TIERS.map((tier) => [
+        tier,
+        {
+          label: tier,
+          values: H3_RESOLUTION_PRESETS[tier],
+          megapixels: tierMegapixels(tier),
+          min_vram_gb: tierMinVramGb(tier),
+          available: isTierAvailable(tier, vramGb),
         },
-      },
-      '720p': {
-        label: '720p',
-        values: {
-          '16:9': '1280x720',
-          '9:16': '720x1280',
-          '1:1': '720x720',
-          '4:3': '960x720',
-          '3:4': '720x960',
-          '21:9': '1680x720',
-        },
-      },
-      '1080p': {
-        label: '1080p',
-        values: {
-          '16:9': '1920x1080',
-          '9:16': '1080x1920',
-          '1:1': '1080x1080',
-          // (правка 1128) 4:3 / 3:4 были только у 480p и 720p — у 1080p их не
-          // хватало. Номинал: короткая сторона 1080, отношение точное, чётные.
-          '4:3': '1440x1080',
-          '3:4': '1080x1440',
-          '21:9': '2520x1080',
-        },
-      },
-    },
-    resolution_preset_order: ['480p', '720p', '1080p'],
+      ]),
+    ),
+    resolution_preset_order: [...H3_RESOLUTION_TIERS],
+    // (правка 1164) Потолок «Свободного разрешения»: 4 Мп базовый (1092),
+    // 8.3 Мп = 4K на картах от 16 ГБ. Клиент использует это число как max у
+    // ползунка и поля ввода; сервер пересчитывает его сам (см. generate route).
+    free_resolution_max_mp: freeMaxMpForVram(vramGb),
+    gpu_vram_gb: vramGb,
     minimax_h3_text_encoder_choices: [
       { value: 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', label: st("Qwen3VL 32B (рекомендуется)") },
     ],
