@@ -1,4 +1,5 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
+import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { clampPreviewFrames } from './preview-limit'
 import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) превью: 8 fps реального времени
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora' // (правка 1158)
@@ -27,8 +28,8 @@ import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora' // (п�
  * Модели (наши аналоги):
  *   VAE:      minimax_h3_video_vae_int8_convrot.safetensors
  *   CLIP:     qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
- *   UNET:     minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors
- *   LoRA:     minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors
+ *   UNET:     Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors
+ *   LoRA:     пользовательские из loras.json (правка 1162: турбо-лоры нет)
  *   Upscaler: minimax_h3_latent_upscaler_3d_fp16.safetensors
  */
 
@@ -290,7 +291,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
   const minTile = snap32(256)
 
   // Model chain: UNET → [custom LoRAs] → SigmaShift
-  // Турбо-лора — обычная запись customLoras (ON по умолчанию), как и
+  // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
   // пользовательские LoRA; порядок задаёт loras.json.
   let modelSrc: [string, number] = ['tu_unet', 0]
   const modelNodes: Record<string, unknown> = {}
@@ -428,7 +429,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
       inputs: {
         unet_name:
           // (правка 293) вернули основную модель
-          p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors',
+          p.diffusionModel || DEFAULT_DIFFUSION_MODEL,
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',

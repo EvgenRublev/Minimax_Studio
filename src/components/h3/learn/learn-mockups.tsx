@@ -380,9 +380,9 @@ export function MockModelsList() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2.5">
       <p className="text-[10px] font-semibold text-foreground">{tt("Minimax H3 (генерация)")}</p>
       <div className="space-y-1">
-        <MockModelRow name="Diffusion Model (VSA int8)" size="21 ГБ" state="ready" />
+        <MockModelRow name="Diffusion Model (Singularity × 10Eros-Max PRISM INT8)" size="20.3 ГБ" state="ready" />
         <MockModelRow name="Text Encoder (Qwen3VL NVFP4)" size="15.7 ГБ" state="download" />
-        <MockModelRow name="Video VAE · Audio VAE · Turbo LoRA …" size="9 ГБ" state="missing" />
+        <MockModelRow name="Video VAE · Audio VAE · Refiner LoRA …" size="4 ГБ" state="missing" />
       </div>
       <p className="text-[10px] font-semibold text-foreground pt-0.5">{tt("LLM ассистент")}</p>
       <div className="space-y-1">
@@ -433,7 +433,7 @@ export function MockSettingsGeneral() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
       <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Общие")}</p>
       <SettingsRow label={tt("Перенос моделей из старой версии")} sub="выбрать папку со старой сборкой" right={<MockButton>{tt("Выбрать папку")}</MockButton>} />
-      <SettingsRow label={tt("Основная модель")} sub="FastVideo VSA DataFree 1300-step 4-step int8" right={<MockButton>{tt("Базовая")}</MockButton>} />
+      <SettingsRow label={tt("Основная модель")} sub="Singularity × 10Eros-Max PRISM int8" right={<MockButton>{tt("Базовая")}</MockButton>} />
       <SettingsRow label={tt("Кастомные LoRA")} sub="включить/выключить, сила, триггер-слова" right={<MockButton>{tt("＋ Добавить")}</MockButton>} />
     </div>
   )
@@ -552,8 +552,8 @@ export function MockSettingsOpt() {
   )
 }
 
-/** (правка 114) Список LoRAs: встроенная турбо (ON по умолчанию) +
- *  пользовательские файлы (OFF по умолчанию). */
+/** (правка 114) Список LoRAs: (правка 1162) встроенной турбо-лоры нет — в списке
+ *  только пользовательские файлы; часть включена, часть выключена. */
 export function MockLoraList() {
   const { t: tt } = useTranslation() // (правка 955)
 
@@ -563,12 +563,12 @@ export function MockLoraList() {
         <p className="text-[10px] font-semibold text-foreground">LoRAs</p>
         <MockButton>{tt("＋ Добавить")}</MockButton>
       </div>
-      {/* Встроенная турбо-лора — в списке и включена по умолчанию. */}
+      {/* (правка 1162) ни одна лора не включена «заводски» — только вручную. */}
       <div className="rounded-md border border-border bg-[var(--surface-2)]/70 p-2 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <div className="min-w-0">
-            <p className="text-[10px] font-medium text-foreground font-mono truncate">minimax_h3_ref2v_turbo_4step...safetensors</p>
-            <p className="text-[10px] text-muted-foreground">{tt("1.8 ГБ · включена")}</p>
+            <p className="text-[10px] font-medium text-foreground font-mono truncate">h3_style_boost_v2...safetensors</p>
+            <p className="text-[10px] text-muted-foreground">{tt("148 МБ · включена вручную")}</p>
           </div>
           <span className="text-cyan-400 text-xs shrink-0">⏻</span>
         </div>

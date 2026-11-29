@@ -1389,6 +1389,13 @@ export function useVideoGen() {
           model_type: 'minimax_h3_ref2va',
           workflow: draft ? 'draft-single-pass' : 'two-pass-latent-upscaler',
           pipeline: draft ? 'draft' : 'full',
+          // (правка 1161) Refiner-LoRA «Детализация»: берём ЧЕСТНОЕ значение из
+          // ответа сервера (0 — если это драфт, сила 0 или файла нет на диске),
+          // а не из настроек UI. Иначе сайдкар врал бы, что лора была в графе.
+          // По имени `refiner_detail` — как в Refine и Tile Upscale.
+          ...(Number(data.applied_refiner_detail) > 0
+            ? { refiner_detail: Number(data.applied_refiner_detail) }
+            : {}),
           // (правка 829) «Зациклено»: в mp4 ровно один цикл — на 5 кадров
           // меньше запроса. В сайдкар пишем фактическую длину файла (как для
           // refine/extend): «Повторить» подаст это число, а узел 46:19 снова
@@ -1436,8 +1443,8 @@ export function useVideoGen() {
           pass2_sampler: params.pass2Sampler || 'euler', // (правка 69)
           pass1_sampler: params.pass1Sampler || 'euler', // (правка 70)
           pass1_scheduler: params.pass1Scheduler || 'simple', // (правка 70)
-          // Сила турбо-лоры хранится в loras.json (обычная запись), отдельное
-          // поле в мете не дублируем — применённые LoRA перечислены в `lora`.
+          // (правка 1162) турбо-лоры нет; силы пользовательских лор живут в
+          // loras.json, применённые LoRA перечислены в `lora`.
           minimax_h3_reference_detail: params.referenceDetail || 'match', // (правка 58) — meta-dialog уже умеет показывать это поле
           sparse_attention: params.sparseAttention === true, // (правки 168→387) Sol-Attn default OFF
           // (правка 466) настройки Sol-Attn в сайдкар — «Повторить» восстанавливает
@@ -1474,7 +1481,7 @@ export function useVideoGen() {
               }
             : {}),
           // Поле `lora` не дублируем: сервер сам пишет фактически применённые
-          // LoRA (customLoras, включая турбо-лору) в pending-meta.
+          // LoRA (customLoras) в pending-meta.
           references: metaReferences,
           // extend-режим: имя исходного видео (для авто-конкатенации после генерации)
           // (правка 174) Safeguard: если params.extendSourceVideo пустой, пробуем

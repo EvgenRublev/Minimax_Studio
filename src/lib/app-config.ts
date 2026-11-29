@@ -449,7 +449,7 @@ vram_headroom=1
 fast_disk=auto
 
 [comfy]
-turbo_lora=
+; (правка 1162) ключ turbo_lora удалён: встроенной турбо-лоры в студии нет.
 ; Пусто = дефолтная diffusion-модель из кода
 diffusion_model=
 ; comfy_dir не задан = ./ComfyUI рядом с программой (старая папка ComfyUI-Easy-Install подхватывается автоматически)

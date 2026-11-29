@@ -814,6 +814,65 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'loras-config: нет фильтра isRefinerLoraName')
   expect((lorasCfg.match(/!isRefinerLoraName/g) || []).length >= 2,
     'loras-config: refiner-LoRA фильтруется только в одном месте (loras.json ИЛИ обход папки), значит из второго она протечёт в Tile/Face/ControlNet')
+
+  // 13i. (правка 1162) Базовая модель — Singularity × 10Eros-Max (PRISM int8),
+  // встроенная турбо-лора выведена из студии. Имена старой модели и турбо-лоры
+  // больше не должны встречаться в коде: иначе где-то останется старый дефолт
+  // UNETLoader (ComfyUI падает на отсутствующем файле) или лора, которую мы
+  // больше не качаем.
+  {
+    const OLD_DIFFUSION = 'minimax_h3_fastvideo_vsa_datafree'
+    const TURBO = 'minimax_h3_ref2v_turbo_4step'
+    const md = read('src/lib/comfy/model-defaults.ts')
+    expect(/export const DEFAULT_DIFFUSION_MODEL = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8\.safetensors'/.test(md),
+      'model-defaults: базовая модель не задана (Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8)')
+    expect(new RegExp(`'${TURBO}_v0\\.1_comfyui_bf16\\.safetensors'`).test(md),
+      'model-defaults: турбо-лора не помечена как retired (её надо фильтровать)')
+
+    // Ни имени старой модели, ни имени турбо-лоры вне model-defaults.
+    for (const f of [
+      'src/lib/models-config.ts',
+      'src/lib/loras-config.ts',
+      'src/app/api/comfy/diffusion-models/route.ts',
+      'src/app/api/comfy/generate/route.ts',
+      'src/app/api/comfy/face-refine/route.ts',
+      'src/lib/comfy/minimax-h3-template.ts',
+      'src/lib/comfy/refine-template.ts',
+      'src/lib/comfy/tile-upscale-template.ts',
+      'src/lib/comfy/face-refine-template.ts',
+    ]) {
+      const src = read(f)
+      expect(!src.includes(OLD_DIFFUSION), `${f}: осталось зашитым имя старой базовой модели`)
+      expect(!src.includes(TURBO), `${f}: осталось зашитым имя турбо-лоры`)
+    }
+
+    for (const f of [
+      'src/lib/comfy/minimax-h3-template.ts',
+      'src/lib/comfy/refine-template.ts',
+      'src/lib/comfy/tile-upscale-template.ts',
+      'src/lib/comfy/face-refine-template.ts',
+    ]) {
+      expect(/DEFAULT_DIFFUSION_MODEL/.test(read(f)), `${f}: дефолт UNETLoader не из model-defaults`)
+    }
+    expect(/DEFAULT_MODEL = DEFAULT_DIFFUSION_MODEL/.test(read('src/app/api/comfy/diffusion-models/route.ts')),
+      'diffusion-models/route: дефолт селектора не из model-defaults')
+
+    const reg = read('src/lib/models-config.ts')
+    expect(!/id: 'lora_turbo'/.test(reg), 'models-config: турбо-лора всё ещё в реестре обязательных моделей')
+    expect(/id: 'diffusion'[\s\S]{0,900}diffusion_models\/\$\{DEFAULT_DIFFUSION_MODEL\}/.test(reg),
+      'models-config: базовая модель в реестре не берёт имя из model-defaults')
+
+    // Турбо-лора фильтруется во всех точках чтения (loras.json, обход папки,
+    // сброс к заводским) — иначе «Повторить» из старого сайдкара вернёт её в граф.
+    expect((lorasCfg.match(/isRetiredLoraName/g) || []).length >= 3,
+      'loras-config: fewer than 3 filters for retired LoRAs — турбо-лора протечёт в воркфлоу')
+    expect(!/TURBO_LORA_NAME/.test(lorasCfg),
+      'loras-config: TURBO_LORA_NAME всё ещё экспортируется')
+    expect(!/turboLoraStrength:\s*number/.test(read('src/lib/gen-store.ts')),
+      'gen-store: поле turboLoraStrength вернулось в тип состояния стора')
+    expect(!/body\.turboLoraEnabled|body\.turboLoraStrength/.test(read('src/app/api/comfy/generate/route.ts')),
+      'generate/route: турбо-лора снова пишется в параметры задачи')
+  }
 }
 
 if (problems.length) {

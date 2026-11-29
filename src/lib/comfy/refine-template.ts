@@ -1,4 +1,5 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
+import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { chainLatentCut } from './latent-cut' // (правка 392)
 import {
   autoChunkFFChunks,
@@ -68,7 +69,7 @@ import { resolveTesseraTiles, type TesseraTileParams } from './tessera-params'
  *    мягкий вход (σ_start 0.63, правка 199) пересглаживал — не используем.
  *
  * Модельная цепочка = цепочка вкладки «Генерация»:
- *   UNET → [LowVRAM] → [ChunkFF] → [custom LoRAs, incl. turbo] → SigmaShift
+ *   UNET → [LowVRAM] → [ChunkFF] → [custom LoRAs] → SigmaShift
  *   → [SparseAttn] → AttentionBackend (+ KJ live preview)
  */
 import { computeFinalDimensions, type FinalDimensions } from './minimax-h3-template'
@@ -496,7 +497,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     '46:30': {
       inputs: {
         unet_name:
-          p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors', // (правка 293)
+          p.diffusionModel || DEFAULT_DIFFUSION_MODEL, // (правка 293)
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',
@@ -519,7 +520,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
 
     ...modelNodes,
 
-    // Турбо-лора — обычная запись customLoras (ON по умолчанию), как и
+    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
     // пользовательские LoRA; порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     '46:38': {
@@ -1739,7 +1740,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
     '46:30': {
       inputs: {
         unet_name:
-          p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors', // (правка 293)
+          p.diffusionModel || DEFAULT_DIFFUSION_MODEL, // (правка 293)
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',
@@ -1761,7 +1762,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       _meta: { title: 'VAE (audio)' },
     },
     ...modelNodes,
-    // Турбо-лора — обычная запись customLoras (ON по умолчанию), как и
+    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
     // пользовательские LoRA; порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     '46:38': {

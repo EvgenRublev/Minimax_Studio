@@ -291,7 +291,7 @@ export async function POST(req: NextRequest) {
       windowed ? windowFrames : Math.max(5, totalFrames)
 
     // (правка 483) LoRA из настроек — как в /api/comfy/generate: модель
-    // получает их цепочкой customLoras (турбо-лора — обычная запись, ON по
+    // получает их цепочкой customLoras (правка 1162: турбо-лоры нет, только
     // умолчанию), триггерные слова — суффиксом conditioning-промпта (promptSuffix).
     // В мету промпт пишется БЕЗ триггеров — «Повторить» добавит их заново
     // по актуальному списку, иначе бы они накапливались (правка 89).

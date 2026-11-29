@@ -3,6 +3,7 @@ import { readdirSync, mkdirSync, existsSync, renameSync, unlinkSync, createWrite
 import { basename, join } from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import { listExternalModels } from '@/lib/extra-model-paths'
+import { DEFAULT_DIFFUSION_MODEL } from '@/lib/comfy/model-defaults'
 import {
   readFirstMultipartPart,
   MultipartParseError,
@@ -35,7 +36,7 @@ import { localRequestGuard } from '@/lib/local-request-guard'
 export const dynamic = 'force-dynamic'
 
 // (правка 293) Основная модель — вернули обратно (была лучше по качеству)
-const DEFAULT_MODEL = 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors'
+const DEFAULT_MODEL = DEFAULT_DIFFUSION_MODEL
 
 export async function GET(req: NextRequest) {
   const blocked = localRequestGuard(req)

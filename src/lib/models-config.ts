@@ -1,7 +1,11 @@
 /**
  * Model registry — defines all required models with their download URLs
  * and target paths relative to the ComfyUI root.
+ *
+ * (правка 1162) Имя базовой диффузионной модели — из model-defaults.ts, чтобы
+ * реестр, селектор моделей и шаблоны воркфлоу ссылались на одну строку.
  */
+import { DEFAULT_DIFFUSION_MODEL } from './comfy/model-defaults'
 
 export interface ModelDef {
   id: string
@@ -49,13 +53,17 @@ export interface ModelDef {
 export const MODELS: ModelDef[] = [
   {
     id: 'diffusion',
-    // (правка 293) Основная модель — вернули обратно (была лучше по качеству).
-    // Kijai/MiniMax-H3-experimental. 4-шаговая генерация (FastH3 VSA DataFree), ~22.9 ГБ.
-    label: 'Diffusion Model (FastH3 VSA DataFree 4-step INT8 ConvRot)',
-    relPath: 'diffusion_models/minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors',
-    url: 'https://huggingface.co/Kijai/MiniMax-H3-experimental/resolve/main/minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors?download=true',
-    sizeBytes: 22898594920,
-    sizeLabel: '~22.9 GB',
+    // (правка 1162) Новая базовая модель: мердж Singularity × 10Eros-Max (PRISM),
+    // int8. Старая FastH3 VSA DataFree 4-step + турбо-лора убраны из студии:
+    // мердж самодостаточен, отдельная turbo-лора ему не нужна.
+    // Имя файла — из @/lib/comfy/model-defaults, чтобы реестр, селектор и
+    // шаблоны воркфлоу не разъезжались.
+    label: 'Diffusion Model (Singularity × 10Eros-Max PRISM INT8)',
+    relPath: `diffusion_models/${DEFAULT_DIFFUSION_MODEL}`,
+    url: `https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM/resolve/main/${DEFAULT_DIFFUSION_MODEL}?download=true`,
+    // Ровно размер файла (проверено по файлу, скачанному с HF): 20 285 875 632 байт.
+    sizeBytes: 20285875632,
+    sizeLabel: '~20.3 GB',
     category: 'diffusion',
   },
   {
@@ -86,23 +94,12 @@ export const MODELS: ModelDef[] = [
     category: 'vae',
   },
   {
-    id: 'lora_turbo',
-    label: 'Turbo LoRA (4-step v0.1)',
-    relPath: 'loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors',
-    url: 'https://huggingface.co/Comfy-Org/MiniMax-H3/resolve/main/loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors?download=true',
-    sizeBytes: 1956193000,
-    sizeLabel: '~1.8 GB',
-    category: 'lora',
-    // Обязательная: включена по умолчанию во всех режимах (кроме «Кадры» с
-    // аудио), поэтому «Скачать все» тянет её вместе с базовыми моделями,
-    // и жёлтый баннер «модели не скачаны» требует её наравне с ними.
-  },
-  {
     // (правка 1151) Open-H3-Regenerate-2K Refiner LoRA — обязательная модель:
-    // она в «Скачать все» и в жёлтом баннере «не скачаны модели», как turbo.
+    // она в «Скачать все» и в жёлтом баннере «не скачаны модели».
     // НО по умолчанию НЕ включена: файл просто лежит в models/loras, а LoRA
     // пользователя стартуют с enabled=false (loadLoras/resetLorasToDefaults
-    // включают только TURBO_LORA_NAME) — включить можно в списке LoRA вручную.
+    // больше ничего автоматически не включают — правка 1162), включить можно
+    // в списке LoRA вручную.
     // Взят лёгкий вариант rank 16 (155 МБ) из репозитория Kijai; rank 384
     // весит 5.9 ГБ и для обязательного скачивания слишком тяжёл.
     id: 'lora_open_regenerate_2k',

@@ -241,10 +241,8 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
       patch.pass1Scheduler = params.pass1_scheduler
     }
 
-    // Turbo lora
-    if (typeof params.turbo_lora_strength === 'number') {
-      patch.turboLoraStrength = params.turbo_lora_strength
-    }
+    // (правка 1162) turbo_lora_strength из старых сайдкаров игнорируется:
+    // встроенной турбо-лоры в студии нет, поля в сторе тоже нет.
 
     // VRAM / chunking
     if (typeof params.sparse_attention === 'boolean') {

@@ -1,4 +1,5 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format'
+import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) превью: реальная скорость
 
 /**
@@ -34,8 +35,10 @@ import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) �
  * denoise 0.25 → эффективная sigma 0.800 (переписывает кадр). Базовое
  * значение 0.35–0.40 — по рекомендации пака.
  *
- * Число шагов обязано совпадать с турбо-лорой: у нас 4-шаговая, поэтому
- * steps по умолчанию 4 (в example-workflow пака — 8-шаговая лора и 8 шагов).
+ * Число шагов: раньше его держали равным числу шагов турбо-лоры (4).
+ * (правка 1162) Турбо-лоры в студии нет, поэтому steps по умолчанию 4 —
+ * это просто быстрый режим Face Refine по умолчанию; при необходимости
+ * ставьте больше шагов вручную.
  */
 
 export type FaceSelectMode =
@@ -64,7 +67,7 @@ export interface FaceRefineParams {
   canvas?: number
   /** Базовый denoise для BasicScheduler. Default 0.35. */
   denoise?: number
-  /** Шаги сэмплирования. Default 4 (турбо-лора 4-шаговая). */
+  /** Шаги сэмплирования. Default 4 (быстрый режим Face Refine; турбо-лоры больше нет — правка 1162). */
   steps?: number
   /** Сэмплер KSamplerSelect. Default 'euler'. */
   sampler?: string
@@ -161,9 +164,11 @@ export interface FaceRefineParams {
   previewEnabled?: boolean
   /** Diffusion model name. */
   diffusionModel?: string
-  /** Турбо-LoRA (шаги должны совпадать с ней). */
+  /** (правка 1162) LoRA для Face Refine: встроенной турбо-лоры больше нет, поэтому
+ *  в штатном прогоне это поле не передаётся — узел fr_lora не ставится. */
   lora?: string
-  /** Сила турбо-LoRA (из loras.json; по умолчанию 1.0). */
+  /** Сила LoRA для fr_lora (по умолчанию 1.0). (правка 1162) Сама `lora` в
+   *  штатном прогоне не передаётся: встроенной турбо-лоры в студии нет. */
   loraStrength?: number
   /**
    * Размеры/длина исходника (probe роута). Нужны для .latent-сайдкара:
@@ -182,7 +187,9 @@ export interface FaceRefineParams {
 
 export const DEFAULT_FACE_DETECTOR = 'face_yolov8m.pt'
 
-/** Шаги по умолчанию — под нашу 4-шаговую турбо-лору. */
+/** Шаги по умолчанию: быстрый режим Face Refine. (правка 1162) Раньше это число
+ *  подбирали под 4-шаговую турбо-лору — её в студии больше нет, значение
+ *  оставили как есть (быстро), при нехватке деталей ставьте 6–8 вручную. */
 export const DEFAULT_FACE_STEPS = 4
 /** Базовый denoise: 0.35–0.40 — рекомендованный диапазон пака. */
 export const DEFAULT_FACE_DENOISE = 0.35
@@ -219,7 +226,9 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
   const sub = p.outputSubfolder ? `${p.outputSubfolder}/` : ''
   const vhsEnc = vhsEncodeInputs(p.videoFormat)
 
-  // Модельная цепочка: UNET → [турбо-LoRA] → H3PerFrameDenoise.
+  // Модельная цепочка: UNET → [LoRA, если передана] → H3PerFrameDenoise.
+  // (правка 1162) встроенной турбо-LoRA здесь больше нет — узел fr_lora
+  // появляется только если вызывающий передал p.lora.
   // Патченная модель уходит и в BasicGuider, и в BasicScheduler — иначе
   // пер-кадровая маска денойза не применится (нода не ругается, результат
   // просто будет «почти чистым»).
@@ -228,7 +237,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
   const modelNodes: Record<string, unknown> = {
     fr_unet: {
       inputs: {
-        unet_name: p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors',
+        unet_name: p.diffusionModel || DEFAULT_DIFFUSION_MODEL,
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',
@@ -255,7 +264,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
     modelNodes['fr_lora'] = {
       inputs: { lora_name: p.lora, strength_model: p.loraStrength ?? 1.0, model: modelSrc },
       class_type: 'LoraLoaderModelOnly',
-      _meta: { title: `Turbo LoRA (${p.lora})` },
+      _meta: { title: `LoRA (${p.lora})` },
     }
     modelSrc = ['fr_lora', 0]
   }

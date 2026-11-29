@@ -154,7 +154,8 @@ export interface VideoGenState {
    * генерились с firstSamplerSteps — теперь поле реально доходит до шаблона)
    */
   extendClipSteps?: number
-  /** Draft pipeline: direct step count of the single pass (default 4 = turbo-эталон). */
+  /** Draft pipeline: direct step count of the single pass (правка 1162: стандарт 6;
+   *  older «4 = turbo-эталон» больше не существует — турбо-лоры в студии нет). */
   draftSteps: number
   /** Pass 2 sigma profile: '3step' | '4step' | '5step' | '6step' | '7step'. */
   sigmaVariant: string
@@ -164,8 +165,8 @@ export interface VideoGenState {
   pass1Sampler: string
   /** (правка 70) Pass 1 scheduler (default 'simple'). */
   pass1Scheduler: string
-  /** (правка 70) Влияние турбо-лоры (default 1.0). */
-  turboLoraStrength: number
+  // (правка 1162) Поле turboLoraStrength убрано: встроенной турбо-лоры в студии
+  // больше нет, базовая модель (мердж Singularity × 10Eros-Max) самодостаточна.
   /** (правки 1153, 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
    *  «Детализация» (0..2, default 0.5). Здесь хранится значение ТОЛЬКО для
    *  Pass 2 двухпроходной генерации (pipeline 'full'); в draft не применяется.
@@ -275,7 +276,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   pass2Sampler: 'euler',
   pass1Sampler: 'euler',
   pass1Scheduler: 'simple',
-  turboLoraStrength: 1.0,
+  // (правка 1162) turboLoraStrength убран вместе с турбо-лорой.
   refinerDetail: REFINER_LORA_STRENGTH_DEFAULT, // (правки 1153, 1158) ползунок «Детализация», 50%
   // (правка 809) SOL-Attn по умолчанию ВЫКЛЮЧЕН (раньше был ON — правка 575).
   // Заводской сброс тоже возвращает OFF; шаблоны уже трактуют «не true» как OFF.
@@ -452,7 +453,9 @@ export const useGenStore = create<GenStoreState>()(
       // лора перешарпивает кожу/ткани. Сбрасываем ТОЛЬКО значение, равное
       // старому дефолту (1) — оно означает «ползунок не трогали». Осознанные
       // 0.6…2.0 сохраняются.
-      version: 13,
+      // (правка 1162) version 14: у поля turboLoraStrength больше нет владельца —
+      // встроенной турбо-лоры в студии нет, оно вычищено из состояния.
+      version: 14,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -535,6 +538,13 @@ export const useGenStore = create<GenStoreState>()(
         if (oldVersion < 13 && state?.video && state.video.refinerDetail === 1) {
           state.video = { ...state.video, refinerDetail: REFINER_LORA_STRENGTH_DEFAULT }
         }
+        // (правка 1162) version 14: турбо-лора убрана из студии вместе с полем
+        // turboLoraStrength — вычищаем его из сохранённого состояния, чтобы
+        // «Повторить» и зеркало настроек не таскили мёртвый ключ.
+        if (oldVersion < 14 && state?.video && 'turboLoraStrength' in state.video) {
+          const { turboLoraStrength: _wiped, ...rest } = state.video
+          state.video = rest
+        }
         return state
       },
       // Deep-merge persisted state with initial state so new fields get defaults
@@ -585,9 +595,7 @@ export const useGenStore = create<GenStoreState>()(
           if (typeof result.video.pass1Scheduler !== 'string' || !result.video.pass1Scheduler) {
             result.video.pass1Scheduler = DEFAULT_VIDEO_STATE.pass1Scheduler
           }
-          if (typeof result.video.turboLoraStrength !== 'number' || isNaN(result.video.turboLoraStrength)) {
-            result.video.turboLoraStrength = DEFAULT_VIDEO_STATE.turboLoraStrength
-          }
+          // (правка 1162) turboLoraStrength из «гаранта полей» убран: поля нет.
           // (правка 1153) поле появилось в 7.3.1 — у старых снимков его нет
           if (typeof result.video.refinerDetail !== 'number' || isNaN(result.video.refinerDetail)) {
             result.video.refinerDetail = DEFAULT_VIDEO_STATE.refinerDetail

@@ -8,7 +8,6 @@ import {
   listLoraFiles,
   checkSafetensorsFile,
   checkLoraFile,
-  TURBO_LORA_NAME,
   isRefinerLoraName,
 } from '@/lib/loras-config'
 import { comfyBusy } from '@/lib/vram-arbiter'
@@ -28,8 +27,8 @@ export async function GET(req: NextRequest) {
   const blocked = localRequestGuard(req)
   if (blocked) return blocked
   try {
-    // Турбо-лора в общем списке: включена по умолчанию, как и остальные
-    // файлы, приходит из loras.json (loadLoras добавляет запись, если её нет).
+    // (правка 1162) Турбо-лоры в студии нет: список — обычные пользовательские
+    // лоры из loras.json (refiner и retired-файлы отсекает listLoraFiles/loadLoras).
     void req
     // (правка 1153) refiner-LoRA управляется ползунком «Детализация», не списком
     const files = listLoraFiles().filter((n) => !isRefinerLoraName(n))
@@ -37,13 +36,13 @@ export async function GET(req: NextRequest) {
     const settingsMap = new Map(settings.map((e) => [e.name, e]))
 
     // Build the response: all files with their settings.
-    // Встроенная турбо-лора включена по умолчанию; пользовательские — нет.
+    // (правка 1162) по умолчанию выключена ЛЮБАЯ лора — встроенной турбо нет.
     const result = files.map((name) => {
       const s = settingsMap.get(name)
       return {
         name,
         strength: s?.strength ?? 1.0,
-        enabled: s?.enabled ?? (name === TURBO_LORA_NAME),
+        enabled: s?.enabled ?? false,
         trigger: s?.trigger ?? '',
         size: getFileSize(name),
       }
@@ -185,7 +184,7 @@ export async function POST(req: NextRequest) {
     // (правка 256) Только что ЗАГРУЖЕННАЯ лора включается сразу: загрузка —
     // само по себе намерение использовать (жалоба с YouTube «постоянно
     // забываю нажать включить»). Заводской сброс (resetLorasToDefaults)
-    // по-прежнему включает только встроенную турбо-лору.
+    // (правка 1162) не включает ничего: встроенной турбо-лоры нет.
     const entries = loadLoras()
     entries.push({ name: safeName, strength: 1.0, enabled: true })
     saveLoras(entries)
@@ -252,8 +251,8 @@ export async function PUT(req: NextRequest) {
     const entries = loadLoras()
     let entry = entries.find((e) => e.name === name)
     if (!entry) {
-      // Турбо-лора по умолчанию включена, остальные новые записи — выключены.
-      entry = { name, strength: 1.0, enabled: name === TURBO_LORA_NAME }
+      // (правка 1162) новая запись всегда выключена: встроенной турбо-лоры нет.
+      entry = { name, strength: 1.0, enabled: false }
       entries.push(entry)
     }
 

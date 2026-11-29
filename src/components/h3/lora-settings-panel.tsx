@@ -3,8 +3,8 @@
 /**
  * LoraSettingsPanel (правка 44) — manages LoRAs in settings.
  * Shows enabled/disabled state, strength slider, add/remove buttons.
- * The built-in turbo LoRA is shown here too: it is ON by default, user LoRAs
- * are OFF by default. In «Кадры» + audio the app skips turbo automatically.
+ * (правка 1162) Встроенной турбо-лоры в студии нет: ни одна лора по умолчанию
+ * не включена, а её retired-файл фильтруется в loras-config.
  * (правка 104) Прогресс загрузки — в общем store: закрытие окна настроек
  * не сбрасывает индикатор и не прерывает загрузку.
  */
@@ -221,7 +221,7 @@ export function LoraSettingsPanel() {
       {/* Пояснение + «Добавить»: шапку рисует карточка настроек */}
       <div className="flex items-center gap-3 px-3.5 py-2.5">
         <p className="min-w-0 flex-1 text-[11px] leading-snug text-muted-foreground">
-          {t("Встроенная турбо-лора включена по умолчанию. В режиме «Кадры» с добавленным аудио она пропускается автоматически; обычные LoRA работают всегда.")}
+          {t("Встроенной турбо-лоры в студии больше нет — базовая модель самодостаточна. Поэтому ни одна LoRA по умолчанию не включена: включите нужные вручную.")}
         </p>
         <Button
           variant="outline"

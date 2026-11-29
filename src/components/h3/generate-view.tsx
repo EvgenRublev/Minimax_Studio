@@ -862,7 +862,7 @@ export function GenerateView() {
       pass2Sampler: v.pass2Sampler || 'euler',
       pass1Sampler: v.pass1Sampler || 'euler',
       pass1Scheduler: v.pass1Scheduler || 'simple',
-      // (правка 96) Влияние турбо-лоры управляется только в Настройках → LoRAs
+      // (правка 96, 1162) Встроенной турбо-лоры нет; LoRA — только Настройки → LoRAs
       referenceDetail: v.referenceDetail || 'match', // (правка 58)
       sparseAttention: v.sparseAttention, // (правка 168)
       sparseTau: v.sparseTau, // (правка 466)

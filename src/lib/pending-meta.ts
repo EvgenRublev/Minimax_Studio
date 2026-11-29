@@ -24,8 +24,24 @@ import { probeVideoFile } from '@/lib/video-probe' // (правка 410)
 import { resolveGenerationFinalDims, framesForDuration, clampLowResMP, computePass1Canvas, MIN_FIRST_PASS_STEPS, type MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { replaceVideoAudio, resolveOriginalAudioReplacement } from '@/lib/replace-video-audio' // (правка 699)
 import { loadLoras } from '@/lib/loras-config' // (правка 1110) триггеры/силы LoRA в сайдкар
+import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1161)
 
 /* ──────────────────── shared helpers ──────────────────── */
+
+/**
+ * (правка 1161) Сила refiner-LoRA («Детализация») из параметров задачи.
+ * Имена различаются по режимам: генерация несёт `refinerLoraStrength`
+ * (сервер уже посчитал её: 0 в драфте и если файла нет на диске), Refine и
+ * Tile Upscale — `refiner_detail`, клиентские наборы — `refinerDetail`.
+ * `refinerLoraStrength` имеет приоритет (0 — это «не применялась», а не «нет
+ * данных»); клиентское `refinerDetail` учитываем только для двухпроходного
+ * пайплайна, иначе в однопроходном (драфте) Pass 2 нет вовсе.
+ */
+function refinerStrengthFromParams(params: Record<string, unknown>): number {
+  const pipeline = typeof params.pipeline === 'string' ? params.pipeline.toLowerCase() : ''
+  const fromClient = pipeline === 'draft' ? undefined : params.refinerDetail
+  return clampRefinerStrength(params.refinerLoraStrength ?? params.refiner_detail ?? fromClient)
+}
 
 /**
  * (правка 1110) Что реально поехало в модель: список LoRA с силами и
@@ -33,6 +49,10 @@ import { loadLoras } from '@/lib/loras-config' // (правка 1110) тригг
  * генерации/рефайна/тайлов, `lora` строкой у Face Refine), силы и триггеры —
  * из `data/loras.json` по имени, чтобы сайдкар не зависел от того, какой
  * писатель его создал.
+ * (правка 1161) Refiner-LoRA в двухпроходной генерации идёт ОТДЕЛЬНЫМ узлом
+ * только в Pass 2 и в `customLoras` не записывается (иначе легла бы дважды) —
+ * поэтому дописываем её здесь, как это уже делают Refine и Tile Upscale.
+ * Дедуп по имени (`push`) не даёт её задвоить, если роут добавил её сам.
  */
 function loraMetaList(params: Record<string, unknown>): Array<{ name: string; strength: number; trigger: string }> {
   const byName = new Map(loadLoras().map((e) => [e.name, e]))
@@ -54,6 +74,8 @@ function loraMetaList(params: Record<string, unknown>): Array<{ name: string; st
   } else if (typeof params.lora === 'string') {
     for (const n of params.lora.split(',')) push(n)
   }
+  const refinerStrength = refinerStrengthFromParams(params)
+  if (refinerStrength > 0) push(REFINER_LORA_NAME, refinerStrength)
   return out
 }
 
@@ -320,9 +342,15 @@ function savePending(map: Record<string, PendingEntry>) {
 }
 
 /** Map a generate-request body to the canonical sidecar fields
- *  (same shape the browser writes — see use-video-gen genParamsMap). */
-function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown> {
+ *  (same shape the browser writes — see use-video-gen genParamsMap).
+ *  (правка 1161) Экспортирована для офлайн-теста
+ *  scratchpad/optresearch/meta-refiner-test.mjs. */
+export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown> {
   const fps = 24
+  // (правка 1161) Refiner-LoRA («Детализация»): в генерации это отдельный узел
+  // Pass 2, в `customLoras` его нет — сила берётся из refinerLoraStrength.
+  const bodyRec = body as unknown as Record<string, unknown>
+  const refinerStrength = refinerStrengthFromParams(bodyRec)
   // (правка 912) дефолт 1 с, если длительность не передана (порог — 1 с)
   const duration = body.duration ?? 1
   // Actual frame count the server produces (node 46:19), for metadata (правка 55).
@@ -467,9 +495,9 @@ function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown> {
     pass2_sampler: body.pass2Sampler || 'euler', // (правка 69)
     pass1_sampler: body.pass1Sampler || 'euler', // (правка 70)
     pass1_scheduler: body.pass1Scheduler || 'simple', // (правка 70)
-    // Турбо-лора теперь снова подключается (через customLoras, включена по
-    // умолчанию), поэтому её имя попадает в `lora` ниже. Отдельная сила
-    // турбо в шаблоне не используется — сила хранится в loras.json.
+    // LoRA: цепочка customLoras (правка 1162: встроенной турбо-лоры в студии
+    // больше нет — базовая модель самодостаточна, в списке только пользовательские
+    // лоры). Сила каждой хранится в loras.json.
     minimax_h3_reference_detail: body.refImageSize || 'match', // (правка 58)
     sparse_attention: body.sparseAttention === true, // (правки 168→387) Sol-Attn default OFF
     // (правка 829) «Зациклено»: video_length выше — это ровно то, что в mp4
@@ -523,11 +551,22 @@ function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown> {
       : {}),
     // Фактически применённые LoRA (включая встроенную турбо-лору, если она
     // не пропущена в flf+audio). Может быть пусто; MetaDialog «Ещё» удаляет поле.
-    lora: (body.customLoras ?? []).map((l) => l.name).join(', '),
+    // (правка 1161) refiner-LoRA — отдельная нода Pass 2, её в `customLoras`
+    // нет; добавляем имя в список, чтобы по сайдкару было видно, что прогон
+    // шёл с «Детализацией» (как в Refine и Tile Upscale).
+    lora: [
+      ...(body.customLoras ?? []).map((l) => l.name),
+      ...(refinerStrength > 0 && !(body.customLoras ?? []).some((l) => l.name === REFINER_LORA_NAME)
+        ? [REFINER_LORA_NAME]
+        : []),
+    ].join(', '),
     // (правка 1110) Для диалога метаданных: основная модель и LoRA с силами и
     // триггерными словами (структурой, а не только строкой имён).
     diffusion_model: body.diffusionModel || getAppConfig().diffusionModel || '',
-    loras: loraMetaList({ customLoras: body.customLoras }),
+    loras: loraMetaList(bodyRec),
+    // (правка 1161) Единое имя поля силы refiner-LoRA во всех режимах
+    // (Refine и Tile Upscale уже пишут `refiner_detail`).
+    ...(refinerStrength > 0 ? { refiner_detail: refinerStrength } : {}),
     references,
     // (правка 161) extend-режим: клипы + рефы
     ...(genMode === 'extend' && {

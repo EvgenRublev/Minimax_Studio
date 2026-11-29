@@ -1,4 +1,5 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
+import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { PREVIEW_MAX_FRAMES } from './preview-limit'
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
 /**
@@ -10,12 +11,12 @@ import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
  *   Pass 2: High-res refinement (3 steps via ManualSigmas)
  *   Decode: Separate VAEDecode (video) + VAEDecodeAudio (audio)
  *
- * Model chain: UNET → [LowVRAM] → [ChunkFF] → [custom LoRAs, incl. turbo] → SigmaShift → AttentionBackend → Preview
+ * Model chain: UNET → [LowVRAM] → [ChunkFF] → [custom LoRAs] → SigmaShift → AttentionBackend → Preview
  * (LowVRAM Attention and Chunk FeedForward are optional, default ON;
  *  SageAttn and SLA patches were removed in favour of --use-ck-attention)
  *
  * Defaults (overridable via MiniMaxH3Params):
- *   - LoRA: customLoras из loras.json; встроенная турбо-лора включена по умолчанию
+ *   - LoRA: customLoras из loras.json (правка 1162: встроенной турбо-лоры нет)
  *   - Pass 1: сэмплер + планировщик на выбор (default euler / simple, правки 67, 70)
  *     BasicScheduler (steps) — (правка 802) без SplitSigmas, полное расписание
  *   - Pass 2: сэмплер на выбор (default euler, правки 68–69) / ManualSigmas
@@ -232,11 +233,13 @@ export interface MiniMaxH3Params {
   pass1Sampler?: string
   /** (правка 70) Pass 1 scheduler (default 'simple'). Must be one of PASS1_SCHEDULERS. */
   pass1Scheduler?: string
-  /** @deprecated Турбо-лора идёт через customLoras; шаблон это поле не читает. */
+  /** @deprecated (правка 1162) Турбо-лора убрана из студии. Поля оставлены
+   *  только чтобы старые сайдкары («Повторить») и очереди могли их прислать —
+   *  шаблон их НЕ читает. */
   turboLoraStrength?: number
-  /** @deprecated Турбо-лора идёт через customLoras; шаблон это поле не читает. */
+  /** @deprecated (правка 1162) см. turboLoraStrength. */
   turboLoraName?: string
-  /** @deprecated Турбо-лора идёт через customLoras; шаблон это поле не читает. */
+  /** @deprecated (правка 1162) см. turboLoraStrength. */
   turboLoraEnabled?: boolean
   /** (правка 168) Разреженное внимание (Sol-Attn) — ускоряет длинные последовательности.
    *  Короткие (< min_tokens) остаются плотными автоматически. Default true. */
@@ -313,8 +316,9 @@ export interface MiniMaxH3Params {
        генерацию дорожка всегда идёт со 100% уровнем. Поле оставлено: старые
        сайдкары («Повторить») и очереди могут его присылать — оно игнорируется. */
   refAudioVolumes?: Array<number | undefined>
-  /* ── Custom LoRAs (chained after turbo LoRA) ── */
-  /** Custom LoRAs to apply after the built-in turbo LoRA. */
+  /* ── Custom LoRAs ── */
+  /** Custom LoRAs to apply (правка 1162: встроенной турбо-лоры нет, цепочка
+   *  начинается сразу с пользовательских лор). */
   /**
    * (правка 1153) Сила refiner-LoRA Open-Regenerate 2K для Pass 2
    * двухпроходной генерации (0 = выключена). Патчим ТОЛЬКО pass 2:
@@ -325,7 +329,7 @@ export interface MiniMaxH3Params {
    *  превращает его в refinerLoraStrength, если режим это поддерживает. */
   refinerDetail?: number
   customLoras?: Array<{ name: string; strength: number }>
-  /** Diffusion model filename (default: minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors). */
+  /** Diffusion model filename (default: Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors). */
   diffusionModel?: string
   /** (правка 91) Подпапка вывода (папка проекта галереи; '' = общая).
    *  Уходит в filename_prefix ноды VHS_VideoCombine как «folder/Minimax_Studio». */
@@ -1036,8 +1040,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   const pass1Scheduler = (PASS1_SCHEDULERS as readonly string[]).includes(p.pass1Scheduler || '')
     ? (p.pass1Scheduler as string)
     : DEFAULT_PASS1_SCHEDULER
-  // Турбо-лора — обычная запись customLoras (ON по умолчанию), как и
-  // пользовательские LoRA; порядок задаёт loras.json.
+  // (правка 1162) турбо-лоры нет: в цепочку идут только пользовательские LoRA,
+  // порядок задаёт loras.json.
 
   // ─── (правка 146) Режим генерации ───
   const mode: 'ref' | 't2v' | 'flf' | 'extend' = p.mode === 't2v' || p.mode === 'flf' || p.mode === 'extend' ? p.mode : 'ref'
@@ -1508,8 +1512,9 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
 
     '46:30': {
       inputs: {
-        // (правка 293) Дефолт — вернули основную модель (была лучше по качеству)
-        unet_name: p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors',
+        // (правка 1162) базовая модель — мердж Singularity × 10Eros-Max (int8);
+        // имя — из model-defaults.ts, чтобы реестр/селектор/шаблоны не разъезжались
+        unet_name: p.diffusionModel || DEFAULT_DIFFUSION_MODEL,
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',
@@ -1555,8 +1560,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       },
     } : {}),
 
-    // Турбо-лора — обычная запись customLoras (ON по умолчанию), как и
-    // пользовательские LoRA; порядок задаёт loras.json.
+    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA;
+    // порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     // Sigma Shift (receives last node in the LoRA chain)
     '46:38': {
@@ -2211,7 +2216,7 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   const sigmaVariant = pickSigmaVariant(p) // (правка 815: bypass-лестница при выключенном 3D)
   const pass2Sampler = p.pass2Sampler || 'euler'
 
-  // Model chain: UNET → [LowVRAM] → [Bounded] → [ChunkFF] → [custom LoRAs, incl. turbo] → SigmaShift → [Sparse] → Attention
+  // Model chain: UNET → [LowVRAM] → [Bounded] → [ChunkFF] → [custom LoRAs] → SigmaShift → [Sparse] → Attention
   const lowVram = p.lowVramAttention !== false
   // (правка 1089) Bounded attention и в продлении: pass 1 гоняет окна той же
   // геометрии, что «Генерация», и на 8 ГБ упирался в тот же QKV-пик.
@@ -2406,7 +2411,7 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
     '46:30': {
       inputs: {
         // (правка 293) Дефолт — вернули основную модель
-        unet_name: p.diffusionModel || 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors',
+        unet_name: p.diffusionModel || DEFAULT_DIFFUSION_MODEL,
         weight_dtype: 'default',
       },
       class_type: 'UNETLoader',

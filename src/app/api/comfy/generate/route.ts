@@ -9,7 +9,7 @@ import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { readStaged, deleteStaged } from '@/lib/staging'
 import { recordPendingMeta } from '@/lib/pending-meta'
 import { recordInflight } from '@/lib/inflight-journal'
-import { loadLoras, listLoraFiles, filterBrokenLoras, TURBO_LORA_NAME } from '@/lib/loras-config'
+import { loadLoras, listLoraFiles, filterBrokenLoras } from '@/lib/loras-config'
 import { getAppConfig } from '@/lib/app-config'
 import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1115)
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
@@ -440,35 +440,18 @@ export async function POST(req: NextRequest) {
     // (правка 89) Сверка с файлами на диске: запись в loras.json, файл
     // которой удалён вручную мимо приложения, — «призрак», ComfyUI упал бы
     // на загрузке несуществующей лоры. Такие записи молча пропускаем.
-    //
-    // Встроенная турбо-лора — обычная запись loras.json (включена по
-    // умолчанию) и идёт через ту же цепочку customLoras. Исключение:
-    // режим «Кадры» (flf) с добавленным аудио — там турбо-лора пропускается
-    // (аудио-гайд стабильнее без 4-шагового ускорителя). Обычные LoRA
-    // пользователя не фильтруются никогда, кроме физически битых файлов
-    // (правка 1046) — их ComfyUI не может загрузить.
-    const loraFiles = new Set(listLoraFiles())
-    const allEntries = loadLoras()
-    const flfWithAudio = body.mode === 'flf' && (body.refAudios?.length ?? 0) > 0
-    // ref + Audio Guide: как flf+audio, 4-шаговая турбо-лора мешает
-    // стабильности аудио-гайда — на время такого прогона её пропускаем.
-    const refAudioGuide = body.mode === 'ref' && body.audioGuide === true && (body.refAudios?.length ?? 0) > 0
     // (правка 1046) Повреждённые файлы (пустая/недокачанная LoRA) отсекаем:
     // ComfyUI падает на LoraLoaderModelOnly и обрывает промпт целиком.
+    //
+    // (правка 1162) Встроенной турбо-лоры больше нет: исчезли и специальное
+    // исключение «Кадры/Ref с аудио-гайдом» (там 4-шаговый ускоритель мешал
+    // стабильности голоса), и поля turboLora*. Теперь через customLoras идут
+    // только пользовательские лоры (рефайнер управляется ползунком
+    // «Детализация», retired-файлы отсекает loadLoras/listLoraFiles).
+    const loraFiles = new Set(listLoraFiles())
     const loraEntries = filterBrokenLoras(
-      allEntries.filter(
-        (e) =>
-          e.enabled &&
-          loraFiles.has(e.name) &&
-          !((flfWithAudio || refAudioGuide) && e.name === TURBO_LORA_NAME),
-      ),
+      loadLoras().filter((e) => e.enabled && loraFiles.has(e.name)),
     )
-    // Турбо-лора применяется через customLoras, а не отдельной нодой шаблона;
-    // поля оставляем согласованными на случай, если их прочитает другой код.
-    const turboEntry = allEntries.find((e) => e.name === TURBO_LORA_NAME)
-    body.turboLoraEnabled =
-      turboEntry?.enabled === true && loraFiles.has(TURBO_LORA_NAME) && !flfWithAudio && !refAudioGuide
-    body.turboLoraStrength = turboEntry?.strength ?? 1.0
     // (правка 89) Исходный промпт БЕЗ триггеров — уйдёт в метаданные,
     // иначе «Повторить генерацию» допишет триггеры к уже дописанному
     // промпту и они начнут накапливаться с каждым повтором.
@@ -652,6 +635,11 @@ export async function POST(req: NextRequest) {
         overBudget: vramPlan.overBudget,
         notes: vramPlan.notes,
       },
+      // (правка 1161) Честный ответ «легла ли refiner-LoRA в Pass 2»: 0 — нет
+      // (драфт, сила 0 или файла нет на диске). Клиент кладёт это значение в
+      // genParamsMap, и оно уходит в сайдкар: метаданные показывают лору только
+      // тогда, когда она реально была в графе.
+      applied_refiner_detail: body.refinerLoraStrength ?? 0,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
