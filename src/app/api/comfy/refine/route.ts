@@ -57,6 +57,31 @@ function metaRefsForSidecar(refs: Array<{ path: string; role: string }>) {
   return refs.map((r) => ({ type: 'image', path: r.path, role: r.role }))
 }
 
+/**
+ * (правка 1169) Свои референсы пользователя (файлы уже в ComfyUI input/ —
+ * клиент грузит их через /api/comfy/upload). Для файла с диска это
+ * единственные рефы, для галерейного источника — добавочные: они идут ПОСЛЕ
+ * рефов из метаданных, чтобы теги <Picture 1..k> исходного промпта не
+ * сдвинулись. Путь санитизируем basename'ом, как и остальные входы.
+ */
+function readUserRefImages(
+  raw: unknown,
+  inputDir: string,
+  max: number,
+): { ok: true; list: Array<{ path: string; role: string }> } | { ok: false; error: string } {
+  const list: Array<{ path: string; role: string }> = []
+  if (!Array.isArray(raw)) return { ok: true, list }
+  for (const item of raw.slice(0, Math.max(0, max))) {
+    const name = path.basename(String(item ?? ''))
+    if (!name) continue
+    if (!existsSync(path.join(inputDir, name))) {
+      return { ok: false, error: `Референс не найден в input: ${name}` }
+    }
+    list.push({ path: name, role: '' })
+  }
+  return { ok: true, list }
+}
+
 /** (правка 494) Мегапиксели → короткая сторона (чётная), с сохранением
  *  пропорций источника. Потолок 2160 = короткая сторона 4K. */
 function targetFromMp(srcW: number, srcH: number, mp: number): number {
@@ -768,6 +793,18 @@ export async function POST(req: NextRequest) {
     if (allMetaRefs.length !== metaRefImages.length) {
       console.warn(`[refine] ${allMetaRefs.length - metaRefImages.length} реф(ов) из меты отсутствует(ют) в input/ — пропускаем`)
     }
+    // (правка 1169) Добавочные референсы пользователя к галерейному видео:
+    // после мета-рефов, всего ≤8 слотов (девятый — первый кадр исходника).
+    const extraRefs = readUserRefImages(
+      body.refImages,
+      cfg.inputDir,
+      Math.max(0, 8 - metaRefImages.length),
+    )
+    if (!extraRefs.ok) {
+      if (copiedPath) await fs.unlink(copiedPath).catch(() => {})
+      return NextResponse.json({ error: extraRefs.error }, { status: 404 })
+    }
+    const refineRefImages = [...metaRefImages, ...extraRefs.list]
 
     // ─── (правки 376→382) Lossless-ветка: латент исходника из меты ───
     // Работает для ОБОИХ режимов («Целый» и «Частями», правка 382). Не works:
@@ -897,7 +934,7 @@ export async function POST(req: NextRequest) {
             ...sparse, // (правка 466)
             ...loraParams, // (правка 483)
             // (правка 311) Картинки-рефы из меты исходника (с ролями)
-            ...(metaRefImages.length > 0 && { refImages: metaRefImages }),
+            ...(refineRefImages.length > 0 && { refImages: refineRefImages }),
           }),
           // (правка 255) стадии = окна цепочки → прогресс 0–100 по кускам
           refineChunkStages(probe.frames, chunkSeconds),
@@ -934,7 +971,7 @@ export async function POST(req: NextRequest) {
           // (правка 305) число картинок-рефов из меты
           ...(metaRefImages.length > 0 && { meta_ref_count: metaRefImages.length }),
           // (правка 318) и сами референсы — якоря повторного рефайна
-          ...(metaRefImages.length > 0 && { references: metaRefsForSidecar(metaRefImages) }),
+          ...(refineRefImages.length > 0 && { references: metaRefsForSidecar(refineRefImages) }),
           // (правка 382) lossless-режим «Частями»
           ...(sourceLatent && { latent_source: sourceLatent }),
         })
@@ -1009,7 +1046,7 @@ export async function POST(req: NextRequest) {
         // источник из корня output → sub='' → общая папка, как раньше.
         outputSubfolder: outSub,
         // (правка 311) Картинки-рефы из меты исходника (с ролями)
-        ...(metaRefImages.length > 0 && { refImages: metaRefImages }),
+        ...(refineRefImages.length > 0 && { refImages: refineRefImages }),
       }),
     )
     if (!run.ok) {
@@ -1042,7 +1079,7 @@ export async function POST(req: NextRequest) {
         // (правка 309) число картинок-рефов из меты
         ...(metaRefImages.length > 0 && { meta_ref_count: metaRefImages.length }),
         // (правка 318) и сами референсы — якоря повторного рефайна
-        ...(metaRefImages.length > 0 && { references: metaRefsForSidecar(metaRefImages) }),
+        ...(refineRefImages.length > 0 && { references: metaRefsForSidecar(refineRefImages) }),
         // (правка 376) lossless-режим: рефайн стартовал с латента генерации
         ...(sourceLatent && { latent_source: sourceLatent }),
         prompt_source: promptSource,

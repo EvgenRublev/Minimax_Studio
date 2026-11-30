@@ -39,7 +39,6 @@
   "Какая diffusion-модель используется для генерации": "Which diffusion model is used for generation",
   "Канва (px)": "Canvas (px)",
   "Канва, в которой H3 перерисовывает лицо. 512 дешевле 768 примерно в 2.25 раза по latent-токенам; выше 768 — заметно дороже по VRAM и времени (максимум движка — 1344).": "The canvas H3 redraws the face on. 512 is about 2.25× cheaper than 768 in latent tokens; above 768 VRAM and time grow sharply (engine maximum is 1344).",
-  "Картинки, сохранённые в видео при генерации, плюс его первый кадр — они помогают сохранить персонажей, цвета и свет.": "Images stored with the video at generation time, plus its first frame — they keep characters, colours and lighting consistent.",
   "Качество (битрейт)": "Quality (bitrate)",
   "Качество (CRF)": "Quality (CRF)",
   "Клип из монтажки — результат вернётся и заменит его": "A clip from Montage — the result will come back and replace it",

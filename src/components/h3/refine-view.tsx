@@ -161,6 +161,13 @@ export function RefineView() {
   type MetaRef = { path: string; role: string }
   const [metaRefs, setMetaRefs] = useState<MetaRef[] | null>(null)
   const [metaLoading, setMetaLoading] = useState(false)
+  // (правка 1169) Промпт из сайдкара исходника — показываем его в свёрнутом
+  // виде и даём открыть/отредактировать: пустое поле = «как в метаданных».
+  const [metaPromptText, setMetaPromptText] = useState('')
+  const [promptOpen, setPromptOpen] = useState(false)
+  // (правка 1169) Сколько слотов <Picture 1..k> занято рефами из метаданных —
+  // свои референсы нумеруются после них и вместе с ними упираются в 8.
+  const metaRefCount = source && !source.inputSource ? (metaRefs?.length ?? 0) : 0
   // (правка 377) Наличие латента у источника: true → lossless-путь
   // (refine стартует с первозданного латента, без h264+VAE-потерь).
   const [latentOk, setLatentOk] = useState(false)
@@ -171,6 +178,8 @@ export function RefineView() {
     setMetaRefs(null)
     setLatentOk(false)
     setSrcLoop(false)
+    setMetaPromptText('')
+    setPromptOpen(false)
     if (!source || source.inputSource || !source.filename) return
     const sub = source.subfolder ?? ''
     const p = sub ? `${sub}/${source.filename}` : source.filename
@@ -180,6 +189,7 @@ export function RefineView() {
       .then(async (r) => {
         if (!r.ok) return null // 404 — нет сайдкара: тихо, без тостов
         return (await r.json()) as {
+          prompt?: string // (правка 1169) что пойдёт в рефайн из метаданных
           references?: Array<{ type?: string; path?: string; role?: string }>
           minimax_h3_references?: Array<{ type?: string; path?: string; role?: string }>
           generation_mode?: string
@@ -192,6 +202,8 @@ export function RefineView() {
         if (cancelled) return
         setLatentOk(meta?.latent_available === true)
         setSrcLoop(meta?.loop === true)
+        // (правка 1169) Промпт оригинала — для предпросмотра и правки.
+        setMetaPromptText(typeof meta?.prompt === 'string' ? meta!.prompt!.trim() : '')
         const list = Array.isArray(meta?.references) ? meta!.references!
           : Array.isArray(meta?.minimax_h3_references) ? meta!.minimax_h3_references!
           : []
@@ -249,10 +261,12 @@ export function RefineView() {
   // (правка 509) Картинки-референсы для источника с диска — паттерн вкладки
   // ControlNet: upload в ComfyUI input/, превью через /api/comfy/file.
   // Максимум 8: первый кадр исходника займёт девятый слот (refine-template).
+  // (правка 1169) Свои референсы теперь можно добавлять и к видео из галереи:
+  // они идут ПОСЛЕ рефов из метаданных (теги <Picture 1..k> не сдвигаются).
   const addRefFiles = useCallback(async (files: File[]) => {
     const images = files.filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|webp|bmp|tiff?)$/i.test(f.name))
     if (!images.length) { toast.error(t("Референсы — только картинки (png, jpg, webp)")); return }
-    const room = 8 - useRefineTarget.getState().userRefs.length
+    const room = 8 - metaRefCount - useRefineTarget.getState().userRefs.length
     if (room <= 0) { toast.error(t("Максимум 8 картинок-референсов")); return }
     if (images.length > room) toast.error(t("Максимум 8 референсов — добавлено {{p1}}", { p1: room }))
     setUploadingRefs(true)
@@ -273,11 +287,11 @@ export function RefineView() {
     } finally {
       setUploadingRefs(false)
     }
-  }, [])
+  }, [metaRefCount])
 
   // (правка 1006) Ctrl+V на вкладке добавляет картинку в референсы.
-  // Референсы у Refine доступны только для источника с диска (inputSource).
-  usePasteImageFiles(addRefFiles, Boolean(source?.inputSource))
+  // (правка 1169) Работает и для галереи, и для файла с диска.
+  usePasteImageFiles(addRefFiles, Boolean(source))
 
   const removeRef = useCallback((id: string) => {
     useRefineTarget.getState().removeUserRef(id)
@@ -671,50 +685,150 @@ export function RefineView() {
             </p>
           )}
 
-          {/* (правка 509) Источник с диска: метаданных нет — показываем
-              блок ручного ввода промпта и картинок-референсов (вместо
-              блока «Референсы из метаданных»). Промпт и рефы уходят в
-              воркфлоу как есть: рефы занимают слоты <Picture 1..N>,
-              первый кадр исходника добавляется последним. */}
-          {source && source.inputSource && (
-            <div className="space-y-2 rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2.5">
+          {/* (правка 509) Промпт. У файла с диска метаданных нет — поле ввода
+              сразу видно. У видео из галереи промпт берётся из сайдкара, но
+              (правка 1169) его можно открыть и отредактировать: пустое поле
+              по-прежнему означает «как в метаданных». */}
+          {source && (
+            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2.5')}>
               <Label
                 className="text-xs text-muted-foreground font-medium"
-                title={t("У файла с диска нет сохранённых метаданных — опишите сцену сами и, при желании, добавьте картинки-якоря (персонаж, локация, стиль).")}
+                title={source.inputSource
+                  ? t("У файла с диска нет сохранённых метаданных — опишите сцену сами и, при желании, добавьте картинки-якоря (персонаж, локация, стиль).")
+                  : t("Промпт берётся из метаданных оригинала. Откройте поле, чтобы посмотреть и поправить его: теги <Picture N> продолжают указывать на те же картинки.")}
               >
-                {t("Промпт и референсы")}
+                {source.inputSource ? t("Промпт и референсы") : t("Промпт для рефайна")}
               </Label>
-              <div className="relative">
-                <Textarea
-                  value={prompt}
-                  onChange={(e) => setPrompt(e.target.value)}
-                  placeholder={t("Опишите сцену: что происходит, персонажи, стиль, свет. Пусто — универсальный промпт детализации…")}
-                  disabled={uploadingRefs}
-                  className="min-h-[72px] resize-y bg-[var(--surface-2)] border-border text-xs pr-14"
-                />
-                {/* (правка 691) «Исправить промпт» + «Очистить» — правый верх
-                    поля, те же кнопки что на вкладках «Генерация»/«ControlNet».
-                    Refine — постобработка готового видео: задание уходит в
-                    generate-чат (у refine своего чата нет, правка 559). */}
-                <button
-                  type="button"
-                  onClick={() => setFixOpen(true)}
-                  title={t("Исправить промпт с ассистентом: напишите, что изменить — промпт и задание уйдут в чат")}
-                  className="absolute top-2 right-9 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-violet-300 hover:text-violet-200 transition-colors border border-violet-500/30 z-10 backdrop-blur-sm"
-                >
-                  <WandSparklesIcon className="w-3.5 h-3.5" />
-                </button>
-                {prompt.trim() && (
+              {!source.inputSource && !promptOpen && !prompt.trim() ? (
+                <div className="rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-2 space-y-1.5">
+                  <p
+                    className="text-[10px] leading-snug text-muted-foreground whitespace-pre-wrap break-words line-clamp-3"
+                    title={metaPromptText || undefined}
+                  >
+                    {metaLoading
+                      ? t("Чтение метаданных…")
+                      : metaPromptText || t("В метаданных промпта нет — пойдёт универсальный промпт детализации.")}
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!prompt.trim()) setPrompt(metaPromptText)
+                        setPromptOpen(true)
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[10px] text-violet-200 hover:bg-violet-500/20 transition-colors"
+                      title={t("Открыть промпт из метаданных в поле ввода и поправить его перед рефайном")}
+                    >
+                      <WandSparklesIcon className="w-3 h-3" />
+                      {t("Редактировать промпт")}
+                    </button>
+                    <span className="text-[10px] text-muted-foreground/70">
+                      {t("пусто — как в метаданных")}
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <div className="relative">
+                  <Textarea
+                    value={prompt}
+                    onChange={(e) => setPrompt(e.target.value)}
+                    placeholder={source.inputSource
+                      ? t("Опишите сцену: что происходит, персонажи, стиль, свет. Пусто — универсальный промпт детализации…")
+                      : t("Пусто — промпт из метаданных оригинала. Можно поправить его перед рефайном; теги <Picture N> остаются валидными…")}
+                    disabled={uploadingRefs}
+                    className="min-h-[72px] resize-y bg-[var(--surface-2)] border-border text-xs pr-14"
+                  />
+                  {/* (правка 691) «Исправить промпт» + «Очистить» — правый верх
+                      поля, те же кнопки что на вкладках «Генерация»/«ControlNet».
+                      Refine — постобработка готового видео: задание уходит в
+                      generate-чат (у refine своего чата нет, правка 559). */}
                   <button
                     type="button"
-                    onClick={() => setPrompt('')}
-                    title={t("Очистить поле промпта")}
-                    className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors border border-border/50 z-10 backdrop-blur-sm"
+                    onClick={() => setFixOpen(true)}
+                    title={t("Исправить промпт с ассистентом: напишите, что изменить — промпт и задание уйдут в чат")}
+                    className="absolute top-2 right-9 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-violet-300 hover:text-violet-200 transition-colors border border-violet-500/30 z-10 backdrop-blur-sm"
                   >
-                    <Trash2Icon className="w-3.5 h-3.5" />
+                    <WandSparklesIcon className="w-3.5 h-3.5" />
                   </button>
-                )}
-              </div>
+                  {prompt.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setPrompt('')}
+                      title={t("Очистить поле промпта")}
+                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors border border-border/50 z-10 backdrop-blur-sm"
+                    >
+                      <Trash2Icon className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {!source.inputSource && (promptOpen || !!prompt.trim()) && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] text-muted-foreground/70">
+                    {t("Пустое поле — промпт из метаданных оригинала.")}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => { setPrompt(''); setPromptOpen(false) }}
+                    className="text-[10px] text-muted-foreground hover:text-foreground transition-colors"
+                    title={t("Свернуть поле и вернуться к промпту из метаданных")}
+                  >
+                    {t("Вернуть промпт из метаданных")}
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* (правка 275) Референсы, которые реально подадутся в рефайн:
+              картинки из меты исходника (слоты <Picture 1..k>) + первый кадр
+              последним. (правка 1169) Свои картинки можно добавлять и к видео
+              из галереи — слоты продолжаются после мета-рефов. */}
+          {source && (
+            <div className="space-y-2">
+              <Label
+                className="text-xs text-muted-foreground font-medium"
+                title={source.inputSource
+                  ? t("Картинки-якоря (персонаж, локация, стиль). Первый кадр исходника подаётся отдельно последним слотом.")
+                  : t("Картинки, сохранённые в видео при генерации, плюс его первый кадр — они помогают сохранить персонажей, цвета и свет. Свои референсы добавляются после них.")}
+              >
+                {source.inputSource ? t("Свои референсы") : t("Референсы")}
+              </Label>
+              {!source.inputSource && (
+                metaLoading ? (
+                  <p className="text-[10px] text-muted-foreground">{t("Чтение метаданных…")}</p>
+                ) : metaRefs && metaRefs.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {metaRefs.map((r, i) => (
+                      <div
+                        key={`${r.path}-${i}`}
+                        title={r.path}
+                        className="relative w-14 rounded-md border border-purple-500/30 bg-[var(--surface-2)] overflow-hidden"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={`/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input&width=96`}
+                          alt=""
+                          loading="lazy"
+                          className="w-14 h-14 object-cover"
+                        />
+                        <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-mono text-cyan-300">
+                          P{i + 1}
+                        </span>
+                        <p className="px-1 py-0.5 text-[10px] leading-tight text-muted-foreground truncate">
+                          {r.role
+                            ? ({ identity: 'персонаж', scene: 'сцена', style: 'стиль', composition: 'композиция' } as Record<string, string>)[r.role] ?? r.role
+                            : r.path.split(/[\\/]/).pop()}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-muted-foreground">
+                    {t("Нет метаданных: якорем будет только первый кадр.")}
+                  </p>
+                )
+              )}
               <div
                 onDragOver={(e) => { e.preventDefault(); setRefsDragOver(true) }}
                 onDragLeave={() => setRefsDragOver(false)}
@@ -778,7 +892,7 @@ export function RefineView() {
                         <img src={r.previewUrl || comfyInputUrl(r.path, 200)} alt={r.name} className="w-full h-full object-cover" />
                       </RefPreviewThumb>
                       <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-cyan-300 pointer-events-none">
-                        P{i + 1}
+                        P{metaRefCount + i + 1}
                       </span>
                       <button
                         onClick={() => removeRef(r.id)}
@@ -790,56 +904,6 @@ export function RefineView() {
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
-          )}
-
-          {/* (правка 275) Референсы, которые реально подадутся в рефайн:
-              картинки из меты исходника (слоты <Picture 1..k>) + первый кадр
-              последним. Превью — из ComfyUI input/ через /api/comfy/file
-              (тот же механизм, что у чипов meta-dialog/generate-view). */}
-          {source && !source.inputSource && (
-            <div className="space-y-2">
-              <Label
-                className="text-xs text-muted-foreground font-medium"
-                title={t("Картинки, сохранённые в видео при генерации, плюс его первый кадр — они помогают сохранить персонажей, цвета и свет.")}
-              >
-                {t("Референсы из метаданных")}
-              </Label>
-              {metaLoading ? (
-                <p className="text-[10px] text-muted-foreground">{t("Чтение метаданных…")}</p>
-              ) : metaRefs && metaRefs.length > 0 ? (
-                <>
-                  <div className="flex flex-wrap gap-1.5">
-                    {metaRefs.map((r, i) => (
-                      <div
-                        key={`${r.path}-${i}`}
-                        title={r.path}
-                        className="relative w-14 rounded-md border border-purple-500/30 bg-[var(--surface-2)] overflow-hidden"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input&width=96`}
-                          alt=""
-                          loading="lazy"
-                          className="w-14 h-14 object-cover"
-                        />
-                        <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-mono text-cyan-300">
-                          P{i + 1}
-                        </span>
-                        <p className="px-1 py-0.5 text-[10px] leading-tight text-muted-foreground truncate">
-                          {r.role
-                            ? ({ identity: 'персонаж', scene: 'сцена', style: 'стиль', composition: 'композиция' } as Record<string, string>)[r.role] ?? r.role
-                            : r.path.split(/[\\/]/).pop()}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-[10px] text-muted-foreground">
-                  {t("Нет метаданных: якорем будет только первый кадр.")}
-                </p>
               )}
             </div>
           )}
@@ -903,13 +967,9 @@ export function RefineView() {
                   const locked = need > 0 && !isTierAvailable(`${p}p`, gpuGb)
                   return (
                     <SelectItem key={p} value={String(p)}>
-                      {p === 720
-                        ? t("720p (быстрее, безопаснее по VRAM)")
-                        : p === 1080
-                          ? t("1080p (медленнее, максимум детализации)")
-                          : locked
-                            ? t("{{p}}p — нужно ≥{{gb}} ГБ VRAM", { p, gb: need })
-                            : `${p}p`}
+                      {locked
+                        ? t("{{p}}p — нужно ≥{{gb}} ГБ VRAM", { p, gb: need })
+                        : `${p}p`}
                     </SelectItem>
                   )
                 })}
