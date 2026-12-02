@@ -335,6 +335,22 @@ const au = readBytes(join(ROOT, 'install', 'apply_update.ps1'))
 if (au) {
   const nonAscii = Array.from(au).filter((x) => x > 127).length
   ok(nonAscii === 0, `apply_update.ps1: ${nonAscii} не-ASCII байт (апдейтер должен работать на любой кодировке консоли)`)
+  const auTxt = au.toString('utf8')
+  // (правка 1172) PowerShell 5.1: вывод функции — это ВЕСЬ выходной поток, а Log()
+  // пишет в него свои строки. Поэтому Test-StagingManifest возвращает массив
+  // ['STAGING TAMPERED…', $false], и массив этот всегда truthy. Вызов обязан быть
+  // отдельной командой, а решение — браться из ПОСЛЕДНЕГО элемента. Иначе подмена
+  // staging-дерева фиксируется в логе, но обновление применяется (так и было).
+  ok(/\$manifestOk\s*=\s*\[bool\]\(@\(Test-StagingManifest\)\[-1\]\)/.test(auTxt),
+    'apply_update.ps1: вердикт берётся из последнего элемента вывода (а не из массива целиком)')
+  const tsm = auTxt.slice(auTxt.indexOf('function Test-StagingManifest {'))
+  const tsmBody = tsm.slice(0, tsm.indexOf('\r\n}\r\n'))
+  ok(!/\r\n\s*Log\s+['"][^\r\n]*$/.test(tsmBody),
+    'apply_update.ps1: каждый Log() внутри Test-StagingManifest обязан заканчиваться | Out-Null, иначе строка прилипает к возврату функции')
+  ok(!/(if|elseif)\s*\(\s*-not\s+\(Test-StagingManifest/.test(auTxt),
+    'apply_update.ps1: вызов Test-StagingManifest прямо в условии if/elseif — защита не работает')
+  ok(/foreach \(\$junk in @\('armed\.json'/.test(auTxt),
+    'apply_update.ps1: armed.json удаляется только после успешного применения')
 } else {
   fails.push('install/apply_update.ps1: файл не найден')
 }

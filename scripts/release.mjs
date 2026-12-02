@@ -112,13 +112,16 @@ if (!run('server i18n hooks check', process.execPath, ['scripts/check-server-i18
 // распаковка битых архивов (обрезанный zip, HTML вместо архива, осколки докачки)
 // и heartbeat статуса (заставка не должна считать долгий шаг мёртвым).
 // (правка 1157) + тест порядка шагов: пины comfy-aimdo нельзя звать раньше, чем
-// установлен python_embeded (чистые установки валились на шаге [4/9]). Сеть,
-// ГПУ и администратор не нужны; heartbeat-тест идёт ~30 с.
+// установлен python_embeded (чистые установки валились на шаге [4/9]).
+// (правка 1172) + тест апдейтера: подменённое .update\staging обязано блокировать
+// применение обновления (в PS 5.1 вывод Log() прилипал к возврату функции, и
+// защита срабатывала только в лог). Сеть, ГПУ и администратор не нужны;
+// heartbeat-тест идёт ~30 с.
 const powershell = process.env.SystemRoot
   ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : 'powershell.exe';
 for (const t of ['scripts/installer-integrity-test.ps1', 'scripts/installer-heartbeat-test.ps1',
-  'scripts/installer-core-pins-test.ps1']) {
+  'scripts/installer-core-pins-test.ps1', 'scripts/installer-staging-tamper-test.ps1']) {
   if (!existsSync(join(ROOT, t))) {
     console.error(`[release] нет ${t} — нечего проверять`);
     process.exit(1);

@@ -894,6 +894,25 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   }
 }
 
+// ── 13j) (правка 1172) апдейтер: подмена .update\\staging обязана блокировать
+//      обновление. Возврат функции в PowerShell 5.1 — ВЕСЬ выходной поток, а Log()
+//      пишет в него строки: без '| Out-Null' Test-StagingManifest возвращала массив
+//      ['STAGING TAMPERED…', $false], который всегда truthy, и защита (правка 925)
+//      срабатывала только в логе. Регресс-тест обязан существовать и запускаться.
+{
+  const updater = read('install/apply_update.ps1')
+  expect(/\$manifestOk = \[bool\]\(@\(Test-StagingManifest\)\[-1\]\)/.test(updater),
+    'apply_update.ps1: вердикт Test-StagingManifest берётся из последнего элемента вывода')
+  expect(!/(if|elseif)\s*\(\s*-not\s+\(Test-StagingManifest/.test(updater),
+    'apply_update.ps1: вызов Test-StagingManifest не должен стоять в скобках условия')
+  expect(/Log \('STAGING TAMPERED[^\r\n]*\| Out-Null/.test(updater),
+    'apply_update.ps1: Log() внутри Test-StagingManifest заглушён (| Out-Null)')
+  const tamperTest = read('scripts/installer-staging-tamper-test.ps1')
+  expect(/STAGING TAMPERED/.test(tamperTest), 'scripts/installer-staging-tamper-test.ps1: тест проверяет подмену staging')
+  const rel = read('scripts/release.mjs')
+  expect(/installer-staging-tamper-test\.ps1/.test(rel), 'scripts/release.mjs: тест подмены staging запускается при релизе')
+}
+
 if (problems.length) {
   console.error('\n[comfy-sync] ПРОВАЛ — связка обновления нод нарушена:')
   for (const p of problems) console.error('  FAIL  ' + p)

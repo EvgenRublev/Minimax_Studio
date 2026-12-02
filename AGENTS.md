@@ -134,12 +134,23 @@ ComfyUI/            ← comfyRoot == comfyCore
    sha256 всего бандла, версии из `install.ps1`/`package.json` против имён файлов
    бандла, наличие всей механики целостности, порядок шагов ядро→Python,
    кодировки `.ps1`). Уже вшит в `scripts/release.mjs` как обязательный шаг verify.
-4. **Поведенческие тесты** (все три в `scripts/release.mjs`, сеть/ГПУ/админ не
-   нужны, каждый вытаскивает реальные блоки из `install/install.ps1`):
+4. **Поведенческие тесты** (все четыре в `scripts/release.mjs`, сеть/ГПУ/админ не
+   нужны, каждый вытаскивает реальные блоки из `install/install.ps1` или
+   `install/apply_update.ps1`):
    `scripts/installer-integrity-test.ps1` — валидный zip, обрезанный zip, HTML
    вместо архива, осколки докачки; `scripts/installer-heartbeat-test.ps1` —
    заставка не считает долгий шаг мёртвым; `scripts/installer-core-pins-test.ps1`
-   (правка 1157) — пины ядра/comfy-aimdo нельзя звать раньше `python_embeded`.
+   (правка 1157) — пины ядра/comfy-aimdo нельзя звать раньше `python_embeded`;
+   `scripts/installer-staging-tamper-test.ps1` (правка 1172) — подменённое
+   `.update\staging` блокирует применение обновления.
+   **Инвариант апдейтера (правка 1172):** возврат функции в PowerShell 5.1 — это
+   ВЕСЬ её выходной поток, а `Log()` пишет в него строки. Поэтому `Log`-вызовы
+   внутри функций, чей результат проверяют, обязаны заканчиваться `| Out-Null`,
+   сам вызов не должен стоять в скобках `if/elseif`, а вердикт читается из
+   последнего элемента: `$manifestOk = [bool](@(Test-StagingManifest)[-1])`.
+   Иначе `Test-StagingManifest` возвращала массив `['STAGING TAMPERED…', $false]`
+   (всегда truthy): подмена `.update\staging` фиксировалась в логе, но обновление
+   применялось. Тот же класс ошибок, что с `| Out-Null` ниже.
    **Инвариант порядка шагов:** `python_embeded` появляется только на `[5/9]`;
    любой вызов `Install-ComfyCorePins` / `Confirm-ComfyAimdoPins` / `Invoke-Pip`
    на шаге `[4/9]` обязан иметь проверку `Test-Path $script:Python` внутри,

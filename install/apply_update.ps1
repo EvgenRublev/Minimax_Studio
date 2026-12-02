@@ -45,6 +45,9 @@ function Log($msg) {
     $line = ('{0} {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $msg)
     try { Add-Content -LiteralPath $logFile -Value $line -Encoding UTF8 } catch {}
     Write-Output $line
+    # (fix 1172) Write-Output makes every line part of the CALLER'S return value: a
+    # function that calls Log returns (messages..., value). Functions whose result is
+    # tested must pipe their Log() calls to Out-Null (see Test-StagingManifest).
 }
 
 function Copy-WithRetry($src, $dst, $label) {
@@ -132,20 +135,25 @@ function Get-StagingAggregateHash($base) {
 # restart-for-apply is detected here, BEFORE any file is copied. An armed.json
 # without a manifest (armed by an older version) skips the check.
 function Test-StagingManifest {
+    # (fix 1172) Every Log() here ends with '| Out-Null' ON PURPOSE. In PowerShell a
+    # function's return value is its WHOLE output stream, so a function that lets Log
+    # write to the pipeline returns ['STAGING TAMPERED...', $false] - and a non-empty
+    # array is ALWAYS truthy: the tamper check was logged but never blocked anything.
+    # Log still appends to apply_update.log, only the pipeline echo is silenced.
     $armedPath = Join-Path $upd 'armed.json'
-    if (-not (Test-Path -LiteralPath $armedPath)) { Log 'armed.json missing - skip integrity check'; return $true }
+    if (-not (Test-Path -LiteralPath $armedPath)) { Log 'armed.json missing - skip integrity check' | Out-Null; return $true }
     $armedObj = $null
-    try { $armedObj = Get-Content -LiteralPath $armedPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Log 'armed.json unreadable - skip integrity check'; return $true }
+    try { $armedObj = Get-Content -LiteralPath $armedPath -Raw -Encoding UTF8 | ConvertFrom-Json } catch { Log 'armed.json unreadable - skip integrity check' | Out-Null; return $true }
     if (-not ($armedObj.manifest -and $armedObj.manifest.algo -eq 'sha256-lines-v1' -and $armedObj.manifest.hash)) {
-        Log 'armed.json has no manifest (older version armed it) - skip integrity check'
+        Log 'armed.json has no manifest (older version armed it) - skip integrity check' | Out-Null
         return $true
     }
     $actual = Get-StagingAggregateHash $staging
     if ($actual -ne $armedObj.manifest.hash) {
-        Log ('STAGING TAMPERED: expected ' + $armedObj.manifest.hash + ' got ' + $actual)
+        Log ('STAGING TAMPERED: expected ' + $armedObj.manifest.hash + ' got ' + $actual) | Out-Null
         return $false
     }
-    Log 'staging integrity check ok'
+    Log 'staging integrity check ok' | Out-Null
     return $true
 }
 
@@ -184,11 +192,22 @@ if (-not (Test-Path -LiteralPath $stagedPkg)) {
         Log "staging version $pkgVer != requested $Version - abort"
     } elseif (-not (Test-Path -LiteralPath (Join-Path $staging '.next\BUILD_ID'))) {
         Log 'staging/.next/BUILD_ID missing - abort'
-    } elseif (-not (Test-StagingManifest)) {
-        # (fix 925) abort before ANY change: nothing has been copied yet at this point
-        Log 'staging integrity check failed - abort'
     } else {
-        $ok = $true
+        # (fix 1172) Root cause: a PowerShell function returns its WHOLE output
+        # stream, and Log() wrote into it, so Test-StagingManifest returned
+        # ['STAGING TAMPERED...', $false] - a non-empty array, always truthy. The
+        # condition '-not (Test-StagingManifest)' was therefore false and fix 925
+        # never blocked anything: tampering was logged, then the tree was applied.
+        # Now Log() inside that function is silenced, and the call is kept out of
+        # the condition parentheses with the verdict read from [-1] as defence in
+        # depth (in PS 5.1 a function call inside if(...) is statement-form too).
+        $manifestOk = [bool](@(Test-StagingManifest)[-1])
+        if (-not $manifestOk) {
+            # (fix 925) abort before ANY change: nothing has been copied yet at this point
+            Log 'staging integrity check failed - abort'
+        } else {
+            $ok = $true
+        }
     }
 }
 if (-not $ok) {
