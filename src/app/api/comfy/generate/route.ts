@@ -445,11 +445,9 @@ export async function POST(req: NextRequest) {
     // (правка 1046) Повреждённые файлы (пустая/недокачанная LoRA) отсекаем:
     // ComfyUI падает на LoraLoaderModelOnly и обрывает промпт целиком.
     //
-    // (правка 1162) Встроенной турбо-лоры больше нет: исчезли и специальное
-    // исключение «Кадры/Ref с аудио-гайдом» (там 4-шаговый ускоритель мешал
-    // стабильности голоса), и поля turboLora*. Теперь через customLoras идут
+    // (правка 1162) Встроенных лор в студии нет: через customLoras идут
     // только пользовательские лоры (рефайнер управляется ползунком
-    // «Детализация», retired-файлы отсекает loadLoras/listLoraFiles).
+    // «Детализация», а refiner-LoRA отсекает фильтр в loras-config).
     const loraFiles = new Set(listLoraFiles())
     const loraEntries = filterBrokenLoras(
       loadLoras().filter((e) => e.enabled && loraFiles.has(e.name)),
@@ -573,6 +571,10 @@ export async function POST(req: NextRequest) {
     // номерам кадров — окна их не проверяли).
     const allowAutoWindow = body.mode !== 'extend' && body.mode !== 'flf'
       && body.loop !== true && body.autoContextWindows !== false
+    // (правка 1171) Считаем, сколько LoRA реально сядет в граф: пользовательские
+    // (уже отфильтрованные «призраков»/битых) + refiner, если сила > 0. Патч
+    // поверх int8-весов стоит резидентной VRAM, и без этого план недооценён.
+    const loraPatchCount = loraEntries.length + ((body.refinerLoraStrength ?? 0) > 0 ? 1 : 0)
     const vramPlan = planH3Vram({
       width: genCanvas.w,
       height: genCanvas.h,
@@ -585,6 +587,7 @@ export async function POST(req: NextRequest) {
       tokenChunk: body.boundedTokenChunk,
       ffChunks: body.chunkFFChunks,
       autoWindow: allowAutoWindow,
+      loraPatches: loraPatchCount,
     })
     console.log(formatH3VramPlan(vramPlan))
     if (vramPlan.window) {
@@ -647,6 +650,7 @@ export async function POST(req: NextRequest) {
         frames: vramPlan.frames,
         peakGb: Number(vramPlan.peakGb.toFixed(2)),
         budgetGb: Number(vramPlan.budgetGb.toFixed(2)),
+        loraPatchGb: Number(vramPlan.loraPatchGb.toFixed(2)),
         window: vramPlan.window,
         overBudget: vramPlan.overBudget,
         notes: vramPlan.notes,

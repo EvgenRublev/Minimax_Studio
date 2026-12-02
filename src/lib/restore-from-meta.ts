@@ -67,7 +67,6 @@ interface MetaJson {
   pass2_sampler?: string
   pass1_sampler?: string
   pass1_scheduler?: string
-  turbo_lora_strength?: number
   minimax_h3_reference_detail?: string
   sparse_attention?: boolean // (правка 168)
   sparse_tau?: number // (правка 466)
@@ -240,9 +239,6 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     if (typeof params.pass1_scheduler === 'string' && params.pass1_scheduler) {
       patch.pass1Scheduler = params.pass1_scheduler
     }
-
-    // (правка 1162) turbo_lora_strength из старых сайдкаров игнорируется:
-    // встроенной турбо-лоры в студии нет, поля в сторе тоже нет.
 
     // VRAM / chunking
     if (typeof params.sparse_attention === 'boolean') {

@@ -27,8 +27,8 @@ export async function GET(req: NextRequest) {
   const blocked = localRequestGuard(req)
   if (blocked) return blocked
   try {
-    // (правка 1162) Турбо-лоры в студии нет: список — обычные пользовательские
-    // лоры из loras.json (refiner и retired-файлы отсекает listLoraFiles/loadLoras).
+    // (правка 1162) встроенных лор в студии нет: список — обычные пользовательские
+    // лоры из loras.json (refiner-LoRA отсекает isRefinerLoraName).
     void req
     // (правка 1153) refiner-LoRA управляется ползунком «Детализация», не списком
     const files = listLoraFiles().filter((n) => !isRefinerLoraName(n))
@@ -36,7 +36,7 @@ export async function GET(req: NextRequest) {
     const settingsMap = new Map(settings.map((e) => [e.name, e]))
 
     // Build the response: all files with their settings.
-    // (правка 1162) по умолчанию выключена ЛЮБАЯ лора — встроенной турбо нет.
+    // (правка 1162) по умолчанию выключена ЛЮБАЯ лора: студия не включает сама ни одну.
     const result = files.map((name) => {
       const s = settingsMap.get(name)
       return {
@@ -184,7 +184,7 @@ export async function POST(req: NextRequest) {
     // (правка 256) Только что ЗАГРУЖЕННАЯ лора включается сразу: загрузка —
     // само по себе намерение использовать (жалоба с YouTube «постоянно
     // забываю нажать включить»). Заводской сброс (resetLorasToDefaults)
-    // (правка 1162) не включает ничего: встроенной турбо-лоры нет.
+    // (правка 1162) не включает ничего: встроенных лор в студии нет.
     const entries = loadLoras()
     entries.push({ name: safeName, strength: 1.0, enabled: true })
     saveLoras(entries)
@@ -251,7 +251,7 @@ export async function PUT(req: NextRequest) {
     const entries = loadLoras()
     let entry = entries.find((e) => e.name === name)
     if (!entry) {
-      // (правка 1162) новая запись всегда выключена: встроенной турбо-лоры нет.
+      // (правка 1162) новая запись всегда выключена: ни одна лора не включается сама.
       entry = { name, strength: 1.0, enabled: false }
       entries.push(entry)
     }
@@ -327,7 +327,7 @@ export async function DELETE(req: NextRequest) {
   try {
     const body = await req.json()
     const { name, deleteFile } = body as { name: string; deleteFile?: boolean }
-    // (правка 95) Турбо-лора удаляется наравне с остальными: файл исчез
+    // (правка 95) Лора удаляется наравне с остальными: файл исчезает
     // из папки → generate-роут сам не включит её в workflow.
     if (!name) {
       return NextResponse.json({ error: 'Invalid LoRA name' }, { status: 400 })

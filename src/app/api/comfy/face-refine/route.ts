@@ -22,7 +22,7 @@ import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server'
 import { resolveFaceDetectors } from '@/lib/comfy/face-detectors'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
-// (правка 1162) loras-config из этого роута убран: турбо-лоры в Face Refine больше нет.
+// (правка 1162) Face Refine не подставляет лоры: встроенных лор в студии нет.
 import { st } from '@/lib/i18n/server'
 import { promisify } from 'util'
 import { execFile } from 'child_process'
@@ -42,7 +42,7 @@ const execFileAsync = promisify(execFile)
  *   seed?              — (-1 = random)
  *   canvas?            — канва H3, px (512 дешевле 768 в 2.25×). Default 512
  *   denoise?           — базовый denoise. Default 0.35
- *   steps?             — шаги (правка 1162: под турбо-лору было 4; сейчас Default 4
+ *   steps?             — шаги. Default 4 (быстрый режим)
  *   select?            — правило выбора субъекта
  *   selectIndex?       — номер лица в рейтинге правила
  *   facePoint?         — (правка 723) {x, y, frame}: клик по лицу в превью
@@ -331,10 +331,8 @@ export async function POST(req: NextRequest) {
       body.fallback === true && detectors.fallbackDetector ? detectors.fallbackDetector : 'none'
     const fallbackUnavailable = body.fallback === true && !detectors.fallbackDetector
 
-    // (правка 1162) Встроенной турбо-лоры в Face Refine больше нет: раньше здесь
-    // брали только её (шаги по умолчанию 4 были подобраны под неё). Теперь
-    // Face Refine идёт на базовой модели без LoRA — узел fr_lora в графе не
-    // ставится (он условный: p.lora не передан).
+    // (правка 1162) Face Refine идёт на базовой модели без LoRA: узел fr_lora
+    // условный (p.lora не передаётся), поэтому в графе его нет.
     const workflow = buildFaceRefineWorkflow({
       sourceVideo: inName,
       diffusionModel: cfg.diffusionModel || undefined,

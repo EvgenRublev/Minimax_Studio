@@ -512,9 +512,8 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     pass2_sampler: body.pass2Sampler || 'euler', // (правка 69)
     pass1_sampler: body.pass1Sampler || 'euler', // (правка 70)
     pass1_scheduler: body.pass1Scheduler || 'simple', // (правка 70)
-    // LoRA: цепочка customLoras (правка 1162: встроенной турбо-лоры в студии
-    // больше нет — базовая модель самодостаточна, в списке только пользовательские
-    // лоры). Сила каждой хранится в loras.json.
+    // LoRA: цепочка customLoras (правка 1162: встроенных лор в студии нет,
+    // в списке только пользовательские лоры). Сила каждой хранится в loras.json.
     minimax_h3_reference_detail: body.refImageSize || 'match', // (правка 58)
     sparse_attention: body.sparseAttention === true, // (правки 168→387) Sol-Attn default OFF
     // (правка 829) «Зациклено»: video_length выше — это ровно то, что в mp4
@@ -566,8 +565,7 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
           chunk_ff_threshold: body.chunkFFThreshold ?? 4096,
         }
       : {}),
-    // Фактически применённые LoRA (включая встроенную турбо-лору, если она
-    // не пропущена в flf+audio). Может быть пусто; MetaDialog «Ещё» удаляет поле.
+    // Фактически применённые LoRA. Может быть пусто; MetaDialog «Ещё» удаляет поле.
     // (правка 1161) refiner-LoRA — отдельная нода Pass 2, её в `customLoras`
     // нет; добавляем имя в список, чтобы по сайдкару было видно, что прогон
     // шёл с «Детализацией» (как в Refine и Tile Upscale).

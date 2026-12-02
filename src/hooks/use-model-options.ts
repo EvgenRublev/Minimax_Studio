@@ -23,14 +23,6 @@ export interface ModelOptions {
     | Array<{ value: string; label: string; size_hint?: string; recommended?: boolean }>
     | null
   minimax_h3_text_encoder_default?: string | null
-  minimax_h3_turbo?: {
-    filename: string
-    label?: string
-    steps?: number
-    weight?: number
-    experimental?: boolean
-    guide?: string
-  } | null
   minimax_h3_runtime_advisory?: string | null
   resolution_presets?: Record<string, unknown> | null
   resolution_preset_order?: string[] | null
@@ -61,7 +53,7 @@ interface UseModelOptionsResult {
 
 /**
  * Fetches UI-relevant options for a model (resolutions, encoder variants,
- * turbo preset, reference limits, frame ranges, defaults) from WanGP.
+ * reference limits, frame ranges, defaults) from WanGP.
  * Refetches whenever modelType changes; empty modelType → idle.
  */
 export function useModelOptions(modelType: string | null | undefined): UseModelOptionsResult {

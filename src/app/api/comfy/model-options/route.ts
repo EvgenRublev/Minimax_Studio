@@ -49,7 +49,6 @@ export async function GET(req: NextRequest) {
     frames_maximum: 719,
     frames_steps: 17,
     default_num_inference_steps: 4,
-    turbo_available: true,
     // (правка 124) Значения = ТОЧНОЕ итоговое разрешение (короткая сторона
     // = качество, соотношение точное). Генерация идёт чуть крупнее (каждая
     // ось поднята до кратного 32), в конце — кроп ровно до этого номинала:

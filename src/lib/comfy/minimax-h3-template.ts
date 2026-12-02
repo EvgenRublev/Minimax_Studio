@@ -18,7 +18,7 @@ import { FREE_MAX_MP_4K } from './resolution-tiers'
  *  SageAttn and SLA patches were removed in favour of --use-ck-attention)
  *
  * Defaults (overridable via MiniMaxH3Params):
- *   - LoRA: customLoras из loras.json (правка 1162: встроенной турбо-лоры нет)
+ *   - LoRA: customLoras из loras.json (правка 1162: встроенных лор в студии нет)
  *   - Pass 1: сэмплер + планировщик на выбор (default euler / simple, правки 67, 70)
  *     BasicScheduler (steps) — (правка 802) без SplitSigmas, полное расписание
  *   - Pass 2: сэмплер на выбор (default euler, правки 68–69) / ManualSigmas
@@ -235,14 +235,6 @@ export interface MiniMaxH3Params {
   pass1Sampler?: string
   /** (правка 70) Pass 1 scheduler (default 'simple'). Must be one of PASS1_SCHEDULERS. */
   pass1Scheduler?: string
-  /** @deprecated (правка 1162) Турбо-лора убрана из студии. Поля оставлены
-   *  только чтобы старые сайдкары («Повторить») и очереди могли их прислать —
-   *  шаблон их НЕ читает. */
-  turboLoraStrength?: number
-  /** @deprecated (правка 1162) см. turboLoraStrength. */
-  turboLoraName?: string
-  /** @deprecated (правка 1162) см. turboLoraStrength. */
-  turboLoraEnabled?: boolean
   /** (правка 168) Разреженное внимание (Sol-Attn) — ускоряет длинные последовательности.
    *  Короткие (< min_tokens) остаются плотными автоматически. Default true. */
   sparseAttention?: boolean
@@ -319,7 +311,7 @@ export interface MiniMaxH3Params {
        сайдкары («Повторить») и очереди могут его присылать — оно игнорируется. */
   refAudioVolumes?: Array<number | undefined>
   /* ── Custom LoRAs ── */
-  /** Custom LoRAs to apply (правка 1162: встроенной турбо-лоры нет, цепочка
+  /** Custom LoRAs to apply (правка 1162: встроенных лор нет, цепочка
    *  начинается сразу с пользовательских лор). */
   /**
    * (правка 1153) Сила refiner-LoRA Open-Regenerate 2K для Pass 2
@@ -331,7 +323,7 @@ export interface MiniMaxH3Params {
    *  превращает его в refinerLoraStrength, если режим это поддерживает. */
   refinerDetail?: number
   customLoras?: Array<{ name: string; strength: number }>
-  /** Diffusion model filename (default: Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors). */
+  /** Diffusion model filename (default — из model-defaults.ts: FastH3 VSA DataFree int8 convrot). */
   diffusionModel?: string
   /** (правка 91) Подпапка вывода (папка проекта галереи; '' = общая).
    *  Уходит в filename_prefix ноды VHS_VideoCombine как «folder/Minimax_Studio». */
@@ -1049,7 +1041,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   const pass1Scheduler = (PASS1_SCHEDULERS as readonly string[]).includes(p.pass1Scheduler || '')
     ? (p.pass1Scheduler as string)
     : DEFAULT_PASS1_SCHEDULER
-  // (правка 1162) турбо-лоры нет: в цепочку идут только пользовательские LoRA,
+  // (правка 1162) встроенных лор нет: в цепочку идут только пользовательские LoRA,
   // порядок задаёт loras.json.
 
   // ─── (правка 146) Режим генерации ───
@@ -1521,7 +1513,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
 
     '46:30': {
       inputs: {
-        // (правка 1162) базовая модель — мердж Singularity × 10Eros-Max (int8);
+        // (правка 1170) базовая модель — FastH3 VSA DataFree (int8 convrot);
         // имя — из model-defaults.ts, чтобы реестр/селектор/шаблоны не разъезжались
         unet_name: p.diffusionModel || DEFAULT_DIFFUSION_MODEL,
         weight_dtype: 'default',
@@ -1569,7 +1561,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       },
     } : {}),
 
-    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA;
+    // (правка 1162) встроенных лор нет — в цепочке только пользовательские LoRA;
     // порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     // Sigma Shift (receives last node in the LoRA chain)

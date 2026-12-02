@@ -202,9 +202,8 @@ export interface RefineParams {
   refImageSize?: 'match' | 'max'
   /** (правка 386) Формат/качество видео-выхода ([video] config.ini). */
   videoFormat?: VideoFormatSettings
-  /** (правка 483) Пользовательские LoRA из настроек — цепочкой customLoras
-   *  вместе с турбо-лорой (обычная запись, ON по умолчанию), как во
-   *  вкладке «Генерация» (правка 44). */
+  /** (правка 483) Пользовательские LoRA из настроек — цепочкой customLoras,
+   *  как во вкладке «Генерация» (правка 44). */
   customLoras?: Array<{ name: string; strength: number }>
   /** (правка 483) Суффикс промпта (триггерные слова включённых LoRA) —
    *  дописывается в самый конец conditioning-промпта, после подписей
@@ -520,8 +519,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
 
     ...modelNodes,
 
-    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
-    // пользовательские LoRA; порядок задаёт loras.json.
+    // (правка 1162) встроенных лор нет — в цепочке только пользовательские LoRA;
+    // порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     '46:38': {
       inputs: { shift_video: 12, shift_audio: 3, model: getLastLoraOutput(p.customLoras, modelSrc) },
@@ -1427,8 +1426,7 @@ export interface ChunkedRefineParams {
   refImageSize?: 'match' | 'max'
   /** (правка 386) Формат/качество видео-выхода ([video] config.ini). */
   videoFormat?: VideoFormatSettings
-  /** (правка 483) LoRA из настроек — цепочкой customLoras (включая
-   *  турбо-лору, если она включена), как в buildRefineWorkflow. */
+  /** (правка 483) LoRA из настроек — цепочкой customLoras, как в buildRefineWorkflow. */
   customLoras?: Array<{ name: string; strength: number }>
   /** (правка 483) Суффикс промпта (триггеры LoRA) — дописывается в промпт
    *  КАЖДОГО окна цепочки (и сюжетный окна 0, и якорные окон 1+), иначе
@@ -1762,8 +1760,8 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       _meta: { title: 'VAE (audio)' },
     },
     ...modelNodes,
-    // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
-    // пользовательские LoRA; порядок задаёт loras.json.
+    // (правка 1162) встроенных лор нет — в цепочке только пользовательские LoRA;
+    // порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
     '46:38': {
       inputs: { shift_video: 12, shift_audio: 3, model: getLastLoraOutput(p.customLoras, modelSrc) },

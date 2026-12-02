@@ -142,5 +142,5 @@
   "MiniMax H3 (видео + аудио), ComfyUI": "MiniMax H3 (video + audio), ComfyUI",
   "whisper.cpp (CPU), локально": "whisper.cpp (CPU), local",
   "Применяется сразу, без перезапуска. Переведены интерфейс, уведомления, сообщения сервера и раздел «Обучение»; ответы Ассистента остаются на русском.": "Applies immediately, without a restart. The interface, notifications, server messages and the Learn section are translated; Assistant replies stay in Russian.",
-  "Встроенной турбо-лоры в студии больше нет — базовая модель самодостаточна. Поэтому ни одна LoRA по умолчанию не включена: включите нужные вручную.": "There is no built-in turbo LoRA in the studio any more — the base model is self-sufficient. That is why no LoRA is enabled by default: turn the ones you need on manually."
+  "Ни одна LoRA по умолчанию не включена: включите нужные вручную.": "No LoRA is enabled by default: turn on the ones you need manually."
 }

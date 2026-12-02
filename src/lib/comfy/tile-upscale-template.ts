@@ -28,8 +28,8 @@ import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora' // (п�
  * Модели (наши аналоги):
  *   VAE:      minimax_h3_video_vae_int8_convrot.safetensors
  *   CLIP:     qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors
- *   UNET:     Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors
- *   LoRA:     пользовательские из loras.json (правка 1162: турбо-лоры нет)
+ *   UNET:     базовая модель из model-defaults.ts (FastH3 VSA DataFree int8 convrot)
+ *   LoRA:     пользовательские из loras.json (правка 1162: встроенных лор нет)
  *   Upscaler: minimax_h3_latent_upscaler_3d_fp16.safetensors
  */
 
@@ -99,8 +99,7 @@ export interface TileUpscaleParams {
    *  fade/overlap_mode/blend/brightness_match (overlap задаёт только
    *  геометрию рамп). Default true. */
   syncTiles?: boolean
-  /** (правка 483) LoRA из настроек — цепочкой customLoras (включая
-   *  турбо-лору, если она включена), до AdaLN-фикса и SigmaShift. */
+  /** (правка 483) LoRA из настроек — цепочкой customLoras, до AdaLN-фикса и SigmaShift. */
   customLoras?: Array<{ name: string; strength: number }>
   /**
    * (правка 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
@@ -291,8 +290,8 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
   const minTile = snap32(256)
 
   // Model chain: UNET → [custom LoRAs] → SigmaShift
-  // (правка 1162) турбо-лоры нет — в цепочке только пользовательские LoRA. Как и
-  // пользовательские LoRA; порядок задаёт loras.json.
+  // (правка 1162) встроенных лор нет — в цепочке только пользовательские LoRA;
+  // порядок задаёт loras.json.
   let modelSrc: [string, number] = ['tu_unet', 0]
   const modelNodes: Record<string, unknown> = {}
 

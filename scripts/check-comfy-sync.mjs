@@ -783,14 +783,26 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'tile-upscale/route: сила передаётся в шаблон')
 
   // (правка 1158) Значения силы — отдельные на каждый режим.
+  // (правка 1170) Заводская сила: 0 в генерации и Refine, 0.5 в Tile Upscale.
   expect(/refinerDetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/gen-store.ts')),
     'gen-store: дефолт «Детализации» берётся из REFINER_LORA_STRENGTH_DEFAULT')
   expect(/\bdetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/refine-target-store.ts')),
     'refine-target-store: своя «Детализация» вкладки Refine')
-  expect(/\bdetail: REFINER_LORA_STRENGTH_DEFAULT/.test(read('src/lib/tile-upscale-target-store.ts')),
-    'tile-upscale-target-store: своя «Детализация» вкладки Tile Upscale')
-  expect(/export const REFINER_LORA_STRENGTH_DEFAULT = 0\.5/.test(read('src/lib/comfy/refiner-lora.ts')),
-    'refiner-lora: заводская сила 0.5 (50%), а не 1.0')
+  expect(/\bdetail: REFINER_LORA_STRENGTH_TILE_DEFAULT/.test(read('src/lib/tile-upscale-target-store.ts')),
+    'tile-upscale-target-store: «Детализация» Tile Upscale обязана брать TILE_DEFAULT (0.5), а не общий дефолт 0')
+  expect(/export const REFINER_LORA_STRENGTH_DEFAULT = 0\b/.test(read('src/lib/comfy/refiner-lora.ts')),
+    'refiner-lora: заводская сила по умолчанию обязана быть 0 (правка 1170: лора не легла сама)')
+  expect(/export const REFINER_LORA_STRENGTH_TILE_DEFAULT = 0\.5/.test(read('src/lib/comfy/refiner-lora.ts')),
+    'refiner-lora: нет REFINER_LORA_STRENGTH_TILE_DEFAULT = 0.5 для Tile Upscale')
+  // (правка 1170) Миграция gen-store: старый дефолт 0.5 → 0, но тронутые вручную
+  // значения не трогаем. Литерал 0.5 в миграции 13 обязателен: константа с тех
+  // пор 0, а миграция должна помнить ИСТОРИЧЕСКОЕ значение.
+  const genStore = read('src/lib/gen-store.ts')
+  expect(/if \(oldVersion < 13 && state\?\.video && state\.video\.refinerDetail === 1\) \{\s*\n\s*state\.video = \{ \.\.\.state\.video, refinerDetail: 0\.5 \}/.test(genStore),
+    'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
+  expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
+    'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
+  expect(/version: 15,/.test(genStore), 'gen-store: версия стора не поднята до 15')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -815,21 +827,25 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect((lorasCfg.match(/!isRefinerLoraName/g) || []).length >= 2,
     'loras-config: refiner-LoRA фильтруется только в одном месте (loras.json ИЛИ обход папки), значит из второго она протечёт в Tile/Face/ControlNet')
 
-  // 13i. (правка 1162) Базовая модель — Singularity × 10Eros-Max (PRISM int8),
-  // встроенная турбо-лора выведена из студии. Имена старой модели и турбо-лоры
-  // больше не должны встречаться в коде: иначе где-то останется старый дефолт
-  // UNETLoader (ComfyUI падает на отсутствующем файле) или лора, которую мы
-  // больше не качаем.
+  // 13i. (правки 1162, 1170) Базовая модель — FastH3 VSA DataFree (4-step int8
+  //      convrot), мердж PRISM — альтернатива с optional: true. Встроенных лор
+  //      в студии нет (1162): ни одна лора не включается сама.
+  //      Имена файлов обязаны жить только в model-defaults.ts: иначе где-то
+  //      останется зашитый дефолт UNETLoader и ComfyUI упадёт на отсутствующем
+  //      файле, а реестр и шаблоны разъедутся.
   {
-    const OLD_DIFFUSION = 'minimax_h3_fastvideo_vsa_datafree'
-    const TURBO = 'minimax_h3_ref2v_turbo_4step'
+    const BASE_DIFFUSION = 'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors'
+    const ALT_DIFFUSION = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors'
     const md = read('src/lib/comfy/model-defaults.ts')
-    expect(/export const DEFAULT_DIFFUSION_MODEL = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8\.safetensors'/.test(md),
-      'model-defaults: базовая модель не задана (Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8)')
-    expect(new RegExp(`'${TURBO}_v0\\.1_comfyui_bf16\\.safetensors'`).test(md),
-      'model-defaults: турбо-лора не помечена как retired (её надо фильтровать)')
+    expect(new RegExp(`export const DEFAULT_DIFFUSION_MODEL =\\s*\\n?\\s*'${BASE_DIFFUSION}'`).test(md),
+      'model-defaults: базовая модель не FastH3 VSA DataFree (правка 1170)')
+    expect(new RegExp(`export const ALT_DIFFUSION_MODEL = '${ALT_DIFFUSION}'`).test(md),
+      'model-defaults: нет ALT_DIFFUSION_MODEL — мердж PRISM должен остаться альтернативой')
+    expect(!/RETIRED_LORA_FILES|isRetiredLoraName/.test(md),
+      'model-defaults: в справочнике снова появился список «выведенных» лор — студия не должна молча прятать файлы пользователя')
 
-    // Ни имени старой модели, ни имени турбо-лоры вне model-defaults.
+    // Имена файлов вне model-defaults запрещены (реестр обязан интерполировать
+    // константы), иначе дефолты разъедутся.
     for (const f of [
       'src/lib/models-config.ts',
       'src/lib/loras-config.ts',
@@ -842,8 +858,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'src/lib/comfy/face-refine-template.ts',
     ]) {
       const src = read(f)
-      expect(!src.includes(OLD_DIFFUSION), `${f}: осталось зашитым имя старой базовой модели`)
-      expect(!src.includes(TURBO), `${f}: осталось зашитым имя турбо-лоры`)
+      expect(!src.includes(BASE_DIFFUSION), `${f}: имя базовой модели зашито в обход model-defaults`)
+      expect(!src.includes(ALT_DIFFUSION), `${f}: имя модели PRISM зашито в обход model-defaults`)
     }
 
     for (const f of [
@@ -858,20 +874,23 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'diffusion-models/route: дефолт селектора не из model-defaults')
 
     const reg = read('src/lib/models-config.ts')
-    expect(!/id: 'lora_turbo'/.test(reg), 'models-config: турбо-лора всё ещё в реестре обязательных моделей')
+    expect(/id: 'lora_open_regenerate_2k'/.test(reg),
+      'models-config: refiner-LoRA пропала из реестра — режимы с «Детализацией» не найдут файл')
     expect(/id: 'diffusion'[\s\S]{0,900}diffusion_models\/\$\{DEFAULT_DIFFUSION_MODEL\}/.test(reg),
       'models-config: базовая модель в реестре не берёт имя из model-defaults')
+    // (правка 1170) PRISM в реестре обязана быть альтернативой: иначе «Скачать
+    // всё» и жёлтый баннер снова требуют 20.3 ГБ у всех подряд.
+    expect(/id: 'diffusion_prism'[\s\S]{0,900}diffusion_models\/\$\{ALT_DIFFUSION_MODEL\}[\s\S]{0,400}optional: true/.test(reg),
+      'models-config: модель PRISM есть в реестре, но не помечена optional: true (её начнут качать все)')
+    expect(/import \{ ALT_DIFFUSION_MODEL, DEFAULT_DIFFUSION_MODEL \}/.test(reg),
+      'models-config: ALT_DIFFUSION_MODEL не импортируется из model-defaults')
 
-    // Турбо-лора фильтруется во всех точках чтения (loras.json, обход папки,
-    // сброс к заводским) — иначе «Повторить» из старого сайдкара вернёт её в граф.
-    expect((lorasCfg.match(/isRetiredLoraName/g) || []).length >= 3,
-      'loras-config: fewer than 3 filters for retired LoRAs — турбо-лора протечёт в воркфлоу')
-    expect(!/TURBO_LORA_NAME/.test(lorasCfg),
-      'loras-config: TURBO_LORA_NAME всё ещё экспортируется')
-    expect(!/turboLoraStrength:\s*number/.test(read('src/lib/gen-store.ts')),
-      'gen-store: поле turboLoraStrength вернулось в тип состояния стора')
-    expect(!/body\.turboLoraEnabled|body\.turboLoraStrength/.test(read('src/app/api/comfy/generate/route.ts')),
-      'generate/route: турбо-лора снова пишется в параметры задачи')
+    // (правка 1162) Студия не включает ни одну лору автоматически: в loras-config
+    // нет записей с enabled: true, а в сторах — поля силы встроенной лоры.
+    expect(!/enabled:\s*true/.test(lorasCfg),
+      'loras-config: появилась лора, которую программа включает сама')
+    expect((lorasCfg.match(/isRefinerLoraName/g) || []).length >= 2,
+      'loras-config: refiner-LoRA фильтруется только в одном месте — она протечёт в Tile/Face/ControlNet')
   }
 }
 

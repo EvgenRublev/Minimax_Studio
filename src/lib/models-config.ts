@@ -4,8 +4,10 @@
  *
  * (правка 1162) Имя базовой диффузионной модели — из model-defaults.ts, чтобы
  * реестр, селектор моделей и шаблоны воркфлоу ссылались на одну строку.
+ * (правка 1170) Базовая модель — FastH3 VSA DataFree, мердж PRISM — альтернатива
+ * с optional: true.
  */
-import { DEFAULT_DIFFUSION_MODEL } from './comfy/model-defaults'
+import { ALT_DIFFUSION_MODEL, DEFAULT_DIFFUSION_MODEL } from './comfy/model-defaults'
 
 export interface ModelDef {
   id: string
@@ -53,18 +55,31 @@ export interface ModelDef {
 export const MODELS: ModelDef[] = [
   {
     id: 'diffusion',
-    // (правка 1162) Новая базовая модель: мердж Singularity × 10Eros-Max (PRISM),
-    // int8. Старая FastH3 VSA DataFree 4-step + турбо-лора убраны из студии:
-    // мердж самодостаточен, отдельная turbo-лора ему не нужна.
-    // Имя файла — из @/lib/comfy/model-defaults, чтобы реестр, селектор и
-    // шаблоны воркфлоу не разъезжались.
-    label: 'Diffusion Model (Singularity × 10Eros-Max PRISM INT8)',
+    // (правка 1170) Базовая модель студии снова FastH3 VSA DataFree (4-step,
+    // int8 convrot): мердж Singularity × 10Eros-Max оказался хуже в части
+    // сценариев. Имя — из model-defaults.ts, чтобы реестр/селектор/шаблоны
+    // не разъезжались.
+    label: 'Diffusion Model (FastH3 VSA DataFree 4-step INT8 ConvRot)',
     relPath: `diffusion_models/${DEFAULT_DIFFUSION_MODEL}`,
-    url: `https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM/resolve/main/${DEFAULT_DIFFUSION_MODEL}?download=true`,
+    url: `https://huggingface.co/Kijai/MiniMax-H3-experimental/resolve/main/${DEFAULT_DIFFUSION_MODEL}?download=true`,
+    // Ровно размер файла (проверено по файлу, скачанному с HF): 22 898 594 920 байт.
+    sizeBytes: 22898594920,
+    sizeLabel: '~22.9 GB',
+    category: 'diffusion',
+  },
+  {
+    // (правка 1170) Бывшая базовая модель 7.3.3 (правка 1162) — теперь
+    // альтернатива: панель её показывает, «Скачать всё» и жёлтый баннер НЕ
+    // требуют (optional). Кто уже скачал — та же модель остаётся в селекторе.
+    id: 'diffusion_prism',
+    label: 'Diffusion Model (Singularity × 10Eros-Max PRISM INT8, альтернативная)',
+    relPath: `diffusion_models/${ALT_DIFFUSION_MODEL}`,
+    url: `https://huggingface.co/OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM/resolve/main/${ALT_DIFFUSION_MODEL}?download=true`,
     // Ровно размер файла (проверено по файлу, скачанному с HF): 20 285 875 632 байт.
     sizeBytes: 20285875632,
     sizeLabel: '~20.3 GB',
     category: 'diffusion',
+    optional: true,
   },
   {
     id: 'text_encoder',

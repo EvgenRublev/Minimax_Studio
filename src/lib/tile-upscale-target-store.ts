@@ -7,7 +7,7 @@
  * событие 'h3:goto-tile-upscale'. TileUpscaleView забирает цель.
  */
 import { create } from 'zustand'
-import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
+import { REFINER_LORA_STRENGTH_TILE_DEFAULT } from '@/lib/comfy/refiner-lora' // (правки 1158, 1170)
 
 export interface TileUpscaleTarget {
   filename: string
@@ -61,7 +61,7 @@ const DEFAULT_PARAMS: TileUpscaleUiParams = {
   temporalOverlap: 34,
   anchorStrength: 0.999,
   syncTiles: true,
-  detail: REFINER_LORA_STRENGTH_DEFAULT, // (правка 1158) «Детализация», 50%
+  detail: REFINER_LORA_STRENGTH_TILE_DEFAULT, // (правки 1158, 1170) «Детализация» — 50% только здесь
 }
 
 interface TileUpscaleState {

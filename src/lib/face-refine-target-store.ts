@@ -62,7 +62,7 @@ export interface FaceRefineUiParams {
   canvas: number
   /** Базовый denoise. H3 — flow matching со сдвигом 12: 0.25 → sigma 0.800. */
   denoise: number
-  /** Шаги сэмплирования (должны совпадать с турбо-лорой). */
+  /** Шаги сэмплирования. */
   steps: number
   /** Правило выбора субъекта. */
   select: FaceSelectMode

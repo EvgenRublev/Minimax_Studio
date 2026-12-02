@@ -154,8 +154,7 @@ export interface VideoGenState {
    * генерились с firstSamplerSteps — теперь поле реально доходит до шаблона)
    */
   extendClipSteps?: number
-  /** Draft pipeline: direct step count of the single pass (правка 1162: стандарт 6;
-   *  older «4 = turbo-эталон» больше не существует — турбо-лоры в студии нет). */
+  /** Draft pipeline: direct step count of the single pass (правка 1162: стандарт 6). */
   draftSteps: number
   /** Pass 2 sigma profile: '3step' | '4step' | '5step' | '6step' | '7step'. */
   sigmaVariant: string
@@ -165,10 +164,8 @@ export interface VideoGenState {
   pass1Sampler: string
   /** (правка 70) Pass 1 scheduler (default 'simple'). */
   pass1Scheduler: string
-  // (правка 1162) Поле turboLoraStrength убрано: встроенной турбо-лоры в студии
-  // больше нет, базовая модель (мердж Singularity × 10Eros-Max) самодостаточна.
-  /** (правки 1153, 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
-   *  «Детализация» (0..2, default 0.5). Здесь хранится значение ТОЛЬКО для
+  /** (правки 1153, 1158, 1170) Сила refiner-LoRA Open-Regenerate 2K — ползунок
+   *  «Детализация» (0..2, default 0). Здесь хранится значение ТОЛЬКО для
    *  Pass 2 двухпроходной генерации (pipeline 'full'); в draft не применяется.
    *  Refine и Tile Upscale держат силу в своих сторах — режимы не тянут
    *  настройки друг друга. */
@@ -276,8 +273,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   pass2Sampler: 'euler',
   pass1Sampler: 'euler',
   pass1Scheduler: 'simple',
-  // (правка 1162) turboLoraStrength убран вместе с турбо-лорой.
-  refinerDetail: REFINER_LORA_STRENGTH_DEFAULT, // (правки 1153, 1158) ползунок «Детализация», 50%
+  refinerDetail: REFINER_LORA_STRENGTH_DEFAULT, // (правки 1153, 1158, 1170) «Детализация», 0% = лора не легла
   // (правка 809) SOL-Attn по умолчанию ВЫКЛЮЧЕН (раньше был ON — правка 575).
   // Заводской сброс тоже возвращает OFF; шаблоны уже трактуют «не true» как OFF.
   sparseAttention: false,
@@ -453,9 +449,11 @@ export const useGenStore = create<GenStoreState>()(
       // лора перешарпивает кожу/ткани. Сбрасываем ТОЛЬКО значение, равное
       // старому дефолту (1) — оно означает «ползунок не трогали». Осознанные
       // 0.6…2.0 сохраняются.
-      // (правка 1162) version 14: у поля turboLoraStrength больше нет владельца —
-      // встроенной турбо-лоры в студии нет, оно вычищено из состояния.
-      version: 14,
+      // (правка 1170) version 15: заводская «Детализация» стала 0% — рефайнер
+      // больше не легла в каждый двухпроходной прогон молча, её включают
+      // ползунком. Сбрасываем ТОЛЬКО значение, равное прошлому дефолту (0.5),
+      // — осознанные 0.1…2.0 и явный 0 остаются как есть.
+      version: 15,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -470,8 +468,8 @@ export const useGenStore = create<GenStoreState>()(
         if (oldVersion < 2 && state?.video && state.video.firstSamplerSteps === 2) {
           state.video = { ...state.video, firstSamplerSteps: 4 }
         }
-        // (правка 340) Разовая миграция старого дефолта draftSteps 8 → 4
-        // (новый эталон turbo) — только для состояний, сохранённых до v3.
+        // (правка 340) Разовая миграция старого дефолта draftSteps 8 → 4 —
+        // только для состояний, сохранённых до v3.
         if (oldVersion < 3 && state?.video && state.video.draftSteps === 8) {
           state.video = { ...state.video, draftSteps: 4 }
         }
@@ -535,15 +533,16 @@ export const useGenStore = create<GenStoreState>()(
         // (правка 1158) version 13: «Детализация» — старый дефолт 1.0 → 0.5.
         // Только значение, равное старому дефолту (пользователь ползунок не
         // трогал); осознанные 0.6…2.0 и явный 0 остаются как есть.
+        // (правка 1170) 0.5 здесь именно литерал: дефолт константы с тех пор
+        // стал 0, а миграция обязана помнить ИСТОРИЧЕСКОЕ значение.
         if (oldVersion < 13 && state?.video && state.video.refinerDetail === 1) {
-          state.video = { ...state.video, refinerDetail: REFINER_LORA_STRENGTH_DEFAULT }
+          state.video = { ...state.video, refinerDetail: 0.5 }
         }
-        // (правка 1162) version 14: турбо-лора убрана из студии вместе с полем
-        // turboLoraStrength — вычищаем его из сохранённого состояния, чтобы
-        // «Повторить» и зеркало настроек не таскили мёртвый ключ.
-        if (oldVersion < 14 && state?.video && 'turboLoraStrength' in state.video) {
-          const { turboLoraStrength: _wiped, ...rest } = state.video
-          state.video = rest
+        // (правка 1170) version 15: заводская «Детализация» — 0% (узел
+        // refiner-LoRA в графе не ставится). Сброс только для 0.5 = «ползунок
+        // не трогали»; всё, что пользователь выбрал сам, остаётся.
+        if (oldVersion < 15 && state?.video && state.video.refinerDetail === 0.5) {
+          state.video = { ...state.video, refinerDetail: REFINER_LORA_STRENGTH_DEFAULT }
         }
         return state
       },
@@ -595,7 +594,6 @@ export const useGenStore = create<GenStoreState>()(
           if (typeof result.video.pass1Scheduler !== 'string' || !result.video.pass1Scheduler) {
             result.video.pass1Scheduler = DEFAULT_VIDEO_STATE.pass1Scheduler
           }
-          // (правка 1162) turboLoraStrength из «гаранта полей» убран: поля нет.
           // (правка 1153) поле появилось в 7.3.1 — у старых снимков его нет
           if (typeof result.video.refinerDetail !== 'number' || isNaN(result.video.refinerDetail)) {
             result.video.refinerDetail = DEFAULT_VIDEO_STATE.refinerDetail

@@ -865,7 +865,7 @@ export function GenerateView() {
       pass2Sampler: v.pass2Sampler || 'euler',
       pass1Sampler: v.pass1Sampler || 'euler',
       pass1Scheduler: v.pass1Scheduler || 'simple',
-      // (правка 96, 1162) Встроенной турбо-лоры нет; LoRA — только Настройки → LoRAs
+      // (правка 96, 1162) Встроенных лор нет; LoRA — только Настройки → LoRAs
       referenceDetail: v.referenceDetail || 'match', // (правка 58)
       sparseAttention: v.sparseAttention, // (правка 168)
       sparseTau: v.sparseTau, // (правка 466)
@@ -1557,7 +1557,7 @@ export function GenerateView() {
                 <SettingSlider
                   label={tt("Детализация")}
                   labelTitle={tt(
-                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 50%: на полной силе лора перешарпивает кожу и ткани. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
+                    "Сила refiner-LoRA Open-Regenerate 2K на втором проходе: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 0%: лора не подключается вовсе и не тратит VRAM (правка 1170), включите ползунок, если нужна микродетализация. Pass 1 не затрагивает; в однопроходном режиме недоступна.",
                   )}
                   value={Math.round((video.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT) * 100)}
                   min={0}

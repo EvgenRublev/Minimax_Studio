@@ -12,28 +12,22 @@
  */
 
 /**
- * Базовая диффузионная модель студии: мердж Singularity × 10Eros-Max (PRISM),
- * int8-квант, ~20.3 ГБ (репозиторий OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM).
+ * Базовая диффузионная модель студии: FastH3 VSA DataFree (4-шаговая
+ * дистиллированная, int8 convrot), ~22.9 ГБ — Kijai/MiniMax-H3-experimental.
  *
- * (правка 1162) Заменила `minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot`
- * (22.9 ГБ) + турбо-лору: модель самодостаточна, отдельная turbo-лора ей не
- * нужна, поэтому она убрана из студии целиком.
+ * (правка 1170) Вернули её вместо мерджа Singularity × 10Eros-Max (PRISM):
+ * на реальных прогонах мердж оказался хуже в части сценариев. Встроенных лор
+ * в студии нет (правка 1162) — шаги по умолчанию 6/3.
  */
-export const DEFAULT_DIFFUSION_MODEL = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors'
+export const DEFAULT_DIFFUSION_MODEL =
+  'minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors'
 
 /**
- * LoRA, выведенные из студии. Файл может лежать в `models/loras` (старые
- * установки), но он НЕ показывается в панели LoRA, НЕ включается автоматически
- * и НЕ попадает в воркфлоу — иначе «Повторить» из старого сайдкара снова
- * подставил бы её в граф.
+ * Альтернативная базовая модель: мердж Singularity × 10Eros-Max (PRISM),
+ * int8-квант, ~20.3 ГБ (репозиторий OliviaRossi/Minimax-h3_Singularity-x-10Eros-Max_PRISM).
  *
- * (правка 1162) minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors —
- * турбо-лора базовой 4-шаговой модели; с новой базовой моделью не применяется.
+ * (правка 1170) Была базовой в 7.3.3 (правка 1162), теперь — факультатив:
+ * есть в реестре и в селекторе, но `optional: true`, поэтому «Скачать всё»
+ * и жёлтый баннер её не требуют. Уже скачанный файл никуда не девается.
  */
-export const RETIRED_LORA_FILES: readonly string[] = [
-  'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors',
-]
-
-export function isRetiredLoraName(name: string): boolean {
-  return RETIRED_LORA_FILES.includes(name.trim())
-}
+export const ALT_DIFFUSION_MODEL = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors'

@@ -16,7 +16,9 @@
  *
  * Веса не входят в прогноз: DynamicVRAM стримит их с диска и вытесняет под
  * давлением, поэтому бюджет активаций = VRAM − reserve − headroom − буфер
- * стриминга/каста. Сами коэффициенты — оценка, а не измерение; при
+ * стриминга/каста − стоимость LoRA-патчей (правка 1171: патч поверх
+ * квантованных весов выводит часть слоёв из-под вытеснения, и это уже не
+ * «просто стриминг»). Сами коэффициенты — оценка, а не измерение; при
  * расхождении с логом VRAMReset правится здесь.
  */
 import {
@@ -34,6 +36,24 @@ const GIB = 1024 ** 3
 
 /** Буферы стриминга весов, cast/prefetch DynamicVRAM и прочая служебная VRAM. */
 const STREAM_OVERHEAD_GB = 1.0
+/**
+ * (правка 1171) Сколько стоит ОДНА применённая LoRA поверх квантованных весов.
+ *
+ * Ядро патчит слой так: деквантует его в compute dtype, добавляет low-rank
+ * поправку и кладёт результат обратно (`patch_weight_to_device`, оценка памяти
+ * в том же `model_patcher.py` — `numel × dtype_size`, коэффициент 2 у
+ * `low_vram_patch_estimate_vram`). Пока веса не квантованы, слой и так в
+ * compute dtype и дополнительных копий нет; на int8-модели H3 (~20 ГБ весов)
+ * патч делает часть слоёв плотными bf16, и стриминг их уже не вытесняет.
+ *
+ * Сколько слоёв реально остаётся резидентными — зависит от aimdo, точной
+ * формулы нет. 0.8 ГБ на лору — нижняя оценка для H3 int8: с ней 1–3 лоры
+ * сдвигают выбор окна, но не ломают то, что и раньше влезало. При расхождении
+ * с логом VRAMReset править здесь.
+ */
+export const LORA_PATCH_GB_PER_LORA = 0.8
+/** Лор больше считать не имеет смысла: дальше бюджет упирается в MIN_BUDGET_GB. */
+const LORA_PATCH_COUNT_CAP = 8
 /** x + промежуточный norm/mod + residual: не меньше двух копий [S, hidden]. */
 const RESID_FACTOR = 2.0
 /** Рабочая область SDPA/ядер attention и мелкие временные. */
@@ -67,8 +87,13 @@ export interface H3WindowChoice {
 export interface H3VramPlan {
   /** Полная VRAM карты; null — не определилась (считаем как 8 ГБ). */
   vramGb: number | null
-  /** Сколько остаётся под активации: VRAM − reserve − headroom − стриминг. */
+  /**
+   * Сколько остаётся под активации: VRAM − reserve − headroom − стриминг
+   * − стоимость LoRA-патчей (правка 1171).
+   */
   budgetGb: number
+  /** (правка 1171) Гигабайты, которые съедают патчи применённых LoRA. */
+  loraPatchGb: number
   /** Кадров в клипе (сетка 17n+5). */
   frames: number
   /** Прогноз пика одним проходом, без окон. */
@@ -132,6 +157,13 @@ export interface H3VramPlanInput {
   headChunks?: number
   tokenChunk?: number
   ffChunks?: number
+  /**
+   * (правка 1171) Сколько LoRA реально сядет в граф (пользовательские +
+   * refiner, если сила > 0). Каждая стоит LORA_PATCH_GB_PER_LORA из бюджета:
+   * патч поверх квантованных весов делает часть слоёв плотными bf16, и это
+   * не вытесняется стримингом.
+   */
+  loraPatches?: number
   /** false — не предлагать временные окна (настройка пользователя). */
   autoWindow?: boolean
 }
@@ -148,7 +180,20 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
 
   const reserveGb = Math.max(0, Number(input.reserveGb) || 0)
   const headroomGb = Math.max(0, Number(input.headroomGb) || 0)
-  const budgetGb = Math.max(MIN_BUDGET_GB, effectiveVram - reserveGb - headroomGb - STREAM_OVERHEAD_GB)
+  // (правка 1171) LoRA дорожает бюджет: патч слоёв квантованной модели
+  // материализует плотные bf16-копии, которые DynamicVRAM не вытесняет.
+  const loraPatches = Math.max(0, Math.min(LORA_PATCH_COUNT_CAP, Math.round(Number(input.loraPatches) || 0)))
+  const loraPatchGb = loraPatches * LORA_PATCH_GB_PER_LORA
+  const budgetGb = Math.max(
+    MIN_BUDGET_GB,
+    effectiveVram - reserveGb - headroomGb - STREAM_OVERHEAD_GB - loraPatchGb,
+  )
+  if (loraPatches > 0) {
+    notes.push(
+      `${loraPatches} LoRA в графе снимают с бюджета ${loraPatchGb.toFixed(1)} ГБ ` +
+      `(патч поверх квантованных весов, по ~${LORA_PATCH_GB_PER_LORA.toFixed(1)} ГБ на лору)`,
+    )
+  }
 
   const frames = framesForDuration(Math.max(1, Number(input.seconds) || 5))
   const fullSeq = seqFor(input.width, input.height, frames)
@@ -246,6 +291,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   return {
     vramGb,
     budgetGb,
+    loraPatchGb,
     frames,
     full,
     window,
@@ -266,5 +312,6 @@ export function formatH3VramPlan(plan: H3VramPlan): string {
     ? `, окна ${plan.window.length}/${plan.window.overlap} (${plan.window.seconds} с)`
     : ''
   const knobs = `, head_chunks ${plan.headChunks}, token_chunk ${plan.tokenChunk}, ff ${plan.ffChunks}`
-  return head + win + knobs + (plan.notes.length ? `; ${plan.notes.join('; ')}` : '')
+  const lora = plan.loraPatchGb > 0 ? `, LoRA −${plan.loraPatchGb.toFixed(1)} ГБ` : ''
+  return head + win + knobs + lora + (plan.notes.length ? `; ${plan.notes.join('; ')}` : '')
 }

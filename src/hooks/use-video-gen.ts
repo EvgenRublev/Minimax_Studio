@@ -1434,8 +1434,8 @@ export function useVideoGen() {
           pass2_sampler: params.pass2Sampler || 'euler', // (правка 69)
           pass1_sampler: params.pass1Sampler || 'euler', // (правка 70)
           pass1_scheduler: params.pass1Scheduler || 'simple', // (правка 70)
-          // (правка 1162) турбо-лоры нет; силы пользовательских лор живут в
-          // loras.json, применённые LoRA перечислены в `lora`.
+          // (правка 1162) ни одна лора не включена автоматически; силы
+          // пользовательских лор живут в loras.json, применённые LoRA перечислены в `lora`.
           minimax_h3_reference_detail: params.referenceDetail || 'match', // (правка 58) — meta-dialog уже умеет показывать это поле
           sparse_attention: params.sparseAttention === true, // (правки 168→387) Sol-Attn default OFF
           // (правка 466) настройки Sol-Attn в сайдкар — «Повторить» восстанавливает

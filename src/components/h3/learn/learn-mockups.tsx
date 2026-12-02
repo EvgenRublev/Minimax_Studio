@@ -380,7 +380,7 @@ export function MockModelsList() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2.5">
       <p className="text-[10px] font-semibold text-foreground">{tt("Minimax H3 (генерация)")}</p>
       <div className="space-y-1">
-        <MockModelRow name="Diffusion Model (Singularity × 10Eros-Max PRISM INT8)" size="20.3 ГБ" state="ready" />
+        <MockModelRow name="Diffusion Model (FastH3 VSA DataFree INT8)" size="22.9 ГБ" state="ready" />
         <MockModelRow name="Text Encoder (Qwen3VL NVFP4)" size="15.7 ГБ" state="download" />
         <MockModelRow name="Video VAE · Audio VAE · Refiner LoRA …" size="4 ГБ" state="missing" />
       </div>
@@ -433,7 +433,7 @@ export function MockSettingsGeneral() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
       <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Общие")}</p>
       <SettingsRow label={tt("Перенос моделей из старой версии")} sub="выбрать папку со старой сборкой" right={<MockButton>{tt("Выбрать папку")}</MockButton>} />
-      <SettingsRow label={tt("Основная модель")} sub="Singularity × 10Eros-Max PRISM int8" right={<MockButton>{tt("Базовая")}</MockButton>} />
+      <SettingsRow label={tt("Основная модель")} sub="FastH3 VSA DataFree int8" right={<MockButton>{tt("Базовая")}</MockButton>} />
       <SettingsRow label={tt("Кастомные LoRA")} sub="включить/выключить, сила, триггер-слова" right={<MockButton>{tt("＋ Добавить")}</MockButton>} />
     </div>
   )
@@ -552,7 +552,7 @@ export function MockSettingsOpt() {
   )
 }
 
-/** (правка 114) Список LoRAs: (правка 1162) встроенной турбо-лоры нет — в списке
+/** (правка 114) Список LoRAs: (правка 1162) встроенных лор нет — в списке
  *  только пользовательские файлы; часть включена, часть выключена. */
 export function MockLoraList() {
   const { t: tt } = useTranslation() // (правка 955)

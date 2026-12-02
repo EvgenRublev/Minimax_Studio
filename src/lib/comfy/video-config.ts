@@ -71,19 +71,13 @@ export interface VideoGenerateParams {
   prompt: string
   /** Random seed (-1 = random, default: -1). */
   seed?: number
-  /** Sampling steps (default 20; turbo: 4). */
+  /** Sampling steps (default 20). */
   steps?: number
   /** Resolution string — ТОЧНЫЙ номинал (правка 124), e.g. "1280x720", "1920x1080". */
   resolution?: string
   /** Total output frames (H3: 17n+5, min 124). */
   videoLength?: number
-  /** Turbo mode (4-step LoRA). */
-  turbo?: boolean
-  /** Turbo LoRA multiplier 0.1–2.0 (default 0.7). */
-  turboWeight?: number
-  /** Custom LoRA filename (overrides turbo default). */
-  turboLoraName?: string
-  /** Non-turbo LoRA filename. */
+  /** LoRA filename. */
   loraName?: string
   /** (правка 91) Подпапка вывода — папка проекта галереи ('' = общая). */
   outputSubfolder?: string

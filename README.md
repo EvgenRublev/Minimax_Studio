@@ -92,7 +92,7 @@ install.bat
 - **Референсы** — изображения (до 9), видео (до 3), аудио (до 3, с обрезкой по секундам)
 - **Режим Draft** — быстрая однопроходная генерация; в галерее такие видео помечены красным бейджем «Draft»
 - **LLM-ассистент** — по умолчанию **Qwen3.5 9B** (Q4_K_M, ~5.7 ГБ, со зрением); необязательный **Bonsai 2 27B** скачивается по запросу в `Bonsai_2_27B/`. Бэкенды `standard | bonsai | custom` (свой .gguf), в `[llm] model` маркеры `bonsai` / `bonsai_light` (лёгкий квант PTQ1_0) — помощь с промптами, видение референсов
-- **Кастомные LoRAs** — добавление, удаление, триггер-ворды; встроенная Turbo LoRA включена по умолчанию во всех режимах (кроме «Кадров» с аудио, где пропускается автоматически)
+- **Кастомные LoRAs** — добавление, удаление, триггер-ворды; ни одна лора не включается программой автоматически (правка 1162)
 - **Свободное разрешение** — от 0.2 до 3.0 МП, любой aspect ratio
 - **Очередь генераций** — параллельные задачи, авто-очистка
 - **Видеоплеер** — встроенный, с метаданными
@@ -142,7 +142,7 @@ Minimax_Studio_V7/
 ├── components.json              ← shadcn/ui
 ├── data/                        ← рабочие данные студии (создаются при работе,
 │   │                              в репозиторий не входят)
-│   ├── loras.json               ← список LoRA (турбо + кастомные)
+│   ├── loras.json               ← список пользовательских LoRA
 │   └── assistant-chats.json     ← история чатов LLM-ассистента
 ├── prompts/                     ← справочные копии системных промптов (см. prompts/README.md)
 ├── scripts/
@@ -245,8 +245,7 @@ start.bat
 | `async_offload`         | Асинхронный офлоад загрузки моделей (0 = синхронно, стабильно; 1 = быстрее, на RTX 50xx может падать) |
 | `pinned_memory`         | Host-кэш весов для DynamicVRAM (правка 1073). По умолчанию 0: меньше занятой RAM и без падений 1450/1453. 1 включают, если модель не грузится |
 | `nvml_pressure`         | Учитывать ли aimdo чужие процессы за VRAM (правка 1077). 1 = по умолчанию; 0 = добавляется `--disable-nvml-pressure`, веса получают больше карты — на 12 ГБ это первый кандидат на пробу, если прогон встанет на инициализации модели |
-| `comfy.turbo_lora`      | Зарезервировано (в коде не читается; Turbo LoRA управляется из UI) |
-| `comfy.diffusion_model` | Альтернативная базовая модель (пусто = default) |
+| `comfy.diffusion_model` | Какая diffusion-модель используется (пусто = базовая из кода, см. `model-defaults.ts`) |
 | `llm.device`            | `auto` / `gpu` / `cpu` — где считается LLM      |
 | `llm.context_size`      | Контекстное окно LLM (токены, default 25600)    |
 | `llm.max_output_tokens` | Макс. длина ответа LLM                          |
@@ -302,10 +301,11 @@ start.bat
 | Тип             | Файл                                                                                         | Размер   |
 | --------------- | -------------------------------------------------------------------------------------------- | -------- |
 | Diffusion       | `diffusion_models/minimax_h3_fastvideo_vsa_datafree_1300step_4step_int8_convrot.safetensors`               | ~22.9 ГБ |
+| Diffusion (альтернативная, `optional: true` — «Скачать всё» её не тянет) | `diffusion_models/Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors` | ~20.3 ГБ |
 | Text Encoder    | `text_encoders/qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors`                                 | ~15.7 ГБ |
 | VAE (video)     | `vae/minimax_h3_video_vae_int8_convrot.safetensors`                                        | ~2.8 ГБ  |
 | VAE (audio)     | `vae/minimax_h3_audio_vae_fp32.safetensors`                                                  | ~0.6 ГБ  |
-| Turbo LoRA      | `loras/minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors` (обязательна; включена по умолчанию, кроме «Кадров» с аудио) | ~1.8 ГБ  |
+| Refiner LoRA    | `loras/minimax_h3_open_regenerate_2k_refiner_rank_16_bf16.safetensors` (обязательна, но по умолчанию выключена: 0% в генерации и Refine, 50% в Tile Upscale — правка 1170) | ~148 МБ  |
 | Latent Upscaler | `latent_upscale_models/minimax_h3_latent_upscaler_3d_fp16.safetensors`                       | ~691 МБ  |
 | TAE Preview     | `vae_approx/taeh3.safetensors`                                                               | ~9.8 МБ  |
 | Veda (опциональна) | `veda/minimax_h3_t2va_veda_8nfe_600step_preview_fp8.safetensors`                          | ~275 МБ  |
@@ -398,7 +398,7 @@ Layout повторяет вкладку «Генерация»: слева — 
 4. **Decode** — VAEDecode (video) + VAEDecodeAudio (audio)
 5. **Output** — H.264 MP4, 24 fps
 
-Все параметры проходов (сэмплеры, планировщик, разрешение pass 1) + влияние турбо-лоры (default 1.0) настраиваются в «Дополнительных параметрах».
+Все параметры проходов (сэмплеры, планировщик, разрешение pass 1) настраиваются в «Дополнительных параметрах».
 
 **Оптимизация VRAM:**
 

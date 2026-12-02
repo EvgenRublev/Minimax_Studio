@@ -175,8 +175,8 @@ export function ControlNetView() {
   // ── Готовность моделей: стандартный References-воркфлоу — нужны базовые H3
   //    модели (diffusion, text_encoder, vae_video) + upscaler в режиме «полный».
   //    Для «карты» depth нужна лишь depth_anything_v2_vits.
-  //    (правка 1162) турбо-лора из реестра убрана — в списке только пользовательские,
-  //    но эту вкладку не блокирует: без файла генерация пойдёт без неё.
+  //    (правка 1162) встроенных лор в реестре нет — в списке только
+  //    пользовательские, и вкладку они не блокируют: без лор генерация идёт без них.
   const [missingModels, setMissingModels] = useState<string[]>([])
   // Свёрнутые доп. параметры (Seed), как на вкладке «Генерация»
   const [showAdvanced, setShowAdvanced] = useState(false)

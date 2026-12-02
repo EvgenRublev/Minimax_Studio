@@ -17,7 +17,7 @@ import { buildMiniMaxH3Workflow, selectResolution, type MiniMaxH3Params } from '
  *     — только сохраняет depth/canny-видео, без генерации.
  *
  * Стандартная генерация полностью идентична вкладке «Генерация → Референсы»:
- * те же модели (diffusion, CLIP, VAE, turbo LoRA, upscaler), те же сэмплеры,
+ * те же модели (diffusion, CLIP, VAE, upscaler), те же сэмплеры,
  * тот же pipeline (draft/full), те же опции (sparse attention, Veda, LoRAs).
  * Контрольное видео подаётся как обычное видео-референс (ref_video_0)
  * через VHS_LoadVideoPath — как и пользовательские видео-рефы.
@@ -126,10 +126,6 @@ export interface ControlNetGenParams {
   pass2Sampler?: string
   /** Draft steps. */
   draftSteps?: number
-  /** @deprecated Турбо-лора идёт через customLoras; шаблон это поле не читает. */
-  turboLoraStrength?: number
-  /** @deprecated Турбо-лора идёт через customLoras; шаблон это поле не читает. */
-  turboLoraEnabled?: boolean
 }
 
 /** Снап к кратному 32 (вверх — канва никогда не меньше номинала). */
@@ -530,8 +526,6 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     pass1Scheduler: p.pass1Scheduler,
     pass2Sampler: p.pass2Sampler,
     draftSteps: p.draftSteps,
-    turboLoraStrength: p.turboLoraStrength,
-    turboLoraEnabled: p.turboLoraEnabled,
   }
 
   const stdWorkflow = buildMiniMaxH3Workflow(stdParams)

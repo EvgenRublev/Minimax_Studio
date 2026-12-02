@@ -247,6 +247,9 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
       ? params.diffusionModel
       : null
   const loraList: Array<{ name: string; strength: number | null; trigger: string }> = (() => {
+    // (правка 1170) Лору, которая в старых версиях шла встроенной, в метаданных
+    // не показываем: сейчас её нет, и строка о ней в карточке только путает.
+    const isBuiltinLora = (name: string) => /turbo/i.test(name)
     const raw = params?.loras
     if (Array.isArray(raw)) {
       return raw
@@ -257,12 +260,14 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
           strength: typeof x.strength === 'number' && Number.isFinite(x.strength) ? x.strength : null,
           trigger: typeof x.trigger === 'string' ? x.trigger : '',
         }))
+        .filter((x) => !isBuiltinLora(x.name))
     }
     const legacy = typeof params?.lora === 'string' ? params.lora : ''
     return legacy
       .split(',')
       .map((s) => s.trim())
       .filter(Boolean)
+      .filter((name) => !isBuiltinLora(name))
       .map((name) => ({ name, strength: null, trigger: '' }))
   })()
   // fps не выдумываем: если его нет в метаданных — не считаем длительность
@@ -324,13 +329,11 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
       delete p.diffusionModel
       delete p.references
       delete p.minimax_h3_references
-      delete p.minimax_h3_turbo_mode
       delete p.minimax_h3_reference_detail
       delete p.minimax_h3_text_encoder
       delete p.pass2_sampler // (правка 69) — показан явно выше
       delete p.pass1_sampler // (правка 70)
       delete p.pass1_scheduler // (правка 70)
-      delete p.turbo_lora_strength // (правка 70)
       delete p.generation_mode // (правка 147) — показан явно выше
       delete p.first_frame // (правка 147) — показан явно выше
       delete p.last_frame // (правка 147) — показан явно выше
@@ -347,6 +350,9 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
       delete p.source_file
       delete p.upscale_feature
       delete p.upscale_options
+      // (правка 1170) ключи встроенной лоры из старых сайдкаров — не показываем:
+      // сейчас такой лоры в студии нет, и мёртвая строка в JSON только путает.
+      for (const k of Object.keys(p)) if (/turbo/i.test(k)) delete p[k]
     }
     const merged = p ? { ...shallow, ...p } : shallow
     return Object.keys(merged).length > 0 ? JSON.stringify(merged, null, 2) : null

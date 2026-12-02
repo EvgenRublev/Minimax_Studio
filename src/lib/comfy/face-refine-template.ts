@@ -35,8 +35,7 @@ import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) �
  * denoise 0.25 → эффективная sigma 0.800 (переписывает кадр). Базовое
  * значение 0.35–0.40 — по рекомендации пака.
  *
- * Число шагов: раньше его держали равным числу шагов турбо-лоры (4).
- * (правка 1162) Турбо-лоры в студии нет, поэтому steps по умолчанию 4 —
+ * Число шагов: (правка 1162) steps по умолчанию 4 —
  * это просто быстрый режим Face Refine по умолчанию; при необходимости
  * ставьте больше шагов вручную.
  */
@@ -67,7 +66,7 @@ export interface FaceRefineParams {
   canvas?: number
   /** Базовый denoise для BasicScheduler. Default 0.35. */
   denoise?: number
-  /** Шаги сэмплирования. Default 4 (быстрый режим Face Refine; турбо-лоры больше нет — правка 1162). */
+  /** Шаги сэмплирования. Default 4 (быстрый режим Face Refine). */
   steps?: number
   /** Сэмплер KSamplerSelect. Default 'euler'. */
   sampler?: string
@@ -164,11 +163,10 @@ export interface FaceRefineParams {
   previewEnabled?: boolean
   /** Diffusion model name. */
   diffusionModel?: string
-  /** (правка 1162) LoRA для Face Refine: встроенной турбо-лоры больше нет, поэтому
- *  в штатном прогоне это поле не передаётся — узел fr_lora не ставится. */
+  /** LoRA для Face Refine. Встроенных лор в студии нет (правка 1162), поэтому в
+   *  штатном прогоне это поле не передаётся — узел fr_lora не ставится. */
   lora?: string
-  /** Сила LoRA для fr_lora (по умолчанию 1.0). (правка 1162) Сама `lora` в
-   *  штатном прогоне не передаётся: встроенной турбо-лоры в студии нет. */
+  /** Сила LoRA для fr_lora (по умолчанию 1.0). Имеет смысл только вместе с `lora`. */
   loraStrength?: number
   /**
    * Размеры/длина исходника (probe роута). Нужны для .latent-сайдкара:
@@ -187,9 +185,7 @@ export interface FaceRefineParams {
 
 export const DEFAULT_FACE_DETECTOR = 'face_yolov8m.pt'
 
-/** Шаги по умолчанию: быстрый режим Face Refine. (правка 1162) Раньше это число
- *  подбирали под 4-шаговую турбо-лору — её в студии больше нет, значение
- *  оставили как есть (быстро), при нехватке деталей ставьте 6–8 вручную. */
+/** Шаги по умолчанию: быстрый режим Face Refine. При нехватке деталей ставьте 6–8. */
 export const DEFAULT_FACE_STEPS = 4
 /** Базовый denoise: 0.35–0.40 — рекомендованный диапазон пака. */
 export const DEFAULT_FACE_DENOISE = 0.35
@@ -227,7 +223,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
   const vhsEnc = vhsEncodeInputs(p.videoFormat)
 
   // Модельная цепочка: UNET → [LoRA, если передана] → H3PerFrameDenoise.
-  // (правка 1162) встроенной турбо-LoRA здесь больше нет — узел fr_lora
+  // Встроенных лор в студии нет (правка 1162) — узел fr_lora
   // появляется только если вызывающий передал p.lora.
   // Патченная модель уходит и в BasicGuider, и в BasicScheduler — иначе
   // пер-кадровая маска денойза не применится (нода не ругается, результат

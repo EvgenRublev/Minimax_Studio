@@ -2,8 +2,8 @@
  * Custom LoRA management (правка 44).
  *
  * Stores settings for LoRAs in a JSON file in the project root.
- * Пользовательские LoRA по умолчанию ВЫКЛЮЧЕНЫ (правка 1162): встроенной
- * турбо-лоры в студии больше нет — базовая модель самодостаточна.
+ * Пользовательские LoRA по умолчанию ВЫКЛЮЧЕНЫ (правка 1162): студия не
+ * включает сама ни одну лору, все переключатели — на пользователе.
  *
  * File: loras.json
  * Schema: [{ name: string, strength: number, enabled: boolean, trigger?: string }]
@@ -13,7 +13,6 @@ import path from 'path'
 import { getAppConfig } from './app-config'
 import { listExternalModels } from './extra-model-paths'
 import { REFINER_LORA_NAME } from './comfy/refiner-lora'
-import { isRetiredLoraName } from './comfy/model-defaults' // (правка 1162)
 
 /**
  * (правка 1153) Refiner-LoRA Open-Regenerate 2K не участвует в обычном списке
@@ -36,14 +35,6 @@ export interface LoraEntry {
   trigger?: string
 }
 
-/**
- * (правка 1162) Встроенной турбо-лоры в студии больше нет: базовая модель —
- * мердж Singularity × 10Eros-Max, ему turbo-лора не нужна. Имя файла живёт в
- * RETIRED_LORA_FILES (comfy/model-defaults.ts): он может остаться в
- * models/loras у старых установок, но не показывается в панели, не включается
- * сам и не попадает в воркфлоу.
- */
-
 function lorasFile(): string {
   return path.join(process.cwd(), 'data', 'loras.json')
 }
@@ -58,17 +49,16 @@ export function loadLoras(): LoraEntry[] {
         (e) =>
           e &&
           typeof e.name === 'string' &&
-          !isRefinerLoraName(e.name) &&
-          // (правка 1162) записи retired-лор вычищаем и из старого loras.json:
-          // иначе «Повторить» из старого сайдкара вернул бы турбо-лору в граф.
-          !isRetiredLoraName(e.name),
+          // refiner-LoRA живёт ползунком «Детализация», а не этим списком,
+          // иначе она легла бы в Tile/Extend/Face, где её быть не должно.
+          !isRefinerLoraName(e.name),
       )
     }
   } catch {
     entries = []
   }
-  // (правка 1162) Синтетическая включённая запись турбо-лоры убрана — раньше,
-  // если файла нет в loras.json, но есть на диске, мы добавляли enabled=true.
+  // (правка 1162) Студия сама не добавляет и не включает ни одну лору:
+  // в списке ровно то, что записано в loras.json.
   return entries
 }
 
@@ -81,14 +71,12 @@ export function saveLoras(entries: LoraEntry[]): void {
  * сила по умолчанию (1.0), триггеры очищены. Файл loras.json сохраняется
  * с «чистым» состоянием.
  *
- * (правка 1162) После заводского сброса не включена ни одна лора: раньше
- * включали встроенную турбо-лору, теперь её нет. Retired-лоры в список не
- * попадают вообще.
+ * (правка 1162) После заводского сброса не включена ни одна лора.
  */
 export function resetLorasToDefaults(): LoraEntry[] {
   const files = listLoraFiles()
   const defaults: LoraEntry[] = files
-    .filter((n) => !isRefinerLoraName(n) && !isRetiredLoraName(n))
+    .filter((n) => !isRefinerLoraName(n))
     .map((name) => ({
       name,
       strength: 1.0,
@@ -106,9 +94,9 @@ export function lorasDir(): string {
 }
 
 /** List all .safetensors files in the LoRAs folder.
- *  (правка 1162) турбо-лора выведена из студии: её файл отфильтрован здесь,
- *  поэтому панель LoRA её не показывает, в generate/extend/refine она не
- *  попадает, а лежит на диске она или удалена — на студию не влияет. */
+ *  (правка 1162) здесь нет никаких исключений по имени: любой .safetensors
+ *  в models/loras — обычная пользовательская лора, её показывает панель LoRA,
+ *  включается она или нет — решает пользователь. */
 export function listLoraFiles(): string[] {
   const dir = lorasDir()
   try {
@@ -120,7 +108,7 @@ export function listLoraFiles(): string[] {
     const external = listExternalModels('loras')
       .filter((n) => n.toLowerCase().endsWith('.safetensors'))
       .filter((n) => !local.includes(n))
-    return [...local, ...external].filter((n) => !isRetiredLoraName(n)).sort()
+    return [...local, ...external].sort()
   } catch {
     return []
   }
@@ -228,8 +216,8 @@ export function filterBrokenLoras<T extends { name: string }>(entries: T[]): T[]
 
 /**
  * (правка 483) Включённые LoRA для роутов refine / tile-upscale / controlnet.
- * (правка 1162) generate-роут собирает список сам; исключения для турбо-лоры
- * больше нет — её нет в студии. Фильтры: запись включена и файл реально есть
+ * (правка 1162) generate-роут собирает список сам. Никаких встроенных лор в
+ * студии нет — фильтры только эти: запись включена и файл реально есть
  * на диске (иначе ComfyUI упал бы на загрузке несуществующей лоры — «призрак»,
  * правка 89).
  */
