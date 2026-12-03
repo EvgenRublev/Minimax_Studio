@@ -166,7 +166,37 @@ check(existsSync(join(ROOT, 'server.js')), 'server.js');
 check(existsSync(join(ROOT, '.env')), '.env (COMFY_URL)', 'скопируйте .env из исходного ПК');
 
 // Ресурсы.
-check(existsSync(join(ROOT, 'public', 'splash-videos')), 'public/splash-videos (видео-заставка)');
+// (правка 1173) Заставка теперь показывает работы пользователей: три немых
+// ролика 16:9, которые идут по очереди. Раньше проверка сводилась к «папка
+// существует» — при опечатке в имени или незакоммиченном файле получался
+// чёрный экран заставки (update.zip и setup.exe делаются из git-дерева, так
+// что не-отслеживаемый файл до юзеров не доедет). Поэтому сверяем список
+// клипов прямо из исходника и требует, чтобы каждый был и на диске, и в git.
+try {
+  const splashSrc = readFileSync(join(ROOT, 'src', 'app', 'splash', 'page.tsx'), 'utf-8');
+  const clips = [...splashSrc.matchAll(/['"`](\/splash-videos\/[A-Za-z0-9_-]+\.mp4)['"`]/g)].map((m) => m[1]);
+  check(clips.length >= 1, 'сплэш: в src/app/splash/page.tsx есть список клипов');
+  const tracked = new Set(
+    (spawnSync('git', ['ls-files', 'public/splash-videos'], { cwd: ROOT, encoding: 'utf8' }).stdout || '')
+      .split(/\r?\n/).filter(Boolean),
+  );
+  for (const c of clips) {
+    const rel = 'public' + c;
+    check(existsSync(join(ROOT, ...rel.split('/'))), `сплэш: ${rel} на диске`);
+    check(tracked.has(rel), `сплэш: ${rel} в git (иначе не доедет в update.zip/setup.exe)`);
+  }
+  // (правка 1173) подписи авторов: у каждой работы свой ник и реальная ссылка.
+  // Плейсхолдеры (url '#') допустимы только в работе — в релизе они означают
+  // «заставка крутит работы, но продвигать их некому», поэтому здесь это стоп.
+  const credits = [...splashSrc.matchAll(/src:\s*['"`]\/splash-videos\/[A-Za-z0-9_-]+\.mp4['"`]\s*,\s*author:\s*['"`]([^'"]*)['"`]\s*,\s*url:\s*['"`]([^'"]*)['"`]/g)];
+  check(credits.length === clips.length, `сплэш: работ ${clips.length}, подписей с автором и ссылкой: ${credits.length}`);
+  for (const [, author, url] of credits) {
+    check(author.trim().length > 0, `сплэш: у одной из работ пустой author`);
+    check(/^https?:\/\//i.test(url), `сплэш: ссылка автора «${author || '(без имени)'}» — не реальный http(s)-адрес («${url}»), заполните данные автора перед релизом`);
+  }
+} catch (e) {
+  check(false, 'сплэш: не удалось прочитать src/app/splash/page.tsx', String(e));
+}
 check(existsSync(join(ROOT, 'public', 'logo.svg')), 'public/logo.svg');
 check(existsSync(join(ROOT, 'config', 'config.ini')), 'config/config.ini');
 // (правка 740) GPL-3.0 требует передавать лицензию вместе с программой.

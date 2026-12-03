@@ -9,6 +9,7 @@
 // Скрипт запускается из scripts/release.mjs на шаге verify и валит релиз,
 // если связка нарушена. Ничего не пишет, только читает файлы.
 
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -911,6 +912,40 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/STAGING TAMPERED/.test(tamperTest), 'scripts/installer-staging-tamper-test.ps1: тест проверяет подмену staging')
   const rel = read('scripts/release.mjs')
   expect(/installer-staging-tamper-test\.ps1/.test(rel), 'scripts/release.mjs: тест подмены staging запускается при релизе')
+}
+
+// ── 13k) (правка 1173) заставка: работы идут во весь экран по очереди.
+//      Подмена плитки 9:16 на клипы 16:9 не должна потеряться: файл обязан быть
+//      в git (update.zip и setup.exe делаются из git-дерева, «untracked» до
+//      пользователей не доезжает → чёрная заставка), а логика очереди не должна
+//      возвращать src в пропсы — иначе React пишет тот же src второй раз,
+//      Chromium обрывает загрузку (AbortError), `playing` не приходит и страховка
+//      гоняет клипы каждые 4 с вместо их реальной длины.
+{
+  const splash = read('src/app/splash/page.tsx')
+  const clips = [...splash.matchAll(/['"`](\/splash-videos\/([A-Za-z0-9_-]+\.mp4))['"`]/g)]
+  expect(clips.length >= 1, 'splash: в src/app/splash/page.tsx нет списка клипов')
+  for (const [, url, file] of clips) {
+    expect(existsSync(join(ROOT, 'public', 'splash-videos', file)),
+      `splash: ${url} нет на диске — заставка покажет чёрный экран`)
+    const tracked = spawnSync('git', ['ls-files', `public/splash-videos/${file}`],
+      { cwd: ROOT, encoding: 'utf8' }).stdout || ''
+    expect(tracked.trim().length > 0,
+      `splash: public/splash-videos/${file} не в git — не попадёт в update.zip и setup.exe`)
+  }
+  expect(/ref=\{clipRef\}/.test(splash) && !/src=\{SPLASH_CLIPS\[.*index.*\]\}/.test(splash),
+    'splash: src клипа должен быть императивным (не из состояния) — иначе AbortError и провал очереди')
+  expect(/el\.src = SPLASH_CLIPS\[next\]/.test(splash),
+    'splash: смена клипа идёт через src на живом <video> (без пересоздания элемента)')
+
+  // (правка 1173) у каждой работы — свой автор и ссылка; пары ищутся в
+  // SPLASH_WORKS, чтобы «видео есть, а подписи нет» не уехало в релиз.
+  const credits = [...splash.matchAll(/src:\s*['"`]\/splash-videos\/[A-Za-z0-9_-]+\.mp4['"`]\s*,\s*author:\s*['"`]([^'"]*)['"`]\s*,\s*url:\s*['"`]([^'"]*)['"`]/g)]
+  expect(credits.length === clips.length,
+    `splash: работ ${clips.length}, а подписей с автором и ссылкой — ${credits.length} (объекты вида { src, author, url })`)
+  for (const [, author] of credits) {
+    expect(author.trim().length > 0, 'splash: у работы пустой author — в углу будет пусто')
+  }
 }
 
 if (problems.length) {

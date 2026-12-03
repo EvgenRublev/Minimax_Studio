@@ -53,5 +53,11 @@
   "В очереди": "Queued",
   "Генерация…": "Generating…",
   "Отменено": "Cancelled",
-  "Ошибка": "Error"
+  "Ошибка": "Error",
+  "Ссылка автора ещё не добавлена": "The author link is not set yet",
+  "Работа автора": "Work by",
+  "Открыть страницу автора в браузере": "Open the author’s page in your browser",
+  "работа в программе": "made in this app",
+  "ссылка не указана": "no link yet",
+  "Telegram": "Telegram"
 }

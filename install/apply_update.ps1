@@ -305,6 +305,18 @@ try {
         Copy-WithRetry $f.FullName $dst $rel
     }
 
+    # 4c. (fix 1173) drop the old 9:16 splash tiles: the loading screen now
+    # plays 16:9 user works, and the updater only copies files, it never
+    # deletes, so the retired tiles would sit on disk (~14 MB) forever.
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_01.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_02.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_03.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_04.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_05.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_06.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_07.mp4')
+    Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_08.mp4')
+
     # 5. swap .next by directory rename (staging and root share the volume)
     $rootNext = Join-Path $Root '.next'
     if (Test-Path -LiteralPath $rootNext) {
