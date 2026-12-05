@@ -9,6 +9,8 @@ import { useEffect, useState } from 'react'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue, TYPE_LABEL } from '@/lib/gen-queue-store'
 import { QueueIndicator } from '@/components/queue-indicator'
+// (правка 1199) полоса прогресса генерации — общий индикатор каркаса
+import { Meter } from '@/components/h3/kit/view'
 import { useTranslation } from 'react-i18next'
 
 function formatElapsed(ms: number): string {
@@ -160,12 +162,17 @@ function GenerationInfo() {
           </span>
         )}
       </div>
-      <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-3)]">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-mode/20 to-mode/5 transition-[width] duration-500"
-          style={{ width: `${pct}%` }}
-        />
-      </div>
+      {/* (правка 1199) Полоса — общий индикатор каркаса, а не своя 4-пиксельная
+          плашка: после перевода палитры на токены заливка стала полупрозрачной,
+          и прогресс генерации в верхней панели перестал быть виден. 6 px,
+          сплошная заливка акцентом темы, трек чуть темнее фона панели. */}
+      <Meter
+        className="mt-1.5"
+        pct={pct}
+        state="busy"
+        label={t('Прогресс генерации')}
+        title={`${pct}%`}
+      />
     </div>
   )
 }

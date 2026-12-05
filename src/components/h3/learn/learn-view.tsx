@@ -170,7 +170,7 @@ function TutorialContent() {
         {/* Progress bar */}
         <div className="mt-2 h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
           <motion.div
-            className="h-full bg-gradient-to-r from-success/20 to-mode/5 rounded-full"
+            className="h-full bg-[var(--primary)] rounded-full"
             animate={{ width: `${((step + 1) / total) * 100}%` }}
             transition={{ duration: 0.3 }}
           />
@@ -295,7 +295,7 @@ function TutorialContent() {
               title={tt(s.title)}
               className={cn(
                 'h-1.5 rounded-full transition-all',
-                i === step ? 'w-6 bg-gradient-to-r from-success/20 to-mode/5' : 'w-1.5 bg-[var(--surface-3)] hover:bg-muted-foreground/40',
+                i === step ? 'w-6 bg-[var(--primary)]' : 'w-1.5 bg-[var(--surface-3)] hover:bg-muted-foreground/40',
               )}
             />
           ))}
@@ -305,7 +305,7 @@ function TutorialContent() {
           <Button
             size="sm"
             onClick={next}
-            className="gap-1.5 bg-gradient-to-r from-mode/20 to-mode/5 hover:from-mode/20 hover:to-mode/5 text-white border-0 font-semibold"
+            className="gap-1.5 bg-[var(--primary)] hover:brightness-95 text-primary-foreground border-0 font-semibold"
           >
             {tt("Далее")}{' '}
             <ChevronRightIcon className="w-4 h-4" />

@@ -1195,7 +1195,7 @@ export function AssistantView({
               <div className="space-y-2">
                 <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-warning/20 to-warning/5 rounded-full transition-all duration-500"
+                    className="h-full bg-[var(--warning)] rounded-full transition-all duration-500"
                     style={{
                       width: `${
                         dl.total && dl.total > 0
@@ -1216,7 +1216,7 @@ export function AssistantView({
             ) : (
               <Button
                 onClick={startDownload}
-                className="bg-gradient-to-r from-warning/20 to-warning/5 hover:from-warning/20 hover:to-warning/5 text-white border-0 font-semibold gap-2"
+                className="bg-[var(--warning)] hover:brightness-95 text-black border-0 font-semibold gap-2"
               >
                 <DownloadIcon className="w-4 h-4" />
                 {' '}{tt("Скачать модель (")}{sizeLabel || '~5.7 ГБ'})
@@ -1279,7 +1279,7 @@ export function AssistantView({
                       // pre-wrap там не нужен (двойные переносы), у юзера остаётся.
                       m.role === 'user' && 'whitespace-pre-wrap',
                       m.role === 'user'
-                        ? 'bg-gradient-to-r from-slate-600/90 to-mode/5 text-white rounded-br-sm'
+                        ? 'bg-[var(--surface-3)] text-foreground rounded-br-sm'
                         : 'bg-[var(--surface-2)]/60 border border-border/60 text-foreground/95 rounded-bl-sm',
                     )}
                   >

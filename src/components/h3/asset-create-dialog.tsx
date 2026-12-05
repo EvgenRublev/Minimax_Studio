@@ -497,7 +497,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 type="button"
                 onClick={submit}
                 disabled={!canCreate}
-                className="h-11 w-full gap-2 bg-gradient-to-r from-warning/20 to-warning/5 text-base text-black hover:from-warning/20 hover:to-warning/5 disabled:opacity-40"
+                className="h-11 w-full gap-2 bg-[var(--warning)] text-base text-black hover:brightness-95 disabled:opacity-40"
               >
                 <SparklesIcon className="h-5 w-5" />
                 {busy ? t('Создаётся…') : t('Создать ассет')}

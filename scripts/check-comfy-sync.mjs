@@ -756,6 +756,41 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       if (read(join('src/components', rel)).includes('aurora-bg')) aurora.push(rel)
     }
     expect(aurora.length === 0, `aurora-bg не используется в компонентах (осталось: ${aurora.join(', ')})`)
+    // (правка 1199) заливки-градиенты из семантических токенов forbidden: ровно
+    // так правка 1197 тихо превратила яркую полосу прогресса в полупрозрачную
+    // пустоту. Чёрные подложки подписей поверх кадра (from-black/…) — легальны.
+    for (const f of readdirSync(join(ROOT, 'src/components'), { recursive: true })) {
+      const rel = String(f)
+      if (!/\.tsx$/.test(rel)) continue
+      const hits = read(join('src/components', rel)).match(/bg-gradient-to-[a-z]+ [^"'`\n]*/g)
+        ?.filter((g) => /\b(?:from|via|to)-(?:mode|success|warning|destructive|assistant|info|primary)\b/.test(g)) || []
+      expect(hits.length === 0, `${rel}: заливки токенами — сплошной цвет, а не градиент (найдено: ${[...new Set(hits)].slice(0, 2).join(' ;; ')})`)
+    }
+    const topbar = read('src/components/h3/app-top-bar.tsx')
+    expect(/<Meter/.test(topbar) && !/from-mode\/\d+/.test(topbar),
+      'app-top-bar: прогресс генерации — общий индикатор каркаса со сплошной заливкой')
+
+    // (правка 1198) референсы в «Изображениях» добавляются ровно тем же
+    // механизмом, что в «Генерации»: общая карточка, вставка по Ctrl+V и
+    // перенумерация тегов <Picture N> в промпте.
+    const photo = read('src/components/h3/photo-view.tsx')
+    const gen = read('src/components/h3/generate-view.tsx')
+    const card = read('src/components/h3/ref-card.tsx')
+    const tags = read('src/lib/ref-tags.ts')
+    expect(/<RefCard/.test(photo) && /<RefCard/.test(gen) && !/motion\.div/.test(gen.slice(gen.indexOf('renderRefCard'), gen.indexOf('renderRefCard') + 1200)),
+      'ref-card: карточка референса одна на «Генерацию» и «Изображения»')
+    expect(/usePasteImageFiles\(/.test(gen) && /usePasteImageFiles\(/.test(photo),
+      'Ctrl+V в картинку-референс работает на обеих вкладках одним хуком')
+    expect(/tagsForRefs|rewritePromptTags/.test(photo) && /from '@\/lib\/ref-tags'/.test(gen),
+      'ref-tags: перенумерация тегов <Picture N> — общий модуль, а не копия во вкладке')
+    expect(/moveRef:/.test(read('src/lib/photo-store.ts')),
+      'photo-store: есть moveRef — порядок референсов задаёт нумерацию тегов')
+    expect(/PHOTO_DND_MIME/.test(photo) && /addPhotoAsRef/.test(photo),
+      '«Изображения»: карточку галереи можно перетащить в зону референсов, как видео в «Генерации»')
+    expect(/Картинка/.test(card) && /кроп/.test(card),
+      'ref-card: чип типа референса и метка кропа на месте')
+    expect(tags.length > 0, 'src/lib/ref-tags.ts существует')
+
     const quick = read('src/components/h3/learn/learn-quickstart.tsx')
     expect(/MODE_COLOR\[t\.tab/.test(quick),
       'learn-quickstart: подсвеченные вкладки берут цвет из той же кодировки, что сайдбар')

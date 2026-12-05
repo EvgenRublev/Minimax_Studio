@@ -284,7 +284,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             size="sm"
             onClick={() => void handleSave()}
             disabled={saving || duration === 0 || selectedDuration < 0.2}
-            className="h-8 px-4 gap-1.5 bg-gradient-to-r from-mode/20 to-mode/5 hover:from-mode/20 hover:to-mode/5 text-white border-0 text-xs font-medium"
+            className="h-8 px-4 gap-1.5 bg-[var(--primary)] hover:brightness-95 text-primary-foreground border-0 text-xs font-medium"
           >
             {saving ? (
               <Loader2Icon className="w-3.5 h-3.5 animate-spin" />

@@ -514,7 +514,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
             onClick={handleSeek}
           >
             <div
-              className="h-full bg-gradient-to-r from-mode/20 to-mode/5 rounded-full relative"
+              className="h-full bg-[var(--primary)] rounded-full relative"
               style={{ width: `${progress}%` }}
             >
               <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover/bar:opacity-100 transition-opacity shadow-lg" />

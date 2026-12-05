@@ -217,7 +217,7 @@ export function LearnQuickStart() {
   return (
     <div className="select-text mx-auto w-full max-w-5xl space-y-7 pb-8 pt-1">
       {/* Приветствие */}
-      <div className="rounded-2xl border border-success/25 bg-gradient-to-br from-success/20 via-mode/10 to-transparent p-5">
+      <div className="rounded-2xl border border-mode/25 bg-mode/10 p-5">
         <div className="flex items-center gap-2 text-xs font-medium text-success">
           <RocketIcon className="h-3.5 w-3.5" />
           {' '}{tt("Быстрый старт")}

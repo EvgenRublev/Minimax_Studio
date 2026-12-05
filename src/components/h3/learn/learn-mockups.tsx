@@ -59,7 +59,7 @@ export function MockToggle({ on, label }: { on: boolean; label: string }) {
 export function MockSlider({ value, max = 100 }: { value: number; max?: number }) {
   return (
     <div className="relative h-1.5 rounded-full bg-[var(--surface-3)] w-full">
-      <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-mode/20 to-mode/5" style={{ width: `${(value / max) * 100}%` }} />
+      <div className="absolute inset-y-0 left-0 rounded-full bg-[var(--primary)]" style={{ width: `${(value / max) * 100}%` }} />
       <div
         className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-mode shadow"
         style={{ left: `${(value / max) * 100}%` }}
@@ -71,7 +71,7 @@ export function MockSlider({ value, max = 100 }: { value: number; max?: number }
 export function MockBar({ pct, className }: { pct: number; className?: string }) {
   return (
     <div className={cn('h-2 bg-[var(--surface-2)] rounded-full overflow-hidden', className)}>
-      <div className="h-full bg-gradient-to-r from-mode/20 to-mode/5 rounded-full" style={{ width: `${pct}%` }} />
+      <div className="h-full bg-[var(--primary)] rounded-full" style={{ width: `${pct}%` }} />
     </div>
   )
 }
@@ -176,7 +176,7 @@ export function MockPrompt({ withMention }: { withMention?: boolean }) {
 
 export function MockCtaButton({ label }: { label: string }) {
   return (
-    <div className="h-10 px-5 rounded-lg bg-gradient-to-r from-mode/20 to-mode/5 text-white text-xs font-semibold flex items-center justify-center shadow-lg shadow-none whitespace-nowrap">
+    <div className="h-10 px-5 rounded-lg bg-[var(--primary)] text-primary-foreground text-xs font-semibold flex items-center justify-center shadow-lg shadow-none whitespace-nowrap">
       {label}
     </div>
   )
@@ -362,7 +362,7 @@ export function MockModelRow({ name, size, state }: { name: string; size: string
       {state === 'download' ? (
         <span className="flex items-center gap-1 shrink-0">
           <span className="w-10 h-1 rounded-full bg-[var(--surface-3)] overflow-hidden">
-            <span className="block h-full w-3/5 bg-gradient-to-r from-mode/20 to-mode/5" />
+            <span className="block h-full w-3/5 bg-[var(--primary)]" />
           </span>
           <span className="text-[10px] font-mono text-mode">42%</span>
           <span className="text-[10px] text-muted-foreground">✕</span>
@@ -644,7 +644,7 @@ export function MockUpscalePanel() {
         <MockSelect value="Balanced" />
       </div>
       <div className="flex justify-end">
-        <span className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-mode/20 to-mode/5 text-white text-[10px] font-semibold">{tt("Запустить обработку (DLSS 5)")}</span>
+        <span className="px-2.5 py-1.5 rounded-lg bg-[var(--primary)] text-primary-foreground text-[10px] font-semibold">{tt("Запустить обработку (DLSS 5)")}</span>
       </div>
       <p className="text-[10px] text-muted-foreground/70">{tt("результат — в общей «Галерее» с меткой «Upscale» или «DLSS 5»")}</p>
     </div>
