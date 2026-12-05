@@ -109,7 +109,7 @@ export function PreviewCard({
       <div className="w-full h-full relative">
         {!loaded && (
           <div className="absolute inset-0 flex items-center justify-center bg-[var(--surface-3)]">
-            <div className="w-4 h-4 rounded-full border-2 border-cyan-400/40 border-t-cyan-400 animate-spin" />
+            <div className="w-4 h-4 rounded-full border-2 border-mode/40 border-t-cyan-400 animate-spin" />
           </div>
         )}
         {kind === 'video' ? (

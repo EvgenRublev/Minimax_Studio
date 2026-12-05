@@ -60,10 +60,10 @@ export function renderHighlightedPrompt(text: string): React.ReactNode[] {
     if (!p) return null
     if (/^<(?:Picture|Video|Audio) \d+>$/.test(p)) {
       const cls = p.startsWith('<Video')
-        ? 'bg-cyan-500/25 text-cyan-200'
+        ? 'bg-kind-video/25 text-kind-video'
         : p.startsWith('<Audio')
-          ? 'bg-emerald-500/25 text-emerald-200'
-          : 'bg-purple-500/25 text-purple-200'
+          ? 'bg-kind-audio/25 text-kind-audio'
+          : 'bg-kind-image/25 text-kind-image'
       // data-mention lets the hover-preview logic find this tag by index.
       // Picture/Video carry a numeric index; Audio is excluded (no preview).
       const idxMatch = p.match(/^<(Picture|Video) (\d+)>$/)
@@ -95,14 +95,14 @@ export function renderHighlightedPrompt(text: string): React.ReactNode[] {
     }
     if (/^<d>[\s\S]*<\/d>$/.test(p)) {
       return (
-        <span key={i} className="rounded bg-amber-500/25 text-amber-200">
+        <span key={i} className="rounded bg-kind-dialogue/25 text-kind-dialogue">
           {p}
         </span>
       )
     }
     if (p === '<d>' || p === '</d>') {
       return (
-        <span key={i} className="rounded bg-amber-500/20 text-amber-300/60">
+        <span key={i} className="rounded bg-kind-dialogue/20 text-kind-dialogue/60">
           {p}
         </span>
       )
@@ -644,7 +644,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
           placeholder={placeholder}
           className={cn(
             TEXT_CLASSES,
-            'relative bg-transparent text-transparent caret-cyan-300 focus:outline-none focus:ring-1 focus:ring-cyan-500/50',
+            'relative bg-transparent text-transparent caret-cyan-300 focus:outline-none focus:ring-1 focus:ring-mode/50',
             className,
           )}
           rows={6}
@@ -701,9 +701,9 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
             className={cn(
               'absolute bottom-0 left-2 right-2 h-2 -mb-1 cursor-row-resize flex items-center justify-center z-10 rounded-b-md transition-colors',
               isResizing
-                ? 'bg-cyan-500/40'
+                ? 'bg-mode/40'
                 : isHovering
-                  ? 'bg-cyan-500/25'
+                  ? 'bg-mode/25'
                   : 'bg-transparent',
             )}
           >
@@ -738,7 +738,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
                     className={cn(
                       'w-full flex items-center gap-2.5 px-2.5 py-1.5 text-left transition-colors',
                       i === selectedIndex
-                        ? 'bg-cyan-500/15'
+                        ? 'bg-kind-video/15'
                         : 'hover:bg-white/5',
                     )}
                   >
@@ -756,7 +756,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
                       <span
                         className={cn(
                           'inline-flex items-center justify-center w-5 h-5 shrink-0 rounded',
-                          m.color || 'bg-purple-500/15 text-purple-400',
+                          m.color || 'bg-kind-image/15 text-kind-image',
                         )}
                       >
                         {m.kind === 'image' ? (
@@ -782,7 +782,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
                       </span>
                     </span>
                     {i === selectedIndex && (
-                      <span className="shrink-0 text-[10px] text-cyan-400/70 font-mono">↵</span>
+                      <span className="shrink-0 text-[10px] text-mode/70 font-mono">↵</span>
                     )}
                   </button>
                 )

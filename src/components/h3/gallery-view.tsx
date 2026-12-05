@@ -37,6 +37,9 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) цветовой код вкладки на корне: от него зависят подсветки полей и пилюли
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -442,7 +445,7 @@ export function GalleryView() {
   }
 
   return (
-    <div className="flex-1 flex flex-row min-h-0 bg-[var(--surface-1)]">
+    <div className="flex-1 flex flex-row min-h-0 bg-[var(--surface-1)]" style={colorVar(MODE_COLOR.gallery)}>
       {/* Main content */}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
         {/* Header (правка 1197) — общий примитив шапки: метка в цветовом коде

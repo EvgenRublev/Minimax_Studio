@@ -67,6 +67,12 @@
   --color-warning: var(--warning);
   --color-info: var(--info);
   --color-mode: var(--mode, var(--primary));
+  --color-kind-image: var(--kind-image);
+  --color-kind-video: var(--kind-video);
+  --color-kind-audio: var(--kind-audio);
+  --color-kind-dialogue: var(--kind-dialogue);
+  --color-assistant: var(--assistant);
+  --color-loop: var(--feature-loop);
 }
 
 :root {
@@ -683,6 +689,19 @@ input[type="checkbox"]:disabled {
      `rounded-2xl`/`rounded-xl` вперемешку и давали «разномастность». */
   --r-ctl: 6px;
   --r-panel: 10px;
+
+  /* (правка 1197) Смысловые цвета, которые НЕ являются акцентом темы и не
+     должны от неё откатываться: типы референсов (в промпте это <Picture N>,
+     <Video N>, <Audio N>, <d>…) и «ассистент». Раньше они были зашиты
+      оттенками Tailwind в четырёх файлах независимо друг от друга, из-за чего
+     <Picture> в поле промпта и в чипе референса могли разойтись. */
+  --kind-image: #a78bfa;
+  --kind-video: #22d3ee;
+  --kind-audio: #34d399;
+  --kind-dialogue: #fbbf24;
+  --assistant: #a78bfa;
+  /* «Зациклено» — маркер особого режима сэмплирования, а не акцент вкладки. */
+  --feature-loop: #8b5cf6;
   /* Высота строчного контрола и главной кнопки вкладки. 36 px — ровно то,
      что уже используют SelectTrigger (h-9) и кнопка запуска, иначе в одной
      колонке вырастают контролы разной высоты. */

@@ -39,6 +39,9 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) цветовой код вкладки на корне: от него зависят подсветки полей и пилюли
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
@@ -509,7 +512,7 @@ export function RefineView() {
     f.url.includes('?') ? `${f.url}&width=320` : `${f.url}?width=320`
 
   return (
-    <div className="flex h-full w-full min-w-0">
+    <div className="flex h-full w-full min-w-0" style={colorVar(MODE_COLOR.refine)}>
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
         {/* (правка 1197) Шапка вкладки — общий примитив: метка в цветовом коде

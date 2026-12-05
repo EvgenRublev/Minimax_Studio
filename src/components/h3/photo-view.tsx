@@ -74,6 +74,10 @@ import { usePromptHistory } from '@/lib/prompt-history-store'
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
 import { MIN_FIRST_PASS_STEPS, PHOTO_FRAMES, FREE_WARN_MP, finalDimsFromMegapixels } from '@/lib/comfy/minimax-h3-template' // (правка 1189) finalDimsFromMegapixels — форма живой карточки
 import { cn } from '@/lib/utils'
+// (правка 1197) единый цветовой код вкладок + примитивы каркаса
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { Pill, ViewHeader } from '@/components/h3/kit/view'
 import { aspectFromSize, distributeIntoColumns, MASONRY_CAPTION_UNITS } from '@/lib/photo-masonry' // (правка 1192) порядок карточек по дате
 // (правка 1193) режимы размера превью — те же три ступени и тот же ключ
 // хранилища, что у видеогалереи (правка 981): переключатель один на все вкладки.
@@ -444,24 +448,20 @@ export function PhotoView() {
   const targetAspect = targetDims.genW / targetDims.genH
 
   return (
-    <div className="flex-1 flex min-h-0">
+    <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.photo)}>
       {/* ══════════ LEFT: панель параметров ══════════ */}
       <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <ImageIcon className="w-4 h-4 text-mode shrink-0" />
-              <h2 className="text-sm font-semibold text-foreground truncate">{tt('Параметры')}</h2>
-            </div>
-            <Badge className="text-[10px] bg-mode/15 text-mode border-mode/30 hover:bg-mode/15">
-              MiniMax H3
-            </Badge>
-          </div>
-
-          <Separator className="bg-border opacity-50" />
-
+        {/* (правка 1197) та же шапка и тот же стек групп, что в «Генерации»
+            и «Refine»: вкладки должны отличать подписью и цветовым кодом,
+            а не версткой. */}
+        <ViewHeader
+          compact
+          mode="photo"
+          icon={ImageIcon}
+          title={tt('Параметры')}
+          actions={<Pill>{'MiniMax H3'}</Pill>}
+        />
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
           {/* Режим: Текст / Референсы («Кадры» для картинок не делается —
               правка идёт референсом, а не ключевым кадром) */}
           <div className="space-y-1.5">
@@ -614,7 +614,7 @@ export function PhotoView() {
               }}
               className={cn(
                 'rounded-lg border border-dashed border-border p-2 min-h-[64px]',
-                dragOver && 'border-cyan-400/70 bg-cyan-500/5',
+                dragOver && 'border-mode/70 bg-mode/5',
               )}
             >
               {refs.length === 0 ? (

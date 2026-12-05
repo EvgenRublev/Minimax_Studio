@@ -230,7 +230,7 @@ export function PromptEditorDialog({
               type="button"
               onClick={() => editorRef.current?.wrapSelection('<d>', '</d>')}
               title={tt("Обернуть выделение в <d>…</d>")}
-              className="p-1.5 rounded-md text-muted-foreground hover:text-amber-300 hover:bg-amber-500/10 transition-colors"
+              className="p-1.5 rounded-md text-muted-foreground hover:text-warning hover:bg-warning/10 transition-colors"
             >
               <WrapTextIcon className="w-4 h-4" />
             </button>
@@ -246,7 +246,7 @@ export function PromptEditorDialog({
               type="button"
               onClick={() => setText('')}
               title={tt("Очистить")}
-              className="p-1.5 rounded-md text-muted-foreground hover:text-red-400 hover:bg-red-500/10 transition-colors"
+              className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors"
             >
               <TrashIcon className="w-4 h-4" />
             </button>
@@ -309,7 +309,7 @@ export function PromptEditorDialog({
                   className={cn(
                     'flex-1 flex items-center justify-center gap-1 px-2 py-1 rounded-md text-[10px] font-medium transition-colors',
                     rightTab === id
-                      ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
+                      ? 'bg-mode/15 text-mode border border-mode/30'
                       : 'text-muted-foreground border border-transparent hover:text-foreground',
                   )}
                 >
@@ -328,7 +328,7 @@ export function PromptEditorDialog({
                     type="button"
                     onClick={() => insert(m.trigger)}
                     title={tt(m.label)}
-                    className="px-2 py-1 rounded-md text-[10px] font-mono border border-border bg-[var(--surface-2)] hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
+                    className="px-2 py-1 rounded-md text-[10px] font-mono border border-border bg-[var(--surface-2)] hover:border-mode/40 hover:text-mode transition-colors"
                   >
                     {m.trigger.replace(/[<>]/g, '')}
                   </button>
@@ -344,14 +344,14 @@ export function PromptEditorDialog({
                 <button
                   type="button"
                   onClick={() => insert('<d>речь героя</d>')}
-                  className="w-full px-2 py-1.5 rounded-md text-xs border border-amber-500/30 bg-amber-500/10 text-amber-300 hover:bg-amber-500/20 transition-colors"
+                  className="w-full px-2 py-1.5 rounded-md text-xs border border-warning/30 bg-warning/10 text-warning hover:bg-warning/20 transition-colors"
                 >
                   + &lt;d&gt;…&lt;/d&gt;
                 </button>
                 <button
                   type="button"
                   onClick={() => editorRef.current?.wrapSelection('<d>', '</d>')}
-                  className="w-full px-2 py-1.5 rounded-md text-xs border border-amber-500/20 text-amber-300/80 hover:bg-amber-500/10 transition-colors"
+                  className="w-full px-2 py-1.5 rounded-md text-xs border border-warning/20 text-warning/80 hover:bg-warning/10 transition-colors"
                   title={tt("Выделите текст в промпте и нажмите")}
                 >
                   {tt("Обернуть выделение в &lt;d&gt;")}
@@ -366,7 +366,7 @@ export function PromptEditorDialog({
                     key={w}
                     type="button"
                     onClick={() => insert(w)}
-                    className="px-1.5 py-0.5 rounded-full border border-border bg-[var(--surface-2)]/70 text-[10px] text-foreground/80 hover:border-cyan-500/40 hover:text-cyan-300 transition-colors"
+                    className="px-1.5 py-0.5 rounded-full border border-border bg-[var(--surface-2)]/70 text-[10px] text-foreground/80 hover:border-mode/40 hover:text-mode transition-colors"
                   >
                     {w}
                   </button>
@@ -381,7 +381,7 @@ export function PromptEditorDialog({
                     key={tt(s.label)}
                     type="button"
                     onClick={() => insert(s.text)}
-                    className="w-full text-left px-2 py-1.5 rounded-md text-xs border border-border bg-[var(--surface-2)]/70 text-foreground/85 hover:border-cyan-500/40 transition-colors"
+                    className="w-full text-left px-2 py-1.5 rounded-md text-xs border border-border bg-[var(--surface-2)]/70 text-foreground/85 hover:border-mode/40 transition-colors"
                   >
                     {tt(s.label)} <span className="text-muted-foreground/60">{tt("— вставить скелет")}</span>
                   </button>
@@ -400,7 +400,7 @@ export function PromptEditorDialog({
                     <button
                       type="button"
                       onClick={clearHistory}
-                      className="text-[10px] text-muted-foreground hover:text-red-400"
+                      className="text-[10px] text-muted-foreground hover:text-destructive"
                     >
                       {tt("очистить всё")}
                     </button>
@@ -426,7 +426,7 @@ export function PromptEditorDialog({
                       title={e.favorite ? tt("Убрать из избранного") : tt("В избранное")}
                       className={cn(
                         'shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center transition-colors',
-                        e.favorite ? 'text-amber-400' : 'text-muted-foreground/40 hover:text-amber-400',
+                        e.favorite ? 'text-warning' : 'text-muted-foreground/40 hover:text-warning',
                       )}
                     >
                       <StarIcon className="w-3 h-3" fill={e.favorite ? 'currentColor' : 'none'} />
@@ -440,7 +440,7 @@ export function PromptEditorDialog({
                         ev.stopPropagation()
                         removeHistoryEntry(e.id)
                       }}
-                      className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                       title={tt("Удалить из истории")}
                     >
                       <XIcon className="w-3 h-3" />
@@ -600,7 +600,7 @@ export function PromptClearButton({
       type="button"
       onClick={onClear}
       title={tt("Очистить поле промпта")}
-      className="p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors border border-border/50 backdrop-blur-sm"
+      className="p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-destructive/15 text-muted-foreground hover:text-destructive transition-colors border border-border/50 backdrop-blur-sm"
     >
       <Trash2Icon className="w-3.5 h-3.5" />
     </button>

@@ -45,6 +45,10 @@ import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый цветовой код вкладок + примитивы каркаса
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { Pill, ViewHeader } from '@/components/h3/kit/view'
 import { useGenStore, type VideoFrameSlot, type VideoRefItem } from '@/lib/gen-store'
 // (правка 1175) полоса «Ассеты (RefMod)» рядом с референсами
 import { RefModStrip } from '@/components/h3/refmod-strip'
@@ -112,9 +116,9 @@ const KIND_META: Record<
   VideoRefItem['kind'],
   { label: string; tag: string; icon: typeof ImageIcon; color: string }
 > = {
-  image: { label: 'Картинка', tag: 'Picture', icon: ImageIcon, color: 'text-purple-400 bg-purple-500/15' },
-  video: { label: 'Видео', tag: 'Video', icon: FilmIcon, color: 'text-cyan-400 bg-cyan-500/15' },
-  audio: { label: 'Аудио', tag: 'Audio', icon: AudioLinesIcon, color: 'text-emerald-400 bg-emerald-500/15' },
+  image: { label: 'Картинка', tag: 'Picture', icon: ImageIcon, color: 'text-kind-image bg-kind-image/15' },
+  video: { label: 'Видео', tag: 'Video', icon: FilmIcon, color: 'text-kind-video bg-kind-video/15' },
+  audio: { label: 'Аудио', tag: 'Audio', icon: AudioLinesIcon, color: 'text-kind-audio bg-kind-audio/15' },
 }
 
 function detectKind(name: string): VideoRefItem['kind'] | null {
@@ -164,11 +168,11 @@ function AudioRefsBlock({
       title={hint}
       className={cn(
         'border-2 border-dashed rounded-lg py-3 text-center cursor-pointer transition-all',
-        dragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)]',
+        dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
       )}
     >
       {uploading ? (
-        <p className="text-xs text-cyan-400">{tt("Загрузка аудио…")}</p>
+        <p className="text-xs text-mode">{tt("Загрузка аудио…")}</p>
       ) : (
         <>
           <AudioLinesIcon className="w-4 h-4 text-muted-foreground mx-auto mb-1" />
@@ -573,10 +577,10 @@ export function GenerateView() {
         kind: ref.kind,
         color:
           ref.kind === 'image'
-            ? 'bg-purple-500/15 text-purple-400'
+            ? 'bg-kind-image/15 text-kind-image'
             : ref.kind === 'video'
-              ? 'bg-cyan-500/15 text-cyan-400'
-              : 'bg-emerald-500/15 text-emerald-400',
+              ? 'bg-kind-video/15 text-kind-video'
+              : 'bg-kind-audio/15 text-kind-audio',
         // Live blob preview while in-session; server URL after a reload
         previewUrl:
           ref.previewUrl ||
@@ -1005,7 +1009,7 @@ export function GenerateView() {
             kind={ref.kind}
             name={ref.name}
             path={ref.path}
-            className="w-14 h-14 rounded-md overflow-hidden bg-black/40 border border-border shrink-0 flex items-center justify-center hover:border-cyan-500/60 transition-colors disabled:cursor-not-allowed"
+            className="w-14 h-14 rounded-md overflow-hidden bg-black/40 border border-border shrink-0 flex items-center justify-center hover:border-mode/60 transition-colors disabled:cursor-not-allowed"
             title={ref.kind === 'audio' ? tt("Открыть плеер / обрезку") : tt("Открыть референс")}
             trimStart={ref.trimStart}
             trimEnd={ref.trimEnd}
@@ -1036,10 +1040,10 @@ export function GenerateView() {
               <video src={`/api/comfy/file?filename=${encodeURIComponent(ref.path)}&type=input`} muted playsInline className="w-full h-full object-cover" preload="metadata" />
             )}
             {ref.kind === 'audio' && (
-              <KindIcon className="w-5 h-5 text-emerald-400" />
+              <KindIcon className="w-5 h-5 text-success" />
             )}
             {!ref.path && (
-              <KindIcon className={cn('w-5 h-5', ref.kind === 'audio' ? 'text-emerald-400' : 'text-muted-foreground')} />
+              <KindIcon className={cn('w-5 h-5', ref.kind === 'audio' ? 'text-success' : 'text-muted-foreground')} />
             )}
           </RefPreviewThumb>
           <div className="flex-1 min-w-0 space-y-1">
@@ -1054,7 +1058,7 @@ export function GenerateView() {
               {/* (правка 908) картинка уже обрезана — оригинал лежит в input/ */}
               {ref.kind === 'image' && isCropped(ref) && (
                 <span
-                  className="ml-1 text-[9px] text-cyan-400/80"
+                  className="ml-1 text-[9px] text-mode/80"
                   title={tt("Изображение обрезано — оригинал сохранён в ComfyUI input/")}
                 >
                   {tt("кроп")}
@@ -1064,7 +1068,7 @@ export function GenerateView() {
           </div>
           <button
             onClick={() => removeRefSynced(ref.id)}
-            className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400 transition-colors shrink-0"
+            className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors shrink-0"
             title={tt("Удалить референс")}
           >
             <XIcon className="w-3.5 h-3.5" />
@@ -1077,7 +1081,7 @@ export function GenerateView() {
                 type="checkbox"
                 checked={ref.includeAudio}
                 onChange={(e) => updateRef(ref.id, { includeAudio: e.target.checked })}
-                className="accent-cyan-500"
+                className="accent-[var(--primary)]"
               />
               {' '}{tt("использовать звук видео")}
             </label>
@@ -1092,7 +1096,7 @@ export function GenerateView() {
                 type="checkbox"
                 checked={ref.compress === true}
                 onChange={(e) => updateRef(ref.id, { compress: e.target.checked })}
-                className="accent-cyan-500"
+                className="accent-[var(--primary)]"
               />
               {' '}{tt("сжать видео (480p)")}
             </label>
@@ -1126,7 +1130,7 @@ export function GenerateView() {
   const badges = (
     <>
       {video.freeResolution ? (
-        <Badge className="text-[10px] bg-cyan-500/15 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/15">
+        <Badge className="text-[10px] bg-mode/15 text-mode border-mode/30 hover:bg-mode/15">
           {(() => {
             const bAspect = parseResolution(video.resolution, presets).aspect
             const bMP = video.finalResolution > 0 ? video.finalResolution : 0.7
@@ -1147,7 +1151,7 @@ export function GenerateView() {
           : video.videoLength / fps))} {' '}{tt("с ·")}{' '} {fps} fps
       </Badge>
       {video.loop === true && video.mode !== 'extend' && (
-        <Badge className="text-[10px] bg-violet-500/15 text-violet-300 border-violet-500/30 hover:bg-violet-500/15">
+        <Badge className="text-[10px] bg-loop/15 text-loop border-loop/30 hover:bg-loop/15">
           {tt("Зациклено")}
         </Badge>
       )}
@@ -1158,8 +1162,8 @@ export function GenerateView() {
         className={cn(
           'text-[10px]',
           video.pipeline === 'draft'
-            ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/15'
-            : 'bg-amber-500/15 text-amber-400 border-amber-500/30 hover:bg-amber-500/15',
+            ? 'bg-success/15 text-success border-success/30 hover:bg-success/15'
+            : 'bg-warning/15 text-warning border-warning/30 hover:bg-warning/15',
         )}
       >
         {video.pipeline === 'draft' ? '1-Pass' : '2-Pass'} · {video.finalResolution || 'auto'} MP
@@ -1176,24 +1180,25 @@ export function GenerateView() {
       // (правка 125) Ctrl+V → референс обрабатывается глобальными слушателями
       // paste/keydown (useEffect выше) — срабатывает при ЛЮБОМ фокусе вкладки,
       // а не только при фокусе внутри дерева; onPaste на корне удалён.
+      // (правка 1197) на корне ставится цветовой код вкладки: классы `*-mode`
+      // внутри берут именно его, поэтому подсветка полей, переключателей и
+      // чипов совпадает с меткой вкладки в сайдбаре и не зависит от того,
+      // зашитый ли это cyan или акцент темы.
+      style={colorVar(MODE_COLOR.generate)}
     >
       {/* LEFT: Settings panel (правка 472: surface-1, как у Refine/Tile/FPS) */}
       <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <SparklesIcon className="w-4 h-4 text-cyan-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-foreground truncate">{tt("Параметры")}</h2>
-            </div>
-            <Badge className="text-[10px] bg-cyan-500/15 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/15">
-              MiniMax H3
-            </Badge>
-          </div>
-
-          <Separator className="bg-border opacity-50" />
-
+        {/* (правка 1197) шапка — общий примитив; группы параметров разделены
+            hairline (`.ui-stack`) вместо рамки вокруг каждой и вместо
+            отдельного Separator. */}
+        <ViewHeader
+          compact
+          mode="generate"
+          icon={SparklesIcon}
+          title={tt("Параметры")}
+          actions={<Pill>{'MiniMax H3'}</Pill>}
+        />
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
           {/* (правка 146) Режим генерации: текст / кадры / референсы */}
           <div className="space-y-1.5">
             <Label
@@ -1222,8 +1227,8 @@ export function GenerateView() {
                   className={cn(
                     'h-8 rounded-md border px-1 text-xs font-medium transition-all min-w-0 truncate text-center',
                     video.mode === m
-                      ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-cyan-500/30',
+                      ? 'bg-mode/15 border-mode/50 text-mode'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/30',
                   )}
                 >
                   {tt(label)}
@@ -1247,8 +1252,8 @@ export function GenerateView() {
                     loopDisabled
                       ? 'border-border bg-[var(--surface-2)] opacity-50 cursor-not-allowed'
                       : loopOn
-                        ? 'border-violet-500/40 bg-violet-500/10 cursor-pointer'
-                        : 'border-border bg-[var(--surface-2)] hover:border-violet-500/30 cursor-pointer',
+                        ? 'border-loop/40 bg-loop/10 cursor-pointer'
+                        : 'border-border bg-[var(--surface-2)] hover:border-loop/30 cursor-pointer',
                   )}
                   title={loopDisabled
                     ? tt("Зацикливание недоступно в режиме продления: там видео собирается из клипов, и стык задаётся исходником.")
@@ -1271,12 +1276,12 @@ export function GenerateView() {
                         }
                         : { loop: false })
                     }}
-                    className="mt-0.5 accent-violet-400"
+                    className="mt-0.5 accent-[var(--feature-loop)]"
                   />
                   <span className="min-w-0 flex-1 space-y-1">
                     <span className="flex items-center justify-between gap-1.5">
                       <span className="flex items-center gap-1.5">
-                        <span className={cn('text-xs font-medium', loopOn ? 'text-violet-300' : 'text-foreground/80')}>
+                        <span className={cn('text-xs font-medium', loopOn ? 'text-loop' : 'text-foreground/80')}>
                           {tt("Зациклено")}
                         </span>
                         <span className="text-[10px] text-muted-foreground/70">
@@ -1284,7 +1289,7 @@ export function GenerateView() {
                         </span>
                       </span>
                       {loopOn && (
-                        <span className="text-[10px] font-mono text-violet-300/80">
+                        <span className="text-[10px] font-mono text-loop/80">
                           {loopInfo.frames} {' '}{tt("кадр ·")}{' '} {Math.round(loopInfo.seconds)} {' '}{tt("с")}
                         </span>
                       )}
@@ -1308,8 +1313,8 @@ export function GenerateView() {
                         className={cn(
                           'rounded-md border px-1.5 py-0.5 transition-colors',
                           video.loopViews !== 1
-                            ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-300'
-                            : 'border-border text-muted-foreground hover:border-cyan-500/30',
+                            ? 'border-mode/50 bg-mode/10 text-mode'
+                            : 'border-border text-muted-foreground hover:border-mode/30',
                         )}
                         title={tt("Второй вид со сдвигом на полцикла убирает «кашу» в звуке на стыке, но занимает примерно вдвое больше времени.")}
                       >
@@ -1321,8 +1326,8 @@ export function GenerateView() {
                         className={cn(
                           'rounded-md border px-1.5 py-0.5 transition-colors',
                           video.loopViews === 1
-                            ? 'border-cyan-500/50 bg-cyan-500/10 text-cyan-300'
-                            : 'border-border text-muted-foreground hover:border-cyan-500/30',
+                            ? 'border-mode/50 bg-mode/10 text-mode'
+                            : 'border-border text-muted-foreground hover:border-mode/30',
                         )}
                         title={tt("Один вид быстрее; сдвиг точки склейки включён автоматически.")}
                       >
@@ -1337,7 +1342,7 @@ export function GenerateView() {
                   </div>
                 )}
                 {loopOn && loopInfo.overTrained && (
-                  <p className="text-[10px] leading-relaxed text-amber-400/90 px-1">
+                  <p className="text-[10px] leading-relaxed text-warning/90 px-1">
                     {tt("С обёрнутым контекстом длина превышает обученный диапазон H3 (~362 кадра) — стык может выйти заметным.")}
                   </p>
                 )}
@@ -1373,8 +1378,8 @@ export function GenerateView() {
                   className={cn(
                     'h-8 rounded-md border text-xs font-medium transition-all',
                     video.pipeline === pl
-                      ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-emerald-500/30',
+                      ? 'bg-success/15 border-success/50 text-success'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-success/30',
                     video.mode === 'extend' && 'opacity-50 cursor-not-allowed',
                   )}
                 >
@@ -1485,14 +1490,14 @@ export function GenerateView() {
                   className={cn(
                     'w-full flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium transition-all',
                     freeOn
-                      ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/20'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-cyan-500/40 hover:text-foreground',
+                      ? 'bg-mode/15 border-mode/40 text-mode hover:bg-mode/20'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/40 hover:text-foreground',
                   )}
                 >
                   <SlidersHorizontalIcon className="h-3.5 w-3.5 shrink-0" />
                   <span className="truncate">{tt("Свободное разрешение")}</span>
                   {freeOn && (
-                    <span className="ml-auto text-[10px] font-mono tabular-nums text-cyan-300/90">
+                    <span className="ml-auto text-[10px] font-mono tabular-nums text-mode/90">
                       {freeMP.toFixed(2)} MP ({freeDims.w}×{freeDims.h})
                     </span>
                   )}
@@ -1527,7 +1532,7 @@ export function GenerateView() {
                       {/* (правка 1092) Выше предупреждающего порога показываем,
                           что шаблон поднимет и черновой проход, и bounded attention. */}
                       {freeOn && freeMP > FREE_WARN_MP && (
-                        <p className="text-[10px] leading-tight text-amber-300/90">
+                        <p className="text-[10px] leading-tight text-warning/90">
                           {tt("Цель выше {{mp}} MP: черновой проход поднимается до четверти канвы, attention ставится поблочным — рендер дольше, но без провалов по VRAM.", { mp: FREE_WARN_MP })}
                         </p>
                       )}
@@ -1540,7 +1545,7 @@ export function GenerateView() {
                     черновой проход до четверти канвы (раньше этого не делал — отсюда
                     сетка латентных патчей на разрешениях выше 1080p). */}
                 {!freeOn && tierMegapixels(curQuality) > FREE_WARN_MP && (
-                  <p className="text-[10px] leading-tight text-amber-300/90">
+                  <p className="text-[10px] leading-tight text-warning/90">
                     {tt("Цель выше {{mp}} MP: черновой проход поднимается до четверти канвы, attention ставится поблочным — рендер дольше, но без провалов по VRAM.", { mp: FREE_WARN_MP })}
                   </p>
                 )}
@@ -1624,7 +1629,7 @@ export function GenerateView() {
                       data-frame-slot={slotKey}
                       className={cn(
                         'border-2 border-dashed rounded-lg py-3 text-center cursor-pointer transition-all',
-                        refsDragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)]',
+                        refsDragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
                         isStart ? 'flf-slot-start' : 'flf-slot-end',
                       )}
                     >
@@ -1671,7 +1676,7 @@ export function GenerateView() {
                             {slot.name}
                             {/* (правка 908) подпись: кадр уже обрезан */}
                             {isCropped(slot) && (
-                              <span className="ml-1 text-[9px] text-cyan-400/80" title={tt("Кадр обрезан — оригинал сохранён в ComfyUI input/")}>{tt("кроп")}</span>
+                              <span className="ml-1 text-[9px] text-mode/80" title={tt("Кадр обрезан — оригинал сохранён в ComfyUI input/")}>{tt("кроп")}</span>
                             )}
                           </p>
                           <button
@@ -1681,7 +1686,7 @@ export function GenerateView() {
                               if (isStart) setVideoStartFrame(null)
                               else setVideoEndFrame(null)
                             }}
-                            className="text-[10px] text-red-400 hover:text-red-300 mt-0.5"
+                            className="text-[10px] text-destructive hover:text-destructive mt-0.5"
                           >
                             {tt("убрать")}
                           </button>
@@ -1809,7 +1814,7 @@ export function GenerateView() {
                 onClick={() => refsInputRef.current?.click()}
                 className={cn(
                   'border-2 border-dashed rounded-lg py-4 text-center cursor-pointer transition-all',
-                  refsDragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)]',
+                  refsDragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <input
@@ -1824,13 +1829,13 @@ export function GenerateView() {
                   }}
                 />
                 {uploadingRefs ? (
-                  <p className="text-xs text-cyan-400">{tt("Загрузка референсов…")}</p>
+                  <p className="text-xs text-mode">{tt("Загрузка референсов…")}</p>
                 ) : (
                   <>
                     <UploadIcon className="w-5 h-5 text-muted-foreground mx-auto mb-1.5" />
                     <p className="text-xs text-muted-foreground">
-                      {tt("Перетащите,")}{' '} <span className="text-cyan-400 underline">{tt("выберите")}</span> {' '}{tt("или вставьте по")}{' '}
-                      <span className="font-mono text-cyan-400">Ctrl+V</span>
+                      {tt("Перетащите,")}{' '} <span className="text-mode underline">{tt("выберите")}</span> {' '}{tt("или вставьте по")}{' '}
+                      <span className="font-mono text-mode">Ctrl+V</span>
                     </p>
                   </>
                 )}
@@ -1852,12 +1857,12 @@ export function GenerateView() {
                   сервер подставляет оригинальную дорожку. Опция — только когда
                   есть аудио-реф; в t2v/flf аудио-гайд уже штатный. */}
               {refCounts.audio > 0 && (
-                <label className="flex items-start gap-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-2.5 cursor-pointer">
+                <label className="flex items-start gap-2 rounded-lg border border-success/25 bg-success/5 p-2.5 cursor-pointer">
                   <input
                     type="checkbox"
                     checked={video.audioGuide === true}
                     onChange={(e) => patchVideo({ audioGuide: e.target.checked })}
-                    className="mt-0.5 accent-emerald-400"
+                    className="mt-0.5 accent-[var(--success)]"
                   />
                   <span className="min-w-0">
                     <span className="block text-xs font-medium text-foreground">
@@ -1879,7 +1884,7 @@ export function GenerateView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{tt("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>
@@ -1939,7 +1944,7 @@ export function GenerateView() {
                               className={cn(
                                 'px-2 py-1.5 rounded-md border text-xs transition-colors',
                                 (video.referenceDetail || 'match') === 'match'
-                                  ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                                  ? 'border-mode/40 text-mode bg-mode/10'
                                   : 'border-border text-muted-foreground hover:text-foreground',
                               )}
                             >
@@ -1951,7 +1956,7 @@ export function GenerateView() {
                               className={cn(
                                 'px-2 py-1.5 rounded-md border text-xs transition-colors',
                                 video.referenceDetail === 'max'
-                                  ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                                  ? 'border-mode/40 text-mode bg-mode/10'
                                   : 'border-border text-muted-foreground hover:text-foreground',
                               )}
                             >
@@ -1966,7 +1971,7 @@ export function GenerateView() {
                         <button
                           type="button"
                           onClick={() => setShowPass1(!showPass1)}
-                          className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-cyan-500/30 transition-all text-left"
+                          className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-mode/30 transition-all text-left"
                         >
                           <span className="text-xs font-medium text-muted-foreground">
                             {isDraft ? tt("Драфт — единственный проход") : 'Pass 1 — Low-res'}
@@ -2109,7 +2114,7 @@ export function GenerateView() {
                   <button
                     type="button"
                     onClick={() => setShowPass2(!showPass2)}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-cyan-500/30 transition-all text-left"
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-mode/30 transition-all text-left"
                   >
                     <span className="text-xs font-medium text-muted-foreground">Pass 2 — High-res</span>
                     <span className={cn('text-[10px] text-muted-foreground transition-transform', showPass2 && 'rotate-180')}>▼</span>
@@ -2232,7 +2237,7 @@ export function GenerateView() {
           <div className="space-y-2 flex flex-col">
             <div className="flex items-center justify-between shrink-0">
               <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-                <SparklesIcon className="w-4 h-4 text-cyan-400" />
+                <SparklesIcon className="w-4 h-4 text-mode" />
                 {' '}{tt("Описание видео")}
               </Label>
               <div className="flex items-center gap-2">
@@ -2313,7 +2318,7 @@ export function GenerateView() {
                 className={cn(
                   'inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border transition-colors',
                   historyOpen
-                    ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                    ? 'border-mode/40 text-mode bg-mode/10'
                     : 'border-border text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -2335,7 +2340,7 @@ export function GenerateView() {
                 className={cn(
                   'inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border transition-colors',
                   examplesOpen
-                    ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                    ? 'border-mode/40 text-mode bg-mode/10'
                     : 'border-border text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -2366,7 +2371,7 @@ export function GenerateView() {
                       <button
                         type="button"
                         onClick={clearHistory}
-                        className="text-[10px] text-muted-foreground hover:text-red-400"
+                        className="text-[10px] text-muted-foreground hover:text-destructive"
                       >
                         {tt("очистить всё")}
                       </button>
@@ -2396,7 +2401,7 @@ export function GenerateView() {
                         title={e.favorite ? tt("Убрать из избранного") : tt("В избранное")}
                         className={cn(
                           'shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center transition-colors',
-                          e.favorite ? 'text-amber-400' : 'text-muted-foreground/40 hover:text-amber-400',
+                          e.favorite ? 'text-warning' : 'text-muted-foreground/40 hover:text-warning',
                         )}
                       >
                         <StarIcon className="w-3 h-3" fill={e.favorite ? 'currentColor' : 'none'} />
@@ -2410,7 +2415,7 @@ export function GenerateView() {
                           ev.stopPropagation()
                           removeHistoryEntry(e.id)
                         }}
-                        className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                         title={tt("Удалить из истории")}
                       >
                         <XIcon className="w-3 h-3" />

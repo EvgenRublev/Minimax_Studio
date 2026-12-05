@@ -36,6 +36,10 @@ import {
 } from '@/components/ui/select'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый цветовой код вкладок + примитивы каркаса
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { Pill, ViewHeader } from '@/components/h3/kit/view'
 import { useGenStore, type VideoRefItem } from '@/lib/gen-store'
 import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1096)
 import { useVideoGen } from '@/hooks/use-video-gen'
@@ -246,7 +250,7 @@ export function ExtendView() {
       label: ref.name,
       trigger: `<Picture ${i + 1}>`,
       kind: 'image',
-      color: 'bg-purple-500/15 text-purple-400',
+      color: 'bg-kind-image/15 text-kind-image',
       previewUrl:
         ref.previewUrl ||
         (ref.path
@@ -691,32 +695,27 @@ export function ExtendView() {
   /* ──────────── Render ──────────── */
 
   return (
-    <div className="flex-1 flex min-h-0 min-w-0">
+    <div className="flex-1 flex min-h-0 min-w-0" style={colorVar(MODE_COLOR.extend)}>
       {/* ═══════════ LEFT: Settings panel (400px) ═══════════ */}
       {/* (правка 472) фон — surface-1, как у Refine/Tile/FPS (единый вид) */}
       <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <SparklesIcon className="w-4 h-4 text-cyan-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-foreground truncate">{t("Параметры продления")}</h2>
-            </div>
-            <Badge className="text-[10px] bg-cyan-500/15 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/15">
-              MiniMax H3
-            </Badge>
-          </div>
-
-          <Separator className="bg-border opacity-50" />
+        {/* (правка 1197) общая шапка вкладки и общий стек групп параметров */}
+        <ViewHeader
+          compact
+          mode="extend"
+          icon={SparklesIcon}
+          title={t("Параметры продления")}
+          actions={<Pill>{'MiniMax H3'}</Pill>}
+        />
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
 
           {/* Source video (required) */}
           <div className="space-y-2">
             <Label
-              className="text-xs text-amber-400"
+              className="text-xs text-warning"
               title={t("Видео продолжится с тем же ракурсом, сценой и движением камеры. Готовые клипы автоматически склеиваются с исходником в один ролик.")}
             >
-              {t("Исходное видео")}{' '} <span className="text-amber-400/70">{t("(обязательно)")}</span>
+              {t("Исходное видео")}{' '} <span className="text-warning/70">{t("(обязательно)")}</span>
             </Label>
             <div
               onDragOver={(e) => { e.preventDefault(); setVideoDragOver(true); setRefsDragOver(true) }}
@@ -750,8 +749,8 @@ export function ExtendView() {
                 'rounded-lg border transition-all',
                 sourceVideo ? '' : 'cursor-pointer',
                 (videoDragOver || refsDragOver)
-                  ? 'border-cyan-400 bg-cyan-500/10'
-                  : 'border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)]',
+                  ? 'border-mode bg-mode/10'
+                  : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
                 sourceVideo
                   ? 'flex items-center gap-3 bg-[var(--surface-2)] p-2'
                   : 'flex items-center gap-2 border-dashed p-3 text-xs text-muted-foreground',
@@ -787,12 +786,12 @@ export function ExtendView() {
                       <div className="flex items-center gap-1.5">
                         {/* (правка 291) Показываем длительность исходника, если известна */}
                         {typeof video.extendSourceDuration === 'number' && video.extendSourceDuration > 0 && (
-                          <span className="text-[10px] text-cyan-400/80 shrink-0" title={t("Длительность исходного видео")}>
+                          <span className="text-[10px] text-mode/80 shrink-0" title={t("Длительность исходного видео")}>
                             {video.extendSourceDuration.toFixed(1)} {' '}{t("с")}
                           </span>
                         )}
-                        {uploadingVideo && <span className="text-[10px] text-cyan-400 shrink-0">{t("загрузка…")}</span>}
-                        {sourceVideoPath && !uploadingVideo && <span className="text-[10px] text-green-400 shrink-0">✓</span>}
+                        {uploadingVideo && <span className="text-[10px] text-mode shrink-0">{t("загрузка…")}</span>}
+                        {sourceVideoPath && !uploadingVideo && <span className="text-[10px] text-success shrink-0">✓</span>}
                       </div>
                     </div>
                   </div>
@@ -814,7 +813,7 @@ export function ExtendView() {
                       const refsKept = refsNow.filter((r) => !r.fromMeta)
                       if (refsKept.length !== refsNow.length) patchVideo({ extendImageRefs: refsKept })
                     }}
-                    className="text-[10px] text-muted-foreground hover:text-red-400 shrink-0"
+                    className="text-[10px] text-muted-foreground hover:text-destructive shrink-0"
                   >
                     {t("Убрать")}
                   </button>
@@ -876,11 +875,11 @@ export function ExtendView() {
               onClick={() => extendImageInputRef.current?.click()}
               className={cn(
                 'border-2 border-dashed rounded-lg py-3 text-center cursor-pointer transition-all',
-                refsDragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)]',
+                refsDragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
               )}
             >
               {uploadingRefs ? (
-                <p className="text-xs text-cyan-400">{t("Загрузка…")}</p>
+                <p className="text-xs text-mode">{t("Загрузка…")}</p>
               ) : (
                 <p className="text-xs text-muted-foreground">{t("Добавить картинки-рефы")}</p>
               )}
@@ -975,7 +974,7 @@ export function ExtendView() {
                 className={cn(
                   'px-2 py-1.5 rounded-md border text-xs transition-colors',
                   (video.referenceDetail || 'match') === 'match'
-                    ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                    ? 'border-mode/40 text-mode bg-mode/10'
                     : 'border-border text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -987,7 +986,7 @@ export function ExtendView() {
                 className={cn(
                   'px-2 py-1.5 rounded-md border text-xs transition-colors',
                   video.referenceDetail === 'max'
-                    ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
+                    ? 'border-mode/40 text-mode bg-mode/10'
                     : 'border-border text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -1003,7 +1002,7 @@ export function ExtendView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{t("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>
@@ -1022,7 +1021,7 @@ export function ExtendView() {
                   <button
                     type="button"
                     onClick={() => setShowPass1(!showPass1)}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-cyan-500/30 transition-all text-left"
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-mode/30 transition-all text-left"
                   >
                     <span className="text-xs font-medium text-muted-foreground">{t("Проход продления (один)")}</span>
                     <span className={cn('text-[10px] text-muted-foreground transition-transform', showPass1 && 'rotate-180')}>▼</span>
@@ -1043,7 +1042,7 @@ export function ExtendView() {
                         >
                           {t("Шаги сэмплера")}{' '}
                           {video.extendClipSteps == null && (
-                            <span className="ml-1.5 text-[10px] text-cyan-400/80">{t("авто")}</span>
+                            <span className="ml-1.5 text-[10px] text-mode/80">{t("авто")}</span>
                           )}
                         </Label>
                         <div className="flex items-center gap-2">
@@ -1059,7 +1058,7 @@ export function ExtendView() {
                             <button
                               type="button"
                               onClick={() => patchVideo({ extendClipSteps: undefined })}
-                              className="shrink-0 rounded-md border border-cyan-500/40 px-1.5 py-0.5 text-[10px] text-cyan-300 transition-colors hover:bg-cyan-500/10"
+                              className="shrink-0 rounded-md border border-mode/40 px-1.5 py-0.5 text-[10px] text-mode transition-colors hover:bg-mode/10"
                               title={t("Вернуть «авто»: шаги исходника{{p1}}", { p1: autoClipSteps != null ? ` (${autoClipSteps})` : ' → как в генерации' })}
                             >
                               {t("авто")}
@@ -1176,7 +1175,7 @@ export function ExtendView() {
                 className="text-sm font-medium text-foreground flex items-center gap-2"
                 title={t("Каждый клип продолжает предыдущий — вместе они склеиваются с исходником в один ролик.")}
               >
-                <SparklesIcon className="w-4 h-4 text-cyan-400" />
+                <SparklesIcon className="w-4 h-4 text-mode" />
                 {' '}{t("Клипы продления")}{' '}
                 <span className="text-[10px] font-normal text-muted-foreground/60">
                   {video.extendClips.length} {' '}{t("клип(ов)")}
@@ -1211,7 +1210,7 @@ export function ExtendView() {
                       <button
                         type="button"
                         onClick={() => setFixClip(i)}
-                        className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-amber-300 transition-colors"
+                        className="inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-warning transition-colors"
                         title={t("Исправить промпт клипа с ассистентом (напишите, что изменить)")}
                       >
                         <SparklesIcon className="w-3 h-3" />
@@ -1226,7 +1225,7 @@ export function ExtendView() {
                           clips.splice(i, 1)
                           patchVideo({ extendClips: clips })
                         }}
-                        className="text-[10px] text-muted-foreground hover:text-red-400 transition-colors"
+                        className="text-[10px] text-muted-foreground hover:text-destructive transition-colors"
                       >
                         {t("Удалить")}
                       </button>
@@ -1296,7 +1295,7 @@ export function ExtendView() {
                         }
                         patchVideo({ extendClips: clips })
                       }}
-                      className="w-16 text-xs bg-[var(--surface-3)] border border-border rounded-md px-2 py-1 text-foreground outline-none [color-scheme:dark] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none selection:bg-cyan-500/30 selection:text-foreground focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+                      className="w-16 text-xs bg-[var(--surface-3)] border border-border rounded-md px-2 py-1 text-foreground outline-none [color-scheme:dark] [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none selection:bg-mode/30 selection:text-foreground focus:border-mode/60 focus:ring-1 focus:ring-mode/30"
                     />
                     {/* (правка 291) Показываем накопленную сумму клипов +
                         итог вместе с оригиналом — пользователь видит, сколько
@@ -1317,7 +1316,7 @@ export function ExtendView() {
                     <button
                       type="button"
                       onClick={() => setEditingClip(i)}
-                      className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-cyan-300 transition-colors"
+                      className="ml-auto inline-flex items-center gap-1 text-[10px] text-muted-foreground hover:text-mode transition-colors"
                       title={t("Открыть промпт клипа в полноэкранном редакторе")}
                     >
                       <Maximize2Icon className="w-3 h-3" />
@@ -1335,7 +1334,7 @@ export function ExtendView() {
                   clips.push({ prompt: '', duration: 5, seed: -1, id: `clip-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}` })
                   patchVideo({ extendClips: clips })
                 }}
-                className="w-[140px] shrink-0 rounded-lg border-2 border-dashed border-border hover:border-cyan-500/50 hover:bg-[var(--surface-2)] transition-all flex flex-col items-center justify-center gap-2 text-muted-foreground hover:text-cyan-400"
+                className="w-[140px] shrink-0 rounded-lg border-2 border-dashed border-border hover:border-mode/50 hover:bg-[var(--surface-2)] transition-all flex flex-col items-center justify-center gap-2 text-muted-foreground hover:text-mode"
               >
                 <PlusIcon className="w-5 h-5" />
                 <span className="text-xs">{t("Добавить клип")}</span>
