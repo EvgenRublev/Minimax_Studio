@@ -32,10 +32,10 @@ import {
   LayoutGridIcon,
   Maximize2Icon,
   PencilIcon,
-  PlusIcon,
   RefreshCwIcon,
   SparklesIcon,
   Trash2Icon,
+  UploadIcon,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
@@ -52,6 +52,10 @@ import {
 import { GenerationStatus } from './generation-status'
 import { LiveGenerationCard } from './video-gallery-grid'
 import { RefModStrip } from './refmod-strip'
+// (правка 1198) карточка референса и теги — общие, как у «Генерации»
+import { RefCard } from './ref-card'
+import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
+import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
 import { normalizeMetaMods, useRefModSelection } from '@/lib/refmod-selection-store' // (правка 1181)
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MentionTextarea, type MentionItem } from './mention-textarea'
@@ -64,8 +68,10 @@ import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правк
 import { buildPresets, parseResolution, resolveResolution } from './video-shared'
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useVideoGen } from '@/hooks/use-video-gen'
-import { usePhotoGallery, usePhotoStore, type PhotoFile } from '@/lib/photo-store'
-import { applyRefCrop, comfyInputUrl, isCropped, type CropRect } from '@/lib/crop'
+import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
+// (правка 1198) кроп референсов теперь делает общий <RefCard> → src/lib/crop
+// здесь нужен только адрес превью из input/
+import { comfyInputUrl } from '@/lib/crop'
 import { uploadInputFile } from '@/lib/upload'
 import { useGenStore } from '@/lib/gen-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
@@ -83,6 +89,9 @@ import { aspectFromSize, distributeIntoColumns, MASONRY_CAPTION_UNITS } from '@/
 import { PREVIEW_MIN_WIDTH_PX, type PreviewSize, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/bmp'
+
+/** (правка 1198) перенос готовой картинки из этой же галереи в зону референсов. */
+export const PHOTO_DND_MIME = 'application/x-h3-photo-ref'
 
 /** PNG/JPEG результата — тот же вывод, что у ноды SaveImage. */
 function outputUrl(f: PhotoFile, width?: number): string {
@@ -144,10 +153,10 @@ export function PhotoView() {
   } = useVideoGen()
 
   const [uploading, setUploading] = useState(false)
-  // что открыто в просмотрщике: карточка референса (ей нужен кроп) или картинка
-  // из галереи (кроп ей не предлагается — правка делается через «Править»).
+  // что открыто в просмотрщике: теперь только картинка из галереи — референсы
+  // смотрятся и кроятся внутри своей карточки (правка 1198).
   // photoIndex — позиция в галерее: по ней работают ←/→ и счётчик «3/12».
-  const [viewer, setViewer] = useState<{ data: RefViewerData; refId?: string; photoIndex?: number } | null>(null)
+  const [viewer, setViewer] = useState<{ data: RefViewerData; photoIndex?: number } | null>(null)
   const [promptEditorOpen, setPromptEditorOpen] = useState(false)
   // (правка 1181) «Исправить промпт» — задание уходит в photo-чат ассистента
   const [fixOpen, setFixOpen] = useState(false)
@@ -165,15 +174,18 @@ export function PhotoView() {
     void loadPhotos()
   }, [refreshVersion, loadPhotos])
 
+  // (правка 1198) подписи в @-меншах — как в «Генерации»: имя файла + чип в
+  // цвете типа, а не «Картинка N» без цвета
   const mentions = useMemo<MentionItem[]>(
     () => refs.map((r, i) => ({
       id: r.id,
-      label: `${tt('Картинка')} ${i + 1}`,
+      label: r.name,
       trigger: `<Picture ${i + 1}>`,
       kind: 'image',
-      previewUrl: comfyInputUrl(r.path, 120),
+      color: 'bg-kind-image/15 text-kind-image',
+      previewUrl: r.previewUrl || comfyInputUrl(r.path, 120),
     })),
-    [refs, tt],
+    [refs],
   )
 
   const addFiles = useCallback(async (files: File[]) => {
@@ -204,6 +216,62 @@ export function PhotoView() {
     }
   }, [tt])
 
+  /* (правка 1198) Вставка картинки по Ctrl+V работает на всей вкладке — тот же
+     хук, что у «Генерации» (правка 1006): слушает document paste в capture и не
+     трогает редактируемые поля, поэтому вставка в чат ассистента не ломается. */
+  usePasteImageFiles(useCallback((files: File[]) => void addFiles(files), [addFiles]))
+
+  /** Удаление референса: его тег вырезается из промпта, остальные перенумеровываются.
+      Единственный реф своего типа — теги сохраняем (следующий займёт тот же слот),
+      как в «Генерации» (правка 256). */
+  const removeRefSynced = useCallback((id: string) => {
+    const st = usePhotoStore.getState()
+    const removed = st.refs.find((r) => r.id === id)
+    if (removed?.previewUrl?.startsWith('blob:')) {
+      try { URL.revokeObjectURL(removed.previewUrl) } catch { /* уже мёртв */ }
+    }
+    const sameKindLeft = st.refs.length - 1 // все рефы «Изображений» — картинки
+    if (removed && sameKindLeft === 0) {
+      st.removeRef(id)
+      return
+    }
+    const oldTags = tagsForRefs(st.refs.map((r) => ({ id: r.id, kind: 'image' as const })))
+    const newTags = tagsForRefs(st.refs.filter((r) => r.id !== id).map((r) => ({ id: r.id, kind: 'image' as const })))
+    const nextPrompt = rewritePromptTags(st.prompt, oldTags, newTags)
+    st.removeRef(id)
+    if (nextPrompt !== st.prompt) st.setPrompt(nextPrompt)
+  }, [])
+
+  /** Перестановка референсов: за новым порядком списка едут и теги <Picture N>. */
+  const moveRefSynced = useCallback((from: number, to: number) => {
+    const st = usePhotoStore.getState()
+    const oldTags = tagsForRefs(st.refs.map((r) => ({ id: r.id, kind: 'image' as const })))
+    st.moveRef(from, to)
+    const nextTags = tagsForRefs(usePhotoStore.getState().refs.map((r) => ({ id: r.id, kind: 'image' as const })))
+    const nextPrompt = rewritePromptTags(st.prompt, oldTags, nextTags)
+    if (nextPrompt !== st.prompt) st.setPrompt(nextPrompt)
+  }, [])
+  /** (правка 1198) Картинка из галереи, перетащенная в зону референсов: тот
+   * же перенос файла в input/, что у «Править», но промпт и ассеты НЕ трогаем —
+   * жест означает «добавить референс», а не «продолжить эту картинку». */
+  const addPhotoAsRef = useCallback(async (f: PhotoFile) => {
+    try {
+      const res = await fetch('/api/comfy/photo-to-ref', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: `${f.subfolder ? f.subfolder + '/' : ''}${f.filename}` }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(data?.error || `Ошибка ${res.status}`)
+      const name = String(data.name || '')
+      if (!name) throw new Error(tt('Не удалось добавить картинку в референсы'))
+      usePhotoStore.getState().addRef({ id: newRefId(), name, path: name })
+      usePhotoStore.getState().setMode('ref')
+      toast.success(tt('Картинка добавлена в референсы'))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : tt('Не удалось взять картинку'))
+    }
+  }, [tt])
   /**
    * «Править» из сетки: PNG результата → input/ ComfyUI → обычный референс,
    * а промпт и ассеты берём из сайдкара картинки, чтобы правка продолжала
@@ -581,109 +649,102 @@ export function PhotoView() {
           {/* Референсы — (правка 1190) в режиме «Текст» секции нет целиком:
               картинки-референсы и правка ими живут только в режиме «Референсы». */}
           {mode === 'ref' && (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <Label
-                className="text-xs text-muted-foreground"
-                title={tt('Картинки, на которые опирается модель. Ими же правится уже готовая картинка — кнопка «Править» на её карточке.')}
-              >
-                {tt('Референсы')}
-              </Label>
-              <div className="flex items-center gap-1.5">
-                <Button size="sm" variant="outline" className="h-7 text-[12px]" onClick={() => fileRef.current?.click()} disabled={uploading}>
-                  <PlusIcon className="h-3.5 w-3.5" />
-                  {uploading ? tt('Загрузка…') : tt('Добавить')}
-                </Button>
+          /* (правка 1198) ровно тот же механизм, что в «Генерации · Референсы»:
+             зона перетаскивания + карточки общего компонента <RefCard>. Раньше
+             здесь была своя сетка 4-в-ряд с кнопками, которые появлялись только
+             по наведению: порядок рефов поменять было нельзя, картинку из буфера
+             вставить нельзя, а после удаления референса промпт продолжал ссылаться
+             на <Picture 2>, которого уже нет. */
+          <div className="space-y-2.5">
+            <Label
+              className="text-xs text-muted-foreground flex items-center justify-between gap-2"
+              title={tt('Картинки, на которые опирается модель. Ими же правится уже готовая картинка — кнопка «Править» на её карточке. Чтобы привязать файл к описанию, введите @ в тексте — появится список.')}
+            >
+              <span>{tt('Референсы')}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="text-[10px] font-normal">{refs.length}/{PHOTO_MAX_REFS} img</span>
                 {refs.length > 0 && (
-                  <Button size="sm" variant="ghost" className="h-7 text-[12px]" onClick={() => store.getState().clearRefs()}>
+                  <button
+                    type="button"
+                    onClick={() => store.getState().clearRefs()}
+                    className="text-[10px] text-muted-foreground hover:text-destructive transition-colors"
+                  >
                     {tt('Очистить')}
-                  </Button>
+                  </button>
                 )}
-              </div>
-            </div>
+              </span>
+            </Label>
+
             <div
               onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
               onDragLeave={() => setDragOver(false)}
               onDrop={(e) => {
                 e.preventDefault()
                 setDragOver(false)
+                // (правка 1198) карточка из этой же галереи → референсом, как
+                // перетащенное видео работает на «Генерации»
+                const raw = e.dataTransfer.getData(PHOTO_DND_MIME)
+                if (raw) {
+                  try {
+                    const parsed = JSON.parse(raw) as { filename?: string; subfolder?: string }
+                    const f = photos.find((x) => x.filename === parsed.filename && (x.subfolder || '') === (parsed.subfolder || ''))
+                    if (f) void addPhotoAsRef(f)
+                    else toast.error(tt('Картинка не найдена в галерее'))
+                  } catch {
+                    toast.error(tt('Не удалось прочитать перетащенную картинку'))
+                  }
+                  return
+                }
                 void addFiles(Array.from(e.dataTransfer.files))
               }}
+              onClick={() => fileRef.current?.click()}
               className={cn(
-                'rounded-lg border border-dashed border-border p-2 min-h-[64px]',
-                dragOver && 'border-mode/70 bg-mode/5',
+                'border-2 border-dashed rounded-lg py-4 text-center cursor-pointer transition-all',
+                dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/50 hover:bg-[var(--surface-2)]',
               )}
             >
-              {refs.length === 0 ? (
-                <div className="flex h-14 items-center justify-center gap-2 text-[12px] text-muted-foreground/70">
-                  <ImageIcon className="h-4 w-4" />
-                  {tt('Перетащите картинки или нажмите «Добавить»')}
-                </div>
+              <input
+                ref={fileRef}
+                type="file"
+                accept={IMAGE_ACCEPT}
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  void addFiles(Array.from(e.target.files ?? []))
+                  e.target.value = ''
+                }}
+              />
+              {uploading ? (
+                <p className="text-xs text-mode">{tt('Загрузка референсов…')}</p>
               ) : (
-                <div className="grid grid-cols-4 gap-2">
-                  {refs.map((r, i) => (
-                    <div key={r.id} className="group relative aspect-square overflow-hidden rounded-md border border-border bg-black/40">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={comfyInputUrl(r.path, 160)}
-                        alt={r.name}
-                        className="h-full w-full object-cover"
-                      />
-                      <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] text-mode">
-                        {i + 1}
-                      </span>
-                      {isCropped(r) && (
-                        <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-mode">
-                          {tt('кроп')}
-                        </span>
-                      )}
-                      <div className="absolute inset-x-0.5 bottom-0.5 flex justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                        <button
-                          type="button"
-                          title={tt('Просмотр и кроп')}
-                          onClick={() => setViewer({
-                            refId: r.id,
-                            data: {
-                              kind: 'image',
-                              name: r.name,
-                              path: r.path,
-                              url: comfyInputUrl(r.path),
-                              originalSrc: comfyInputUrl(r.originalPath || r.path),
-                              crop: r.crop,
-                            },
-                          })}
-                          className="rounded bg-black/70 p-1 text-foreground hover:text-mode"
-                        >
-                          <PencilIcon className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          title={tt('Убрать')}
-                          onClick={() => store.getState().removeRef(r.id)}
-                          className="rounded bg-black/70 p-1 text-foreground hover:text-destructive"
-                        >
-                          <Trash2Icon className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  <UploadIcon className="w-5 h-5 text-muted-foreground mx-auto mb-1.5" />
+                  <p className="text-xs text-muted-foreground">
+                    {tt('Перетащите,')}{' '}<span className="text-mode underline">{tt('выберите')}</span>{' '}{tt('или вставьте по')}{' '}
+                    <span className="font-mono text-mode">Ctrl+V</span>
+                  </p>
+                </>
               )}
             </div>
-            <input
-              ref={fileRef}
-              type="file"
-              accept={IMAGE_ACCEPT}
-              multiple
-              className="hidden"
-              onChange={(e) => {
-                void addFiles(Array.from(e.target.files ?? []))
-                e.target.value = ''
-              }}
-            />
+
+            {refs.length > 0 && (
+              <div className="space-y-2">
+                {refs.map((r, i) => (
+                  <RefCard
+                    key={r.id}
+                    item={{ ...r, kind: 'image' }}
+                    index={i}
+                    total={refs.length}
+                    typeNum={i + 1}
+                    onMove={moveRefSynced}
+                    onRemove={removeRefSynced}
+                    onPatch={(id, patch) => store.getState().updateRef(id, patch as Partial<PhotoRef>)}
+                  />
+                ))}
+              </div>
+            )}
           </div>
           )}
-
           {/* Ассеты (RefMod) — те же карточки и ползунки силы, выбор отдельный.
               (правка 1190) только в режиме «Референсы»: в «Текст» ассеты не идут
               ни в граф, ни в контекст ассистента. */}
@@ -954,7 +1015,16 @@ export function PhotoView() {
                       первой и по порядку, и визуально (правка 1189) */}
                   {ci === 0 && busy && <LiveGenerationCard aspectRatio={targetAspect} />}
                   {column.map(({ f, i }) => (
-                    <figure key={`${f.subfolder}/${f.filename}`} className="group relative overflow-hidden rounded-lg border border-border bg-black/40">
+                    <figure
+                      key={`${f.subfolder}/${f.filename}`}
+                      className="group relative overflow-hidden rounded-lg border border-border bg-black/40"
+                      // (правка 1198) картинку можно утащить в зону референсов
+                      draggable
+                      onDragStart={(ev) => {
+                        ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
+                        ev.dataTransfer.effectAllowed = 'copy'
+                      }}
+                    >
                   <button
                     type="button"
                     className="block w-full"
@@ -1028,7 +1098,9 @@ export function PhotoView() {
         </div>
       </div>
 
-      {/* просмотр референса (с кропом) и картинки из галереи — общий, как у рефов */}
+      {/* Просмотр картинки из галереи. Референсы смотрятся и кроятся сами —
+          через RefPreviewThumb внутри <RefCard> (правка 1198), как на всех
+          остальных вкладках. */}
       <RefViewerDialog
         data={viewer?.data ?? null}
         onOpenChange={(v) => { if (!v) setViewer(null) }}
@@ -1041,21 +1113,6 @@ export function PhotoView() {
               onNext: () => stepPhoto(1),
             }
           : undefined}
-        onCropChange={(() => {
-          const refId = viewer?.refId
-          if (!refId) return undefined
-          return async (rect: CropRect, blob: Blob) => {
-            const ref = refs.find((r) => r.id === refId)
-            if (!ref) return
-            try {
-              const patch = await applyRefCrop(ref, rect, blob)
-              store.getState().updateRef(refId, patch)
-              toast.success(tt('Референс обрезан'))
-            } catch (e) {
-              toast.error(e instanceof Error ? e.message : tt('Не удалось обрезать референс'))
-            }
-          }
-        })()}
       />
 
       <PromptEditorDialog

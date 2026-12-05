@@ -81,6 +81,8 @@ interface PhotoState extends PhotoSettings {
   addRef: (ref: PhotoRef) => void
   updateRef: (id: string, patch: Partial<PhotoRef>) => void
   removeRef: (id: string) => void
+  /** (правка 1198) порядок списка = нумерация тегов <Picture N>, как в «Генерации» */
+  moveRef: (from: number, to: number) => void
   clearRefs: () => void
   patch: (p: Partial<PhotoSettings>) => void
 }
@@ -129,6 +131,15 @@ export const usePhotoStore = create<PhotoState>()(
         refs: s.refs.map((r) => (r.id === id ? { ...r, ...patch } : r)),
       })),
       removeRef: (id) => set((s) => ({ refs: s.refs.filter((r) => r.id !== id) })),
+      // (правка 1198) порядок списка задаёт нумерацию тегов <Picture N> —
+      // как в «Генерации», где стрелки «выше/ниже» есть у каждой карточки
+      moveRef: (from, to) => set((st) => {
+        if (from === to || from < 0 || to < 0 || from >= st.refs.length || to >= st.refs.length) return st
+        const refs = [...st.refs]
+        const [moved] = refs.splice(from, 1)
+        refs.splice(to, 0, moved)
+        return { refs }
+      }),
       clearRefs: () => set({ refs: [] }),
       patch: (p) => set(p),
     }),

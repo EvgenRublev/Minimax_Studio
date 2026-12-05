@@ -12,7 +12,6 @@ import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import {
   AudioLinesIcon,
-  FilmIcon,
   HistoryIcon,
   ImageIcon,
   SlidersHorizontalIcon,
@@ -73,6 +72,8 @@ import { GenerationStatus } from './generation-status'
 // (правка 719) Общий компонент превью с полноэкранным просмотром —
 // используется на всех вкладках (Генерация/Продление/Refine/ControlNet/…).
 import { RefPreviewThumb } from './ref-preview-thumb'
+// (правка 1198) карточка референса — одна на все вкладки
+import { RefCard } from './ref-card'
 // (правка 908) Общий кроп референсов: загрузка обрезанного PNG + поля оригинала.
 import { applyCropToRef, comfyInputUrl, cropOriginalSrc, isCropped, readImageDims } from '@/lib/crop'
 import { useVideoGallery } from './use-video-gallery'
@@ -111,14 +112,8 @@ const SCHEDULER_OPTIONS = [
   { value: 'kl_optimal', label: 'kl_optimal' },
 ]
 
-const KIND_META: Record<
-  VideoRefItem['kind'],
-  { label: string; tag: string; icon: typeof ImageIcon; color: string }
-> = {
-  image: { label: 'Картинка', tag: 'Picture', icon: ImageIcon, color: 'text-kind-image bg-kind-image/15' },
-  video: { label: 'Видео', tag: 'Video', icon: FilmIcon, color: 'text-kind-video bg-kind-video/15' },
-  audio: { label: 'Аудио', tag: 'Audio', icon: AudioLinesIcon, color: 'text-kind-audio bg-kind-audio/15' },
-}
+/* (правка 1198) KIND_META упразднён: подпись и цвет чипа референса живут в
+   ref-card.tsx (общая карточка для «Генерации» и «Изображений»). */
 
 function detectKind(name: string): VideoRefItem['kind'] | null {
   const ext = name.slice(name.lastIndexOf('.')).toLowerCase()
@@ -184,47 +179,10 @@ function AudioRefsBlock({
   )
 }
 
-/** Тег референса в промпте: <Picture N> / <Video N> / <Audio N>. */
-function refTag(kind: VideoRefItem['kind'], n: number): string {
-  const tag = kind === 'image' ? 'Picture' : kind === 'video' ? 'Video' : 'Audio'
-  return `<${tag} ${n}>`
-}
-
-/** refId → текущий тег, нумерация по типу в порядке списка (как в mentions). */
-function tagsForRefs(refs: VideoRefItem[]): Map<string, string> {
-  const counters: Record<'image' | 'video' | 'audio', number> = { image: 0, video: 0, audio: 0 }
-  const map = new Map<string, string>()
-  for (const r of refs) map.set(r.id, refTag(r.kind, ++counters[r.kind]))
-  return map
-}
-
-/**
- * Переписывает теги референсов в промпте под новый порядок списка:
- * теги удалённых референсов вырезаются, остальные перенумеровываются.
- * Промежуточные плейсхолдеры исключают коллизии при перенумерации
- * (например, swap <Video 1> ↔ <Video 2>).
- */
-function rewritePromptTags(
-  prompt: string,
-  oldTags: Map<string, string>,
-  newTags: Map<string, string>,
-): string {
-  let any = false
-  for (const t of oldTags.values()) {
-    if (prompt.includes(t)) { any = true; break }
-  }
-  if (!any) return prompt
-  let text = prompt
-  for (const [id, oldTag] of oldTags) {
-    const next = newTags.get(id)
-    // Удалённый референс: его тег вырезается из промпта целиком
-    text = text.split(oldTag).join(next ? `\x00${id}\x00` : '')
-  }
-  for (const [id, tag] of newTags) {
-    text = text.split(`\x00${id}\x00`).join(tag)
-  }
-  return text
-}
+/* (правка 1198) Теги референсов переехали в src/lib/ref-tags.ts: их обязана
+ * уметь переписывать и вкладка «Изображения», а приватная копия в этой вкладке
+ * делала невозможным общее поведение. */
+import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
 
 /* ──────────────── Component ──────────────── */
 
@@ -969,139 +927,24 @@ export function GenerateView() {
 
   /* ──────────── Ref card ──────────── */
 
+  // (правка 1198) карточка вынесена в <RefCard> — ту же разметку и те же
+  // действия (порядок, просмотр/кроп, удаление с перенумерацией тегов)
+  // теперь рисует и вкладка «Изображения».
   const renderRefCard = (ref: VideoRefItem, index: number) => {
-    const meta = KIND_META[ref.kind]
-    const KindIcon = meta.icon
     const total = video.refs.length
     // Номер референса в рамках его типа (Picture N / Video N / Audio N)
     const typeNum = video.refs.slice(0, index + 1).filter((r) => r.kind === ref.kind).length
     return (
-      <motion.div
+      <RefCard
         key={ref.id}
-        initial={{ opacity: 0, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        className="rounded-lg border border-border bg-[var(--surface-2)] p-2.5 space-y-2"
-      >
-        <div className="flex items-start gap-2.5">
-          <div className="flex flex-col gap-0.5 shrink-0">
-            <button
-              onClick={() => moveRefSynced(index, index - 1)}
-              disabled={index === 0}
-              className="w-5 h-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-[var(--surface-3)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-              title={tt("Выше")}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 6L5 3L8 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-            <button
-              onClick={() => moveRefSynced(index, index + 1)}
-              disabled={index === total - 1}
-              className="w-5 h-5 rounded flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-[var(--surface-3)] disabled:opacity-30 disabled:cursor-not-allowed transition-colors"
-              title={tt("Ниже")}
-            >
-              <svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M2 4L5 7L8 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>
-            </button>
-          </div>
-          {/* (правка 719) Превью рефа — общий компонент с полноэкранным
-              просмотром (тот же, что на вкладках Refine/ControlNet/FPS/…).
-              Аудио-реф открывает плеер с обрезкой. */}
-          <RefPreviewThumb
-            kind={ref.kind}
-            name={ref.name}
-            path={ref.path}
-            className="w-14 h-14 rounded-md overflow-hidden bg-black/40 border border-border shrink-0 flex items-center justify-center hover:border-mode/60 transition-colors disabled:cursor-not-allowed"
-            title={ref.kind === 'audio' ? tt("Открыть плеер / обрезку") : tt("Открыть референс")}
-            trimStart={ref.trimStart}
-            trimEnd={ref.trimEnd}
-            audioVolume={ref.audioVolume}
-            onTrimChange={(start, end) => {
-              // (правка 302) Обрезка сохраняется в сторе рефов.
-              updateRef(ref.id, { trimStart: start, trimEnd: end })
-            }}
-            onVolumeChange={(v) => {
-              updateRef(ref.id, { audioVolume: v })
-            }}
-            // (правка 895) Кроп картинки-рефа: клиент режет в canvas, грузит
-            // PNG в input/ и подменяет путь рефа. Оригинал запоминается для
-            // повторного кропа; в генерацию уходит уже обрезанный файл.
-            // (правка 908) Логика общая для всех вкладок — src/lib/crop.ts.
-            crop={ref.kind === 'image' ? ref.crop : undefined}
-            originalSrc={ref.kind === 'image' ? cropOriginalSrc(ref) : undefined}
-            onCrop={
-              ref.kind === 'image'
-                ? (rect, blob) => applyCropToRef(ref, rect, blob, (patch) => updateRef(ref.id, patch))
-                : undefined
-            }
-          >
-            {ref.kind === 'image' && ref.path && (
-              <img src={comfyInputUrl(ref.path, 200)} alt={ref.name} className="w-full h-full object-cover" />
-            )}
-            {ref.kind === 'video' && ref.path && (
-              <video src={`/api/comfy/file?filename=${encodeURIComponent(ref.path)}&type=input`} muted playsInline className="w-full h-full object-cover" preload="metadata" />
-            )}
-            {ref.kind === 'audio' && (
-              <KindIcon className="w-5 h-5 text-success" />
-            )}
-            {!ref.path && (
-              <KindIcon className={cn('w-5 h-5', ref.kind === 'audio' ? 'text-success' : 'text-muted-foreground')} />
-            )}
-          </RefPreviewThumb>
-          <div className="flex-1 min-w-0 space-y-1">
-            <div className="flex items-center gap-1.5">
-              <span className="text-[10px] font-mono text-muted-foreground">#{index + 1}</span>
-              <span className={cn('text-[10px] px-1.5 py-0.5 rounded font-medium', meta.color)}>
-                {tt(meta.label)} → &lt;{meta.tag} {typeNum}&gt;
-              </span>
-            </div>
-            <p className="text-xs text-foreground/80 truncate" title={ref.name}>
-              {ref.name}
-              {/* (правка 908) картинка уже обрезана — оригинал лежит в input/ */}
-              {ref.kind === 'image' && isCropped(ref) && (
-                <span
-                  className="ml-1 text-[9px] text-mode/80"
-                  title={tt("Изображение обрезано — оригинал сохранён в ComfyUI input/")}
-                >
-                  {tt("кроп")}
-                </span>
-              )}
-            </p>
-          </div>
-          <button
-            onClick={() => removeRefSynced(ref.id)}
-            className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors shrink-0"
-            title={tt("Удалить референс")}
-          >
-            <XIcon className="w-3.5 h-3.5" />
-          </button>
-        </div>
-        {ref.kind === 'video' && (
-          <div className="flex items-center gap-3 flex-wrap">
-            <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ref.includeAudio}
-                onChange={(e) => updateRef(ref.id, { includeAudio: e.target.checked })}
-                className="accent-[var(--primary)]"
-              />
-              {' '}{tt("использовать звук видео")}
-            </label>
-            {/* (правка 493) Сжатие рефа до 480p на сервере (ffmpeg, кэш):
-                видео-референсы тяжёлые, а для якоря движения/сцены высокое
-                разрешение почти никогда не нужно. */}
-            <label
-              className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer"
-              title={tt("Перед генерацией видео ресайзится до 480p с сохранением пропорций — меньше токенов и VRAM, для референса движения/сцены этого достаточно")}
-            >
-              <input
-                type="checkbox"
-                checked={ref.compress === true}
-                onChange={(e) => updateRef(ref.id, { compress: e.target.checked })}
-                className="accent-[var(--primary)]"
-              />
-              {' '}{tt("сжать видео (480p)")}
-            </label>
-          </div>
-        )}
-      </motion.div>
+        item={ref}
+        index={index}
+        total={total}
+        typeNum={typeNum}
+        onMove={moveRefSynced}
+        onRemove={removeRefSynced}
+        onPatch={(id, patch) => updateRef(id, patch as Partial<VideoRefItem>)}
+      />
     )
   }
 
