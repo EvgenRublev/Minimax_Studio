@@ -4,7 +4,7 @@
  * (правка 112) WelcomeDialog — всплывающее окно при первом запуске.
  * (правка 113) Галочка «Больше не показывать»: флаг пишется ТОЛЬКО если
  * галочка стоит; без галочки окно показывается при каждом запуске.
- * Окно сделано крупнее и красивее: градиентная шапка (aurora-bg),
+ * Окно сделано крупнее и спокойнее: шапка с обычной подписью,
  * карточки шагов, акцент приложения (gradient-creative).
  *
  * Краткая инструкция, как начать работать с программой:
@@ -40,7 +40,7 @@ interface StepDef {
 function Step({ n, title, text }: { n: number } & StepDef) {
   return (
     <div className="flex items-start gap-3 rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-3">
-      <span className="w-7 h-7 rounded-lg gradient-creative text-white text-sm font-bold flex items-center justify-center shrink-0 shadow-md shadow-cyan-500/20">
+      <span className="w-7 h-7 rounded-lg gradient-creative text-white text-sm font-bold flex items-center justify-center shrink-0 shadow-md ">
         {n}
       </span>
       <div className="min-w-0">
@@ -76,9 +76,9 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
         {/* Градиентная планка-акцент (идентичность H3 Studio) */}
         <div className="h-1.5 gradient-creative shrink-0" />
 
-        {/* Header (правка 113 — крупнее, aurora-bg как в шапках вкладок) */}
-        <div className="aurora-bg overflow-hidden flex items-center gap-3.5 px-5 pt-4 pb-3.5 border-b border-border shrink-0">
-          <span className="w-12 h-12 rounded-2xl gradient-creative flex items-center justify-center shrink-0 shadow-lg shadow-cyan-500/25">
+        {/* Header (правка 113 — крупнее, как в шапках вкладок) */}
+        <div className="overflow-hidden flex items-center gap-3.5 px-5 pt-4 pb-3.5 border-b border-border shrink-0">
+          <span className="w-12 h-12 rounded-2xl gradient-creative flex items-center justify-center shrink-0 shadow-lg ">
             <SparklesIcon className="w-6 h-6 text-white" />
           </span>
           <div className="flex-1 min-w-0">
@@ -121,12 +121,12 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
           />
 
           {/* (правка 132) Предупреждение про файл подкачки — частая причина ошибок */}
-          <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-3 space-y-2">
+          <div className="rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-3 space-y-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-lg bg-amber-500/20 flex items-center justify-center shrink-0">
-                <AlertTriangleIcon className="w-4 h-4 text-amber-400" />
+              <span className="w-8 h-8 rounded-lg bg-warning/20 flex items-center justify-center shrink-0">
+                <AlertTriangleIcon className="w-4 h-4 text-warning" />
               </span>
-              <p className="text-sm font-semibold text-amber-300">{t("Важно: увеличьте файл подкачки")}</p>
+              <p className="text-sm font-semibold text-warning">{t("Важно: увеличьте файл подкачки")}</p>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
               {t("Для работы программы нужен большой файл подкачки (virtual memory). Если он небольшой — программа может выдавать ошибку «не хватает памяти».")}
@@ -142,17 +142,17 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
           </div>
 
           {/* Ссылка на подробный тур (правка 113 — ярче) */}
-          <div className="rounded-xl border border-cyan-400/25 bg-cyan-500/10 px-3.5 py-2.5 flex items-center gap-3">
-            <span className="w-8 h-8 rounded-lg bg-cyan-500/15 flex items-center justify-center shrink-0">
-              <GraduationCapIcon className="w-4 h-4 text-cyan-300" />
+          <div className="rounded-xl border border-mode/25 bg-mode/10 px-3.5 py-2.5 flex items-center gap-3">
+            <span className="w-8 h-8 rounded-lg bg-mode/15 flex items-center justify-center shrink-0">
+              <GraduationCapIcon className="w-4 h-4 text-mode" />
             </span>
-            <p className="text-xs text-cyan-100/90 flex-1 min-w-0 leading-relaxed">
-              {t("Подробный пошаговый тур с картинками — на вкладке")}{' '} <span className="font-semibold text-cyan-100">{t("«Обучение»")}</span>
+            <p className="text-xs text-mode/90 flex-1 min-w-0 leading-relaxed">
+              {t("Подробный пошаговый тур с картинками — на вкладке")}{' '} <span className="font-semibold text-mode">{t("«Обучение»")}</span>
             </p>
             <button
               type="button"
               onClick={() => onGoLearn(hideForever)}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-cyan-100 bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/30 transition-colors"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-mode bg-mode/20 hover:bg-mode/30 border border-mode/30 transition-colors"
             >
               {t("Открыть")}{' '}
               <ArrowRightIcon className="w-3.5 h-3.5" />
@@ -167,7 +167,7 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
               type="checkbox"
               checked={hideForever}
               onChange={(e) => setHideForever(e.target.checked)}
-              className="w-4 h-4 rounded accent-cyan-500 cursor-pointer shrink-0"
+              className="w-4 h-4 rounded accent-[var(--primary)] cursor-pointer shrink-0"
             />
             <span className="text-xs text-muted-foreground group-hover:text-foreground transition-colors">
               {t("Больше не показывать это окно")}

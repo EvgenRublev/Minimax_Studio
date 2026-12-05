@@ -154,7 +154,7 @@ const NAV_GROUPS: Array<{
 /* (правка 1067) Поле ввода в стиле остальных панелей: h-8, surface-1,
  * cyan-фокус. Вынесено отдельно, чтобы не размножать длинный className. */
 const SETTINGS_INPUT_CLASS =
-  'h-8 w-full rounded-md border border-border bg-[var(--surface-1)] px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40'
+  'h-8 w-full rounded-md border border-border bg-[var(--surface-1)] px-2.5 font-mono text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-mode/60 focus:outline-none focus:ring-1 focus:ring-mode/40'
 
 /* Текст вкладки «О программе» (правка 484 — текст автора).
  * Многострочный: переносы строк в тексте сохраняются при показе. */
@@ -796,8 +796,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       <DialogContent className="w-[1020px] max-w-[96vw] sm:max-w-[1020px] h-[880px] max-h-[94vh] flex flex-col overflow-hidden gap-0 p-0">
         <DialogHeader className="shrink-0 gap-1 border-b border-border px-5 py-4">
           <DialogTitle className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-cyan-500/25 bg-cyan-500/10">
-              <ServerIcon className="w-4 h-4 text-cyan-400" />
+            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-mode/25 bg-mode/10">
+              <ServerIcon className="w-4 h-4 text-mode" />
             </span>
             {tt("Настройки")}
           </DialogTitle>
@@ -836,14 +836,14 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                             <span
                               className={cn(
                                 'absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full',
-                                isDanger ? 'bg-red-400' : 'bg-cyan-400',
+                                isDanger ? 'bg-destructive' : 'bg-mode',
                               )}
                             />
                           )}
                           <span
                             className={cn(
                               'shrink-0',
-                              isActive && (isDanger ? 'text-red-400' : 'text-cyan-400'),
+                              isActive && (isDanger ? 'text-destructive' : 'text-mode'),
                             )}
                           >
                             {item.icon}
@@ -886,7 +886,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                         {' '}{tt("Проверка...")}
                       </Badge>
                     ) : connected ? (
-                      <Badge className="bg-emerald-500/15 text-emerald-400 border-emerald-500/30 gap-1 text-[10px]">
+                      <Badge className="bg-success/15 text-success border-success/30 gap-1 text-[10px]">
                         <CheckCircleIcon className="w-3 h-3" />
                         {' '}{tt("Подключено")}
                       </Badge>
@@ -1070,7 +1070,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     step={1024}
                     value={llmCtxSize}
                     onChange={(e) => setLlmCtxSize(parseInt(e.target.value, 10))}
-                    className="h-1.5 w-full cursor-pointer accent-cyan-400"
+                    className="h-1.5 w-full cursor-pointer accent-[var(--primary)]"
                   />
                   <div className="mt-1 flex justify-between text-[10px] text-muted-foreground/60">
                     <span>4K</span><span>100K</span>
@@ -1224,7 +1224,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             >
               <div className="px-3.5 pt-3 text-[11px] text-muted-foreground">
                 {tt("Сейчас:")}{' '}
-                <span className={cn('font-medium', activeMemoryPreset ? 'text-cyan-300' : 'text-foreground/90')}>
+                <span className={cn('font-medium', activeMemoryPreset ? 'text-mode' : 'text-foreground/90')}>
                   {activeMemoryPreset ? tt(activeMemoryPresetTitle) : tt("настроено вручную")}
                 </span>
                 {activeMemoryPreset && vramTotalGb !== null && (
@@ -1249,17 +1249,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       className={cn(
                         'relative rounded-lg border p-2.5 text-left transition-colors',
                         selected
-                          ? 'border-cyan-400/70 bg-cyan-500/10 ring-1 ring-cyan-400/30'
-                          : 'border-border bg-[var(--surface-1)] hover:border-cyan-500/40 hover:bg-cyan-500/5',
+                          ? 'border-mode/70 bg-mode/10 ring-1 ring-mode/30'
+                          : 'border-border bg-[var(--surface-1)] hover:border-mode/40 hover:bg-mode/5',
                       )}
                     >
                       {selected && (
-                        <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-cyan-500/20 px-1.5 py-0.5 text-[9px] font-medium text-cyan-200">
+                        <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-mode/20 px-1.5 py-0.5 text-[9px] font-medium text-mode">
                           <CheckCircleIcon className="w-2.5 h-2.5" />{' '}{tt("Выбрано")}
                         </span>
                       )}
                       <p className="pr-12 text-xs font-medium text-foreground">{tt(name)}</p>
-                      <p className="text-[10px] text-cyan-300/90">{vram}</p>
+                      <p className="text-[10px] text-mode/90">{vram}</p>
                       <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{tt(hint)}</p>
                     </button>
                   )
@@ -1272,7 +1272,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               <button
                 type="button"
                 onClick={() => setShowAdvancedOptim((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
               >
                 <span className="text-xs font-medium text-muted-foreground">{tt("Дополнительные настройки")}</span>
                 <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvancedOptim && 'rotate-180')}>▼</span>
@@ -1299,7 +1299,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     step={0.5}
                     value={reserveVram}
                     onChange={(e) => setReserveVram(parseFloat(e.target.value))}
-                    className="h-1.5 w-full cursor-pointer accent-amber-400"
+                    className="h-1.5 w-full cursor-pointer accent-[var(--warning)]"
                   />
                   {/* Позиции по реальной шкале 1–16: 8 GB стоит на ~47%, а не
                       в центре (justify-between его прижимал к 50% и врал) */}
@@ -1325,7 +1325,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     step={0.5}
                     value={vramHeadroom}
                     onChange={(e) => setVramHeadroom(parseFloat(e.target.value))}
-                    className="h-1.5 w-full cursor-pointer accent-amber-400"
+                    className="h-1.5 w-full cursor-pointer accent-[var(--warning)]"
                   />
                   <div className="relative mt-1 h-3 text-[10px] text-muted-foreground/60">
                     <span className="absolute left-0">{tt("Выкл")}</span>
@@ -1387,7 +1387,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   ядра attention при неизменной математике. */}
               {video.lowVramAttention && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
-                  <div className="max-w-[440px] space-y-3 border-l-2 border-cyan-500/20 pl-3">
+                  <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Low VRAM: групп голов")}
                       labelTitle={tt("На сколько групп делить головы (head_chunks). Математика та же: головы независимы. Больше групп — меньше пик VRAM, но больше запусков ядра. 0 = авто по объёму карты: 16 групп на 8 ГБ, 8 на 12 ГБ, 6 на 16 ГБ, 4 на 24+. Вручную: 8–16 стоит попробовать на картах 8–12 ГБ.")}
@@ -1417,7 +1417,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
               {video.chunkFeedForward && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
-                  <div className="max-w-[440px] space-y-3 border-l-2 border-cyan-500/20 pl-3">
+                  <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Chunk FF: число чанков")}
                       value={typeof video.chunkFFChunks === 'number' ? video.chunkFFChunks : 2}
@@ -1462,7 +1462,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */}
               {video.boundedAttention !== 'off' && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
-                  <div className="max-w-[440px] space-y-3 border-l-2 border-cyan-500/20 pl-3">
+                  <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Bounded: кусок токенов")}
                       labelTitle={tt("Сколько токенов обрабатывается за один проход Q/K/V и out_proj. 0 = авторазмер по VRAM карты: ~2–3k токена на 8–12 ГБ, 4–5k на 12–16 ГБ, до 12k на 24 ГБ. Крупнее кусок — меньше прогонов проекций и быстрее; меньше кусок — ниже пик. В тайловых режимах авто не применяется, там берётся 4096.")}
@@ -1529,7 +1529,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               <button
                 type="button"
                 onClick={() => setShowAccelerators((v) => !v)}
-                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+                className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
               >
                 <span className="text-xs font-medium text-muted-foreground">{tt("Ускорители")}</span>
                 <span className={cn('text-[10px] text-muted-foreground transition-transform', showAccelerators && 'rotate-180')}>▼</span>
@@ -1558,7 +1558,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
                 {video.sparseAttention && (
                   <div className="bg-[var(--surface-1)] px-3.5 py-3">
-                    <div className="max-w-[440px] space-y-3 border-l-2 border-cyan-500/20 pl-3">
+                    <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                       <SettingSlider
                         label={tt("Порог разреженности (tau)")}
                         labelTitle="Насколько смело пропускать часть вычислений внимания. Больше — быстрее, но картинка может стать грубее. Стандартно 1.3."
@@ -1630,7 +1630,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 />
                 {video.vedaAttention && (
                   <div className="bg-[var(--surface-1)] px-3.5 py-3">
-                    <div className="max-w-[440px] space-y-3 border-l-2 border-cyan-500/20 pl-3">
+                    <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                       <SettingSlider
                         label={tt("Спарсити генерации, %")}
                         value={(() => { const n = Number.parseFloat(video.vedaGeneratedSparsity); return Number.isFinite(n) ? n : 90 })()}
@@ -1719,13 +1719,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     className={cn(
                       'rounded-lg border p-2.5 text-left transition-colors',
                       videoCodec === id
-                        ? 'border-cyan-500/50 bg-cyan-500/10'
-                        : 'border-border bg-[var(--surface-1)] hover:border-cyan-500/30',
+                        ? 'border-mode/50 bg-mode/10'
+                        : 'border-border bg-[var(--surface-1)] hover:border-mode/30',
                     )}
                   >
                     <p className={cn(
                       'text-xs font-medium',
-                      videoCodec === id ? 'text-cyan-300' : 'text-foreground',
+                      videoCodec === id ? 'text-mode' : 'text-foreground',
                     )}>{tt(label)}</p>
                     <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{tt(hint)}</p>
                   </button>
@@ -1831,7 +1831,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     href={l.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-w-0 flex-1 truncate text-cyan-400 underline decoration-cyan-500/30 underline-offset-2 hover:text-cyan-300"
+                    className="min-w-0 flex-1 truncate text-mode underline decoration-cyan-500/30 underline-offset-2 hover:text-mode"
                   >
                     {l.url}
                   </a>
@@ -1871,7 +1871,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 gap-1.5 border-amber-500/30 text-xs text-amber-400 hover:bg-amber-500/10"
+                  className="h-7 gap-1.5 border-warning/30 text-xs text-warning hover:bg-warning/10"
                   onClick={() => setConfirmAction('reset')}
                 >
                   <RotateCcwIcon className="w-3.5 h-3.5" />
@@ -1886,7 +1886,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 gap-1.5 border-amber-500/30 text-xs text-amber-400 hover:bg-amber-500/10"
+                  className="h-7 gap-1.5 border-warning/30 text-xs text-warning hover:bg-warning/10"
                   onClick={() => setConfirmAction('clean')}
                 >
                   <Trash2Icon className="w-3.5 h-3.5" />
@@ -1901,7 +1901,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 <Button
                   variant="outline"
                   size="sm"
-                  className="h-7 gap-1.5 border-red-500/30 text-xs text-red-400 hover:bg-red-500/10"
+                  className="h-7 gap-1.5 border-destructive/30 text-xs text-destructive hover:bg-destructive/10"
                   onClick={() => setConfirmAction('delete')}
                 >
                   <TrashIcon className="w-3.5 h-3.5" />
@@ -1911,17 +1911,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             />
             {/* (правка 130 + полный сброс) Полный сброс «как с завода» — отдельной
                 строкой с красной подложкой, чтобы не нажать случайно. */}
-            <div className="bg-red-500/[0.04] px-3.5 py-3">
+            <div className="bg-destructive/[0.04] px-3.5 py-3">
               <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-red-300">{tt("Полный сброс (всё)")}</p>
+                  <p className="text-xs font-medium text-destructive">{tt("Полный сброс (всё)")}</p>
                   <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
                     {tt("Удалит ВСЁ ваше: видео, кэш, файлы апскейла, вложения и историю чатов, промпты, журналы и локальные данные. Настройки, LoRA и config.ini вернутся к заводским. Для передачи программы другому человеку — после сброса не останется ничего вашего.")}
                   </p>
                 </div>
                 <Button
                   size="sm"
-                  className="h-7 shrink-0 gap-1.5 bg-red-600 text-xs text-white hover:bg-red-500"
+                  className="h-7 shrink-0 gap-1.5 bg-destructive text-xs text-white hover:bg-destructive"
                   onClick={() => setConfirmAction('factory')}
                 >
                   <SparklesIcon className="w-3.5 h-3.5" />
@@ -1968,7 +1968,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       <Dialog open onOpenChange={(v) => { if (!v) setConfirmAction(null) }}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="flex items-center gap-2 text-red-400">
+            <DialogTitle className="flex items-center gap-2 text-destructive">
               <AlertTriangleIcon className="w-5 h-5" />
               {tt(CONFIRM[confirmAction].title)}
             </DialogTitle>
@@ -1982,7 +1982,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             </Button>
             <Button
               size="sm"
-              className="bg-red-600 hover:bg-red-700 text-white"
+              className="bg-destructive hover:bg-destructive text-white"
               onClick={() => void executeAction(confirmAction)}
               disabled={executing}
             >
@@ -2130,7 +2130,7 @@ function ExtraModelPathsPanel() {
               {e.exists === false && (
                 <span
                   title={tt("Папка не найдена на диске — удалите или исправьте путь")}
-                  className="shrink-0 rounded border border-red-500/30 bg-red-500/10 px-1.5 py-0.5 text-[10px] text-red-400"
+                  className="shrink-0 rounded border border-destructive/30 bg-destructive/10 px-1.5 py-0.5 text-[10px] text-destructive"
                 >
                   {tt("нет")}
                 </span>
@@ -2146,8 +2146,8 @@ function ExtraModelPathsPanel() {
                 className={cn(
                   'h-7 min-w-0 flex-1 rounded-md border bg-[var(--surface-1)] px-2 font-mono text-[11px] text-foreground focus:outline-none focus:ring-1',
                   e.exists === false
-                    ? 'border-red-500/40 focus:ring-red-500/50'
-                    : 'border-border focus:ring-cyan-500/50',
+                    ? 'border-destructive/40 focus:ring-destructive/50'
+                    : 'border-border focus:ring-mode/50',
                 )}
               />
               <select
@@ -2170,7 +2170,7 @@ function ExtraModelPathsPanel() {
                   setEntries((prev) => prev.filter((_, j) => j !== i))
                   setDirty(true)
                 }}
-                className="shrink-0 rounded p-1 text-muted-foreground hover:bg-red-500/10 hover:text-red-400"
+                className="shrink-0 rounded p-1 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 title={tt("Убрать папку")}
               >
                 <Trash2Icon className="w-3.5 h-3.5" />
@@ -2324,7 +2324,7 @@ function ManualDownloadPanel() {
       >
         <div className="space-y-2 px-3.5 py-3">
           <div className="flex items-center gap-2 rounded-md border border-border bg-[var(--surface-1)] px-2.5 py-2">
-            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-warning" />
             <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground/80">
               ComfyUI: {comfyModelsRoot}
             </code>
@@ -2338,7 +2338,7 @@ function ManualDownloadPanel() {
             </button>
           </div>
           <div className="flex items-center gap-2 rounded-md border border-border bg-[var(--surface-1)] px-2.5 py-2">
-            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-violet-400" />
+            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-assistant" />
             <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground/80">
               Bonsai: {bonsaiModelsRoot}
             </code>
@@ -2390,7 +2390,7 @@ function ManualDownloadPanel() {
                         <Badge variant="secondary" className="shrink-0 text-[10px]">{tt(m.sizeLabel)}</Badge>
                       </div>
                       <div className="flex items-center gap-1.5">
-                        <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-cyan-300/80" title={fullPath}>
+                        <code className="min-w-0 flex-1 truncate font-mono text-[10px] text-mode/80" title={fullPath}>
                           {fullPath}
                         </code>
                         <button
@@ -2407,7 +2407,7 @@ function ManualDownloadPanel() {
                           href={m.url}
                           target="_blank"
                           rel="noreferrer"
-                          className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-cyan-300"
+                          className="min-w-0 flex-1 truncate text-[10px] text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-mode"
                           title={m.url}
                         >
                           {m.url.replace('?download=true', '')}
@@ -2425,7 +2425,7 @@ function ManualDownloadPanel() {
                       {renameHint && (
                         <div className="flex items-center gap-1.5">
                           <span
-                            className="min-w-0 flex-1 text-[10px] leading-snug text-amber-300/90"
+                            className="min-w-0 flex-1 text-[10px] leading-snug text-warning/90"
                             title={tt("Скачанный по ссылке файл нужно переименовать, иначе приложение его не увидит")}
                           >
                             {tt("⚠ по ссылке скачается «")}{renameHint.downloaded}{tt("» — переименуйте файл в «")}{renameHint.expected}»
@@ -2451,7 +2451,7 @@ function ManualDownloadPanel() {
 
       <SettingsNote className="rounded-lg border border-border/60 bg-[var(--surface-1)] px-3.5 py-2.5">
         {tt("Если скачивание из приложения не работает (например, huggingface.co недоступен) — скачайте файлы вручную по этим ссылкам. Имя файла должно совпасть точно (браузер иногда дописывает «(1)» — переименуйте). Если huggingface.co не открывается — замените в ссылке домен на")}{' '}
-        <code className="text-cyan-300/80">hf-mirror.com</code>
+        <code className="text-mode/80">hf-mirror.com</code>
         {tt(". После скачивания проверьте размер файла (см. бейдж) — меньший размер означает обрыв загрузки.")}
       </SettingsNote>
     </div>
@@ -2547,8 +2547,8 @@ function UiScaleSwitcher() {
           className={cn(
             'h-8 rounded-md border text-xs font-medium tabular-nums transition-colors',
             scale === pct
-              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
-              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-cyan-500/30 hover:text-foreground',
+              ? 'border-mode/50 bg-mode/15 text-mode'
+              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-mode/30 hover:text-foreground',
           )}
         >
           {pct}%

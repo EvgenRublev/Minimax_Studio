@@ -710,6 +710,85 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const status = read('src/components/h3/generation-status.tsx')
     expect(!/bg-gradient-to-r from-cyan-500 to-blue-600/.test(status),
       'generation-status: кнопка запуска больше не рисуется сине-фиолетовым градиентом')
+
+    // (правка 1197, этап 2/3) вкладки переведены на каркас, а их палитра — на
+    // токены. Считаем зашивки оттенками Tailwind: они снова ломают темы (в
+    // «Студии» cyan переопределён в янтарь, и половина зашивок живёт мимо темы).
+    const HUE = /\b(?:text|bg|border|ring|shadow|fill|from|to|via|accent)-(?:cyan|violet|purple|blue|emerald|green|amber|yellow|orange|rose|pink|fuchsia|indigo|sky|teal|lime|red)-\d{2,3}(?:\/\d+)?\b/g
+    const MIGRATED = [
+      'src/components/h3/generate-view.tsx',
+      'src/components/h3/photo-view.tsx',
+      'src/components/h3/extend-view.tsx',
+      'src/components/h3/refine-view.tsx',
+      'src/components/h3/gallery-view.tsx',
+      'src/components/h3/video-gallery-grid.tsx',
+      'src/components/h3/upscale-view.tsx',
+      'src/components/h3/tile-upscale-view.tsx',
+      'src/components/h3/fps-view.tsx',
+      'src/components/h3/face-refine-view.tsx',
+      'src/components/h3/controlnet-view.tsx',
+      'src/components/h3/mention-textarea.tsx',
+      'src/components/h3/refmod-strip.tsx',
+      'src/components/h3/sidebar.tsx',
+      'src/components/h3/system-stats-bar.tsx',
+      // (правка 1197, этап 4) последние два «острова»: туториал и чат
+      'src/components/h3/learn/learn-view.tsx',
+      'src/components/h3/learn/learn-steps.tsx',
+      'src/components/h3/learn/learn-quickstart.tsx',
+      'src/components/h3/learn/learn-mockups.tsx',
+      'src/components/h3/learn/prompt-guide.tsx',
+      'src/components/h3/learn/learn-recipes.tsx',
+      'src/components/h3/assistant/assistant-view.tsx',
+      'src/components/h3/assistant/assistant-panel.tsx',
+      'src/components/h3/assistant/markdown-text.tsx',
+    ]
+    for (const f of MIGRATED) {
+      const s = read(f).replace(/\/\/.*$/gm, '')
+      const n = (s.match(HUE) || []).length
+      expect(n === 0, `${f}: нет зашитных оттенков Tailwind (найдено ${n})`)
+    }
+    // размытые цветные пятна за шапками убраны из всех вкладок: они не несут
+    // информации и дают светящийся край у карточек
+    const aurora = []
+    for (const f of readdirSync(join(ROOT, 'src/components'), { recursive: true })) {
+      const rel = String(f)
+      if (!/\.tsx$/.test(rel)) continue
+      if (read(join('src/components', rel)).includes('aurora-bg')) aurora.push(rel)
+    }
+    expect(aurora.length === 0, `aurora-bg не используется в компонентах (осталось: ${aurora.join(', ')})`)
+    const quick = read('src/components/h3/learn/learn-quickstart.tsx')
+    expect(/MODE_COLOR\[t\.tab/.test(quick),
+      'learn-quickstart: подсвеченные вкладки берут цвет из той же кодировки, что сайдбар')
+
+    // (правка 1197, этап 4) hex-акценты: «Монтаж» красил таймлайн своими
+    // #A78BFA/#7C3AED, из-за чего в тёплой теме оставался фиолетовым. Кроме
+    // рамки окна и консоли логов (они всегда тёмные) hex-классов нет.
+    const HEX = /\b(?:text|bg|border|ring|fill|stroke)-\[#[0-9a-fA-F]{3,8}\](?:\/\d+)?/g
+    const HEX_ALLOW = new Set(['h3\\console-dialog.tsx', 'h3\\desktop-titlebar.tsx'])
+    for (const f of readdirSync(join(ROOT, 'src/components'), { recursive: true })) {
+      const rel = String(f)
+      if (!/\.tsx$/.test(rel) || HEX_ALLOW.has(rel)) continue
+      const hits = read(join('src/components', rel)).replace(/\/\/.*$/gm, '').match(HEX) || []
+      expect(hits.length === 0, `${rel}: нет hex-акцентов в классах (найдено ${hits.length}: ${[...new Set(hits)].slice(0, 3).join(', ')})`)
+    }
+    const montage = read('src/components/h3/montage-view.tsx')
+    // hex остаётся только там, где цвет уходит в canvas-2D (кривые R/G/B —
+    // var() там не работает); классы и тени — из токенов
+    expect(!/#(?:7C3AED|6D28D9|C4B5FD)/i.test(montage) && !/\[#A78BFA\]/.test(montage)
+      && !/shadow-\[0_0_8px_#A78BFA\]/.test(montage) && /colorVar\(MODE_COLOR\.montage\)/.test(montage),
+      'montage-view: таймлайн красится кодом вкладки и акцентом темы')
+    for (const [f, m] of [
+      ['src/components/h3/upscale-view.tsx', 'upscale'],
+      ['src/components/h3/tile-upscale-view.tsx', 'tile-upscale'],
+      ['src/components/h3/fps-view.tsx', 'fps'],
+      ['src/components/h3/face-refine-view.tsx', 'face-refine'],
+      ['src/components/h3/controlnet-view.tsx', 'controlnet'],
+    ]) {
+      const s = read(f)
+      expect(/<ViewHeader/.test(s) && /colorVar\(MODE_COLOR/.test(s) && /ui-stack/.test(s),
+        `${f}: шапка/цвет вкладки/стек групп идут через каркас (правка 1197)`)
+      expect(s.includes(`mode="${m}"`), `${f}: ViewHeader получает режим ${m}`)
+    }
   }
   // (правка 1195) «Refine частями»/окна H3: нахлёст обязан быть не меньше шага
   // окна, иначе внутри клипа остаются токены, которые делает ОДНО окно. Их

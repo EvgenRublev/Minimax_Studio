@@ -214,7 +214,7 @@ export function LlmModelSelector() {
           value={selected}
           onChange={(e) => handleSelect(e.target.value)}
           disabled={saving}
-          className="h-8 w-full rounded-md border border-border bg-[var(--surface-1)] px-2.5 text-xs text-foreground focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40"
+          className="h-8 w-full rounded-md border border-border bg-[var(--surface-1)] px-2.5 text-xs text-foreground focus:border-mode/60 focus:outline-none focus:ring-1 focus:ring-mode/40"
         >
           {customPath && (
             <option value="llm_custom">{t("Своя модель (GGUF):")}{' '} {customBase}</option>
@@ -239,7 +239,7 @@ export function LlmModelSelector() {
         {saving && <Loader2Icon className="w-3.5 h-3.5 shrink-0 animate-spin text-muted-foreground" />}
       </div>
       {selected !== 'llm_custom' && missing.has(selected) && (
-        <p className="text-[11px] leading-snug text-amber-400/90">
+        <p className="text-[11px] leading-snug text-warning/90">
           {t('Файл этой модели не найден на диске: ассистент не запустится. Скачайте её в разделе «Ссылки» или выберите свою .gguf ниже.')}
         </p>
       )}

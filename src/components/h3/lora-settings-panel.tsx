@@ -248,7 +248,7 @@ export function LoraSettingsPanel() {
         <div className="space-y-1 px-3.5 py-2.5">
           <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-1)]">
             <div
-              className="h-full rounded-full bg-cyan-400 transition-all duration-200"
+              className="h-full rounded-full bg-mode transition-all duration-200"
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
@@ -286,7 +286,7 @@ export function LoraSettingsPanel() {
                   onClick={() => toggleEnabled(lora.name, !lora.enabled)}
                   className={`rounded-md p-1.5 transition-colors ${
                     lora.enabled
-                      ? 'text-emerald-400 hover:bg-emerald-500/10'
+                      ? 'text-success hover:bg-success/10'
                       : 'text-muted-foreground/40 hover:bg-[var(--surface-3)]'
                   }`}
                   title={lora.enabled ? t("Отключить") : t("Включить")}
@@ -295,7 +295,7 @@ export function LoraSettingsPanel() {
                 </button>
                 <button
                   onClick={() => handleDelete(lora.name)}
-                  className="rounded-md p-1.5 text-muted-foreground/40 transition-colors hover:bg-red-500/10 hover:text-red-400"
+                  className="rounded-md p-1.5 text-muted-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
                   title={t("Удалить")}
                 >
                   <Trash2Icon className="w-3.5 h-3.5" />
@@ -317,7 +317,7 @@ export function LoraSettingsPanel() {
                     step="0.05"
                     value={lora.strength}
                     onChange={(e) => updateStrength(lora.name, parseFloat(e.target.value))}
-                    className="h-1 flex-1 cursor-pointer accent-cyan-500"
+                    className="h-1 flex-1 cursor-pointer accent-[var(--primary)]"
                   />
                   <span className="w-10 shrink-0 text-right text-[10px] font-mono text-muted-foreground">
                     {lora.strength.toFixed(2)}
@@ -329,7 +329,7 @@ export function LoraSettingsPanel() {
                   placeholder={t("Триггерные слова (добавляются к промпту)")}
                   value={lora.trigger || ''}
                   onChange={(e) => updateTrigger(lora.name, e.target.value)}
-                  className="h-7 w-full max-w-[420px] rounded-md border border-border bg-[var(--surface-1)] px-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40"
+                  className="h-7 w-full max-w-[420px] rounded-md border border-border bg-[var(--surface-1)] px-2 text-xs text-foreground placeholder:text-muted-foreground/50 focus:border-mode/60 focus:outline-none focus:ring-1 focus:ring-mode/40"
                 />
               </div>
             )}

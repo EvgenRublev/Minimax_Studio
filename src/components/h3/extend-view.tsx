@@ -26,7 +26,6 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import {
   Select,
   SelectContent,
@@ -841,7 +840,6 @@ export function ExtendView() {
             )}
           </div>
 
-          <Separator className="bg-border opacity-50" />
 
           {/* (правка 227) Разрешение продления ВСЕГДА как в исходнике:
               и размер, и соотношение сторон (роут снимает их с файла).
@@ -850,7 +848,6 @@ export function ExtendView() {
 
           {/* Клипы продления — в правой панели (лента с промптами) */}
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Image references */}
           <div className="space-y-2">
@@ -995,7 +992,6 @@ export function ExtendView() {
             </div>
           </div>
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Collapsible: Advanced parameters */}
           <div className="space-y-2">
@@ -1168,7 +1164,7 @@ export function ExtendView() {
       {/* (правка 302) Правая панель: жёстко ограничена по ширине (flex-1 + overflow-hidden). */}
       <div style={{ minWidth: 0, overflow: 'hidden' }} className="flex-1 flex flex-col bg-[var(--surface-1)]">
         {/* Clips card: inline overflow-hidden гарантирует обрезку переполнения. */}
-        <div style={{ overflow: 'hidden', maxWidth: '100%' }} className="p-5 pb-3 space-y-3 aurora-bg">
+        <div style={{ overflow: 'hidden', maxWidth: '100%' }} className="p-5 pb-3 space-y-3">
           <div style={{ minWidth: 0 }} className="space-y-2">
             <div className="flex items-center justify-between shrink-0">
               <Label

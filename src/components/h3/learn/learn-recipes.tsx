@@ -82,12 +82,12 @@ export function LearnRecipes() {
           className="rounded-xl border border-border bg-[var(--surface-2)]/40 p-4 space-y-3"
         >
           <div className="flex items-center gap-3">
-            <span className="w-8 h-8 rounded-lg gradient-creative flex items-center justify-center shrink-0 shadow-md shadow-emerald-500/20">
+            <span className="w-8 h-8 rounded-lg gradient-creative flex items-center justify-center shrink-0 shadow-md shadow-none">
               {r.icon}
             </span>
             <div className="min-w-0">
               <p className="text-sm font-semibold text-foreground leading-snug">{t(r.title)}</p>
-              <p className="text-xs text-cyan-300/90 leading-snug">{t(r.subtitle)}</p>
+              <p className="text-xs text-mode/90 leading-snug">{t(r.subtitle)}</p>
             </div>
           </div>
 
@@ -99,7 +99,7 @@ export function LearnRecipes() {
           <ol className="space-y-1.5">
             {r.steps.map((s, i) => (
               <li key={i} className="flex gap-2.5 text-xs text-foreground/85 leading-relaxed">
-                <span className="w-4.5 h-4.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold flex items-center justify-center shrink-0 mt-px">
+                <span className="w-4.5 h-4.5 rounded-full bg-mode/15 text-mode border border-mode/30 text-[10px] font-bold flex items-center justify-center shrink-0 mt-px">
                   {i + 1}
                 </span>
                 <span>{t(s)}</span>
@@ -115,10 +115,10 @@ export function LearnRecipes() {
         </div>
       ))}
 
-      <div className="flex gap-3 rounded-xl border border-emerald-500/25 bg-emerald-500/5 p-3">
-        <CheckCircle2Icon className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-        <p className="text-xs text-emerald-200/80 leading-relaxed">
-          <span className="font-medium text-emerald-300">{t("Главное правило:")} </span>
+      <div className="flex gap-3 rounded-xl border border-success/25 bg-success/5 p-3">
+        <CheckCircle2Icon className="w-4 h-4 text-success shrink-0 mt-0.5" />
+        <p className="text-xs text-success/80 leading-relaxed">
+          <span className="font-medium text-success">{t("Главное правило:")} </span>
           {' '}{t("ничего сломать нельзя. Каждый результат сохраняется в «Галерею», исходники не затираются — экспериментируйте спокойно и комбинируйте шаги как удобно.")}
         </p>
       </div>

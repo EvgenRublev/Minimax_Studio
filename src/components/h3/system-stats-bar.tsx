@@ -233,7 +233,7 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
               toast.error(t("Сервисы недоступны"))
             }
           }}
-          className={`flex items-center gap-1 text-[10px] transition-colors ${vramWarn ? 'text-amber-400 hover:text-red-400 font-medium' : 'text-muted-foreground hover:text-red-400'}`}
+          className={`flex items-center gap-1 text-[10px] transition-colors ${vramWarn ? 'text-warning hover:text-destructive font-medium' : 'text-muted-foreground hover:text-destructive'}`}
           title={t("Выгрузить модели ComfyUI и LLM из VRAM")}
         >
           <Trash2Icon className="w-3 h-3" />

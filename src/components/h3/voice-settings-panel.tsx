@@ -380,7 +380,7 @@ export function VoiceSettingsPanel() {
                 <p className="text-[11px] text-muted-foreground">{tt(m.quality)}</p>
               </div>
               {downloaded ? (
-                <Badge className="shrink-0 gap-1 border-emerald-500/30 bg-emerald-500/15 text-[10px] text-emerald-400">
+                <Badge className="shrink-0 gap-1 border-success/30 bg-success/15 text-[10px] text-success">
                   <CheckCircleIcon className="w-3 h-3" />
                   {' '}{tt("Скачана")}
                 </Badge>
@@ -388,7 +388,7 @@ export function VoiceSettingsPanel() {
                 <div className="flex shrink-0 items-center gap-2">
                   <div className="h-1 w-20 overflow-hidden rounded-full bg-[var(--surface-1)]">
                     <div
-                      className="h-full rounded-full bg-cyan-400 transition-all"
+                      className="h-full rounded-full bg-mode transition-all"
                       style={{ width: `${pct}%` }}
                     />
                   </div>
@@ -396,7 +396,7 @@ export function VoiceSettingsPanel() {
                   <button
                     type="button"
                     onClick={() => cancelDownload(m.name)}
-                    className="rounded p-1 text-red-400 hover:bg-red-500/20"
+                    className="rounded p-1 text-destructive hover:bg-destructive/20"
                     title={tt("Отменить скачивание")}
                   >
                     <XIcon className="w-3.5 h-3.5" />
@@ -417,7 +417,7 @@ export function VoiceSettingsPanel() {
           )
         })}
         {!anyModel && (
-          <SettingsNote className="border-t border-amber-500/20 bg-amber-500/[0.06] text-amber-200/90">
+          <SettingsNote className="border-t border-warning/20 bg-warning/[0.06] text-warning/90">
             {tt("Модели пока нет. Скачайте модель выше (рекомендуется small для русского языка) — и она появится в списке.")}
           </SettingsNote>
         )}
@@ -533,18 +533,18 @@ export function VoiceSettingsPanel() {
                   {' '}{tt("Загрузка…")}
                 </Badge>
               ) : service?.running ? (
-                <Badge className="gap-1 border-emerald-500/30 bg-emerald-500/15 text-[10px] text-emerald-400">
+                <Badge className="gap-1 border-success/30 bg-success/15 text-[10px] text-success">
                   <CheckCircleIcon className="w-3 h-3" />
                   {' '}{tt("Работает")}
                 </Badge>
               ) : st?.runtimeFound === false ? (
                 /* (правка 743) Рантайма нет — «запустится при первом диктанте»
                    было неправдой: сервер не сможет стартовать вообще. */
-                <Badge className="border-red-500/30 bg-red-500/15 text-[10px] text-red-300">
+                <Badge className="border-destructive/30 bg-destructive/15 text-[10px] text-destructive">
                   {tt("Нет transcribe.dll")}
                 </Badge>
               ) : (st?.models?.length ?? 0) === 0 ? (
-                <Badge className="border-amber-500/30 bg-amber-500/15 text-[10px] text-amber-300">
+                <Badge className="border-warning/30 bg-warning/15 text-[10px] text-warning">
                   {tt("Нет модели")}
                 </Badge>
               ) : (
@@ -569,7 +569,7 @@ export function VoiceSettingsPanel() {
         {/* (правка 743) Нет рантайма — объясняем, что делать. Общую ошибку
             запуска в этом случае не дублируем: причина уже названа. */}
         {st?.runtimeFound === false && (
-          <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 rounded-md border border-amber-500/25 bg-amber-500/[0.06] px-3 py-2 text-[11px] leading-snug text-amber-200/90">
+          <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 rounded-md border border-warning/25 bg-warning/[0.06] px-3 py-2 text-[11px] leading-snug text-warning/90">
             <AlertCircleIcon className="mt-0.5 w-3.5 h-3.5 shrink-0" />
             <span>
               {tt("Папка")}{' '} <code className="font-mono">stt/</code> {' '}{tt("с рантаймом (transcribe.dll и соседние DLL) не входит в поставку — скопируйте её целиком с рабочей машины рядом с")}{' '} <code className="font-mono">start.bat</code>.
@@ -577,7 +577,7 @@ export function VoiceSettingsPanel() {
           </p>
         )}
         {service?.error && st?.runtimeFound !== false && (
-          <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 text-[11px] leading-snug text-red-300/90">
+          <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 text-[11px] leading-snug text-destructive/90">
             <AlertCircleIcon className="mt-0.5 w-3.5 h-3.5 shrink-0" />
             {tt(service.error)}
           </p>
@@ -601,8 +601,8 @@ export function VoiceSettingsPanel() {
           </span>
         </div>
         {testText && (
-          <div className="mx-3.5 mb-2.5 rounded-md border border-cyan-500/30 bg-cyan-500/10 px-3 py-2">
-            <p className="text-xs leading-snug text-cyan-100/90">{testText}</p>
+          <div className="mx-3.5 mb-2.5 rounded-md border border-mode/30 bg-mode/10 px-3 py-2">
+            <p className="text-xs leading-snug text-mode/90">{testText}</p>
           </div>
         )}
       </SettingsCard>
@@ -621,7 +621,7 @@ export function VoiceSettingsPanel() {
         </Button>
         <Button
           size="sm"
-          className="h-8 gap-1.5 bg-cyan-600 text-xs hover:bg-cyan-500"
+          className="h-8 gap-1.5 bg-mode text-xs hover:bg-mode"
           onClick={() => { void save() }}
           disabled={saving}
         >

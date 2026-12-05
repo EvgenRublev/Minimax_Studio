@@ -20,6 +20,10 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { ViewHeader } from '@/components/h3/kit/view'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -222,14 +226,25 @@ export function TileUpscaleView() {
   }
 
   return (
-    <div className="flex h-full w-full min-w-0">
+    <div
+      className="flex h-full w-full min-w-0"
+      // (правка 1197) цветовой код вкладки на корне: от него зависят
+      // подсветки полей, пилюли и активной секции внутри вкладки
+      style={colorVar(MODE_COLOR['tile-upscale'])}
+    >
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <Grid3x3Icon className="w-4 h-4 text-pink-400" />
-            <h2 className="text-sm font-semibold text-foreground">Tile Upscale</h2>
-          </div>
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
+            вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
+            в actions, группы параметров делит hairline контейнера .ui-stack. */}
+        <ViewHeader
+          compact
+          mode="tile-upscale"
+          icon={Grid3x3Icon}
+          title={'Tile Upscale'}
+        />
+
 
           {/* Источник */}
           <div className="space-y-2">
@@ -241,7 +256,7 @@ export function TileUpscaleView() {
                 onDrop={dropHandler}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-pink-400 ring-1 ring-pink-400/50' : 'border-border',
+                  dragOver ? 'border-mode ring-1 ring-mode/50' : 'border-border',
                 )}
               >
                 {/* (правка 460) Превью: src — САМО видео (source.url), а не
@@ -268,7 +283,7 @@ export function TileUpscaleView() {
                 </RefPreviewThumb>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-foreground truncate">{source.filename}</p>
-                  {uploadingSrc && <p className="text-[10px] text-pink-400">{t("загрузка…")}</p>}
+                  {uploadingSrc && <p className="text-[10px] text-mode">{t("загрузка…")}</p>}
                 </div>
                 {!busy && (
                   <button onClick={() => setSourceSafe(null)}
@@ -289,7 +304,7 @@ export function TileUpscaleView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-pink-400 bg-pink-500/10' : 'border-border hover:border-pink-500/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -298,7 +313,7 @@ export function TileUpscaleView() {
             )}
             {/* (правка 1112) Предупреждение: цикл в тайловом апскейле не работает. */}
             {srcLooped && (
-              <p className="text-[11px] leading-snug text-amber-400">
+              <p className="text-[11px] leading-snug text-warning">
                 {t("Источник зациклен: в тайловом апскейле цикл не поддерживается — стык «конец → начало» может нарушиться. Для зацикленных видео используйте Refine «Целым».")}
               </p>
             )}
@@ -389,7 +404,7 @@ export function TileUpscaleView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-pink-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{t("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>

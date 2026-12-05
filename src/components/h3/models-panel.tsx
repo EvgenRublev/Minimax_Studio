@@ -265,7 +265,7 @@ export function ModelsPanel() {
         <span className="text-xs text-muted-foreground">{t("Готово")}</span>
         <span className={cn(
           'rounded px-1.5 py-0.5 text-[11px] tabular-nums',
-          allReady ? 'bg-emerald-500/15 text-emerald-400' : 'bg-amber-500/15 text-amber-400',
+          allReady ? 'bg-success/15 text-success' : 'bg-warning/15 text-warning',
         )}>
           {readyCount}/{totalCount}
         </span>
@@ -297,7 +297,7 @@ export function ModelsPanel() {
       {/* ─── Section 1: Minimax H3 ─── */}
       <div>
         <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
-          <CpuIcon className="w-3 h-3 text-cyan-500/70" />
+          <CpuIcon className="w-3 h-3 text-mode/70" />
           <span className="text-[10px] font-medium text-muted-foreground/70">
             {t("Minimax H3 (генерация)")}
           </span>
@@ -321,7 +321,7 @@ export function ModelsPanel() {
       {fpsModels.length > 0 && (
         <div>
           <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
-            <GaugeIcon className="w-3 h-3 text-cyan-500/70" />
+            <GaugeIcon className="w-3 h-3 text-mode/70" />
             <span className="text-[10px] font-medium text-muted-foreground/70">
               {t("FPS (вставка кадров)")}
             </span>
@@ -346,7 +346,7 @@ export function ModelsPanel() {
       {llmModels.length > 0 && (
         <div>
           <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
-            <BotIcon className="w-3 h-3 text-violet-500/70" />
+            <BotIcon className="w-3 h-3 text-assistant/70" />
             <span className="text-[10px] font-medium text-muted-foreground/70">
               {t("LLM ассистент")}
             </span>
@@ -397,10 +397,10 @@ function ModelRow({
     <div className="group flex items-center gap-2.5 px-3.5 py-2">
       {/* Status icon */}
       <div className="shrink-0">
-        {model.status === 'ready' && <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-400" />}
-        {model.status === 'downloading' && <Loader2Icon className="w-3.5 h-3.5 animate-spin text-cyan-400" />}
+        {model.status === 'ready' && <CheckCircleIcon className="w-3.5 h-3.5 text-success" />}
+        {model.status === 'downloading' && <Loader2Icon className="w-3.5 h-3.5 animate-spin text-mode" />}
         {model.status === 'missing' && <DownloadIcon className="w-3.5 h-3.5 text-muted-foreground/60" />}
-        {model.status === 'error' && <AlertCircleIcon className="w-3.5 h-3.5 text-red-400" />}
+        {model.status === 'error' && <AlertCircleIcon className="w-3.5 h-3.5 text-destructive" />}
       </div>
 
       {/* Label + size */}
@@ -422,7 +422,7 @@ function ModelRow({
           <div className="mt-1.5 space-y-0.5">
             <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-1)]">
               <div
-                className="h-full rounded-full bg-cyan-400 transition-all duration-500"
+                className="h-full rounded-full bg-mode transition-all duration-500"
                 style={{ width: `${progress ?? 0}%` }}
               />
             </div>
@@ -441,7 +441,7 @@ function ModelRow({
 
         {/* Error */}
         {model.status === 'error' && model.error && (
-          <p className="mt-0.5 truncate text-[10px] text-red-400">{t(model.error)}</p>
+          <p className="mt-0.5 truncate text-[10px] text-destructive">{t(model.error)}</p>
         )}
       </div>
 
@@ -462,7 +462,7 @@ function ModelRow({
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 w-6 p-0 text-red-400 hover:bg-red-500/10 hover:text-red-300"
+            className="h-6 w-6 p-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
             onClick={onCancel}
             title={t("Отменить скачивание")}
           >
@@ -475,7 +475,7 @@ function ModelRow({
           <Button
             variant="ghost"
             size="sm"
-            className="h-6 w-6 p-0 text-muted-foreground opacity-0 transition-opacity hover:bg-red-500/10 hover:text-red-400 focus-visible:opacity-100 group-hover:opacity-100"
+            className="h-6 w-6 p-0 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive focus-visible:opacity-100 group-hover:opacity-100"
             onClick={onDelete}
             disabled={deleting}
             title={t("Удалить файлы модели с диска")}

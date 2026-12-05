@@ -39,12 +39,12 @@ export function OutputFolderPicker({
       className={cn('flex items-center gap-2 text-[11px] text-muted-foreground', className)}
       title={t("Куда сохранить результат: общая папка output или выбранная папка проекта")}
     >
-      <FolderIcon className="h-3.5 w-3.5 shrink-0 text-violet-400" />
+      <FolderIcon className="h-3.5 w-3.5 shrink-0 text-assistant" />
       <span className="shrink-0">{t("Папка:")}</span>
       <select
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-[var(--surface-2)] px-2 text-[11px] text-foreground outline-none focus:border-cyan-500/60 focus:ring-1 focus:ring-cyan-500/30"
+        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-[var(--surface-2)] px-2 text-[11px] text-foreground outline-none focus:border-mode/60 focus:ring-1 focus:ring-mode/30"
       >
         <option value="">{t("Общая папка")}</option>
         {list.map((f) => (

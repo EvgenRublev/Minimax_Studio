@@ -32,6 +32,9 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) цветовой код вкладки + примитивы каркаса
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
 // (правка 1175) единицы размера — через словарь, чтобы в английском интерфейсе
 // было KB/MB, а не Кириллица.
 import { t as tr } from '@/lib/i18n'
@@ -78,10 +81,10 @@ function CreateCard({ onClick, disabled, hint }: { onClick: () => void; disabled
         'group relative flex aspect-video flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed transition-colors',
         disabled
           ? 'cursor-not-allowed border-border/60 bg-[var(--surface-2)]/40 text-muted-foreground/40'
-          : 'border-amber-400/40 bg-amber-500/5 text-amber-200/90 hover:border-amber-300/70 hover:bg-amber-500/10',
+          : 'border-warning/40 bg-warning/5 text-warning/90 hover:border-warning/70 hover:bg-warning/10',
       )}
     >
-      <span className="flex h-11 w-11 items-center justify-center rounded-full border border-amber-400/40 bg-amber-500/10 transition-transform group-hover:scale-110">
+      <span className="flex h-11 w-11 items-center justify-center rounded-full border border-warning/40 bg-warning/10 transition-transform group-hover:scale-110">
         <PlusIcon className="h-5 w-5" />
       </span>
       <span className="text-sm font-semibold">{t('Создать ассет')}</span>
@@ -125,10 +128,10 @@ function AssetCard({
 
   const thumb = assetPreviewUrl(asset, 640)
   const accent = asset.kind === 'person'
-    ? 'text-cyan-200 border-cyan-400/30 bg-cyan-500/10'
+    ? 'text-mode border-mode/30 bg-mode/10'
     : asset.kind === 'location'
-      ? 'text-emerald-200 border-emerald-400/30 bg-emerald-500/10'
-      : 'text-orange-200 border-orange-400/30 bg-orange-500/10'
+      ? 'text-success border-success/30 bg-success/10'
+      : 'text-warning border-warning/30 bg-warning/10'
 
   const openMenu = (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -147,7 +150,7 @@ function AssetCard({
       {asset.building ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--surface-2)]">
           <div className="h-full w-full animate-pulse rounded-xl bg-[var(--surface-3)]/60" />
-          <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/55 px-2.5 py-2 text-[13px] text-amber-200 backdrop-blur-sm">
+          <div className="absolute inset-x-0 bottom-0 flex items-center gap-2 bg-black/55 px-2.5 py-2 text-[13px] text-warning backdrop-blur-sm">
             <RefreshCwIcon className="h-3.5 w-3.5 animate-spin" />
             <span className="min-w-0 truncate">{t('Собирается из референсов…')}</span>
           </div>
@@ -200,7 +203,7 @@ function AssetCard({
           type="button"
           onClick={onUse}
           title={t('Добавить в генерацию')}
-          className="pointer-events-auto rounded-md border border-white/10 bg-black/55 p-1.5 text-white/70 backdrop-blur-sm transition-colors hover:bg-cyan-500/25 hover:text-cyan-100"
+          className="pointer-events-auto rounded-md border border-white/10 bg-black/55 p-1.5 text-white/70 backdrop-blur-sm transition-colors hover:bg-mode/25 hover:text-mode"
         >
           <SparklesIcon className="h-3.5 w-3.5" />
         </button>
@@ -242,7 +245,7 @@ function AssetCard({
           <button
             type="button"
             onClick={onDelete}
-            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-red-400 transition-colors hover:bg-red-500/10"
+            className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-destructive transition-colors hover:bg-destructive/10"
           >
             <Trash2Icon className="h-3.5 w-3.5" />
             {t('Удалить ассет')}
@@ -306,7 +309,7 @@ function AssetEditDialog({ asset, onClose }: { asset: RefModAssetView | null; on
                 className={cn(
                   'flex-1 rounded-lg border px-2 py-2 text-sm transition-colors',
                   kind === k
-                    ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                    ? 'border-mode/60 bg-mode/15 text-mode'
                     : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                 )}
               >
@@ -326,7 +329,7 @@ function AssetEditDialog({ asset, onClose }: { asset: RefModAssetView | null; on
                   className={cn(
                     'h-9 w-12 rounded-lg border text-sm tabular-nums transition-colors',
                     copies === n
-                      ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                      ? 'border-mode/60 bg-mode/15 text-mode'
                       : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                   )}
                 >
@@ -349,7 +352,7 @@ function AssetEditDialog({ asset, onClose }: { asset: RefModAssetView | null; on
           <textarea
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            className="min-h-[92px] w-full rounded-md border border-border bg-[var(--surface-1)] px-3 py-2.5 text-sm leading-snug text-foreground outline-none focus:ring-1 focus:ring-cyan-500/40"
+            className="min-h-[92px] w-full rounded-md border border-border bg-[var(--surface-1)] px-3 py-2.5 text-sm leading-snug text-foreground outline-none focus:ring-1 focus:ring-mode/40"
             placeholder={t('Описание')}
             maxLength={500}
           />
@@ -453,16 +456,18 @@ export function AssetsView() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      {/* ── Шапка ── */}
-      <div className="px-6 pt-5 pb-3 shrink-0 aurora-bg">
+    <div className="flex h-full flex-col" style={colorVar(MODE_COLOR.assets)}>
+      {/* ── Шапка (правка 1197) ── общий вид: метка в цветовом коде вкладки,
+          заголовок 15 px, одна строка пояснения; без размытых цветных пятен
+          и без подписи, залитой градиентом */}
+      <div className="px-4 pt-4 pb-3 shrink-0 border-b border-border">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl gradient-creative">
-            <BoxesIcon className="h-5 w-5 text-white" />
+          <div className="ui-mode-mark">
+            <BoxesIcon className="h-4 w-4" />
           </div>
           <div className="min-w-0 flex-1">
-            <h1 className="text-lg font-semibold gradient-creative-text">{t('Ассеты')}</h1>
-            <p className="text-xs text-muted-foreground">
+            <h1 className="ui-view-title">{t('Ассеты')}</h1>
+            <p className="ui-view-sub mt-0.5">
               {t('Закреплённые референсы: персонаж, локация или предмет одним файлом — для генерации и Refine')}
             </p>
           </div>
@@ -523,7 +528,7 @@ export function AssetsView() {
                 className={cn(
                   'rounded-full border px-3 py-1.5 text-[13px] transition-colors',
                   kind === f.key
-                    ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100'
+                    ? 'border-mode/50 bg-mode/15 text-mode'
                     : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                 )}
               >
@@ -537,7 +542,7 @@ export function AssetsView() {
         </div>
 
         {!nodesAvailable && !loading && (
-          <p className="mt-2 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-[13px] leading-snug text-amber-200/90">
+          <p className="mt-2 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] leading-snug text-warning/90">
             {t('Ядро ComfyUI сейчас без нод RefMod: смотреть библиотеку можно, создавать и применять ассеты — нет. Проверьте обновление ядра ComfyUI в настройках программы.')}
           </p>
         )}
@@ -546,7 +551,7 @@ export function AssetsView() {
       {/* ── Сетка ── */}
       <div className="flex-1 overflow-y-auto px-6 pb-6 min-h-0">
         {error && (
-          <p className="mb-3 rounded-lg border border-red-500/30 bg-red-500/5 px-3 py-2 text-xs text-red-300">
+          <p className="mb-3 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">
             {error}
           </p>
         )}

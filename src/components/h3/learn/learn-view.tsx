@@ -26,6 +26,10 @@ import {
   RocketIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { Segmented, ViewHeader } from '@/components/h3/kit/view'
 import { Button } from '@/components/ui/button'
 import { LEARN_STEPS } from './learn-steps'
 import { LearnQuickStart } from './learn-quickstart' // (правка 973)
@@ -51,44 +55,25 @@ export function LearnView() {
   const [subTab, setSubTab] = useState<SubTab>('quick')
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface-1)]">
-      {/* Header */}
-      <div className="px-6 pt-5 pb-3 shrink-0 aurora-bg">
-        <div className="flex items-end justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold text-foreground flex items-center gap-2.5">
-              <span className="w-9 h-9 rounded-xl gradient-creative flex items-center justify-center shrink-0 shadow-lg shadow-emerald-500/20">
-                <GraduationCapIcon className="w-4.5 h-4.5 text-white" />
-              </span>
-              {' '}{tt("Обучение")}
-            </h1>
-            <p className="text-xs text-muted-foreground mt-1.5">
-              {tt("Простой экскурс для новичков: что нажимать и в каком порядке")}
-            </p>
-          </div>
-        </div>
-
-        {/* Sub-tabs */}
-        <div className="mt-3.5 flex items-center gap-1.5">
-          {SUB_TABS.map((t) => {
-            const active = subTab === t.id
-            return (
-              <button
-                key={t.id}
-                onClick={() => setSubTab(t.id)}
-                className={cn(
-                  'inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-all duration-150',
-                  active
-                    ? 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shadow-sm shadow-cyan-500/20'
-                    : 'text-muted-foreground border border-transparent hover:text-foreground hover:bg-[var(--surface-2)]/60',
-                )}
-              >
-                {t.icon}
-                {tt(t.label)}
-              </button>
-            )
-          })}
-        </div>
+    <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface-1)]" style={colorVar(MODE_COLOR.learn)}>
+      {/* Header (правка 1197) — общая шапка вкладки вместо градиентной плашки
+          с размытыми пятнами: иконка в цветовом коде вкладки, заголовок 15 px,
+          одна строка пояснения. */}
+      <ViewHeader
+        mode="learn"
+        icon={GraduationCapIcon}
+        title={tt("Обучение")}
+        sub={tt("Простой экскурс для новичков: что нажимать и в каком порядке")}
+      />
+      {/* Подвкладки — тот же сегментированный переключатель, что в «Refine»:
+          раньше это были четыре псевдо-кнопки со своей подсветкой и тенью */}
+      <div className="shrink-0 px-4 pb-3">
+        <Segmented
+          mode="learn"
+          value={subTab}
+          onChange={(next) => setSubTab(next)}
+          options={SUB_TABS.map((s) => ({ value: s.id as SubTab, label: tt(s.label) }))}
+        />
       </div>
 
       {/* Content — switches between the three sub-tabs */}
@@ -184,7 +169,7 @@ function TutorialContent() {
         {/* Progress bar */}
         <div className="mt-2 h-1.5 rounded-full bg-[var(--surface-2)] overflow-hidden">
           <motion.div
-            className="h-full bg-gradient-to-r from-emerald-500 to-cyan-500 rounded-full"
+            className="h-full bg-gradient-to-r from-success/20 to-mode/5 rounded-full"
             animate={{ width: `${((step + 1) / total) * 100}%` }}
             transition={{ duration: 0.3 }}
           />
@@ -220,7 +205,7 @@ function TutorialContent() {
                     key={c.n}
                     className="flex gap-3 rounded-xl border border-border bg-[var(--surface-2)]/50 p-3"
                   >
-                    <span className="w-5 h-5 rounded-full bg-cyan-500 text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 shadow-md shadow-cyan-500/40">
+                    <span className="w-5 h-5 rounded-full bg-mode text-white text-xs font-bold flex items-center justify-center shrink-0 mt-0.5 shadow-md shadow-none">
                       {c.n}
                     </span>
                     <div className="min-w-0">
@@ -231,10 +216,10 @@ function TutorialContent() {
                 ))}
 
                 {current.tip && (
-                  <div className="flex gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3">
-                    <LightbulbIcon className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-                    <p className="text-xs text-amber-200/80 leading-relaxed">
-                      <span className="font-medium text-amber-300">{tt("Совет:")} </span>
+                  <div className="flex gap-3 rounded-xl border border-warning/25 bg-warning/5 p-3">
+                    <LightbulbIcon className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+                    <p className="text-xs text-warning/80 leading-relaxed">
+                      <span className="font-medium text-warning">{tt("Совет:")} </span>
                       {tt(current.tip)}
                     </p>
                   </div>
@@ -251,13 +236,13 @@ function TutorialContent() {
                 </p>
                 {step < total - 1 ? (
                   <p className="text-xs text-foreground/90 leading-relaxed">
-                    <span className="font-medium text-cyan-400">{tt("Шаг")}{' '} {step + 2}. </span>
+                    <span className="font-medium text-mode">{tt("Шаг")}{' '} {step + 2}. </span>
                     {tt(LEARN_STEPS[step + 1].title).replace(/^(?:Шаг|Step)\s*\d+\s*—\s*/, '')} — {tt(LEARN_STEPS[step + 1].short)}
                   </p>
                 ) : (
                   <p className="text-xs text-foreground/90 leading-relaxed">
                     {tt("Тур пройден! Переключайтесь на вкладку")}{' '}
-                    <span className="font-medium text-cyan-400">{tt("«Генерация»")}</span> {' '}{tt("и сделайте первое видео по чек-листу.")}
+                    <span className="font-medium text-mode">{tt("«Генерация»")}</span> {' '}{tt("и сделайте первое видео по чек-листу.")}
                   </p>
                 )}
               </div>
@@ -309,7 +294,7 @@ function TutorialContent() {
               title={tt(s.title)}
               className={cn(
                 'h-1.5 rounded-full transition-all',
-                i === step ? 'w-6 bg-gradient-to-r from-emerald-500 to-cyan-500' : 'w-1.5 bg-[var(--surface-3)] hover:bg-muted-foreground/40',
+                i === step ? 'w-6 bg-gradient-to-r from-success/20 to-mode/5' : 'w-1.5 bg-[var(--surface-3)] hover:bg-muted-foreground/40',
               )}
             />
           ))}
@@ -319,7 +304,7 @@ function TutorialContent() {
           <Button
             size="sm"
             onClick={next}
-            className="gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white border-0 font-semibold"
+            className="gap-1.5 bg-gradient-to-r from-mode/20 to-mode/5 hover:from-mode/20 hover:to-mode/5 text-white border-0 font-semibold"
           >
             {tt("Далее")}{' '}
             <ChevronRightIcon className="w-4 h-4" />

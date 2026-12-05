@@ -398,7 +398,7 @@ export function AssistantView({
                     <div className="flex items-center justify-between gap-2 mb-0.5">
                       <span className="text-[10px] text-muted-foreground/60 flex items-center gap-1.5">
                         {fenceStreaming && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400/80 animate-pulse" />
+                          <span className="w-1.5 h-1.5 rounded-full bg-mode/80 animate-pulse" />
                         )}
                         {clipMarker !== null
                           ? tt("Клип {{p1}}", { p1: clipMarker })
@@ -411,7 +411,7 @@ export function AssistantView({
                         title={tt("Скопировать промпт")}
                       >
                         {copiedPrompt === prompt.slice(0, 40) ? (
-                          <CheckIcon className="w-3 h-3 text-emerald-400" />
+                          <CheckIcon className="w-3 h-3 text-success" />
                         ) : (
                           <CopyIcon className="w-3 h-3" />
                         )}
@@ -420,7 +420,7 @@ export function AssistantView({
                     <div className="leading-relaxed whitespace-pre-wrap break-words text-foreground/95">
                       {renderHighlightedParts(prompt)}
                       {fenceStreaming && (
-                        <span className="inline-block w-[7px] h-[14px] align-middle ml-0.5 bg-cyan-400/80 animate-pulse" />
+                        <span className="inline-block w-[7px] h-[14px] align-middle ml-0.5 bg-mode/80 animate-pulse" />
                       )}
                     </div>
                   </div>
@@ -450,8 +450,8 @@ export function AssistantView({
             const { url, label } = previewFor(kind, index)
             const cls =
               kind === 'video'
-                ? 'bg-cyan-500/15 text-cyan-300'
-                : 'bg-purple-500/15 text-purple-300'
+                ? 'bg-mode/15 text-mode'
+                : 'bg-assistant/15 text-assistant'
             return (
               <MentionTagWithPreview
                 key={i}
@@ -465,14 +465,14 @@ export function AssistantView({
           }
           if (/^<Audio \d+>$/.test(p)) {
             return (
-              <span key={i} className="rounded bg-emerald-500/15 text-emerald-300">
+              <span key={i} className="rounded bg-success/15 text-success">
                 {p}
               </span>
             )
           }
           if (/^<d>[\s\S]*<\/d>$/.test(p)) {
             return (
-              <span key={i} className="rounded bg-amber-500/15 text-amber-300">
+              <span key={i} className="rounded bg-warning/15 text-warning">
                 {p}
               </span>
             )
@@ -1058,12 +1058,12 @@ export function AssistantView({
   if (!mounted) {
     return (
       <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface-1)]">
-        <div className={cn('shrink-0', inPanel ? 'px-3 pt-3 pb-2' : 'px-6 pt-5 pb-3')}>
-          <h1 className={cn('font-semibold text-foreground flex items-center gap-2.5', inPanel ? 'text-sm' : 'text-xl')}>
-            <span className={cn('rounded-xl gradient-creative flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20', inPanel ? 'w-7 h-7' : 'w-9 h-9')}>
-              <BotIcon className={cn('text-white', inPanel ? 'w-3.5 h-3.5' : 'w-4.5 h-4.5')} />
-            </span>
-            {' '}{tt("Ассистент")}
+        <div className={cn('shrink-0 border-b border-border', inPanel ? 'px-3 pt-3 pb-2' : 'px-4 pt-4 pb-3')}>
+          {/* (правка 1197) тот же вид, что у реальной шапки: загрузка не должна
+              «перескакивать» на mount */}
+          <h1 className={cn('ui-view-title flex items-center gap-2', inPanel && 'text-sm')}>
+            <BotIcon className={cn('shrink-0 text-assistant', inPanel ? 'w-4 h-4' : 'w-[18px] h-[18px]')} />
+            {tt("Ассистент")}
           </h1>
         </div>
         <div className="flex-1 flex items-center justify-center">
@@ -1099,8 +1099,10 @@ export function AssistantView({
       {/* Left: main content */}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
       {/* Header — (правка 442) в панели компактный: кнопка списка чатов слева,
-          кнопка сворачивания панели справа */}
-      <div className={cn('shrink-0 aurora-bg', inPanel ? 'px-3 pt-3 pb-2' : 'px-6 pt-5 pb-3')}>
+          кнопка сворачивания панели справа. (правка 1197) без размытых цветных
+          пятен и без градиентной плашки под иконкой: метка берёт цвет
+          ассистента (--assistant), заголовок — общий для всех вкладок. */}
+      <div className={cn('shrink-0 border-b border-border', inPanel ? 'px-3 pt-3 pb-2' : 'px-4 pt-4 pb-3')}>
         <div className={cn('flex gap-3', inPanel ? 'items-center' : 'items-end justify-between')}>
           {inPanel && (
             <button
@@ -1110,7 +1112,7 @@ export function AssistantView({
               className={cn(
                 'shrink-0 w-8 h-8 rounded-lg border flex items-center justify-center transition-colors',
                 chatListOpen
-                  ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                  ? 'border-warning/50 bg-warning/15 text-warning'
                   : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1118,13 +1120,11 @@ export function AssistantView({
             </button>
           )}
           <div className="min-w-0 flex-1">
-            <h1 className={cn('font-semibold text-foreground flex items-center gap-2.5', inPanel ? 'text-sm' : 'text-xl')}>
-              <span className={cn('rounded-xl gradient-creative flex items-center justify-center shrink-0 shadow-lg shadow-amber-500/20', inPanel ? 'w-7 h-7' : 'w-9 h-9')}>
-                <BotIcon className={cn('text-white', inPanel ? 'w-3.5 h-3.5' : 'w-4.5 h-4.5')} />
-              </span>
-              {' '}{tt("Ассистент")}
+            <h1 className={cn('ui-view-title flex items-center gap-2', inPanel && 'text-sm')}>
+              <BotIcon className={cn('shrink-0 text-assistant', inPanel ? 'w-4 h-4' : 'w-[18px] h-[18px]')} />
+              {tt("Ассистент")}
             </h1>
-            <p className={cn('text-muted-foreground mt-1 truncate', inPanel ? 'text-[10px]' : 'text-xs')}>
+            <p className={cn('ui-view-sub mt-1 truncate', inPanel && 'text-[10px]')}>
               {inPanel
                 ? tt("Локальная LLM: {{p1}}", { p1: llmDisplayName(status?.modelId, status?.modelName) })
                 : tt("Локальная LLM ({{p1}}) · видит картинки · чаты сохраняются", { p1: llmDisplayName(status?.modelId, status?.modelName) })}
@@ -1137,11 +1137,11 @@ export function AssistantView({
                 className={cn(
                   'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] border',
                   running
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                    ? 'border-success/30 bg-success/10 text-success'
                     : 'border-border bg-[var(--surface-2)] text-muted-foreground',
                 )}
               >
-                <span className={cn('w-1.5 h-1.5 rounded-full', running ? 'bg-emerald-400' : 'bg-muted-foreground/50')} />
+                <span className={cn('w-1.5 h-1.5 rounded-full', running ? 'bg-success' : 'bg-muted-foreground/50')} />
                 {running ? (status?.gpuMode === 'gpu' ? 'GPU' : 'CPU') : tt("спит")}
               </span>
             </div>
@@ -1163,8 +1163,8 @@ export function AssistantView({
       {!modelReady ? (
         /* ── Model not downloaded yet ── */
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-2xl border border-amber-500/25 bg-amber-500/5 p-6 text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl gradient-creative flex items-center justify-center mx-auto shadow-lg shadow-amber-500/20">
+          <div className="max-w-md w-full rounded-2xl border border-warning/25 bg-warning/5 p-6 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl gradient-creative flex items-center justify-center mx-auto shadow-lg shadow-none">
               <BotIcon className="w-7 h-7 text-white" />
             </div>
             <div>
@@ -1185,7 +1185,7 @@ export function AssistantView({
             </div>
             {status?.modelId === 'llm_custom' ? null : dl.error ? (
               <div className="space-y-2">
-                <p className="text-xs text-red-400 break-words">{tt("Ошибка:")}{' '} {tt(dl.error)}</p>
+                <p className="text-xs text-destructive break-words">{tt("Ошибка:")}{' '} {tt(dl.error)}</p>
                 <Button variant="outline" size="sm" onClick={startDownload} className="gap-1.5">
                   <DownloadIcon className="w-3.5 h-3.5" />
                   {' '}{tt("Повторить")}
@@ -1195,7 +1195,7 @@ export function AssistantView({
               <div className="space-y-2">
                 <div className="h-2 rounded-full bg-[var(--surface-2)] overflow-hidden">
                   <div
-                    className="h-full bg-gradient-to-r from-amber-500 to-orange-500 rounded-full transition-all duration-500"
+                    className="h-full bg-gradient-to-r from-warning/20 to-warning/5 rounded-full transition-all duration-500"
                     style={{
                       width: `${
                         dl.total && dl.total > 0
@@ -1216,7 +1216,7 @@ export function AssistantView({
             ) : (
               <Button
                 onClick={startDownload}
-                className="bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white border-0 font-semibold gap-2"
+                className="bg-gradient-to-r from-warning/20 to-warning/5 hover:from-warning/20 hover:to-warning/5 text-white border-0 font-semibold gap-2"
               >
                 <DownloadIcon className="w-4 h-4" />
                 {' '}{tt("Скачать модель (")}{sizeLabel || '~5.7 ГБ'})
@@ -1242,7 +1242,7 @@ export function AssistantView({
             {messages.length === 0 && (
               <div className="h-full flex items-center justify-center">
                 <div className="max-w-md text-center space-y-3">
-                  <SparklesIcon className="w-8 h-8 text-amber-400/60 mx-auto" />
+                  <SparklesIcon className="w-8 h-8 text-warning/60 mx-auto" />
                   <p className="text-sm text-muted-foreground">
                     {/* (правка 427) Приветствие зависит от режима чата. */}
                     {isExtendChat
@@ -1279,7 +1279,7 @@ export function AssistantView({
                       // pre-wrap там не нужен (двойные переносы), у юзера остаётся.
                       m.role === 'user' && 'whitespace-pre-wrap',
                       m.role === 'user'
-                        ? 'bg-gradient-to-r from-slate-600/90 to-indigo-600/90 text-white rounded-br-sm'
+                        ? 'bg-gradient-to-r from-slate-600/90 to-mode/5 text-white rounded-br-sm'
                         : 'bg-[var(--surface-2)]/60 border border-border/60 text-foreground/95 rounded-bl-sm',
                     )}
                   >
@@ -1301,7 +1301,7 @@ export function AssistantView({
                         title={m.role === 'user' ? tt("Скопировать сообщение") : tt("Скопировать сообщение ассистента")}
                       >
                         {copiedMessage === messageKeys[i]
-                          ? <CheckIcon className={cn('w-3 h-3', m.role === 'user' ? 'text-emerald-300' : 'text-emerald-400')} />
+                          ? <CheckIcon className={cn('w-3 h-3', m.role === 'user' ? 'text-success' : 'text-success')} />
                           : <CopyIcon className="w-3 h-3" />}
                       </button>
                     )}
@@ -1373,7 +1373,7 @@ export function AssistantView({
                                 ? insertIntoControlNetPrompt(m.content)
                                 : insertIntoPrompt(m.content)
                           }
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                         >
                           <ArrowDownToLineIcon className="w-3 h-3" />
                           {' '}{tt("В промпт")}
@@ -1441,7 +1441,7 @@ export function AssistantView({
                               <button
                                 type="button"
                                 onClick={() => insertAllIntoClips(marked)}
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                               >
                                 <ArrowDownToLineIcon className="w-3 h-3" />
                                 {' '}{tt("Вставить все (")}{marked.length})
@@ -1456,7 +1456,7 @@ export function AssistantView({
                                 <button
                                   type="button"
                                   onClick={() => insertIntoClip(p.content, p.clip)}
-                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                                 >
                                   <ArrowDownToLineIcon className="w-3 h-3" />
                                   {' '}{tt("В клип")}{' '} {p.clip}
@@ -1473,7 +1473,7 @@ export function AssistantView({
                                     unmarked.map((u, i) => ({ content: u.content, clip: i + 1 })),
                                   )
                                 }
-                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                                className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                               >
                                 <ArrowDownToLineIcon className="w-3 h-3" />
                                 {' '}{tt("Вставить все (")}{unmarked.length})
@@ -1501,7 +1501,7 @@ export function AssistantView({
                                       key={k}
                                       type="button"
                                       onClick={() => insertIntoClip(content, k + 1)}
-                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
+                                      className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                                     >
                                       {tt("Клип")}{' '} {k + 1}
                                     </button>
@@ -1544,7 +1544,7 @@ export function AssistantView({
                           : 'Предложи 2–3 клипа продления по контексту исходного видео — с номерами клипов, я создам для них карточки.',
                       )
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs hover:bg-amber-500/20 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-warning/30 bg-warning/10 text-warning text-xs hover:bg-warning/20 transition-colors"
                   >
                     <WandSparklesIcon className="w-3 h-3" />
                     {extendClipsCount > 0 ? tt("Промпты для всех клипов") : tt("Предложить клипы продления")}
@@ -1563,7 +1563,7 @@ export function AssistantView({
                           : 'Придумай промпт для режима ControlNet с нуля: движение и камеру задаёт контрольное видео, опиши только сцену, внешность персонажей, стиль, свет и звук.',
                       )
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs hover:bg-amber-500/20 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-warning/30 bg-warning/10 text-warning text-xs hover:bg-warning/20 transition-colors"
                   >
                     <WandSparklesIcon className="w-3 h-3" />
                     {controlnetHasPrompt ? tt("Исправить промпт") : tt("Придумать промпт")}
@@ -1581,7 +1581,7 @@ export function AssistantView({
                           : 'Придумай 3 разных идеи для одной статичной картинки (композиция, свет, стиль), я выберу и попрошу промпт. Движение камеры и звук не описывай — результат это PNG, один кадр.',
                       )
                     }}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs hover:bg-amber-500/20 transition-colors"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-warning/30 bg-warning/10 text-warning text-xs hover:bg-warning/20 transition-colors"
                   >
                     <WandSparklesIcon className="w-3 h-3" />
                     {photoHasPrompt ? tt("Исправить мой промпт") : tt("Предложить идеи")}
@@ -1597,7 +1597,7 @@ export function AssistantView({
                         : 'Предложи 3 разных идеи для короткого видео (по одной сцене на идею), я выберу и попрошу промпт.',
                     )
                   }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs hover:bg-amber-500/20 transition-colors"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-warning/30 bg-warning/10 text-warning text-xs hover:bg-warning/20 transition-colors"
                 >
                   <WandSparklesIcon className="w-3 h-3" />
                   {hasPrompt ? tt("Исправить мой промпт") : tt("Предложить идеи")}
@@ -1607,7 +1607,7 @@ export function AssistantView({
             )}
             {/* (правка 86) Превью вложения */}
             {attachment && (
-              <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-amber-500/30 bg-amber-500/10">
+              <div className="flex items-center gap-2 px-3 py-2 rounded-lg border border-warning/30 bg-warning/10">
                 {attachment.kind === 'image' ? (
                   <img
                     src={attachment.previewUrl}
@@ -1616,17 +1616,17 @@ export function AssistantView({
                   />
                 ) : (
                   <div className="w-10 h-10 rounded-md bg-[var(--surface-3)] flex items-center justify-center shrink-0">
-                    <FilmIcon className="w-5 h-5 text-amber-400" />
+                    <FilmIcon className="w-5 h-5 text-warning" />
                   </div>
                 )}
                 <span className="text-xs text-foreground truncate flex-1 min-w-0">{attachment.name}</span>
                 {attUploading ? (
-                  <span className="text-[10px] text-amber-400 animate-pulse shrink-0">{tt("Загрузка…")}</span>
+                  <span className="text-[10px] text-warning animate-pulse shrink-0">{tt("Загрузка…")}</span>
                 ) : (
                   <button
                     type="button"
                     onClick={removeAttachment}
-                    className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400 transition-colors shrink-0"
+                    className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors shrink-0"
                     title={tt("Убрать вложение")}
                   >
                     <XIcon className="w-3.5 h-3.5" />
@@ -1638,7 +1638,7 @@ export function AssistantView({
                   <button
                     type="button"
                     onClick={() => { setInput(''); removeAttachment() }}
-                    className="p-1 rounded hover:bg-red-500/20 text-muted-foreground hover:text-red-400 transition-colors shrink-0"
+                    className="p-1 rounded hover:bg-destructive/20 text-muted-foreground hover:text-destructive transition-colors shrink-0"
                     title={tt("Очистить поле ввода и вложение")}
                   >
                     <Trash2Icon className="w-3.5 h-3.5" />
@@ -1696,7 +1696,7 @@ export function AssistantView({
                   // ровно 44px (h-11 кнопок) — текст, плейсхолдер и кнопки стоят
                   // на одной оси. placeholder:text-xs убран: уменьшенный шрифт
                   // ломал baseline и плейсхолдер висел выше центра.
-                  className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-[11px] pr-12 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis focus:outline-none focus:ring-1 focus:ring-amber-500/50 min-h-[44px] max-h-[188px] overflow-y-auto"
+                  className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-[11px] pr-12 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis focus:outline-none focus:ring-1 focus:ring-warning/50 min-h-[44px] max-h-[188px] overflow-y-auto"
                 />
                 {/* (правка 139) Микрофон: явный flex-center контейнер h-11, чтобы кнопка 32px
                     гарантированно стояла ровно по вертикали поля (раньше inline-flex 32px в
@@ -1725,7 +1725,7 @@ export function AssistantView({
                   onClick={() => { void send() }}
                   disabled={!input.trim() || chatBlocked || attUploading}
                   title={chatBlocked ? tt("⚙️ Идёт генерация видео — отправка недоступна") : tt("Отправить")}
-                  className="h-11 px-4 gap-1.5 rounded-xl border border-amber-500/30 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25 hover:border-amber-500/50 font-medium shadow-sm shadow-amber-500/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                  className="h-11 px-4 gap-1.5 rounded-xl border border-warning/30 bg-warning/15 text-warning hover:bg-warning/25 hover:border-warning/50 font-medium shadow-sm shadow-none transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <SendIcon className="w-4 h-4" />
                   {' '}{tt("Отправить")}
@@ -1772,8 +1772,8 @@ export function AssistantView({
                 className={cn(
                   'h-7 rounded-md border text-xs font-medium transition-all',
                   assistantMode === m
-                    ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-300'
-                    : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-emerald-500/30',
+                    ? 'bg-success/15 border-success/50 text-success'
+                    : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-success/30',
                 )}
               >
                 {tt(label)}
@@ -1801,11 +1801,11 @@ export function AssistantView({
               onClick={() => { if (!isRenaming) switchChat(c.id) }}
               className={cn(
                 'group flex items-center gap-2 px-3 py-2.5 cursor-pointer border-b border-border/40',
-                c.id === activeId ? 'bg-amber-500/10' : 'hover:bg-white/5',
+                c.id === activeId ? 'bg-warning/10' : 'hover:bg-white/5',
               )}
             >
               <MessageSquareIcon
-                className={cn('w-3.5 h-3.5 shrink-0', c.id === activeId ? 'text-amber-400' : 'text-muted-foreground/60')}
+                className={cn('w-3.5 h-3.5 shrink-0', c.id === activeId ? 'text-warning' : 'text-muted-foreground/60')}
               />
               {isRenaming ? (
                 /* (правка 264) Инлайн-редактор имени чата */
@@ -1821,13 +1821,13 @@ export function AssistantView({
                       else if (e.key === 'Escape') { e.preventDefault(); cancelRename() }
                     }}
                     onBlur={commitRename}
-                    className="flex-1 min-w-0 rounded-md border border-cyan-500/50 bg-[var(--surface-2)] px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-cyan-500/50"
+                    className="flex-1 min-w-0 rounded-md border border-mode/50 bg-[var(--surface-2)] px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-mode/50"
                     placeholder={tt("Название чата")}
                   />
                   <button
                     type="button"
                     onClick={commitRename}
-                    className="shrink-0 w-6 h-6 flex items-center justify-center text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/10 rounded"
+                    className="shrink-0 w-6 h-6 flex items-center justify-center text-success hover:text-success hover:bg-success/10 rounded"
                     title={tt("Сохранить (Enter)")}
                   >
                     <CheckIcon className="w-3.5 h-3.5" />
@@ -1835,7 +1835,7 @@ export function AssistantView({
                   <button
                     type="button"
                     onClick={cancelRename}
-                    className="shrink-0 w-6 h-6 flex items-center justify-center text-muted-foreground/60 hover:text-red-400 hover:bg-red-500/10 rounded"
+                    className="shrink-0 w-6 h-6 flex items-center justify-center text-muted-foreground/60 hover:text-destructive hover:bg-destructive/10 rounded"
                     title={tt("Отмена (Esc)")}
                   >
                     <XIcon className="w-3.5 h-3.5" />
@@ -1851,7 +1851,7 @@ export function AssistantView({
                     {tt(c.title)}
                     {c.id === streamChatId && (
                       <span
-                        className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-cyan-400/80 animate-pulse align-middle"
+                        className="ml-1.5 inline-block w-1.5 h-1.5 rounded-full bg-mode/80 animate-pulse align-middle"
                         title={tt("Ответ генерируется в этом чате")}
                       />
                     )}
@@ -1871,7 +1871,7 @@ export function AssistantView({
                       e.stopPropagation()
                       startRename(c.id, c.title)
                     }}
-                    className="shrink-0 w-5 h-5 flex items-center justify-center text-muted-foreground/40 hover:text-cyan-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="shrink-0 w-5 h-5 flex items-center justify-center text-muted-foreground/40 hover:text-mode opacity-0 group-hover:opacity-100 transition-opacity"
                     title={tt("Переименовать (двойной клик по имени)")}
                   >
                     <PencilIcon className="w-3 h-3" />
@@ -1882,7 +1882,7 @@ export function AssistantView({
                       e.stopPropagation()
                       deleteChat(c.id)
                     }}
-                    className="shrink-0 w-5 h-5 flex items-center justify-center text-muted-foreground/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                    className="shrink-0 w-5 h-5 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                     title={tt("Удалить чат")}
                   >
                     <XIcon className="w-3 h-3" />

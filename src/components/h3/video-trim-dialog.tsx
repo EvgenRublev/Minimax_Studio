@@ -196,7 +196,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
       <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm">
-            <ScissorsIcon className="w-4 h-4 text-cyan-400" />
+            <ScissorsIcon className="w-4 h-4 text-mode" />
             {' '}{tt("Обрезка видео")}
           </DialogTitle>
           <DialogDescription className="text-xs">
@@ -226,7 +226,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
           >
             {/* Selected range highlight */}
             <div
-              className="absolute top-0 h-full rounded-md bg-cyan-500/20 border-x-2 border-cyan-400/60"
+              className="absolute top-0 h-full rounded-md bg-mode/20 border-x-2 border-mode/60"
               style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
             />
             {/* Playhead */}
@@ -241,7 +241,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
               onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('start') }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="w-2.5 h-5 rounded-sm bg-cyan-400 border border-cyan-200 shadow" />
+              <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
             </div>
             {/* End handle */}
             <div
@@ -250,14 +250,14 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
               onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('end') }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="w-2.5 h-5 rounded-sm bg-cyan-400 border border-cyan-200 shadow" />
+              <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
             </div>
           </div>
 
           {/* Time labels */}
           <div className="flex justify-between text-[10px] text-muted-foreground font-mono">
             <span>0:00</span>
-            <span className="text-cyan-400">{fmt(trimStart)} → {fmt(trimEnd)}</span>
+            <span className="text-mode">{fmt(trimStart)} → {fmt(trimEnd)}</span>
             <span>{fmt(duration)}</span>
           </div>
         </div>
@@ -284,7 +284,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             size="sm"
             onClick={() => void handleSave()}
             disabled={saving || duration === 0 || selectedDuration < 0.2}
-            className="h-8 px-4 gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white border-0 text-xs font-medium"
+            className="h-8 px-4 gap-1.5 bg-gradient-to-r from-mode/20 to-mode/5 hover:from-mode/20 hover:to-mode/5 text-white border-0 text-xs font-medium"
           >
             {saving ? (
               <Loader2Icon className="w-3.5 h-3.5 animate-spin" />

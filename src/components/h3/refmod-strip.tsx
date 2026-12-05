@@ -192,7 +192,7 @@ function LibraryPickerDialog({
                   className={cn(
                     'flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition-colors',
                     on
-                      ? 'border-cyan-400/50 bg-mode/10'
+                      ? 'border-mode/50 bg-mode/10'
                       : 'border-border bg-[var(--surface-2)]/60 hover:bg-[var(--surface-3)]/60',
                     !on && full && 'opacity-40',
                   )}
@@ -276,7 +276,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
       </div>
 
       {!nodesAvailable && (
-        <p className="rounded-md border border-amber-500/25 bg-mode/5 p-2.5 text-xs leading-snug text-mode">
+        <p className="rounded-md border border-warning/25 bg-mode/5 p-2.5 text-xs leading-snug text-mode">
           {t('Ядро ComfyUI без нод RefMod: ассеты в этот прогон не добавляются. Поможет обновление ядра ComfyUI в настройках программы.')}
         </p>
       )}
@@ -290,7 +290,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
             type="checkbox"
             checked={hintOn}
             onChange={(e) => useRefModSelection.getState().setHint(e.target.checked)}
-            className="h-4 w-4 accent-amber-400"
+            className="h-4 w-4 accent-[var(--warning)]"
           />
           <span className="min-w-0">{t('Дописать описания ассетов в промпт')}</span>
         </label>
@@ -310,14 +310,14 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
               {asset
                 ? <SelectedAssetRow asset={asset} mode={mode} id={m.id} />
                 : (
-                  <div className="flex items-center gap-2 rounded-lg border border-red-500/30 bg-red-500/5 px-2.5 py-2 text-[13px] text-red-300">
+                  <div className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[13px] text-destructive">
                     <span className="min-w-0 flex-1 truncate">
                       {t('Ассет пропал из библиотеки')}: {m.id}
                     </span>
                     <button
                       type="button"
                       onClick={() => useRefModSelection.getState().remove(mode, m.id)}
-                      className="shrink-0 text-destructive/70 hover:text-red-200"
+                      className="shrink-0 text-destructive/70 hover:text-destructive"
                     >
                       <XIcon className="h-4 w-4" />
                     </button>

@@ -23,7 +23,6 @@ import {
 } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import {
   Select,
   SelectContent,
@@ -1350,7 +1349,6 @@ export function GenerateView() {
             )
           })()}
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Пайплайн: драфт (один проход) / полное (два прохода) */}
           <div className="space-y-1.5">
@@ -1389,7 +1387,6 @@ export function GenerateView() {
             </div>
           </div>
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Resolution: quality + aspect ratio (+ free-resolution mode) */}
           {(() => {
@@ -1593,7 +1590,6 @@ export function GenerateView() {
             )
           })()}
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Reference manager — содержимое зависит от режима (правка 146) */}
           {video.mode === 'flf' ? (
@@ -1877,7 +1873,6 @@ export function GenerateView() {
             </div>
           )}
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Collapsible: Additional parameters */}
           <div className="space-y-2">
@@ -2233,7 +2228,7 @@ export function GenerateView() {
       {/* RIGHT: prompt + results */}
       <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface-1)]">
         {/* Prompt card — takes all available space, results grid stays at bottom */}
-        <div className="p-5 pb-3 space-y-3 aurora-bg overflow-hidden flex flex-col shrink-0">
+        <div className="p-5 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
           <div className="space-y-2 flex flex-col">
             <div className="flex items-center justify-between shrink-0">
               <Label className="text-sm font-medium text-foreground flex items-center gap-2">

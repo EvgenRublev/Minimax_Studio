@@ -461,7 +461,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
                 <div className="flex items-center gap-1 ml-1 pointer-events-auto">
                   <button
                     onClick={() => void handleDelete()}
-                    className="px-3 py-1.5 rounded-lg bg-red-500/80 hover:bg-red-500 text-white text-xs font-medium transition-colors"
+                    className="px-3 py-1.5 rounded-lg bg-destructive/80 hover:bg-destructive text-white text-xs font-medium transition-colors"
                   >
                     {t("Удалить")}
                   </button>
@@ -475,7 +475,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
               ) : (
                 <button
                   onClick={openDeleteConfirm}
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-red-500/40"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-destructive/40"
                   title={t("Удалить")}
                 >
                   <Trash2Icon className="w-4 h-4" />
@@ -514,7 +514,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
             onClick={handleSeek}
           >
             <div
-              className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full relative"
+              className="h-full bg-gradient-to-r from-mode/20 to-mode/5 rounded-full relative"
               style={{ width: `${progress}%` }}
             >
               <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover/bar:opacity-100 transition-opacity shadow-lg" />
@@ -542,7 +542,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
                 step="0.05"
                 value={isMuted ? 0 : volume}
                 onChange={handleVolumeChange}
-                className="w-20 h-1 accent-cyan-500 cursor-pointer"
+                className="w-20 h-1 accent-[var(--primary)] cursor-pointer"
                 title={t("Громкость: {{p1}}%", { p1: Math.round((isMuted ? 0 : volume) * 100) })}
               />
 

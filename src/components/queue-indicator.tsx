@@ -63,11 +63,11 @@ function StatusIcon({ status, color, message }: { status: string; color: string;
       }
       return <LoaderIcon className="w-3 h-3 animate-spin" style={{ color }} />
     case 'done':
-      return <CheckCircleIcon className="w-3 h-3 text-emerald-400" />
+      return <CheckCircleIcon className="w-3 h-3 text-success" />
     case 'cancelled':
       return <XIcon className="w-3 h-3 text-muted-foreground" />
     case 'error':
-      return <AlertCircleIcon className="w-3 h-3 text-red-400" />
+      return <AlertCircleIcon className="w-3 h-3 text-destructive" />
     default:
       return null
   }
@@ -443,7 +443,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
             </span>
             {/* Real-time message from WanGP (e.g. "Downloading model...") */}
             {!embedded && currentRunning?.message && (
-              <span className="text-[10px] text-blue-400 leading-tight max-w-[180px] truncate">
+              <span className="text-[10px] text-mode leading-tight max-w-[180px] truncate">
                 {t(currentRunning.message)}
               </span>
             )}
@@ -584,14 +584,14 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
                       </div>
                       {/* Real-time message (e.g. "Downloading model...") */}
                       {item.message && isActive && (
-                        <p className={cn("text-[10px] mt-0.5 truncate", isDownloading(item.message) ? "text-cyan-400" : "text-blue-400")}>
+                        <p className={cn("text-[10px] mt-0.5 truncate", isDownloading(item.message) ? "text-mode" : "text-mode")}>
                           {t(item.message)}
                         </p>
                       )}
                       {/* (фикс M4) Причина ошибки — раньше панель показывала
                           только «Ошибка», без объяснения. */}
                       {item.error && !isActive && (
-                        <p className="text-[10px] mt-0.5 truncate text-red-400" title={t(item.error)}>
+                        <p className="text-[10px] mt-0.5 truncate text-destructive" title={t(item.error)}>
                           {t(item.error)}
                         </p>
                       )}
@@ -622,7 +622,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
                     {isActive && (
                       <button
                         onClick={() => cancelQueueItem(item)}
-                        className="p-1 rounded-md text-muted-foreground/50 hover:text-red-400 hover:bg-red-900/20 transition-colors opacity-0 group-hover:opacity-100"
+                        className="p-1 rounded-md text-muted-foreground/50 hover:text-destructive hover:bg-destructive/10/20 transition-colors opacity-0 group-hover:opacity-100"
                         title={t("Отменить")}
                       >
                         <XCircleIcon className="w-3.5 h-3.5" />

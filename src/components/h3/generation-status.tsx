@@ -366,7 +366,7 @@ export function GenerationStatus({
         <motion.div
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
-          className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg"
+          className="flex items-start gap-2 p-3 bg-destructive/10 border border-destructive/20 rounded-lg"
         >
           <span className="text-sm text-destructive font-medium shrink-0">{tt("Ошибка")}</span>
           <div className="space-y-1 min-w-0">
@@ -375,7 +375,7 @@ export function GenerationStatus({
               variant="ghost"
               size="sm"
               onClick={onReset}
-              className="h-auto p-1 text-xs text-destructive hover:text-red-300 hover:bg-red-500/20"
+              className="h-auto p-1 text-xs text-destructive hover:text-destructive hover:bg-destructive/20"
             >
               {tt("Попробовать снова")}
             </Button>

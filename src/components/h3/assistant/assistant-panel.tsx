@@ -69,7 +69,7 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
           type="button"
           onClick={() => setCollapsed(false)}
           title={t("Развернуть ассистента")}
-          className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-amber-300 hover:bg-[var(--surface-2)] transition-colors"
+          className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-warning hover:bg-[var(--surface-2)] transition-colors"
         >
           <ChevronLeftIcon className="w-4 h-4" />
         </button>
@@ -94,7 +94,7 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
         title={t("Тяните, чтобы изменить ширину панели")}
         className="absolute -left-1 top-0 bottom-0 w-2 cursor-col-resize z-20 group"
       >
-        <div className="absolute left-[3px] top-0 bottom-0 w-[2px] rounded-full bg-transparent group-hover:bg-amber-500/50 group-active:bg-amber-500/70 transition-colors" />
+        <div className="absolute left-[3px] top-0 bottom-0 w-[2px] rounded-full bg-transparent group-hover:bg-warning/50 group-active:bg-warning/70 transition-colors" />
       </div>
       <AssistantView panelMode={mode} onCollapse={() => setCollapsed(true)} />
     </div>

@@ -112,7 +112,7 @@ function RefRow({ ref, index, onView }: { ref: RefEntry; index: number; onView?:
     <div
       className={cn(
         'flex items-start gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5',
-        viewable && 'cursor-pointer hover:border-cyan-500/40 transition-colors',
+        viewable && 'cursor-pointer hover:border-mode/40 transition-colors',
       )}
       onClick={viewable ? () => onView?.(ref) : undefined}
       title={viewable ? t("Открыть во вьювере") : undefined}
@@ -127,13 +127,13 @@ function RefRow({ ref, index, onView }: { ref: RefEntry; index: number; onView?:
           onError={() => setThumbFailed(true)}
           className={cn(
             'w-10 h-10 rounded-md object-cover border shrink-0',
-            type === 'image' ? 'border-purple-500/30' : 'border-cyan-500/30',
+            type === 'image' ? 'border-assistant/30' : 'border-mode/30',
           )}
         />
       ) : (
         <Icon className={cn(
           'w-3.5 h-3.5 shrink-0 mt-0.5',
-          type === 'image' ? 'text-purple-400' : type === 'video' ? 'text-cyan-400' : 'text-emerald-400',
+          type === 'image' ? 'text-assistant' : type === 'video' ? 'text-mode' : 'text-success',
         )} />
       )}
       <div className="min-w-0 flex-1">
@@ -382,7 +382,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
         {/* Header */}
         <div className="flex items-center justify-between px-4 py-3 border-b border-border shrink-0">
           <div className="flex items-center gap-2 min-w-0">
-            <InfoIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+            <InfoIcon className="w-4 h-4 text-mode shrink-0" />
             <h3 className="text-sm font-medium truncate">{filename}</h3>
           </div>
           <Button variant="ghost" size="sm" onClick={onClose} className="h-7 w-7 p-0">
@@ -402,7 +402,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
 
           {error && (
             <div className="text-center py-6">
-              <p className="text-sm text-amber-400">{error}</p>
+              <p className="text-sm text-warning">{error}</p>
               <p className="text-xs text-muted-foreground mt-1">{t("Файл метаданных не найден или недоступен")}</p>
             </div>
           )}
@@ -480,7 +480,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                           })
                           onClose()
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-cyan-500/30 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20 transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-mode/30 bg-mode/10 text-mode hover:bg-mode/20 transition-colors"
                         title={t("Загрузить промпт и seed в форму генерации")}
                       >
                         <ArrowDownToLineIcon className="w-3 h-3" />
@@ -492,7 +492,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                           const ok = await restoreFromMeta(filePath)
                           if (ok) onClose()
                         }}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 transition-colors"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors"
                         title={t("Восстановить ВСЕ параметры генерации (промпт, seed, референсы, сэмплеры, разрешение…)")}
                       >
                         <RotateCcwIcon className="w-3 h-3" />
@@ -531,7 +531,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                             <div key={l.name} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                               <span className="font-mono text-[11px] break-all">{basename(l.name)}</span>
                               {l.strength != null && (
-                                <span className="shrink-0 rounded bg-cyan-500/10 px-1 font-mono text-[10px] text-cyan-300">
+                                <span className="shrink-0 rounded bg-mode/10 px-1 font-mono text-[10px] text-mode">
                                   ×{l.strength.toFixed(2)}
                                 </span>
                               )}
@@ -555,7 +555,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                     было видно, какой путь модели был задействован. */}
                 {modeLabel && (
                   <ParamCell label={t("Режим")}>
-                    <span className="text-sm text-cyan-300">{modeLabel}</span>
+                    <span className="text-sm text-mode">{modeLabel}</span>
                   </ParamCell>
                 )}
                 <ParamCell label="Seed">
@@ -576,7 +576,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                     клипов контекста с каждой стороны, views — видов сэмплинга). */}
                 {params?.loop === true && (
                   <ParamCell label={t("Цикл")}>
-                    <span className="text-violet-300">
+                    <span className="text-assistant">
                       {t("бесшовный · pad")}{' '} {typeof params.loop_pad_clips === 'number' ? params.loop_pad_clips : 1}
                       {typeof params.loop_views === 'number' ? ` · views ${params.loop_views}` : ''}
                     </span>
@@ -619,13 +619,13 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                   <p className="text-[10px] font-medium text-muted-foreground">{t("Кадры (fl2va)")}</p>
                   {firstFrame && (
                     <div className="flex items-center gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5">
-                      <ImageIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                      <ImageIcon className="w-3.5 h-3.5 text-assistant shrink-0" />
                       <span className="text-xs text-foreground/90 truncate flex-1" title={firstFrame}>{t("Первый кадр:")}{' '} {basename(firstFrame)}</span>
                     </div>
                   )}
                   {lastFrame && (
                     <div className="flex items-center gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5">
-                      <ImageIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                      <ImageIcon className="w-3.5 h-3.5 text-assistant shrink-0" />
                       <span className="text-xs text-foreground/90 truncate flex-1" title={lastFrame}>{t("Последний кадр:")}{' '} {basename(lastFrame)}</span>
                     </div>
                   )}

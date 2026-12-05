@@ -90,16 +90,16 @@ export function CoreWarningBanner() {
     const title = tt('Работает откатное ядро ComfyUI') + `: ${info.version}`
     const detail = tt('Оно медленнее, но держит большие разрешения на картах 8-12 ГБ. Вернуться можно в любой момент — модели и ноды не трогаются.')
     return (
-      <div className="flex items-center gap-3 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20 shrink-0">
-        <AlertTriangleIcon className="w-4 h-4 text-amber-400 shrink-0" />
+      <div className="flex items-center gap-3 px-4 py-2.5 bg-warning/10 border-b border-warning/20 shrink-0">
+        <AlertTriangleIcon className="w-4 h-4 text-warning shrink-0" />
         <div className="flex-1 min-w-0">
-          <p className="text-xs text-amber-300 font-medium truncate" title={title}>{title}</p>
-          <p className="text-[11px] text-amber-300/70 truncate" title={detail}>{switchMsg || detail}</p>
+          <p className="text-xs text-warning font-medium truncate" title={title}>{title}</p>
+          <p className="text-[11px] text-warning/70 truncate" title={detail}>{switchMsg || detail}</p>
         </div>
         <Button
           size="sm"
           variant="outline"
-          className="h-7 text-xs text-amber-300 border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200 shrink-0"
+          className="h-7 text-xs text-warning border-warning/30 hover:bg-warning/10 hover:text-warning shrink-0"
           disabled={switching || !window.h3desktop?.comfy?.switchCore}
           onClick={() => void backToCurrent()}
         >
@@ -109,7 +109,7 @@ export function CoreWarningBanner() {
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="p-1 rounded hover:bg-amber-500/20 text-amber-400/70 hover:text-amber-300 shrink-0"
+          className="p-1 rounded hover:bg-warning/20 text-warning/70 hover:text-warning shrink-0"
           title={tt('Скрыть до перезапуска')}
         >
           <XIcon className="w-3.5 h-3.5" />
@@ -129,16 +129,16 @@ export function CoreWarningBanner() {
 
   return (
     <>
-      <div className="flex items-center gap-3 px-4 py-2.5 bg-red-500/10 border-b border-red-500/20 shrink-0">
-        <AlertTriangleIcon className="w-4 h-4 text-red-400 shrink-0" />
+      <div className="flex items-center gap-3 px-4 py-2.5 bg-destructive/10 border-b border-destructive/20 shrink-0">
+        <AlertTriangleIcon className="w-4 h-4 text-destructive shrink-0" />
         <div className="flex-1 min-w-0">
-          <p className="text-xs text-red-300 font-medium truncate" title={title}>{title}</p>
-          <p className="text-[11px] text-red-300/70 truncate" title={detail}>{detail}</p>
+          <p className="text-xs text-destructive font-medium truncate" title={title}>{title}</p>
+          <p className="text-[11px] text-destructive/70 truncate" title={detail}>{detail}</p>
         </div>
         <Button
           size="sm"
           variant="outline"
-          className="h-7 text-xs text-red-300 border-red-500/30 hover:bg-red-500/10 hover:text-red-200 shrink-0"
+          className="h-7 text-xs text-destructive border-destructive/30 hover:bg-destructive/10 hover:text-destructive shrink-0"
           onClick={() => setHelpOpen(true)}
         >
           <ArrowUpCircleIcon className="w-3 h-3" />
@@ -147,7 +147,7 @@ export function CoreWarningBanner() {
         <button
           type="button"
           onClick={() => setDismissed(true)}
-          className="p-1 rounded hover:bg-red-500/20 text-red-400/70 hover:text-red-300 shrink-0"
+          className="p-1 rounded hover:bg-destructive/20 text-destructive/70 hover:text-destructive shrink-0"
           title={tt("Скрыть до перезапуска")}
         >
           <XIcon className="w-3.5 h-3.5" />

@@ -16,8 +16,8 @@ import { useTranslation } from 'react-i18next' // (правка 955)
 export function Hl({ n, children, className }: { n: number; children: ReactNode; className?: string }) {
   return (
     <div className={cn('relative', className)}>
-      <div className="pointer-events-none absolute -inset-[3px] rounded-[10px] border-2 border-cyan-400 z-20 animate-pulse shadow-[0_0_18px_rgba(34,211,238,0.35)]" />
-      <span className="absolute -top-2 -left-2 z-30 w-5 h-5 rounded-full bg-cyan-500 text-white text-xs font-bold flex items-center justify-center shadow-lg shadow-cyan-500/50 pointer-events-none">
+      <div className="pointer-events-none absolute -inset-[3px] rounded-[10px] border-2 border-mode z-20 animate-pulse shadow-[0_0_18px_rgba(34,211,238,0.35)]" />
+      <span className="absolute -top-2 -left-2 z-30 w-5 h-5 rounded-full bg-mode text-white text-xs font-bold flex items-center justify-center shadow-lg shadow-none pointer-events-none">
         {n}
       </span>
       {children}
@@ -47,7 +47,7 @@ export function MockToggle({ on, label }: { on: boolean; label: string }) {
       <span
         className={cn(
           'relative inline-flex h-5 w-9 shrink-0 items-center rounded-full',
-          on ? 'bg-emerald-500' : 'bg-[var(--surface-3)] border border-border',
+          on ? 'bg-success' : 'bg-[var(--surface-3)] border border-border',
         )}
       >
         <span className={cn('inline-block h-3.5 w-3.5 rounded-full bg-white transition-transform', on ? 'translate-x-[18px]' : 'translate-x-[3px]')} />
@@ -59,9 +59,9 @@ export function MockToggle({ on, label }: { on: boolean; label: string }) {
 export function MockSlider({ value, max = 100 }: { value: number; max?: number }) {
   return (
     <div className="relative h-1.5 rounded-full bg-[var(--surface-3)] w-full">
-      <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-cyan-500 to-blue-500" style={{ width: `${(value / max) * 100}%` }} />
+      <div className="absolute inset-y-0 left-0 rounded-full bg-gradient-to-r from-mode/20 to-mode/5" style={{ width: `${(value / max) * 100}%` }} />
       <div
-        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-cyan-500 shadow"
+        className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-white border-2 border-mode shadow"
         style={{ left: `${(value / max) * 100}%` }}
       />
     </div>
@@ -71,7 +71,7 @@ export function MockSlider({ value, max = 100 }: { value: number; max?: number }
 export function MockBar({ pct, className }: { pct: number; className?: string }) {
   return (
     <div className={cn('h-2 bg-[var(--surface-2)] rounded-full overflow-hidden', className)}>
-      <div className="h-full bg-gradient-to-r from-cyan-500 to-blue-500 rounded-full" style={{ width: `${pct}%` }} />
+      <div className="h-full bg-gradient-to-r from-mode/20 to-mode/5 rounded-full" style={{ width: `${pct}%` }} />
     </div>
   )
 }
@@ -117,7 +117,7 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'up
       </div>
       <div className="px-2.5 py-2 border-t border-border space-y-1.5">
         <div className="flex items-center gap-1.5">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          <span className="w-1.5 h-1.5 rounded-full bg-success" />
           <span className="text-[10px] text-muted-foreground">{tt("ComfyUI подключен")}</span>
         </div>
         <div className="text-[10px] text-muted-foreground">{tt("⚙ Настройки")}</div>
@@ -134,7 +134,7 @@ export function MockRefDropzone() {
   return (
     <div className="border-2 border-dashed border-border rounded-lg py-4 text-center">
       <p className="text-xs text-muted-foreground">
-        {tt("Перетащите,")}{' '} <span className="text-cyan-400 underline">{tt("выберите")}</span> {' '}{tt("или вставьте по")}{' '} <span className="font-mono text-cyan-400">Ctrl+V</span>
+        {tt("Перетащите,")}{' '} <span className="text-mode underline">{tt("выберите")}</span> {' '}{tt("или вставьте по")}{' '} <span className="font-mono text-mode">Ctrl+V</span>
       </p>
       <p className="text-[10px] text-muted-foreground/60 mt-0.5">{tt("картинки, видео и аудио — до 15 шт. · необязательно")}</p>
     </div>
@@ -146,8 +146,8 @@ export function MockRefCard() {
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2">
-      <div className="w-9 h-9 rounded bg-purple-500/20 border border-purple-500/30 flex items-center justify-center shrink-0">
-        <span className="text-[10px] text-purple-300 font-bold">IMG</span>
+      <div className="w-9 h-9 rounded bg-assistant/20 border border-assistant/30 flex items-center justify-center shrink-0">
+        <span className="text-[10px] text-assistant font-bold">IMG</span>
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[10px] text-foreground truncate font-mono">photo_girl.png</p>
@@ -163,9 +163,9 @@ export function MockPrompt({ withMention }: { withMention?: boolean }) {
       {withMention ? (
         <>
           A girl with{' '}
-          <span className="px-1 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px]">&lt;Picture 1&gt;</span>{' '}
+          <span className="px-1 py-0.5 rounded bg-assistant/15 text-assistant text-[10px]">&lt;Picture 1&gt;</span>{' '}
           walks through the market and says:{' '}
-          <span className="px-1 py-0.5 rounded bg-cyan-500/10 text-cyan-300 text-[10px] font-mono">&lt;d&gt;Almost there.&lt;/d&gt;</span>
+          <span className="px-1 py-0.5 rounded bg-mode/10 text-mode text-[10px] font-mono">&lt;d&gt;Almost there.&lt;/d&gt;</span>
         </>
       ) : (
         'A girl walks through an evening market, neon lights…'
@@ -176,7 +176,7 @@ export function MockPrompt({ withMention }: { withMention?: boolean }) {
 
 export function MockCtaButton({ label }: { label: string }) {
   return (
-    <div className="h-10 px-5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-xs font-semibold flex items-center justify-center shadow-lg shadow-cyan-500/20 whitespace-nowrap">
+    <div className="h-10 px-5 rounded-lg bg-gradient-to-r from-mode/20 to-mode/5 text-white text-xs font-semibold flex items-center justify-center shadow-lg shadow-none whitespace-nowrap">
       {label}
     </div>
   )
@@ -191,21 +191,21 @@ export function MockQueuePill({ expanded }: { expanded?: boolean }) {
     <div className="flex flex-col items-end gap-1.5">
       <div className="flex items-center gap-2 pl-3 pr-2 py-2 rounded-xl border bg-[var(--surface-1)]/90 shadow-lg shadow-black/30" style={{ borderColor: '#06b6d440' }}>
         <span className="relative w-2 h-2">
-          <span className="absolute inset-0 rounded-full bg-cyan-400 animate-ping opacity-60" />
-          <span className="relative w-2 h-2 rounded-full bg-cyan-400" />
+          <span className="absolute inset-0 rounded-full bg-mode animate-ping opacity-60" />
+          <span className="relative w-2 h-2 rounded-full bg-mode" />
         </span>
         <div className="flex flex-col items-start">
           <span className="text-[10px] font-medium text-foreground leading-tight">{tt("Видео: Генерация…")}</span>
           <span className="text-[10px] text-muted-foreground font-mono leading-tight">42%</span>
         </div>
-        <span className="min-w-[18px] h-4 px-1 rounded-md bg-cyan-400 text-white text-[10px] font-bold flex items-center justify-center">2</span>
+        <span className="min-w-[18px] h-4 px-1 rounded-md bg-mode text-white text-[10px] font-bold flex items-center justify-center">2</span>
       </div>
       {expanded && (
         <div className="w-[210px] rounded-xl border bg-[var(--surface-1)]/95 border-border shadow-xl overflow-hidden">
           <p className="px-2.5 py-1.5 border-b border-border text-[10px] font-semibold text-foreground">{tt("Очередь генераций")}</p>
           <div className="p-1.5 space-y-1">
             <div className="flex items-center gap-1.5 p-1.5 rounded-lg bg-[var(--surface-3)]">
-              <span className="w-3 h-3 rounded-full border-2 border-cyan-400 border-t-transparent animate-spin" />
+              <span className="w-3 h-3 rounded-full border-2 border-mode border-t-transparent animate-spin" />
               <span className="text-[10px] text-foreground truncate flex-1">{tt("Девушка идёт по рынку…")}</span>
               <span className="text-[10px] text-muted-foreground">✕</span>
             </div>
@@ -228,9 +228,9 @@ export function MockGalleryTile({ hovered, index, upscaled }: { hovered?: boolea
 
   return (
     <div className="relative aspect-video rounded-lg overflow-hidden border border-border bg-[var(--surface-2)] group">
-      <div className="absolute inset-0 bg-gradient-to-br from-cyan-900/30 to-violet-900/20" />
+      <div className="absolute inset-0 bg-[var(--surface-3)]" />
       {upscaled && (
-        <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-fuchsia-300 border border-fuchsia-400/40">✦ DLSS 5</span>
+        <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-assistant border border-assistant/40">✦ DLSS 5</span>
       )}
       {hovered && (
         /* (правка 719) В реальной галерее при наведении появляется НЕ панель
@@ -245,7 +245,7 @@ export function MockGalleryTile({ hovered, index, upscaled }: { hovered?: boolea
       )}
       <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black/80 to-transparent px-1.5 py-1 flex items-center justify-between">
         <span className="text-[10px] text-white/70 font-mono">{String(index).padStart(3, '0')}</span>
-        <span className="text-[10px] text-cyan-300/80">{tt("1 мин 12 сек")}</span>
+        <span className="text-[10px] text-mode/80">{tt("1 мин 12 сек")}</span>
       </div>
     </div>
   )
@@ -259,10 +259,10 @@ export function MockLightbox() {
         <span className="text-[10px] text-white/40 font-mono">1/5</span>
       </div>
       <div className="h-32 flex items-center justify-center relative">
-        <div className="w-40 h-[88px] rounded bg-gradient-to-br from-cyan-950 to-violet-950 border border-cyan-500/20" />
+        <div className="w-40 h-[88px] rounded bg-[var(--surface-3)] border border-mode/20" />
         <span className="absolute w-10 h-10 rounded-full bg-black/40 flex items-center justify-center text-white/80 text-sm">▶</span>
       </div>
-      <div className="px-3 pb-2 space-y-1.5 bg-gradient-to-t from-black/70 to-transparent">
+      <div className="px-3 pb-2 space-y-1.5 bg-gradient-to-t from-[var(--surface-1)] to-transparent">
         <MockBar pct={58} className="h-1" />
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-white/80 text-[10px]">
@@ -291,7 +291,7 @@ export function MockMetaDialog() {
   return (
     <div className="rounded-xl border border-border bg-[var(--surface-3)] shadow-2xl overflow-hidden w-full max-w-[320px]">
       <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
-        <span className="text-cyan-400 text-[10px]">ⓘ</span>
+        <span className="text-mode text-[10px]">ⓘ</span>
         <span className="text-[10px] font-medium text-foreground truncate">…00012-audio.mp4</span>
       </div>
       <div className="p-3 space-y-2">
@@ -320,7 +320,7 @@ export function MockStats() {
       <div className="space-y-1">
         <div className="flex justify-between text-[10px] text-muted-foreground">
           <span>VRAM</span>
-          <span className="font-mono text-cyan-300">{tt("8.1 / 12 ГБ")}</span>
+          <span className="font-mono text-mode">{tt("8.1 / 12 ГБ")}</span>
         </div>
         <MockBar pct={68} />
       </div>
@@ -340,12 +340,12 @@ export function MockWarningBanner() {
   const { t: tt } = useTranslation() // (правка 955)
 
   return (
-    <div className="w-full max-w-[360px] flex items-center gap-2.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2">
-      <span className="w-4 h-4 rounded-md bg-amber-500/25 text-amber-300 text-[10px] font-bold flex items-center justify-center shrink-0">!</span>
-      <p className="text-[10px] text-amber-100/90 leading-snug flex-1">
+    <div className="w-full max-w-[360px] flex items-center gap-2.5 rounded-lg border border-warning/40 bg-warning/10 px-3 py-2">
+      <span className="w-4 h-4 rounded-md bg-warning/25 text-warning text-[10px] font-bold flex items-center justify-center shrink-0">!</span>
+      <p className="text-[10px] text-warning/90 leading-snug flex-1">
         {tt("Не скачаны модели (Gemma 4 12B Q4_K_M, …). Генерация будет работать некорректно.")}
       </p>
-      <span className="px-2.5 py-1 rounded-md border border-amber-500/40 bg-amber-500/15 text-amber-200 text-[10px] font-medium whitespace-nowrap shrink-0">{tt("Скачать в настройках")}</span>
+      <span className="px-2.5 py-1 rounded-md border border-warning/40 bg-warning/15 text-warning text-[10px] font-medium whitespace-nowrap shrink-0">{tt("Скачать в настройках")}</span>
     </div>
   )
 }
@@ -354,7 +354,7 @@ export function MockModelRow({ name, size, state }: { name: string; size: string
   const { t: tt } = useTranslation() // (правка 1066) размеры и пометки («— альтернатива») переводим
   return (
     <div className="flex items-center gap-2 rounded-md border border-border bg-[var(--surface-2)]/70 px-2 py-1.5">
-      <span className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[10px] shrink-0', state === 'ready' ? 'border-emerald-500/60 text-emerald-400' : state === 'error' ? 'border-red-500/60 text-red-400' : 'border-border text-muted-foreground')}>
+      <span className={cn('w-3.5 h-3.5 rounded-full border flex items-center justify-center text-[10px] shrink-0', state === 'ready' ? 'border-success/60 text-success' : state === 'error' ? 'border-destructive/60 text-destructive' : 'border-border text-muted-foreground')}>
         {state === 'ready' ? '✓' : state === 'error' ? '!' : '○'}
       </span>
       <span className="text-[10px] text-foreground/90 truncate flex-1">{tt(name)}</span>
@@ -362,13 +362,13 @@ export function MockModelRow({ name, size, state }: { name: string; size: string
       {state === 'download' ? (
         <span className="flex items-center gap-1 shrink-0">
           <span className="w-10 h-1 rounded-full bg-[var(--surface-3)] overflow-hidden">
-            <span className="block h-full w-3/5 bg-gradient-to-r from-cyan-500 to-blue-500" />
+            <span className="block h-full w-3/5 bg-gradient-to-r from-mode/20 to-mode/5" />
           </span>
-          <span className="text-[10px] font-mono text-cyan-300">42%</span>
+          <span className="text-[10px] font-mono text-mode">42%</span>
           <span className="text-[10px] text-muted-foreground">✕</span>
         </span>
       ) : (
-        <span className="text-[10px] text-cyan-300 shrink-0">⬇</span>
+        <span className="text-[10px] text-mode shrink-0">⬇</span>
       )}
     </div>
   )
@@ -415,7 +415,7 @@ function TogglePill({ on }: { on: boolean }) {
     <span
       className={cn(
         'relative inline-flex h-4 w-7 shrink-0 items-center rounded-full',
-        on ? 'bg-emerald-500' : 'bg-[var(--surface-3)] border border-border',
+        on ? 'bg-success' : 'bg-[var(--surface-3)] border border-border',
       )}
     >
       <span className={cn('inline-block h-3 w-3 rounded-full bg-white', on ? 'translate-x-[14px]' : 'translate-x-[2px]')} />
@@ -424,7 +424,7 @@ function TogglePill({ on }: { on: boolean }) {
 }
 
 function MockButton({ children }: { children: ReactNode }) {
-  return <span className="px-2 py-1 rounded-md border border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-[10px] font-medium whitespace-nowrap">{children}</span>
+  return <span className="px-2 py-1 rounded-md border border-mode/40 bg-mode/10 text-mode text-[10px] font-medium whitespace-nowrap">{children}</span>
 }
 
 export function MockSettingsGeneral() {
@@ -450,7 +450,7 @@ export function MockSettingsAppearance() {
       <div className="py-1.5 border-b border-border/50">
         <p className="text-[10px] text-foreground/90 mb-1.5">{tt("Тема оформления")}</p>
         <div className="flex gap-1.5">
-          <span className="flex-1 px-2 py-1 rounded-md text-[10px] font-medium text-center border border-cyan-500/50 bg-cyan-500/15 text-cyan-300">{tt("Серая")}</span>
+          <span className="flex-1 px-2 py-1 rounded-md text-[10px] font-medium text-center border border-mode/50 bg-mode/15 text-mode">{tt("Серая")}</span>
           <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Чёрная")}</span>
         </div>
       </div>
@@ -484,7 +484,7 @@ export function MockSettingsLlm() {
             <span className="px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground">{tt("Выкл")}</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Q8</span>
             <span className="px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Q5</span>
-            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-cyan-500/50 bg-cyan-500/15 text-cyan-300">Q4</span>
+            <span className="px-1.5 py-0.5 rounded text-[10px] font-medium border border-mode/50 bg-mode/15 text-mode">Q4</span>
           </span>
         }
       />
@@ -497,11 +497,11 @@ export function MockSettingsDanger() {
   const { t: tt } = useTranslation() // (правка 955)
 
   const danger = (label: string, sub: string) => (
-    <SettingsRow label={label} sub={sub} right={<span className="px-2 py-1 rounded-md border border-red-500/40 bg-red-500/10 text-red-300 text-[10px] font-medium whitespace-nowrap">{tt("Действие")}</span>} />
+    <SettingsRow label={label} sub={sub} right={<span className="px-2 py-1 rounded-md border border-destructive/40 bg-destructive/10 text-destructive text-[10px] font-medium whitespace-nowrap">{tt("Действие")}</span>} />
   )
   return (
-    <div className="w-[300px] rounded-lg border border-red-500/30 bg-[var(--surface-1)] p-2.5 space-y-1">
-      <p className="text-[10px] font-semibold text-red-300 mb-1">{tt("Сброс · опасная зона")}</p>
+    <div className="w-[300px] rounded-lg border border-destructive/30 bg-[var(--surface-1)] p-2.5 space-y-1">
+      <p className="text-[10px] font-semibold text-destructive mb-1">{tt("Сброс · опасная зона")}</p>
       {danger('Сброс настроек', 'все параметры — к значениям по умолчанию')}
       {danger('Очистить кэш', 'папка input ComfyUI (референсы и временные файлы)')}
       {danger('Удалить контент', 'папка output, чаты ассистента и история промптов')}
@@ -522,7 +522,7 @@ export function MockSettingsVoice() {
       <SettingsRow label={tt("Модель распознавания")} sub="whisper · CPU, не трогает VRAM" right={<MockButton>small</MockButton>} />
       <SettingsRow label={tt("Язык речи")} sub="русский / английский / авто" right={<MockButton>{tt("русский")}</MockButton>} />
       <div className="flex items-center gap-1.5 py-1.5">
-        <span className="w-4 h-4 rounded-full bg-red-500/70 border border-red-400/50 flex items-center justify-center shrink-0" />
+        <span className="w-4 h-4 rounded-full bg-destructive/70 border border-destructive/50 flex items-center justify-center shrink-0" />
         <span className="text-[10px] text-muted-foreground flex-1">{tt("живой тест: запись → распознанный текст")}</span>
         <MockButton>{tt("Тест")}</MockButton>
       </div>
@@ -571,7 +571,7 @@ export function MockLoraList() {
             <p className="text-[10px] font-medium text-foreground font-mono truncate">h3_style_boost_v2...safetensors</p>
             <p className="text-[10px] text-muted-foreground">{tt("148 МБ · включена вручную")}</p>
           </div>
-          <span className="text-cyan-400 text-xs shrink-0">⏻</span>
+          <span className="text-mode text-xs shrink-0">⏻</span>
         </div>
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -604,7 +604,7 @@ export function MockLoraList() {
             <p className="text-[10px] font-medium text-foreground font-mono truncate">anime_style.safetensors</p>
             <p className="text-[10px] text-muted-foreground">{tt("214 МБ")}</p>
           </div>
-          <span className="text-emerald-400 text-xs shrink-0">⏻</span>
+          <span className="text-success text-xs shrink-0">⏻</span>
         </div>
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -630,13 +630,13 @@ export function MockUpscalePanel() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-[10px] font-semibold text-foreground">Upscale</p>
-        <span className="px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 text-[10px] border border-violet-400/30 font-medium">NVIDIA RTX</span>
+        <span className="px-1.5 py-0.5 rounded bg-assistant/15 text-assistant text-[10px] border border-assistant/30 font-medium">NVIDIA RTX</span>
       </div>
       <div className="border-2 border-dashed border-border rounded-lg py-2 text-center">
         <p className="text-[10px] text-muted-foreground">{tt("загрузите видео (MP4 / MOV / MKV…)")}</p>
       </div>
       <div className="flex gap-1">
-        <span className="flex-1 px-1.5 py-1 rounded-md text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium text-center">Neural Rendering (DLSS 5)</span>
+        <span className="flex-1 px-1.5 py-1 rounded-md text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium text-center">Neural Rendering (DLSS 5)</span>
         <span className="flex-1 px-1.5 py-1 rounded-md text-[10px] border border-border text-muted-foreground text-center">RTX VSR 1×–4×</span>
       </div>
       <div className="space-y-1">
@@ -644,7 +644,7 @@ export function MockUpscalePanel() {
         <MockSelect value="Balanced" />
       </div>
       <div className="flex justify-end">
-        <span className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-cyan-500 to-blue-600 text-white text-[10px] font-semibold">{tt("Запустить обработку (DLSS 5)")}</span>
+        <span className="px-2.5 py-1.5 rounded-lg bg-gradient-to-r from-mode/20 to-mode/5 text-white text-[10px] font-semibold">{tt("Запустить обработку (DLSS 5)")}</span>
       </div>
       <p className="text-[10px] text-muted-foreground/70">{tt("результат — в общей «Галерее» с меткой «Upscale» или «DLSS 5»")}</p>
     </div>
@@ -680,12 +680,12 @@ export function MockWelcomeDialog() {
             </div>
           </div>
         ))}
-        <div className="rounded-lg border border-cyan-400/25 bg-cyan-500/10 px-2 py-1.5 flex items-center justify-between">
-          <span className="text-[10px] text-cyan-100/90">{tt("Подробный тур — «Обучение»")}</span>
-          <span className="text-[10px] text-cyan-200 font-medium">{tt("Открыть →")}</span>
+        <div className="rounded-lg border border-mode/25 bg-mode/10 px-2 py-1.5 flex items-center justify-between">
+          <span className="text-[10px] text-mode/90">{tt("Подробный тур — «Обучение»")}</span>
+          <span className="text-[10px] text-mode font-medium">{tt("Открыть →")}</span>
         </div>
         <div className="flex items-center gap-1.5 pt-1">
-          <span className="w-3 h-3 rounded-sm border border-border bg-[var(--surface-3)] flex items-center justify-center text-[10px] text-cyan-300 shrink-0">✓</span>
+          <span className="w-3 h-3 rounded-sm border border-border bg-[var(--surface-3)] flex items-center justify-center text-[10px] text-mode shrink-0">✓</span>
           <span className="text-[10px] text-muted-foreground">{tt("Больше не показывать это окно")}</span>
         </div>
       </div>
@@ -703,13 +703,13 @@ export function MockSettingsComfyLinks() {
           VRAM/GPU/RAM — полосками в сайдбаре. */}
       <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Общие — статус ComfyUI")}</p>
       <div className="flex items-center gap-1.5 py-1">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+        <span className="w-1.5 h-1.5 rounded-full bg-success" />
         <span className="text-[10px] text-muted-foreground">{tt("Подключен · порт 8188")}</span>
         <span className="ml-auto"><MockButton>{tt("Перепроверить")}</MockButton></span>
       </div>
       <p className="text-[10px] text-muted-foreground/70 pb-1 border-b border-border/50">{tt("Датчики VRAM / GPU / RAM — полосками в сайдбаре")}</p>
       <p className="text-[10px] font-semibold text-foreground pt-1 mb-1">{tt("Ссылки")}</p>
-      <SettingsRow label="Diffusion Model (VSA int8)" sub="huggingface.co/…/minimax_h3_vsa_int8…" right={<span className="text-[10px] text-cyan-300">⧉</span>} />
+      <SettingsRow label="Diffusion Model (VSA int8)" sub="huggingface.co/…/minimax_h3_vsa_int8…" right={<span className="text-[10px] text-mode">⧉</span>} />
       <p className="text-[10px] text-muted-foreground/70 pt-1">{tt("При недоступности huggingface.co используйте зеркало hf-mirror.com")}</p>
     </div>
   )

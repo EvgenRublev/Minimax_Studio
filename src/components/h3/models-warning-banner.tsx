@@ -133,15 +133,15 @@ export function ModelsWarningBanner({ onOpenSettings }: ModelsWarningBannerProps
         : tt("Не скачано моделей: {{p1}}. Генерация будет работать некорректно.", { p1: missing.length })
 
   return (
-    <div className="flex items-center gap-3 px-4 py-2.5 bg-amber-500/10 border-b border-amber-500/20 shrink-0">
-      <AlertTriangleIcon className="w-4 h-4 text-amber-400 shrink-0" />
-      <span className="text-xs text-amber-300 flex-1 min-w-0 truncate" title={label}>
+    <div className="flex items-center gap-3 px-4 py-2.5 bg-warning/10 border-b border-warning/20 shrink-0">
+      <AlertTriangleIcon className="w-4 h-4 text-warning shrink-0" />
+      <span className="text-xs text-warning flex-1 min-w-0 truncate" title={label}>
         {label}
       </span>
       <Button
         size="sm"
         variant="outline"
-        className="h-7 text-xs text-amber-300 border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200 shrink-0"
+        className="h-7 text-xs text-warning border-warning/30 hover:bg-warning/10 hover:text-warning shrink-0"
         onClick={onOpenSettings}
       >
         <DownloadIcon className="w-3 h-3" />
@@ -150,7 +150,7 @@ export function ModelsWarningBanner({ onOpenSettings }: ModelsWarningBannerProps
       <button
         type="button"
         onClick={() => setDismissed(true)}
-        className="p-1 rounded hover:bg-amber-500/20 text-amber-400/70 hover:text-amber-300 shrink-0"
+        className="p-1 rounded hover:bg-warning/20 text-warning/70 hover:text-warning shrink-0"
         title={tt("Скрыть")}
       >
         <XIcon className="w-3.5 h-3.5" />

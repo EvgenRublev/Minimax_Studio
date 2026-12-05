@@ -146,7 +146,7 @@ function AudioTrimEditor({
     // слишком «вытянутый» столбик в широком окне. Теперь max-w-md (448px),
     // плотнее: gap-3, py-3; иконка 16 → 12.
     <div className="w-full max-w-md flex flex-col items-center gap-3 py-3">
-      <AudioLinesIcon className="w-12 h-12 text-emerald-400/60" />
+      <AudioLinesIcon className="w-12 h-12 text-success/60" />
       <audio
         ref={audioRef}
         src={src}
@@ -160,7 +160,7 @@ function AudioTrimEditor({
         <button
           type="button"
           onClick={togglePlay}
-          className="w-9 h-9 rounded-full bg-emerald-500/20 border border-emerald-400/40 flex items-center justify-center text-emerald-300 hover:bg-emerald-500/30 transition-colors shrink-0"
+          className="w-9 h-9 rounded-full bg-success/20 border border-success/40 flex items-center justify-center text-success hover:bg-success/30 transition-colors shrink-0"
           title={playing ? t("Пауза") : t("Играть выделение")}
         >
           {playing ? <PauseIcon className="w-4 h-4" /> : <PlayIcon className="w-4 h-4 ml-0.5" />}
@@ -172,7 +172,7 @@ function AudioTrimEditor({
           <button
             type="button"
             onClick={() => onTrimChange?.(0, null)}
-            className="ml-auto text-[10px] text-red-300 hover:text-red-200 transition-colors"
+            className="ml-auto text-[10px] text-destructive hover:text-destructive transition-colors"
           >
             {t("Сбросить обрезку")}
           </button>
@@ -186,7 +186,7 @@ function AudioTrimEditor({
           <div className="space-y-1">
             <div className="flex justify-between text-[10px] text-muted-foreground">
               <span>{t("Начало")}</span>
-              <span className="font-mono text-emerald-300">{fmt(start)}</span>
+              <span className="font-mono text-success">{fmt(start)}</span>
             </div>
             <input
               type="range"
@@ -195,13 +195,13 @@ function AudioTrimEditor({
               step={0.01}
               value={start}
               onChange={(e) => changeStart(parseFloat(e.target.value))}
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--success)]"
             />
           </div>
           <div className="space-y-1">
             <div className="flex justify-between text-[10px] text-muted-foreground">
               <span>{t("Конец")}</span>
-              <span className="font-mono text-emerald-300">{trimEnd == null ? t("{{p1}} (до конца)", { p1: fmt(duration) }) : fmt(end)}</span>
+              <span className="font-mono text-success">{trimEnd == null ? t("{{p1}} (до конца)", { p1: fmt(duration) }) : fmt(end)}</span>
             </div>
             <input
               type="range"
@@ -210,7 +210,7 @@ function AudioTrimEditor({
               step={0.01}
               value={end || duration}
               onChange={(e) => changeEnd(parseFloat(e.target.value))}
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--success)]"
             />
           </div>
           {/* (правка 694, правка 918) Громкость 0–100%, default 50%, персистится
@@ -219,7 +219,7 @@ function AudioTrimEditor({
           <div className="space-y-1">
             <div className="flex justify-between text-[10px] text-muted-foreground">
               <span>{t("Громкость (прослушивание)")}</span>
-              <span className="font-mono text-emerald-300">{Math.round(volume * 100)}%</span>
+              <span className="font-mono text-success">{Math.round(volume * 100)}%</span>
             </div>
             <input
               type="range"
@@ -228,7 +228,7 @@ function AudioTrimEditor({
               step={0.01}
               value={volume}
               onChange={(e) => onVolumeChange?.(parseFloat(e.target.value))}
-              className="w-full accent-emerald-500"
+              className="w-full accent-[var(--success)]"
             />
           </div>
           <p className="text-[10px] text-muted-foreground/60">
@@ -396,7 +396,7 @@ function CropOverlay({
           type="button"
           onClick={apply}
           disabled={busy}
-          className="px-4 py-1.5 rounded-md bg-cyan-500 hover:bg-cyan-400 text-black text-sm font-medium disabled:opacity-50"
+          className="px-4 py-1.5 rounded-md bg-mode hover:bg-mode text-black text-sm font-medium disabled:opacity-50"
         >
           {t("Применить кроп")}
         </button>
@@ -712,9 +712,9 @@ export function RefViewerDialog({
             style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, transparent 100%)' }}
           >
             <div className="flex items-center gap-2 min-w-0">
-              {data.kind === 'image' && <ImageIcon className="w-4 h-4 text-purple-400 shrink-0" />}
-              {data.kind === 'video' && <FilmIcon className="w-4 h-4 text-cyan-400 shrink-0" />}
-              {data.kind === 'audio' && <AudioLinesIcon className="w-4 h-4 text-emerald-400 shrink-0" />}
+              {data.kind === 'image' && <ImageIcon className="w-4 h-4 text-assistant shrink-0" />}
+              {data.kind === 'video' && <FilmIcon className="w-4 h-4 text-mode shrink-0" />}
+              {data.kind === 'audio' && <AudioLinesIcon className="w-4 h-4 text-success shrink-0" />}
               <h3 className="text-sm text-white/90 font-medium truncate">{data.name}</h3>
             </div>
             <div className="flex items-center gap-2 shrink-0">

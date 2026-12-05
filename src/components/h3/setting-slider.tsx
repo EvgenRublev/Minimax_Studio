@@ -102,7 +102,7 @@ export function SettingSlider({
             className={cn(
               'h-6 w-16 shrink-0 rounded-md border bg-[var(--surface-2)] px-1.5 text-right font-mono text-xs tabular-nums',
               'focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40',
-              outOfSlider ? 'border-amber-500/50 text-warning' : 'border-border text-foreground/80',
+              outOfSlider ? 'border-warning/50 text-warning' : 'border-border text-foreground/80',
               disabled && 'opacity-40 pointer-events-none',
             )}
           />

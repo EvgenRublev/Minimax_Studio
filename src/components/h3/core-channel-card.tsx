@@ -169,7 +169,7 @@ export function CoreChannelCard() {
           <div className="mt-3 space-y-1.5">
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-3)]">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-[width] duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-mode/20 to-mode/5 transition-[width] duration-500"
                 style={{ width: `${pct}%` }}
               />
             </div>

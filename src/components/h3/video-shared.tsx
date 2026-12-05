@@ -207,7 +207,7 @@ export function DurationSlider({ min, max, fps, hint, disabled }: DurationSlider
             disabled={disabled}
             className={cn(
               'h-6 w-16 rounded-md border border-border bg-[var(--surface-2)] px-1.5 text-right font-mono text-xs tabular-nums text-foreground/80',
-              'focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40',
+              'focus:border-mode/60 focus:outline-none focus:ring-1 focus:ring-mode/40',
               disabled && 'opacity-40 pointer-events-none',
             )}
           />
@@ -230,7 +230,7 @@ export function DurationSlider({ min, max, fps, hint, disabled }: DurationSlider
         title={t("Ползунок: до {{p1}} с. Дольше — введите число в поле слева.", { p1: secMax })}
         onChange={(e) => setVideoLength(framesForSec(Number(e.target.value)))}
         disabled={disabled}
-        className="w-full accent-cyan-500"
+        className="w-full accent-[var(--primary)]"
       />
     </div>
   )

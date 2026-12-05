@@ -192,7 +192,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <SparklesIcon className="h-5 w-5 text-amber-300" />
+            <SparklesIcon className="h-5 w-5 text-warning" />
             {t('Новый ассет')}
           </DialogTitle>
         </DialogHeader>
@@ -210,7 +210,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
               }}
               className={cn(
                 'rounded-xl border border-dashed p-4 transition-colors',
-                dragOver ? 'border-cyan-400/70 bg-cyan-500/10' : 'border-border bg-[var(--surface-2)]/50',
+                dragOver ? 'border-mode/70 bg-mode/10' : 'border-border bg-[var(--surface-2)]/50',
               )}
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -265,7 +265,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                       <button
                         type="button"
                         onClick={() => removeFile(i)}
-                        className="absolute right-1 top-1 rounded bg-black/60 p-1.5 text-white/70 transition-opacity hover:text-red-300"
+                        className="absolute right-1 top-1 rounded bg-black/60 p-1.5 text-white/70 transition-opacity hover:text-destructive"
                         title={t('Убрать файл')}
                       >
                         <XIcon className="h-3.5 w-3.5" />
@@ -294,7 +294,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
             </div>
 
             {!nodesAvailable && (
-              <p className="rounded-lg border border-amber-500/25 bg-amber-500/5 p-3 text-sm leading-snug text-amber-200/90">
+              <p className="rounded-lg border border-warning/25 bg-warning/5 p-3 text-sm leading-snug text-warning/90">
                 {t('Ядро ComfyUI без нод RefMod — создать ассет нельзя. Обновите ядро ComfyUI в настройках программы.')}
               </p>
             )}
@@ -313,7 +313,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                     className={cn(
                       'flex-1 rounded-lg border px-2 py-2 text-sm transition-colors',
                       kind === k
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                        ? 'border-mode/60 bg-mode/15 text-mode'
                         : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                     )}
                   >
@@ -336,7 +336,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 placeholder={t('Описание своими словами — попадёт внутрь файла и в подсказку промпта')}
-                className="min-h-[84px] rounded-md border border-border bg-[var(--surface-1)] px-3 py-2.5 text-sm leading-snug text-foreground outline-none focus:ring-1 focus:ring-cyan-500/40"
+                className="min-h-[84px] rounded-md border border-border bg-[var(--surface-1)] px-3 py-2.5 text-sm leading-snug text-foreground outline-none focus:ring-1 focus:ring-mode/40"
                 maxLength={500}
               />
             </div>
@@ -354,7 +354,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                   onClick={() => setMode('compressed')}
                   className={cn(
                     'rounded-lg border p-3 text-left transition-colors',
-                    mode === 'compressed' ? 'border-cyan-400/60 bg-cyan-500/10' : 'border-border bg-[var(--surface-2)]/50 hover:bg-[var(--surface-3)]/50',
+                    mode === 'compressed' ? 'border-mode/60 bg-mode/10' : 'border-border bg-[var(--surface-2)]/50 hover:bg-[var(--surface-3)]/50',
                   )}
                 >
                   <div className="text-sm font-medium text-foreground">{t('Сжатым (дешёвый)')}</div>
@@ -367,7 +367,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                   onClick={() => setMode('full')}
                   className={cn(
                     'rounded-lg border p-3 text-left transition-colors',
-                    mode === 'full' ? 'border-cyan-400/60 bg-cyan-500/10' : 'border-border bg-[var(--surface-2)]/50 hover:bg-[var(--surface-3)]/50',
+                    mode === 'full' ? 'border-mode/60 bg-mode/10' : 'border-border bg-[var(--surface-2)]/50 hover:bg-[var(--surface-3)]/50',
                   )}
                 >
                   <div className="text-sm font-medium text-foreground">{t('Полным энкодом (точный)')}</div>
@@ -393,7 +393,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                     className={cn(
                       'h-9 flex-1 rounded-lg border text-sm tabular-nums transition-colors',
                       copies === n
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                        ? 'border-mode/60 bg-mode/15 text-mode'
                         : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                     )}
                   >
@@ -441,7 +441,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                         type="checkbox"
                         checked={merge}
                         onChange={(e) => setMerge(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 accent-cyan-400"
+                        className="mt-0.5 h-4 w-4 accent-[var(--primary)]"
                       />
                       <span className="min-w-0">
                         <span className="block text-[13px] text-foreground">{t('Слить ракурсы в один латент')}</span>
@@ -477,7 +477,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                         className={cn(
                           'flex-1 rounded-lg border px-2 py-2 text-[13px] transition-colors',
                           imageRefs === v
-                            ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
+                            ? 'border-mode/60 bg-mode/15 text-mode'
                             : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
                         )}
                       >
@@ -497,7 +497,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 type="button"
                 onClick={submit}
                 disabled={!canCreate}
-                className="h-11 w-full gap-2 bg-gradient-to-r from-amber-500 to-orange-500 text-base text-black hover:from-amber-400 hover:to-orange-400 disabled:opacity-40"
+                className="h-11 w-full gap-2 bg-gradient-to-r from-warning/20 to-warning/5 text-base text-black hover:from-warning/20 hover:to-warning/5 disabled:opacity-40"
               >
                 <SparklesIcon className="h-5 w-5" />
                 {busy ? t('Создаётся…') : t('Создать ассет')}
@@ -535,7 +535,7 @@ function Slider({
         step={step}
         value={value}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="mt-1.5 h-1.5 w-full accent-cyan-500"
+        className="mt-1.5 h-1.5 w-full accent-[var(--primary)]"
       />
       {hint && <div className="mt-1 text-xs leading-snug text-muted-foreground/60">{hint}</div>}
     </div>

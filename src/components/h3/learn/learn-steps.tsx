@@ -140,7 +140,7 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={2}><MockSidebar /></Hl>
         <Hl n={3}>
           <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
-            <p className="text-xs font-mono text-cyan-300 font-semibold">start.bat</p>
+            <p className="text-xs font-mono text-mode font-semibold">start.bat</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Один клик — и запускается всё:</p>
             <div className="space-y-1 pt-1">
               <p className="text-[10px] text-foreground/80">• ComfyUI (нейросеть, порт 8188)</p>
@@ -175,17 +175,17 @@ export const LEARN_STEPS: LearnStep[] = [
     mock: (
       <Stage>
         <Hl n={1}>
-          <div className="w-[280px] rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 space-y-2.5">
+          <div className="w-[280px] rounded-xl border border-warning/40 bg-warning/10 p-3.5 space-y-2.5">
             <div className="flex items-center gap-2">
-              <span className="w-9 h-9 rounded-lg bg-amber-500/20 flex items-center justify-center shrink-0">
-                <svg className="w-4.5 h-4.5 text-amber-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <span className="w-9 h-9 rounded-lg bg-warning/20 flex items-center justify-center shrink-0">
+                <svg className="w-4.5 h-4.5 text-warning" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>
                   <path d="M12 9v4"/>
                   <path d="M12 17h.01"/>
                 </svg>
               </span>
               <div>
-                <p className="text-sm font-semibold text-amber-300">Файл подкачки</p>
+                <p className="text-sm font-semibold text-warning">Файл подкачки</p>
                 <p className="text-[10px] text-muted-foreground">Virtual Memory / Page File</p>
               </div>
             </div>
@@ -202,19 +202,19 @@ export const LEARN_STEPS: LearnStep[] = [
           <div className="w-[280px] rounded-xl border border-border bg-[var(--surface-1)] p-3.5 space-y-2">
             <p className="text-xs font-semibold text-foreground">Как увеличить (Windows):</p>
             <div className="space-y-1.5 text-[10px] text-muted-foreground leading-relaxed">
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">1</span> Win + R → <code className="font-mono bg-[var(--surface-2)] px-1 rounded">sysdm.cpl</code> → Enter</p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">2</span> Вкладка «Дополнительно»</p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">3</span> «Быстродействие» → «Параметры» → «Изменить...»</p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">4</span> Снять галочку «Автоматически определять размер»</p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">5</span> Выбрать диск (обычно C:)</p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">6</span> Поставить «Максимальный размер» = <b className="text-foreground">32768</b></p>
-              <p><span className="inline-block w-4 h-4 rounded bg-cyan-500/20 text-cyan-300 text-[10px] font-bold text-center leading-4">7</span> «Установить» → «ОК» → <b className="text-foreground">перезагрузить ПК</b></p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">1</span> Win + R → <code className="font-mono bg-[var(--surface-2)] px-1 rounded">sysdm.cpl</code> → Enter</p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">2</span> Вкладка «Дополнительно»</p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">3</span> «Быстродействие» → «Параметры» → «Изменить...»</p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">4</span> Снять галочку «Автоматически определять размер»</p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">5</span> Выбрать диск (обычно C:)</p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">6</span> Поставить «Максимальный размер» = <b className="text-foreground">32768</b></p>
+              <p><span className="inline-block w-4 h-4 rounded bg-mode/20 text-mode text-[10px] font-bold text-center leading-4">7</span> «Установить» → «ОК» → <b className="text-foreground">перезагрузить ПК</b></p>
             </div>
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-red-400/30 bg-red-500/5 p-3 space-y-1.5">
-            <p className="text-[10px] font-semibold text-red-400">❌ Без этого:</p>
+          <div className="w-[200px] rounded-lg border border-destructive/30 bg-destructive/5 p-3 space-y-1.5">
+            <p className="text-[10px] font-semibold text-destructive">❌ Без этого:</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">
               Ошибка «Not enough memory» / «CUDA out of memory» / программа падает при генерации.
             </p>
@@ -242,8 +242,8 @@ export const LEARN_STEPS: LearnStep[] = [
             <p className="text-[10px] font-semibold text-foreground">Статусы моделей</p>
             <p className="text-[10px] text-muted-foreground">✓ — готово</p>
             <p className="text-[10px] text-muted-foreground">○ — не скачано</p>
-            <p className="text-[10px] text-cyan-300">⬇ — качается (% и скорость)</p>
-            <p className="text-[10px] text-red-400">! — ошибка (повторите)</p>
+            <p className="text-[10px] text-mode">⬇ — качается (% и скорость)</p>
+            <p className="text-[10px] text-destructive">! — ошибка (повторите)</p>
           </div>
         </Hl>
       </Stage>
@@ -276,7 +276,7 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={3}>
           <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <div className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              <span className="w-1.5 h-1.5 rounded-full bg-success" />
               <span className="text-[10px] text-muted-foreground">ComfyUI подключен</span>
             </div>
             <MockStats />
@@ -311,20 +311,20 @@ export const LEARN_STEPS: LearnStep[] = [
           <MockLabel>Режим генерации</MockLabel>
           <div className="grid grid-cols-3 gap-1.5">
             <Hl n={1}>
-              <div className="rounded-md border border-cyan-500/50 bg-cyan-500/15 px-2 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-cyan-300">Текст</p>
+              <div className="rounded-md border border-mode/50 bg-mode/15 px-2 py-1.5 text-center">
+                <p className="text-[10px] font-semibold text-mode">Текст</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">только описание</p>
               </div>
             </Hl>
             <Hl n={2}>
-              <div className="rounded-md border border-cyan-500/50 bg-cyan-500/15 px-2 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-cyan-300">Кадры</p>
+              <div className="rounded-md border border-mode/50 bg-mode/15 px-2 py-1.5 text-center">
+                <p className="text-[10px] font-semibold text-mode">Кадры</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">1–2 картинки → видео</p>
               </div>
             </Hl>
             <Hl n={3}>
-              <div className="rounded-md border border-cyan-500/50 bg-cyan-500/15 px-2 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-cyan-300">Референсы</p>
+              <div className="rounded-md border border-mode/50 bg-mode/15 px-2 py-1.5 text-center">
+                <p className="text-[10px] font-semibold text-mode">Референсы</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">до 15 файлов</p>
               </div>
             </Hl>
@@ -359,15 +359,15 @@ export const LEARN_STEPS: LearnStep[] = [
           <Hl n={2}><MockRefCard /></Hl>
           <Hl n={3}>
             <div className="flex items-center gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2">
-              <div className="w-9 h-9 rounded bg-cyan-500/20 border border-cyan-500/30 flex items-center justify-center shrink-0">
-                <span className="text-[10px] text-cyan-300 font-bold">VID</span>
+              <div className="w-9 h-9 rounded bg-mode/20 border border-mode/30 flex items-center justify-center shrink-0">
+                <span className="text-[10px] text-mode font-bold">VID</span>
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] text-foreground truncate font-mono">scene_walk.mp4</p>
                 <p className="text-[10px] text-muted-foreground">сцена · движение</p>
               </div>
               <span className="flex items-center gap-1 text-[10px] text-muted-foreground shrink-0">
-                <span className="w-3 h-3 rounded-sm border border-cyan-500/50 bg-cyan-500/30 inline-flex items-center justify-center text-[10px] text-cyan-200">✓</span>
+                <span className="w-3 h-3 rounded-sm border border-mode/50 bg-mode/30 inline-flex items-center justify-center text-[10px] text-mode">✓</span>
                 использовать звук
               </span>
             </div>
@@ -399,18 +399,18 @@ export const LEARN_STEPS: LearnStep[] = [
                 <div className="flex flex-col items-center gap-1">
                   <span className="w-5 h-5 rounded border border-border bg-[var(--surface-3)] flex items-center justify-center text-[9px] text-muted-foreground">✎</span>
                   <span className="w-5 h-5 rounded border border-border bg-[var(--surface-3)] flex items-center justify-center text-[9px] text-muted-foreground">🗑</span>
-                  <span className="w-5 h-5 rounded border border-violet-500/30 bg-[var(--surface-3)] flex items-center justify-center text-[9px] text-violet-300">✦</span>
+                  <span className="w-5 h-5 rounded border border-assistant/30 bg-[var(--surface-3)] flex items-center justify-center text-[9px] text-assistant">✦</span>
                 </div>
               </Hl>
               <Hl n={2}>
-                <span className="w-5 h-5 rounded-full bg-red-500/20 border border-red-400/40 flex items-center justify-center text-[9px]">🎙</span>
+                <span className="w-5 h-5 rounded-full bg-destructive/20 border border-destructive/40 flex items-center justify-center text-[9px]">🎙</span>
               </Hl>
             </div>
           </div>
           <p className="text-[10px] text-muted-foreground/70 leading-snug">
             <span className="text-foreground/80">✎</span> редактор ·{' '}
             <span className="text-foreground/80">🗑</span> очистить ·{' '}
-            <span className="text-violet-300">✦</span> исправить с ассистентом
+            <span className="text-assistant">✦</span> исправить с ассистентом
           </p>
           <div className="flex items-center justify-between">
             <span className="text-[10px] text-muted-foreground">Введите <span className="font-mono text-foreground/70">@</span> — появится список референсов</span>
@@ -433,26 +433,26 @@ export const LEARN_STEPS: LearnStep[] = [
     short: 'Локальная LLM (Bonsai 2 27B) видит рефы и выдаёт готовый промпт.',
     mock: (
       <Stage>
-        <div className="w-[310px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-3 space-y-2.5">
+        <div className="w-[310px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-3 space-y-2.5">
           <div className="flex items-center gap-2">
-            <div className="w-7 h-7 rounded-lg bg-violet-500/20 border border-violet-500/30 flex items-center justify-center">
-              <span className="text-[10px] text-violet-300 font-bold">AI</span>
+            <div className="w-7 h-7 rounded-lg bg-assistant/20 border border-assistant/30 flex items-center justify-center">
+              <span className="text-[10px] text-assistant font-bold">AI</span>
             </div>
             <div>
               <p className="text-[10px] font-medium text-foreground">Ассистент · Bonsai 2 27B (по умолчанию)</p>
-              <p className="text-[10px] text-emerald-400">● локально · видит картинки И видео-кадры</p>
+              <p className="text-[10px] text-success">● локально · видит картинки И видео-кадры</p>
             </div>
           </div>
           <Hl n={1}>
             <div className="rounded-lg border border-border bg-[var(--surface-2)] p-2 space-y-1">
               <p className="text-[10px] text-muted-foreground">Вы: Опиши сцену: девушка с рефа идёт по рынку, говорит привет</p>
-              <p className="text-[10px] text-foreground/90 leading-relaxed">A girl with <span className="px-1 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px]">&lt;Picture 1&gt;</span> walks through the evening market, string lights… She says: <span className="px-1 py-0.5 rounded bg-amber-500/15 text-amber-300 text-[10px] font-mono">&lt;d&gt;Hi there!&lt;/d&gt;</span> Smooth pan, warm light.</p>
+              <p className="text-[10px] text-foreground/90 leading-relaxed">A girl with <span className="px-1 py-0.5 rounded bg-assistant/15 text-assistant text-[10px]">&lt;Picture 1&gt;</span> walks through the evening market, string lights… She says: <span className="px-1 py-0.5 rounded bg-warning/15 text-warning text-[10px] font-mono">&lt;d&gt;Hi there!&lt;/d&gt;</span> Smooth pan, warm light.</p>
             </div>
           </Hl>
           <Hl n={2}>
-            <div className="rounded-lg border border-dashed border-violet-500/30 bg-violet-500/5 p-2 flex items-center gap-2">
-              <div className="w-7 h-7 rounded bg-purple-500/20 border border-purple-500/30 flex items-center justify-center shrink-0">
-                <span className="text-[10px] text-purple-300 font-bold">IMG</span>
+            <div className="rounded-lg border border-dashed border-assistant/30 bg-assistant/5 p-2 flex items-center gap-2">
+              <div className="w-7 h-7 rounded bg-assistant/20 border border-assistant/30 flex items-center justify-center shrink-0">
+                <span className="text-[10px] text-assistant font-bold">IMG</span>
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] text-foreground/90 font-mono truncate">photo_girl.png</p>
@@ -464,12 +464,12 @@ export const LEARN_STEPS: LearnStep[] = [
           <Hl n={3}>
             <div className="flex items-center gap-2">
               <div className="flex-1 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-1.5 text-[10px] text-muted-foreground">Опишите идею сцены…</div>
-              <div className="w-7 h-7 rounded-lg bg-violet-500/20 border border-violet-500/30 flex items-center justify-center text-violet-300 text-[10px]">➤</div>
+              <div className="w-7 h-7 rounded-lg bg-assistant/20 border border-assistant/30 flex items-center justify-center text-assistant text-[10px]">➤</div>
             </div>
           </Hl>
           <div className="flex items-center justify-between gap-2">
             <Hl n={4}>
-              <div className="rounded-lg border border-violet-500/30 bg-violet-500/10 px-2.5 py-1.5 text-[10px] text-violet-300 font-medium text-center">✨ Исправить промпт (из редактора)</div>
+              <div className="rounded-lg border border-assistant/30 bg-assistant/10 px-2.5 py-1.5 text-[10px] text-assistant font-medium text-center">✨ Исправить промпт (из редактора)</div>
             </Hl>
             <Hl n={5}>
               <div className="rounded-lg border border-border bg-[var(--surface-2)] px-2 py-1.5 flex items-center gap-1.5">
@@ -477,7 +477,7 @@ export const LEARN_STEPS: LearnStep[] = [
                 <span className="px-1 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Выкл</span>
                 <span className="px-1 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Q8</span>
                 <span className="px-1 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Q5</span>
-                <span className="px-1 py-0.5 rounded text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium">Q4</span>
+                <span className="px-1 py-0.5 rounded text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium">Q4</span>
               </div>
             </Hl>
           </div>
@@ -507,7 +507,7 @@ export const LEARN_STEPS: LearnStep[] = [
                 <MockSelect value="1280×704 · 720p" />
                 <div className="flex gap-1 flex-wrap">
                   {['16:9', '9:16', '1:1', '4:3', '3:4', '21:9'].map((a) => (
-                    <span key={a} className={a === '16:9' ? 'px-1.5 py-0.5 rounded text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{a}</span>
+                    <span key={a} className={a === '16:9' ? 'px-1.5 py-0.5 rounded text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{a}</span>
                   ))}
                 </div>
               </div>
@@ -518,11 +518,11 @@ export const LEARN_STEPS: LearnStep[] = [
             <Hl n={2}>
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="px-2 py-1 rounded-md bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[10px] font-medium">Свободное разрешение · вкл</span>
-                  <span className="text-[10px] font-mono text-cyan-300/90">0.70 MP (1280×704)</span>
+                  <span className="px-2 py-1 rounded-md bg-mode/15 border border-mode/40 text-mode text-[10px] font-medium">Свободное разрешение · вкл</span>
+                  <span className="text-[10px] font-mono text-mode/90">0.70 MP (1280×704)</span>
                 </div>
                 <MockSlider value={40} max={100} />
-                <p className="text-[10px] text-muted-foreground/70">ползунок: 0.2–3 МП · <span className="text-cyan-300/80">ручной ввод: до 16 MP</span></p>
+                <p className="text-[10px] text-muted-foreground/70">ползунок: 0.2–3 МП · <span className="text-mode/80">ручной ввод: до 16 MP</span></p>
               </div>
             </Hl>
           </div>
@@ -531,7 +531,7 @@ export const LEARN_STEPS: LearnStep[] = [
             <Hl n={3}>
               <div className="space-y-1">
                 <MockSlider value={45} />
-                <p className="text-[10px] text-muted-foreground/60">24–719 кадров · выравнивание 17n+5 · ≈ 1–30 с · <span className="text-cyan-300/80">ручной ввод кадров</span></p>
+                <p className="text-[10px] text-muted-foreground/60">24–719 кадров · выравнивание 17n+5 · ≈ 1–30 с · <span className="text-mode/80">ручной ввод кадров</span></p>
               </div>
             </Hl>
           </div>
@@ -575,23 +575,23 @@ export const LEARN_STEPS: LearnStep[] = [
           <Hl n={1}>
             <div className="space-y-2">
               <div className="flex items-center justify-between text-[10px]">
-                <span className="text-cyan-400 font-medium">Генерация… 42%</span>
+                <span className="text-mode font-medium">Генерация… 42%</span>
                 <span className="text-muted-foreground font-mono">0:47</span>
               </div>
               <MockBar pct={42} />
             </div>
           </Hl>
           <Hl n={2}>
-            <div className="rounded-lg border border-cyan-500/20 bg-black/40 h-20 relative overflow-hidden">
-              <div className="absolute inset-0 bg-gradient-to-br from-cyan-950/60 to-blue-950/40" />
-              <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-cyan-300 font-medium">Pass 1 · шаг 2/3</div>
+            <div className="rounded-lg border border-mode/20 bg-black/40 h-20 relative overflow-hidden">
+              <div className="absolute inset-0 bg-mode/10" />
+              <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-mode font-medium">Pass 1 · шаг 2/3</div>
               <div className="absolute inset-0 flex items-center justify-center">
-                <div className="w-16 h-9 rounded bg-[var(--surface-3)]/60 border border-cyan-500/30 creative-pulse" />
+                <div className="w-16 h-9 rounded bg-[var(--surface-3)]/60 border border-mode/30 creative-pulse" />
               </div>
             </div>
           </Hl>
           <Hl n={3}>
-            <p className="text-[10px] text-red-400/70 text-center py-0.5">Остановить</p>
+            <p className="text-[10px] text-destructive/70 text-center py-0.5">Остановить</p>
           </Hl>
         </div>
       </Stage>
@@ -650,7 +650,7 @@ export const LEARN_STEPS: LearnStep[] = [
                   key={f}
                   className={
                     i === 0
-                      ? 'px-2 py-1 rounded-md text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium'
+                      ? 'px-2 py-1 rounded-md text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium'
                       : 'px-2 py-1 rounded-md text-[10px] border border-border text-muted-foreground'
                   }
                 >
@@ -663,8 +663,8 @@ export const LEARN_STEPS: LearnStep[] = [
             <div className="grid grid-cols-3 gap-1.5">
               <MockGalleryTile index={5} />
               <MockGalleryTile index={4} />
-              <div className="rounded-md border border-dashed border-cyan-500/40 bg-cyan-500/5 aspect-video flex items-center justify-center">
-                <span className="text-[10px] text-cyan-300">↔ перетащите видео сюда</span>
+              <div className="rounded-md border border-dashed border-mode/40 bg-mode/5 aspect-video flex items-center justify-center">
+                <span className="text-[10px] text-mode">↔ перетащите видео сюда</span>
               </div>
             </div>
           </Hl>
@@ -673,7 +673,7 @@ export const LEARN_STEPS: LearnStep[] = [
           <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Вкладка «Генерация»</p>
             <div className="rounded-md border border-border bg-[var(--surface-2)] px-2 py-1.5 text-[10px] text-foreground/80">
-              📁 Папка проекта: <span className="text-cyan-300">Отпуск</span> ▾
+              📁 Папка проекта: <span className="text-mode">Отпуск</span> ▾
             </div>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Новые видео лягут в выбранную папку</p>
           </div>
@@ -702,7 +702,7 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={3}>
           <div className="flex items-center justify-center gap-3 text-[10px]">
             <span className="p-1.5 rounded-lg bg-white/10 text-white">⬇ Скачать</span>
-            <span className="p-1.5 rounded-lg bg-red-500/40 text-white">🗑 Удалить</span>
+            <span className="p-1.5 rounded-lg bg-destructive/40 text-white">🗑 Удалить</span>
           </div>
         </Hl>
       </div>
@@ -726,18 +726,18 @@ export const LEARN_STEPS: LearnStep[] = [
             <p className="text-[10px] font-semibold text-foreground">Результат — в общей галерее</p>
             <div className="grid grid-cols-2 gap-1.5">
               <div className="rounded-md border border-border bg-[var(--surface-2)]/70 p-1.5 space-y-1">
-                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-sky-300 border border-sky-400/40">✦ Upscale</span>
+                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-mode border border-mode/40">✦ Upscale</span>
                 <p className="text-[10px] text-muted-foreground">RTX VSR</p>
               </div>
               <div className="rounded-md border border-border bg-[var(--surface-2)]/70 p-1.5 space-y-1">
-                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-fuchsia-300 border border-fuchsia-400/40">✦ DLSS 5</span>
+                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-assistant border border-assistant/40">✦ DLSS 5</span>
                 <p className="text-[10px] text-muted-foreground">Neural Rendering</p>
               </div>
             </div>
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[180px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-2.5 space-y-1">
+          <div className="w-[180px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1">
             <p className="text-[10px] font-semibold text-foreground">Требования</p>
             <p className="text-[10px] text-muted-foreground">• видеокарта NVIDIA RTX</p>
             <p className="text-[10px] text-muted-foreground">• только видео (MP4 / MOV / MKV…)</p>
@@ -763,8 +763,8 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={1}>
           <div className="w-[280px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <MockLabel>Источник видео</MockLabel>
-            <div className="border-2 border-dashed border-cyan-500/40 rounded-lg py-3 text-center">
-              <p className="text-[10px] text-cyan-300 font-medium">Перетащите видео или кликните для выбора</p>
+            <div className="border-2 border-dashed border-mode/40 rounded-lg py-3 text-center">
+              <p className="text-[10px] text-mode font-medium">Перетащите видео или кликните для выбора</p>
               <p className="text-[10px] text-muted-foreground mt-1">MP4 / MOV / MKV</p>
             </div>
           </div>
@@ -809,7 +809,7 @@ export const LEARN_STEPS: LearnStep[] = [
             <MockSelect value="Как в исходнике (только детализация)" />
             <div className="flex gap-1 flex-wrap">
               {['Исходник', '720p', '1080p'].map((r, i) => (
-                <span key={r} className={i === 0 ? 'px-1.5 py-0.5 rounded text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{r}</span>
+                <span key={r} className={i === 0 ? 'px-1.5 py-0.5 rounded text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{r}</span>
               ))}
             </div>
           </div>
@@ -819,7 +819,7 @@ export const LEARN_STEPS: LearnStep[] = [
             <div className="space-y-1.5">
               <MockLabel>Проход (шаги)</MockLabel>
               <MockSelect value="3 шага — быстро (эталон)" />
-              <p className="text-[10px] text-muted-foreground/70">2 шага — самый быстрый · <span className="text-cyan-300/80">по умолчанию 3</span> · 4–7 — больше деталей</p>
+              <p className="text-[10px] text-muted-foreground/70">2 шага — самый быстрый · <span className="text-mode/80">по умолчанию 3</span> · 4–7 — больше деталей</p>
             </div>
             <div className="space-y-1.5">
               <MockLabel>Влияние Refine</MockLabel>
@@ -829,7 +829,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Что делает Refine</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Прогоняет готовое видео через нейросеть ещё раз в бóльшем разрешении: промпт и референсы подставляются из метаданных оригинала. Не просто апскейл — нейросеть «дорисовывает» детали.</p>
           </div>
@@ -854,7 +854,7 @@ export const LEARN_STEPS: LearnStep[] = [
             <MockLabel>Разрешение</MockLabel>
             <div className="flex gap-1 flex-wrap">
               {['720p', '1080p', '1440p', '2160p'].map((r, i) => (
-                <span key={r} className={i === 1 ? 'px-1.5 py-0.5 rounded text-[10px] border border-cyan-500/50 bg-cyan-500/15 text-cyan-300 font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{r}</span>
+                <span key={r} className={i === 1 ? 'px-1.5 py-0.5 rounded text-[10px] border border-mode/50 bg-mode/15 text-mode font-medium' : 'px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground'}>{r}</span>
               ))}
             </div>
             <p className="text-[10px] text-muted-foreground/70 mt-1">Защита: нельзя выбрать разрешение меньше исходника</p>
@@ -878,7 +878,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Как работает</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Видео разбивается на тайлы (чанки), каждый апскейлится отдельно. Экономит VRAM — можно гнать 4K даже на 12 ГБ.</p>
           </div>
@@ -901,12 +901,12 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={1}>
           <div className="w-[280px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <MockLabel>Контрольное видео (болванка)</MockLabel>
-            <div className="rounded-md border border-dashed border-orange-500/40 bg-orange-500/5 px-2 py-2 text-center">
-              <p className="text-[10px] text-orange-300">Перетащите видео из галереи или выберите с диска</p>
+            <div className="rounded-md border border-dashed border-warning/40 bg-warning/5 px-2 py-2 text-center">
+              <p className="text-[10px] text-warning">Перетащите видео из галереи или выберите с диска</p>
             </div>
             <MockLabel>Тип контроля</MockLabel>
             <div className="flex gap-1">
-              <span className="px-1.5 py-0.5 rounded text-[10px] border border-orange-500/50 bg-orange-500/15 text-orange-300 font-medium">Глубина (Depth)</span>
+              <span className="px-1.5 py-0.5 rounded text-[10px] border border-warning/50 bg-warning/15 text-warning font-medium">Глубина (Depth)</span>
               <span className="px-1.5 py-0.5 rounded text-[10px] border border-border text-muted-foreground">Контуры (Canny)</span>
             </div>
           </div>
@@ -925,7 +925,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Как работает</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">С болванки снимается карта глубины (или контуры) покадрово, и нейросеть генерирует новое видео, точно повторяя движение и камеру.</p>
           </div>
@@ -953,8 +953,8 @@ export const LEARN_STEPS: LearnStep[] = [
             </div>
             <MockSelect value="Самое крупное лицо" />
             <MockLabel>Референс конкретного человека</MockLabel>
-            <div className="rounded-md border border-dashed border-yellow-500/40 bg-yellow-500/5 px-2 py-2 text-center">
-              <p className="text-[10px] text-yellow-300">Загрузить фото человека</p>
+            <div className="rounded-md border border-dashed border-warning/40 bg-warning/5 px-2 py-2 text-center">
+              <p className="text-[10px] text-warning">Загрузить фото человека</p>
             </div>
           </div>
         </Hl>
@@ -972,7 +972,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-yellow-500/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-warning/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Как работает</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Лицо детектится покадрово, кропится крупно, перегенерируется нейросетью и вклеивается обратно — только область лица.</p>
           </div>
@@ -996,8 +996,8 @@ export const LEARN_STEPS: LearnStep[] = [
           <div className="w-[280px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <MockLabel>Режим</MockLabel>
             <div className="grid grid-cols-2 gap-1.5">
-              <div className="rounded-md border border-cyan-500/50 bg-cyan-500/15 px-2 py-1.5 text-center">
-                <p className="text-[10px] font-semibold text-cyan-300">RIFE VFI</p>
+              <div className="rounded-md border border-mode/50 bg-mode/15 px-2 py-1.5 text-center">
+                <p className="text-[10px] font-semibold text-mode">RIFE VFI</p>
                 <p className="text-[10px] text-muted-foreground mt-0.5">быстрее</p>
               </div>
               <div className="rounded-md border border-border px-2 py-1.5 text-center">
@@ -1016,14 +1016,14 @@ export const LEARN_STEPS: LearnStep[] = [
             </div>
             <div className="space-y-1.5">
               <MockLabel>Источник видео</MockLabel>
-              <div className="border-2 border-dashed border-cyan-500/40 rounded-lg py-2 text-center">
-                <p className="text-[10px] text-cyan-300">Перетащите или кликните</p>
+              <div className="border-2 border-dashed border-mode/40 rounded-lg py-2 text-center">
+                <p className="text-[10px] text-mode">Перетащите или кликните</p>
               </div>
             </div>
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-violet-500/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">VFI — что это</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Video Frame Interpolation: нейросеть «дорисовывает» промежуточные кадры между существующими. 24 fps → 48 fps (×2) — движение становится плавнее.</p>
           </div>
@@ -1048,7 +1048,7 @@ export const LEARN_STEPS: LearnStep[] = [
           <Hl n={1}><MockMetaDialog /></Hl>
           <Hl n={2}>
             <div className="w-[120px] aspect-video rounded-lg border border-border bg-[var(--surface-2)] relative overflow-hidden">
-              <div className="absolute inset-0 bg-gradient-to-br from-violet-900/30 to-cyan-900/20" />
+              <div className="absolute inset-0 bg-[var(--surface-3)]" />
               <div className="absolute inset-0 flex items-center justify-center">
                 <span className="p-1.5 rounded-lg bg-white/20 text-[10px] text-white">ⓘ</span>
               </div>
@@ -1080,15 +1080,15 @@ export const LEARN_STEPS: LearnStep[] = [
           <div className="w-[240px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <MockLabel>Галерея · выделение</MockLabel>
             <div className="grid grid-cols-2 gap-1.5">
-              <div className="relative rounded-md overflow-hidden border-2 border-cyan-500/70">
-                <div className="aspect-video bg-gradient-to-br from-cyan-900/50 to-blue-950/40" />
-                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-cyan-500 text-black text-[9px] font-bold">A</span>
-                <span className="absolute bottom-1 left-1 text-[9px] text-cyan-300 font-mono">до · слева</span>
+              <div className="relative rounded-md overflow-hidden border-2 border-mode/70">
+                <div className="aspect-video bg-mode/20" />
+                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-mode text-black text-[9px] font-bold">A</span>
+                <span className="absolute bottom-1 left-1 text-[9px] text-mode font-mono">до · слева</span>
               </div>
-              <div className="relative rounded-md overflow-hidden border-2 border-fuchsia-500/70">
-                <div className="aspect-video bg-gradient-to-br from-fuchsia-900/50 to-purple-950/40" />
-                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-fuchsia-500 text-black text-[9px] font-bold">B</span>
-                <span className="absolute bottom-1 left-1 text-[9px] text-fuchsia-300 font-mono">после · справа</span>
+              <div className="relative rounded-md overflow-hidden border-2 border-assistant/70">
+                <div className="aspect-video bg-assistant/20" />
+                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-assistant text-black text-[9px] font-bold">B</span>
+                <span className="absolute bottom-1 left-1 text-[9px] text-assistant font-mono">после · справа</span>
               </div>
             </div>
             <p className="text-[10px] text-muted-foreground/70">третий Ctrl+клик вытесняет самый первый</p>
@@ -1097,11 +1097,11 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={2}>
           <div className="w-[240px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <div className="relative h-24 rounded-lg overflow-hidden bg-black/60">
-              <div className="absolute inset-0 bg-gradient-to-br from-fuchsia-950/40 to-black" />
-              <div className="absolute inset-y-0 left-0 w-1/2 bg-gradient-to-br from-cyan-950/50 to-black border-r-2 border-white/80" />
+              <div className="absolute inset-0 bg-assistant/15" />
+              <div className="absolute inset-y-0 left-0 w-1/2 bg-mode/20 border-r-2 border-white/80" />
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center text-[10px] font-bold">⇔</div>
-              <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-cyan-300 font-bold border border-cyan-400/40">A</span>
-              <span className="absolute top-1 right-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-fuchsia-300 font-bold border border-fuchsia-400/40">B</span>
+              <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-mode font-bold border border-mode/40">A</span>
+              <span className="absolute top-1 right-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-assistant font-bold border border-assistant/40">B</span>
             </div>
             <p className="text-[10px] text-muted-foreground/70">тяните шторку мышью или пальцем</p>
           </div>
@@ -1138,19 +1138,19 @@ export const LEARN_STEPS: LearnStep[] = [
               <div className="space-y-1">
                 <MockLabel>Проход 1 (черновой): разрешение, МП</MockLabel>
                 <MockSlider value={20} max={200} />
-                <p className="text-[10px] text-muted-foreground/70">от 0.2 МП · <span className="text-cyan-300/80">не больше финального разрешения (мин. потолок 1.0 МП)</span></p>
+                <p className="text-[10px] text-muted-foreground/70">от 0.2 МП · <span className="text-mode/80">не больше финального разрешения (мин. потолок 1.0 МП)</span></p>
               </div>
               <div className="space-y-1">
                 <MockLabel>Проход 1: шаги (точка сплита)</MockLabel>
                 <MockSlider value={13} max={100} />
-                <p className="text-[10px] text-muted-foreground/70">сколько сигм забирает черновой проход · ползунок 2–30 · <span className="text-cyan-300/80">по умолчанию 6</span></p>
+                <p className="text-[10px] text-muted-foreground/70">сколько сигм забирает черновой проход · ползунок 2–30 · <span className="text-mode/80">по умолчанию 6</span></p>
               </div>
               <div className="space-y-1">
                 <MockLabel>Проход 1: всего шагов</MockLabel>
                 <MockSlider value={30} max={100} />
-                <p className="text-[10px] text-muted-foreground/70">длина всего расписания · <span className="text-cyan-300/80">по умолчанию как у сплита (6 из 6)</span></p>
+                <p className="text-[10px] text-muted-foreground/70">длина всего расписания · <span className="text-mode/80">по умолчанию как у сплита (6 из 6)</span></p>
               </div>
-              <p className="text-[10px] font-mono text-cyan-300/80">Pass 1: 6 из 6 · σ 1.0 → 0.167</p>
+              <p className="text-[10px] font-mono text-mode/80">Pass 1: 6 из 6 · σ 1.0 → 0.167</p>
               <div className="space-y-1">
                 <MockLabel>Сэмплер / планировщик · референсы</MockLabel>
                 <MockSelect value="euler · simple · Match (быстро)" />
@@ -1285,7 +1285,7 @@ export const LEARN_STEPS: LearnStep[] = [
     mock: (
       <div className="w-full max-w-[400px] space-y-3">
         <Hl n={1}>
-          <div className="rounded-xl border border-cyan-500/20 bg-[var(--surface-2)]/60 p-4 space-y-2.5 w-full">
+          <div className="rounded-xl border border-mode/20 bg-[var(--surface-2)]/60 p-4 space-y-2.5 w-full">
             {[
               'Скачайте модели (окно приветствия → Настройки → скачать; загрузка — в фоне)',
               'Выберите режим: Текст / Кадры / Референсы',
@@ -1300,7 +1300,7 @@ export const LEARN_STEPS: LearnStep[] = [
               'Плавность: вкладка «FPS» — RIFE VFI / FILM VFI (×2–×4)',
             ].map((t, i) => (
               <div key={i} className="flex items-center gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-cyan-500/15 border border-cyan-500/40 text-cyan-300 text-[10px] font-bold flex items-center justify-center shrink-0">{i + 1}</span>
+                <span className="w-5 h-5 rounded-full bg-mode/15 border border-mode/40 text-mode text-[10px] font-bold flex items-center justify-center shrink-0">{i + 1}</span>
                 <span className="text-xs text-foreground/90">{t}</span>
               </div>
             ))}

@@ -131,7 +131,7 @@ export function AssetPreviewPicker({
             </div>
           )}
           {value.previewCrop && (
-            <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-cyan-300">
+            <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-mode">
               {t('кроп')}
             </span>
           )}

@@ -22,6 +22,11 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { ViewHeader } from '@/components/h3/kit/view'
+import { HintIcon } from '@/components/h3/settings-ui'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -212,19 +217,26 @@ export function FpsView() {
   const isRife = params.mode === 'rife'
 
   return (
-    <div className="flex h-full w-full min-w-0">
+    <div
+      className="flex h-full w-full min-w-0"
+      // (правка 1197) цветовой код вкладки на корне: от него зависят
+      // подсветки полей, пилюли и активной секции внутри вкладки
+      style={colorVar(MODE_COLOR.fps)}
+    >
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <GaugeIcon className="w-4 h-4 text-cyan-400" />
-            <h2
-              className="text-sm font-semibold text-foreground"
-              title={t("Повышение плавности: между кадрами видео вставляются промежуточные. Скорость воспроизведения и звук не меняются.")}
-            >
-              FPS
-            </h2>
-          </div>
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
+            вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
+            в actions, группы параметров делит hairline контейнера .ui-stack. */}
+        <ViewHeader
+          compact
+          mode="fps"
+          icon={GaugeIcon}
+          title={'FPS'}
+          actions={<HintIcon text={t("Повышение плавности: между кадрами видео вставляются промежуточные. Скорость воспроизведения и звук не меняются.")} />}
+        />
+
 
           {/* Источник */}
           <div className="space-y-2">
@@ -236,7 +248,7 @@ export function FpsView() {
                 onDrop={dropHandler}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-border',
+                  dragOver ? 'border-mode ring-1 ring-mode/50' : 'border-border',
                 )}
               >
                 {/* (правка 463) Превью: src — САМО видео (source.url), а не
@@ -263,7 +275,7 @@ export function FpsView() {
                 </RefPreviewThumb>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-foreground truncate">{source.filename}</p>
-                  {uploadingSrc && <p className="text-[10px] text-cyan-400">{t("загрузка…")}</p>}
+                  {uploadingSrc && <p className="text-[10px] text-mode">{t("загрузка…")}</p>}
                 </div>
                 {!busy && (
                   <button onClick={() => setSourceSafe(null)}
@@ -284,7 +296,7 @@ export function FpsView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -310,7 +322,7 @@ export function FpsView() {
             {/* (правка 464) Стили панели под эталон «Генерация»: Label
                 text-xs text-muted-foreground font-medium, сырые <select>
                 заменены на общий Select, segmented-кнопки — h-8 rounded-md
-                grid-cols-N gap-1.5 с активной bg-cyan-500/15. */}
+                grid-cols-N gap-1.5 с активной bg-mode/15. */}
             <Label className="text-xs text-muted-foreground font-medium">{t("Режим")}</Label>
             <div className="grid grid-cols-2 gap-2">
               {MODES.map((m) => (
@@ -323,12 +335,12 @@ export function FpsView() {
                   className={cn(
                     'rounded-lg border px-3 py-2 text-left transition-colors',
                     params.mode === m.id
-                      ? 'border-cyan-500/60 bg-cyan-500/10'
+                      ? 'border-mode/60 bg-mode/10'
                       : 'border-input bg-[var(--surface-2)]/50 hover:bg-accent/50',
                   )}
                 >
                   <div className="flex items-center gap-1.5">
-                    <m.icon className="w-3.5 h-3.5 text-cyan-400" />
+                    <m.icon className="w-3.5 h-3.5 text-mode" />
                     <span className="text-xs font-medium text-foreground">{t(m.label)}</span>
                   </div>
                 </button>
@@ -352,8 +364,8 @@ export function FpsView() {
                   className={cn(
                     'h-8 rounded-md border text-xs font-medium transition-all',
                     params.multiplier === n
-                      ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-cyan-500/30',
+                      ? 'bg-mode/15 border-mode/50 text-mode'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/30',
                     busy && 'opacity-50 cursor-not-allowed',
                   )}
                 >
@@ -371,7 +383,7 @@ export function FpsView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{t("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>

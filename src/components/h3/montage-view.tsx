@@ -77,6 +77,9 @@ import {
   ZoomOutIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+// (правка 1197) цветовой код вкладки + примитивы каркаса
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Slider } from '@/components/ui/slider'
@@ -5283,12 +5286,18 @@ export function MontageView() {
   const canRedo = histTick >= 0 && redoRef.current.length > 0
 
   return (
-    <div className="flex h-full w-full min-w-0 bg-background text-foreground" onPointerUp={dropMouseFocus}>
+    <div
+      className="flex h-full w-full min-w-0 bg-background text-foreground"
+      // (правка 1197) цветовой код вкладки: из него красятся метка,
+      // активные секции и рамки выделений
+      style={colorVar(MODE_COLOR.montage)}
+      onPointerUp={dropMouseFocus}
+    >
       {/* центр: шапка + превью + транспорт + таймлайн */}
       <section className="flex min-w-0 flex-1 flex-col">
         {/* шапка: заголовок + настройки секвенции + сборка (правка 861: настройки таймлайна перенесены вниз к таймлайну) */}
         <div className="flex flex-wrap items-center gap-2.5 border-b border-border bg-[var(--surface-1)] px-4 py-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#A78BFA]/15 text-[#A78BFA] ring-1 ring-[#A78BFA]/25">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-mode/15 text-mode ring-1 ring-mode/25">
             <ScissorsIcon className="h-3.5 w-3.5 shrink-0" />
           </div>
           <h2 className="text-sm font-semibold text-foreground">{tt("Монтаж")}</h2>
@@ -5302,13 +5311,13 @@ export function MontageView() {
                 className={cn(
                   'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
                   seqOpen
-                    ? 'border-[#A78BFA]/60 bg-[#A78BFA]/15 text-foreground ring-1 ring-[#A78BFA]/30'
+                    ? 'border-mode/60 bg-mode/15 text-foreground ring-1 ring-mode/30'
                     : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
                 onClick={() => setSeqOpen((v) => !v)}
                 title={tt("Настройки секвенции: разрешение, частота кадров, вписывание, качество")}
               >
-                <ClapperboardIcon className="h-3.5 w-3.5 text-[#A78BFA]" />
+                <ClapperboardIcon className="h-3.5 w-3.5 text-mode" />
                 <span>{seqSet.w && seqSet.h ? `${seqSet.w}×${seqSet.h}` : tt("Авто")}</span>
                 <span className="text-muted-foreground">· {seqSet.fps ? `${seqSet.fps} fps` : '24 fps'}</span>
               </button>
@@ -5328,13 +5337,13 @@ export function MontageView() {
                               className={cn(
                                 'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
                                 active
-                                  ? 'bg-[#A78BFA]/15 font-medium text-[#A78BFA]'
+                                  ? 'bg-mode/15 font-medium text-mode'
                                   : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
                               )}
                               onClick={() => setSeqSet((q) => ({ ...q, w: s.w, h: s.h }))}
                             >
                               <span>{tt(s.label)}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-[#A78BFA]" />}
+                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
                             </button>
                           )
                         })}
@@ -5351,7 +5360,7 @@ export function MontageView() {
                               className={cn(
                                 'rounded-md border px-1.5 py-1 font-mono text-[11px] transition-colors',
                                 active
-                                  ? 'border-[#A78BFA]/60 bg-[#A78BFA]/15 font-medium text-[#A78BFA]'
+                                  ? 'border-mode/60 bg-mode/15 font-medium text-mode'
                                   : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                               )}
                               onClick={() => setSeqSet((q) => ({ ...q, fps: f }))}
@@ -5378,13 +5387,13 @@ export function MontageView() {
                               className={cn(
                                 'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
                                 active
-                                  ? 'bg-[#A78BFA]/15 font-medium text-[#A78BFA]'
+                                  ? 'bg-mode/15 font-medium text-mode'
                                   : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
                               )}
                               onClick={() => setSeqSet((q) => ({ ...q, fit: k }))}
                             >
                               <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-[#A78BFA]" />}
+                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
                             </button>
                           )
                         })}
@@ -5405,13 +5414,13 @@ export function MontageView() {
                               className={cn(
                                 'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
                                 active
-                                  ? 'bg-[#A78BFA]/15 font-medium text-[#A78BFA]'
+                                  ? 'bg-mode/15 font-medium text-mode'
                                   : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
                               )}
                               onClick={() => setSeqSet((q) => ({ ...q, quality: k }))}
                             >
                               <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-[#A78BFA]" />}
+                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
                             </button>
                           )
                         })}
@@ -5434,13 +5443,13 @@ export function MontageView() {
                               className={cn(
                                 'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
                                 active
-                                  ? 'bg-[#A78BFA]/15 font-medium text-[#A78BFA]'
+                                  ? 'bg-mode/15 font-medium text-mode'
                                   : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
                               )}
                               onClick={() => setSeqSet((q) => ({ ...q, codec: k }))}
                             >
                               <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-[#A78BFA]" />}
+                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
                             </button>
                           )
                         })}
@@ -5451,11 +5460,11 @@ export function MontageView() {
               )}
             </div>
             {result && (
-              <div className="flex items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-xs">
+              <div className="flex items-center gap-1 rounded-lg border border-success/30 bg-success/10 px-2.5 py-1 text-xs">
                 <a
                   href={result.url}
                   download={result.filename}
-                  className="inline-flex items-center gap-1.5 font-medium text-emerald-400 hover:underline"
+                  className="inline-flex items-center gap-1.5 font-medium text-success hover:underline"
                 >
                   <DownloadIcon className="h-3.5 w-3.5" />
                   <span className="max-w-[160px] truncate">{result.filename}</span>
@@ -5471,7 +5480,7 @@ export function MontageView() {
             )}
             <Button
               size="sm"
-              className="h-8 gap-1.5 rounded-lg bg-[#7C3AED] px-3.5 text-xs font-semibold text-white shadow-sm hover:bg-[#6D28D9] disabled:opacity-40"
+              className="h-8 gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-xs font-semibold text-primary-foreground shadow-sm hover:brightness-95 disabled:opacity-40"
               disabled={!shots.length || rendering}
               onClick={runRender}
             >
@@ -5691,7 +5700,7 @@ export function MontageView() {
           {!previewSrc && !layers.length && !audios.length && (
             <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-[var(--surface-1)]/80 shadow-inner">
-                <FilmIcon className="h-6 w-6 text-[#A78BFA]/70" />
+                <FilmIcon className="h-6 w-6 text-mode/70" />
               </div>
               <div className="text-center">
                 <div className="text-xs font-medium text-foreground/80">
@@ -5708,8 +5717,8 @@ export function MontageView() {
             </div>
           )}
           {result && (
-            <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/85 px-2.5 py-1 text-xs font-medium text-emerald-300 shadow-lg backdrop-blur-md">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+            <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-lg border border-success/40 bg-success/10/85 px-2.5 py-1 text-xs font-medium text-success shadow-lg backdrop-blur-md">
+              <span className="h-1.5 w-1.5 rounded-full bg-success" />
               {' '}{tt("Готово:")}{' '} {result.filename}
             </div>
           )}
@@ -5750,11 +5759,11 @@ export function MontageView() {
 
         {/* граница между превью и таймлайном — тянем вверх/вниз */}
         <div
-          className="group flex h-2 shrink-0 cursor-ns-resize items-center justify-center border-t border-border bg-[var(--surface-1)] transition-colors hover:bg-[#A78BFA]/15"
+          className="group flex h-2 shrink-0 cursor-ns-resize items-center justify-center border-t border-border bg-[var(--surface-1)] transition-colors hover:bg-mode/15"
           onPointerDown={startTlResize}
           title={tt("Потяните вверх/вниз — высота панели таймлайна (дорожки не растягиваются). Ctrl+колесо на таймлайне — высота всех дорожек")}
         >
-          <div className="h-0.5 w-10 rounded-full bg-border transition-colors group-hover:bg-[#A78BFA]" />
+          <div className="h-0.5 w-10 rounded-full bg-border transition-colors group-hover:bg-mode/15" />
         </div>
 
         {/* (правка 861) транспорт + настройки таймлайна: прямо над самим таймлайном */}
@@ -5793,7 +5802,7 @@ export function MontageView() {
                 className={cn(
                   'rounded-md p-1.5 transition-colors',
                   snap
-                    ? 'bg-[#A78BFA]/20 text-[#A78BFA]'
+                    ? 'bg-mode/20 text-mode'
                     : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
                 onClick={() => setSnap((v) => !v)}
@@ -5822,7 +5831,7 @@ export function MontageView() {
                 <span className="font-mono text-[11px] font-semibold">V+</span>
               </button>
               <button
-                className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:pointer-events-none disabled:opacity-35"
+                className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:pointer-events-none disabled:opacity-35"
                 disabled={layerRows.length === 0}
                 onClick={() => {
                   if (layerRows.length > 0) removeVideoTrack(layerRows[0])
@@ -5850,7 +5859,7 @@ export function MontageView() {
                 <span className="font-mono text-[11px] font-semibold">A+</span>
               </button>
               <button
-                className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-red-500/15 hover:text-red-400 disabled:pointer-events-none disabled:opacity-35"
+                className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive disabled:pointer-events-none disabled:opacity-35"
                 disabled={audioRows.length === 0}
                 onClick={() => {
                   if (audioRows.length > 0) removeAudioTrack(audioRows[audioRows.length - 1])
@@ -5860,7 +5869,7 @@ export function MontageView() {
                 <span className="font-mono text-[11px] font-semibold">A−</span>
               </button>
               <button
-                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-emerald-400"
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-success"
                 onClick={() => audioFileInputRef.current?.click()}
                 title={tt("Импорт аудиофайла с диска на аудиодорожку (встаёт по плейхеду)")}
               >
@@ -5880,7 +5889,7 @@ export function MontageView() {
             />
             {(shots.length > 0 || layers.length > 0 || audios.length > 0 || layerRows.length > 0 || audioRows.length > 0) && (
               <button
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 text-xs text-muted-foreground transition-colors hover:border-red-500/40 hover:bg-red-500/10 hover:text-red-400"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => {
                   // (правка 880) очищаем все дорожки одинаково: видеоряды и аудиоряды
                   pushHistory()
@@ -5915,7 +5924,7 @@ export function MontageView() {
                 <SkipBackIcon className="h-3.5 w-3.5" />
               </button>
               <button
-                className="flex h-7 w-8 items-center justify-center rounded-md bg-[#7C3AED] text-white shadow-sm transition-colors hover:bg-[#6D28D9] disabled:pointer-events-none disabled:opacity-40"
+                className="flex h-7 w-8 items-center justify-center rounded-md bg-[var(--primary)] text-primary-foreground shadow-sm transition-colors hover:brightness-95 disabled:pointer-events-none disabled:opacity-40"
                 onClick={togglePlay}
                 disabled={tlEnd <= 0}
                 title={tt("Играть / пауза (пробел)")}
@@ -5926,7 +5935,7 @@ export function MontageView() {
                 className={cn(
                   'rounded-md p-1.5 transition-colors',
                   loop
-                    ? 'bg-[#A78BFA]/20 text-[#A78BFA]'
+                    ? 'bg-mode/20 text-mode'
                     : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
                 onClick={() => setLoop((v) => !v)}
@@ -5938,7 +5947,7 @@ export function MontageView() {
                 className={cn(
                   'rounded-md p-1.5 transition-colors',
                   loopClip
-                    ? 'bg-[#A78BFA]/20 text-[#A78BFA]'
+                    ? 'bg-mode/20 text-mode'
                     : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
                 onClick={() => setLoopClip((v) => !v)}
@@ -6113,7 +6122,7 @@ export function MontageView() {
                         e.stopPropagation()
                         removeVideoTrack(t)
                       }}
-                      className="rounded px-0.5 font-mono text-[10px] leading-none text-muted-foreground hover:bg-red-500/30 hover:text-red-300"
+                      className="rounded px-0.5 font-mono text-[10px] leading-none text-muted-foreground hover:bg-destructive/30 hover:text-destructive"
                       title={tt("Удалить дорожку V{{p1}}", { p1: t + 1 })}
                     >
                       ×
@@ -6136,8 +6145,8 @@ export function MontageView() {
                         className={cn(
                           'group absolute inset-y-0 cursor-grab select-none overflow-hidden rounded-md border bg-[var(--surface-2)] transition-shadow active:cursor-grabbing',
                           isSel
-                            ? 'z-10 border-[#A78BFA] ring-2 ring-[#A78BFA]/40 shadow-[0_0_14px_rgba(167,139,250,0.28)]'
-                            : 'border-border/80 hover:border-[#A78BFA]/50',
+                            ? 'z-10 border-mode/40 ring-2 ring-mode/40 shadow-[0_0_14px_rgba(167,139,250,0.28)]'
+                            : 'border-border/80 hover:border-mode/50',
                           l.hidden && 'opacity-40',
                         )}
                         style={{
@@ -6163,7 +6172,7 @@ export function MontageView() {
                         {/* (правка 878) маркер: клип слоя ждёт чистовик из Refine */}
                         {pendingReturn[l.key] && (
                           <span
-                            className="absolute left-1.5 top-1 flex items-center gap-0.5 rounded bg-[#7C3AED]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow animate-pulse"
+                            className="absolute left-1.5 top-1 flex items-center gap-0.5 rounded bg-[var(--primary)]/90 px-1.5 py-0.5 text-[9px] font-semibold text-primary-foreground shadow animate-pulse"
                             title={tt("Отправлен в Refine — придёт и заменит этот клип")}
                           >
                             <Wand2Icon className="h-2.5 w-2.5" />
@@ -6173,7 +6182,7 @@ export function MontageView() {
                         {/* (правка 876) маркер активных эффектов на слое */}
                         {!pendingReturn[l.key] && hasFx(l.fx) && (
                           <span
-                            className="pointer-events-none absolute left-1.5 top-1 rounded bg-[#7C3AED]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow"
+                            className="pointer-events-none absolute left-1.5 top-1 rounded bg-[var(--primary)]/90 px-1.5 py-0.5 text-[9px] font-semibold text-primary-foreground shadow"
                             title={tt("На клипе применены эффекты")}
                           >
                             FX
@@ -6188,7 +6197,7 @@ export function MontageView() {
                         <div
                           data-trim-handle="start"
                           onPointerDown={(e) => startFreeTrimDrag(e, 'layer', l, 'start')}
-                          className="absolute inset-y-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[#7C3AED]/0 transition-colors group-hover:bg-[#7C3AED]/70"
+                          className="absolute inset-y-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[var(--primary)]/0 transition-colors group-hover:bg-[var(--primary)]/70"
                           title={tt("Подрезать начало")}
                         >
                           <span className="h-3 w-0.5 rounded-full bg-white/0 group-hover:bg-white/90" />
@@ -6196,21 +6205,21 @@ export function MontageView() {
                         <div
                           data-trim-handle="end"
                           onPointerDown={(e) => startFreeTrimDrag(e, 'layer', l, 'end')}
-                          className="absolute inset-y-0 right-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[#7C3AED]/0 transition-colors group-hover:bg-[#7C3AED]/70"
+                          className="absolute inset-y-0 right-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[var(--primary)]/0 transition-colors group-hover:bg-[var(--primary)]/70"
                           title={tt("Подрезать конец")}
                         >
                           <span className="h-3 w-0.5 rounded-full bg-white/0 group-hover:bg-white/90" />
                         </div>
                         <button
                           onClick={(e) => { e.stopPropagation(); sendLayerToRefine(l) }}
-                          className="absolute right-6 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-[#7C3AED] hover:text-white group-hover:block"
+                          className="absolute right-6 top-1 hidden rounded-md bg-black/70 p-1 text-primary-foreground/80 backdrop-blur-sm transition-colors hover:bg-[var(--primary)] hover:text-primary-foreground group-hover:block"
                           title={tt("В Refine (исходник слоя целиком)")}
                         >
                           <Wand2Icon className="h-2.5 w-2.5" />
                         </button>
                         <button
                           onClick={(e) => { e.stopPropagation(); removeLayerClip(l.key) }}
-                          className="absolute right-1 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-red-500 hover:text-white group-hover:block"
+                          className="absolute right-1 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-destructive hover:text-white group-hover:block"
                           title={tt("Убрать клип")}
                         >
                           <XIcon className="h-2.5 w-2.5" />
@@ -6248,7 +6257,7 @@ export function MontageView() {
                       e.stopPropagation()
                       removeVideoTrack(0)
                     }}
-                    className="rounded px-0.5 font-mono text-[10px] leading-none text-muted-foreground hover:bg-red-500/30 hover:text-red-300"
+                    className="rounded px-0.5 font-mono text-[10px] leading-none text-muted-foreground hover:bg-destructive/30 hover:text-destructive"
                     title={layerRows.length > 0 ? tt("Удалить дорожку V1") : tt("Очистить дорожку V1")}
                   >
                     ×
@@ -6272,8 +6281,8 @@ export function MontageView() {
                     className={cn(
                       'group absolute inset-y-0 cursor-grab select-none overflow-hidden rounded-md border bg-[var(--surface-2)] transition-shadow active:cursor-grabbing',
                       isSel
-                        ? 'z-10 border-[#A78BFA] ring-2 ring-[#A78BFA]/40 shadow-[0_0_14px_rgba(167,139,250,0.28)]'
-                        : 'border-border/80 hover:border-[#A78BFA]/50',
+                        ? 'z-10 border-mode/40 ring-2 ring-mode/40 shadow-[0_0_14px_rgba(167,139,250,0.28)]'
+                        : 'border-border/80 hover:border-mode/50',
                     )}
                     style={{
                       left: `${row.offset * pps}px`,
@@ -6308,7 +6317,7 @@ export function MontageView() {
                     <div
                       data-trim-handle="start"
                       onPointerDown={(e) => startTrimDrag(e, row.shot, 'start')}
-                      className="absolute inset-y-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[#7C3AED]/0 transition-colors group-hover:bg-[#7C3AED]/70"
+                      className="absolute inset-y-0 left-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[var(--primary)]/0 transition-colors group-hover:bg-[var(--primary)]/70"
                       title={tt("Подрезать начало")}
                     >
                       <span className="h-3 w-0.5 rounded-full bg-white/0 group-hover:bg-white/90" />
@@ -6316,7 +6325,7 @@ export function MontageView() {
                     <div
                       data-trim-handle="end"
                       onPointerDown={(e) => startTrimDrag(e, row.shot, 'end')}
-                      className="absolute inset-y-0 right-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[#7C3AED]/0 transition-colors group-hover:bg-[#7C3AED]/70"
+                      className="absolute inset-y-0 right-0 flex w-2.5 cursor-ew-resize items-center justify-center bg-[var(--primary)]/0 transition-colors group-hover:bg-[var(--primary)]/70"
                       title={tt("Подрезать конец")}
                     >
                       <span className="h-3 w-0.5 rounded-full bg-white/0 group-hover:bg-white/90" />
@@ -6324,7 +6333,7 @@ export function MontageView() {
                     {/* (правка 857) маркер: клип ждёт чистовик из Refine */}
                     {pendingReturn[row.shot.key] && (
                       <span
-                        className="absolute left-1.5 top-1 flex items-center gap-0.5 rounded bg-[#7C3AED]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow animate-pulse"
+                        className="absolute left-1.5 top-1 flex items-center gap-0.5 rounded bg-[var(--primary)]/90 px-1.5 py-0.5 text-[9px] font-semibold text-primary-foreground shadow animate-pulse"
                         title={tt("Отправлен в Refine — придёт и заменит этот клип")}
                       >
                         <Wand2Icon className="h-2.5 w-2.5" />
@@ -6334,7 +6343,7 @@ export function MontageView() {
                     {/* (правка 859) маркер активных эффектов на клипе */}
                     {!pendingReturn[row.shot.key] && hasFx(row.shot.fx) && (
                       <span
-                        className="pointer-events-none absolute left-1.5 top-1 rounded bg-[#7C3AED]/90 px-1.5 py-0.5 text-[9px] font-semibold text-white shadow"
+                        className="pointer-events-none absolute left-1.5 top-1 rounded bg-[var(--primary)]/90 px-1.5 py-0.5 text-[9px] font-semibold text-primary-foreground shadow"
                         title={tt("На клипе применены эффекты")}
                       >
                         FX
@@ -6343,14 +6352,14 @@ export function MontageView() {
                     {/* (правка 856) отправить исходник клипа во вкладку «Refine» */}
                     <button
                       onClick={(e) => { e.stopPropagation(); sendShotToRefine(row.shot) }}
-                      className="absolute right-6 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-[#7C3AED] hover:text-white group-hover:block"
+                      className="absolute right-6 top-1 hidden rounded-md bg-black/70 p-1 text-primary-foreground/80 backdrop-blur-sm transition-colors hover:bg-[var(--primary)] hover:text-primary-foreground group-hover:block"
                       title={tt("В Refine (исходник целиком, без подрезки)")}
                     >
                       <Wand2Icon className="h-3 w-3" />
                     </button>
                     <button
                       onClick={(e) => { e.stopPropagation(); removeShot(row.shot.key) }}
-                      className="absolute right-1 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-red-500 hover:text-white group-hover:block"
+                      className="absolute right-1 top-1 hidden rounded-md bg-black/70 p-1 text-white/80 backdrop-blur-sm transition-colors hover:bg-destructive hover:text-white group-hover:block"
                       title={tt("Убрать шот")}
                     >
                       <XIcon className="h-3 w-3" />
@@ -6361,7 +6370,7 @@ export function MontageView() {
               {/* маркер вставки */}
               {dropIdx != null && (
                 <div
-                  className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-[#A78BFA] shadow-[0_0_8px_#A78BFA]"
+                  className="pointer-events-none absolute inset-y-0 z-10 w-0.5 bg-mode/15"
                   style={{
                     left: `${dropIdx < seq.length ? seq[dropIdx].offset * pps : tlEnd * pps}px`,
                   }}
@@ -6376,15 +6385,15 @@ export function MontageView() {
                 <div
                   key={`audio-${t}`}
                   data-audio-row={t}
-                  className="relative mb-1 rounded-lg border border-emerald-500/25 bg-emerald-500/5 shadow-inner"
+                  className="relative mb-1 rounded-lg border border-success/25 bg-success/5 shadow-inner"
                   style={{ height: h }}
                   onPointerDown={(e) => {
                     if ((e.target as HTMLElement | null) === e.currentTarget) startScrub(e)
                   }}
                   title={tt("Аудиодорожка A{{p1}}: перетащите сюда аудиофайл из проводника", { p1: t })}
                 >
-                  <div className="absolute left-1.5 top-1 z-20 flex items-center gap-0.5 rounded-md border border-emerald-500/30 bg-[var(--surface-2)]/90 px-1.5 py-0.5 shadow-sm backdrop-blur-sm">
-                    <span className="pointer-events-none font-mono text-[9px] font-semibold text-emerald-400">
+                  <div className="absolute left-1.5 top-1 z-20 flex items-center gap-0.5 rounded-md border border-success/30 bg-[var(--surface-2)]/90 px-1.5 py-0.5 shadow-sm backdrop-blur-sm">
+                    <span className="pointer-events-none font-mono text-[9px] font-semibold text-success">
                       A{t}
                     </span>
                     <button
@@ -6395,7 +6404,7 @@ export function MontageView() {
                         e.stopPropagation()
                         removeAudioTrack(t)
                       }}
-                      className="rounded px-0.5 font-mono text-[10px] leading-none text-emerald-400/70 hover:bg-red-500/30 hover:text-red-300"
+                      className="rounded px-0.5 font-mono text-[10px] leading-none text-success/70 hover:bg-destructive/30 hover:text-destructive"
                       title={tt("Удалить аудиодорожку A{{p1}}", { p1: t })}
                     >
                       ×
@@ -6411,17 +6420,17 @@ export function MontageView() {
                         onPointerDown={(e) => startFreeClipDrag(e, 'audio', a)}
                         onContextMenu={onClipContextMenu}
                         className={cn(
-                          'group absolute inset-y-0.5 cursor-grab select-none overflow-hidden rounded-md border bg-emerald-600/25 transition-shadow active:cursor-grabbing',
+                          'group absolute inset-y-0.5 cursor-grab select-none overflow-hidden rounded-md border bg-success/25 transition-shadow active:cursor-grabbing',
                           isSel
-                            ? 'z-10 border-emerald-400 ring-2 ring-emerald-400/40 shadow-[0_0_12px_rgba(52,211,153,0.28)]'
-                            : 'border-emerald-500/40 hover:border-emerald-400/70',
+                            ? 'z-10 border-success ring-2 ring-success/40 shadow-[0_0_12px_rgba(52,211,153,0.28)]'
+                            : 'border-success/40 hover:border-success/70',
                           a.muted && 'opacity-40',
                         )}
                         style={{ left: `${a.at * pps}px`, width: `${w}px` }}
                         title={tt("{{p1}} · дорожка A{{p2}} · старт {{p3}} с · длина {{p4}} с · {{p5}}%", { p1: a.name, p2: t, p3: a.at.toFixed(2), p4: audioLen(a).toFixed(1), p5: Math.round(a.vol) })}
                       >
                         <div className="pointer-events-none absolute inset-0 flex items-center px-2 opacity-25">
-                          <MusicIcon className="h-3 w-3 shrink-0 text-emerald-200" />
+                          <MusicIcon className="h-3 w-3 shrink-0 text-success" />
                         </div>
                         <div className="pointer-events-none absolute inset-x-0 bottom-0 truncate bg-black/60 px-1.5 text-[9px] leading-3 text-white">
                           {a.name} · {audioLen(a).toFixed(1)}{tt("с ·")}{' '} {Math.round(a.vol)}%{a.muted ? tt("· нем") : ''}
@@ -6429,18 +6438,18 @@ export function MontageView() {
                         <div
                           data-trim-handle="start"
                           onPointerDown={(e) => startFreeTrimDrag(e, 'audio', a, 'start')}
-                          className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-emerald-500/0 transition-colors group-hover:bg-emerald-500/60"
+                          className="absolute inset-y-0 left-0 w-2 cursor-ew-resize bg-success/0 transition-colors group-hover:bg-success/60"
                           title={tt("Подрезать начало")}
                         />
                         <div
                           data-trim-handle="end"
                           onPointerDown={(e) => startFreeTrimDrag(e, 'audio', a, 'end')}
-                          className="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-emerald-500/0 transition-colors group-hover:bg-emerald-500/60"
+                          className="absolute inset-y-0 right-0 w-2 cursor-ew-resize bg-success/0 transition-colors group-hover:bg-success/60"
                           title={tt("Подрезать конец")}
                         />
                         <button
                           onClick={(e) => { e.stopPropagation(); removeAudioClip(a.key) }}
-                          className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-white/80 hover:bg-red-500 hover:text-white group-hover:block"
+                          className="absolute right-0.5 top-0.5 hidden rounded bg-black/70 p-0.5 text-white/80 hover:bg-destructive hover:text-white group-hover:block"
                           title={tt("Убрать аудио")}
                         >
                           <XIcon className="h-2.5 w-2.5" />
@@ -6454,10 +6463,10 @@ export function MontageView() {
             {/* плейхед: линия + головка-флажок (тяните — перемотка) */}
             {tlEnd > 0 && (
               <div ref={playheadRef} className="pointer-events-none absolute inset-y-0 z-20" style={{ left: `${playT * pps}px` }}>
-                <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-rose-500 shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
+                <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-destructive shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
                 <div
                   onPointerDown={startScrub}
-                  className="pointer-events-auto absolute -left-1.5 top-0 h-3 w-3 rotate-45 cursor-ew-resize rounded-[2px] border border-white/40 bg-rose-500 shadow"
+                  className="pointer-events-auto absolute -left-1.5 top-0 h-3 w-3 rotate-45 cursor-ew-resize rounded-[2px] border border-white/40 bg-destructive shadow"
                   title={tt("Тяните — перемотка")}
                 />
               </div>
@@ -6482,14 +6491,14 @@ export function MontageView() {
                 className={cn(
                   'relative inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors',
                   rightTab === id
-                    ? 'bg-[#7C3AED] text-white shadow-sm'
+                    ? 'bg-[var(--primary)] text-primary-foreground shadow-sm'
                     : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
               >
                 <Icon className="h-3.5 w-3.5 shrink-0" />
                 {tt(label)}
                 {id === 'fx' && fxTarget && hasFx(fxTarget.fx) && (
-                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                  <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-success" />
                 )}
               </button>
             ))}
@@ -6504,7 +6513,7 @@ export function MontageView() {
                 <div className="relative min-w-0 flex-1">
                   <FolderOpenIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <select
-                    className="h-8 w-full cursor-pointer appearance-none rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-6 text-xs text-foreground outline-none transition-colors focus:border-[#A78BFA]"
+                    className="h-8 w-full cursor-pointer appearance-none rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-6 text-xs text-foreground outline-none transition-colors focus:border-mode/40"
                     value={folderFilter}
                     onChange={(e) => setFolderFilter(e.target.value)}
                     title={tt("Папка галереи")}
@@ -6520,7 +6529,7 @@ export function MontageView() {
                 <div className="relative min-w-0 flex-1">
                   <SearchIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
-                    className="h-8 w-full rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-7 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-[#A78BFA]"
+                    className="h-8 w-full rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-7 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-mode/40"
                     value={search}
                     placeholder={tt("Поиск…")}
                     onChange={(e) => setSearch(e.target.value)}
@@ -6571,7 +6580,7 @@ export function MontageView() {
                     }}
                     onDragEnd={() => { dragRef.current = null; setDropIdx(null) }}
                     onClick={() => addShot(f)}
-                    className="group cursor-grab overflow-hidden rounded-lg border border-border bg-[var(--surface-2)] transition-all hover:-translate-y-0.5 hover:border-[#A78BFA]/70 hover:shadow-[0_4px_14px_rgba(0,0,0,0.25)] active:cursor-grabbing"
+                    className="group cursor-grab overflow-hidden rounded-lg border border-border bg-[var(--surface-2)] transition-all hover:-translate-y-0.5 hover:border-mode/70 hover:shadow-[0_4px_14px_rgba(0,0,0,0.25)] active:cursor-grabbing"
                     title={tt("{{p1}} — перетащите на таймлайн", { p1: f.filename })}
                   >
                     <div className="relative aspect-video overflow-hidden bg-black">
@@ -6586,7 +6595,7 @@ export function MontageView() {
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/70 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
                       <button
                         onClick={(e) => { e.stopPropagation(); addShot(f, insertAtPlayheadIdx()) }}
-                        className="absolute right-1.5 top-1.5 hidden rounded-md bg-black/75 p-1 text-white/90 backdrop-blur-sm transition-colors hover:bg-[#7C3AED] hover:text-white group-hover:block"
+                        className="absolute right-1.5 top-1.5 hidden rounded-md bg-black/75 p-1 text-primary-foreground/90 backdrop-blur-sm transition-colors hover:bg-[var(--primary)] hover:text-primary-foreground group-hover:block"
                         title={tt("Вставить в таймлайн на месте плейхеда")}
                       >
                         <PlusIcon className="h-3.5 w-3.5" />
@@ -6607,9 +6616,9 @@ export function MontageView() {
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
             {selectedLayer ? (
               <div className="space-y-3">
-                <div className="rounded-lg border border-[#7C3AED]/40 bg-[var(--surface-2)] p-2.5">
+                <div className="rounded-lg border border-[var(--primary)]/40 bg-[var(--surface-2)] p-2.5">
                   <div className="flex items-center gap-1.5">
-                    <LayersIcon className="h-3.5 w-3.5 shrink-0 text-[#A78BFA]" />
+                    <LayersIcon className="h-3.5 w-3.5 shrink-0 text-mode" />
                     <span className="truncate font-medium text-foreground" title={selectedLayer.filename}>{selectedLayer.name}</span>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -6622,14 +6631,14 @@ export function MontageView() {
                   {/* (правка 878) паритет с базой: слой тоже можно отправить в Refine */}
                   <button
                     onClick={() => sendLayerToRefine(selectedLayer)}
-                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-[#7C3AED]/50 bg-[#7C3AED]/15 px-2 py-1.5 text-[11px] text-[#C4B5FD] hover:bg-[#7C3AED]/25"
+                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded border border-[var(--primary)]/50 bg-[var(--primary)]/15 px-2 py-1.5 text-[11px] text-mode/80 hover:bg-[var(--primary)]/25"
                     title={tt("Отправить исходник слоя в Refine целиком (без подрезки)")}
                   >
                     <Wand2Icon className="h-3 w-3" />
                     {' '}{tt("В Refine (исходник целиком)")}
                   </button>
                   {pendingReturn[selectedLayer.key] && (
-                    <div className="mt-1 flex items-center gap-1 text-[10px] text-[#A78BFA]">
+                    <div className="mt-1 flex items-center gap-1 text-[10px] text-mode">
                       <Wand2Icon className="h-2.5 w-2.5 animate-pulse" />
                       {' '}{tt("Ждём чистовик из Refine — он заменит файл слоя")}
                     </div>
@@ -6648,7 +6657,7 @@ export function MontageView() {
                       if (v != null && Math.abs(v - selectedLayer.at) > 0.001) patchLayer(selectedLayer.key, { at: +v.toFixed(3) })
                     }}
                     onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                    className="w-full rounded border border-border bg-[var(--surface-1)] px-2 py-1 font-mono text-xs text-foreground/90 focus:border-[#A78BFA] focus:outline-none"
+                    className="w-full rounded border border-border bg-[var(--surface-1)] px-2 py-1 font-mono text-xs text-foreground/90 focus:border-mode/40 focus:outline-none"
                   />
                 </div>
                 <div className="space-y-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
@@ -6666,7 +6675,7 @@ export function MontageView() {
                         className={cn(
                           'rounded border px-1 py-1.5 text-[10px] transition-colors',
                           selectedLayer.fit === f
-                            ? 'border-[#A78BFA] bg-[#7C3AED]/30 text-white'
+                            ? 'border-mode/40 bg-[var(--primary)]/30 text-primary-foreground'
                             : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                         )}
                       >
@@ -6685,7 +6694,7 @@ export function MontageView() {
                         className={cn(
                           'rounded border py-1 text-[11px] font-mono transition-colors',
                           Math.abs((selectedLayer.speed || 1) - v) < 0.01
-                            ? 'border-[#A78BFA] bg-[#7C3AED]/30 text-white'
+                            ? 'border-mode/40 bg-[var(--primary)]/30 text-primary-foreground'
                             : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                         )}
                       >
@@ -6716,7 +6725,7 @@ export function MontageView() {
                           'rounded border px-2 py-1 text-[11px] transition-colors',
                           (selectedLayer.speed || 1) !== 1
                             ? 'cursor-not-allowed border-border text-muted-foreground/50'
-                            : 'border-[#A78BFA]/50 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/30',
+                            : 'border-mode/50 bg-[var(--primary)]/20 text-primary-foreground hover:bg-[var(--primary)]/30',
                         )}
                       >
                         {tt("Отделить аудио")}
@@ -6746,7 +6755,7 @@ export function MontageView() {
                         className={cn(
                           'rounded border px-2 py-1.5 text-[11px] transition-colors',
                           selectedLayer.fx?.[k]
-                            ? 'border-[#A78BFA] bg-[#7C3AED]/30 text-white'
+                            ? 'border-mode/40 bg-[var(--primary)]/30 text-primary-foreground'
                             : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                         )}
                       >
@@ -6761,8 +6770,8 @@ export function MontageView() {
                   <button
                     onClick={() => { pushHistory(); patchLayer(selectedLayer.key, { hidden: !selectedLayer.hidden }) }}
                     className={cn(
-                      'rounded border border-border bg-[var(--surface-2)] py-1.5 text-[11px] hover:border-[#A78BFA]',
-                      selectedLayer.hidden ? 'text-[#A78BFA]' : 'text-foreground/80',
+                      'rounded border border-border bg-[var(--surface-2)] py-1.5 text-[11px] hover:border-mode/40',
+                      selectedLayer.hidden ? 'text-mode' : 'text-foreground/80',
                     )}
                     title={tt("Скрывать слой в превью и сборке")}
                   >
@@ -6770,7 +6779,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => duplicateLayerClip(selectedLayer.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-[#A78BFA] hover:text-[#A78BFA]"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-mode/40 hover:text-mode"
                     title={tt("Дублировать слой (D)")}
                   >
                     <CopyIcon className="h-3.5 w-3.5" />
@@ -6778,7 +6787,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => removeLayerClip(selectedLayer.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-red-500/60 hover:text-red-300"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-destructive/60 hover:text-destructive"
                     title={tt("Удалить слой (Del)")}
                   >
                     <TrashIcon className="h-3.5 w-3.5" />
@@ -6788,9 +6797,9 @@ export function MontageView() {
               </div>
             ) : selectedAudio ? (
               <div className="space-y-3">
-                <div className="rounded-lg border border-emerald-500/40 bg-[var(--surface-2)] p-2.5">
+                <div className="rounded-lg border border-success/40 bg-[var(--surface-2)] p-2.5">
                   <div className="flex items-center gap-1.5">
-                    <MusicIcon className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                    <MusicIcon className="h-3.5 w-3.5 shrink-0 text-success" />
                     <span className="truncate font-medium text-foreground" title={selectedAudio.name}>{selectedAudio.name}</span>
                   </div>
                   <div className="mt-1 flex items-center justify-between text-[11px] text-muted-foreground">
@@ -6831,7 +6840,7 @@ export function MontageView() {
                                 setSelectedKey(owner.key)
                               }
                             }}
-                            className="rounded border border-border bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] text-foreground/85 transition-colors hover:border-[#A78BFA] hover:text-[#A78BFA]"
+                            className="rounded border border-border bg-[var(--surface-2)] px-1.5 py-0.5 text-[10px] text-foreground/85 transition-colors hover:border-mode/40 hover:text-mode"
                             title={tt("Выделить видеоклип на таймлайне")}
                           >
                             {tt("Его видео")}
@@ -6855,7 +6864,7 @@ export function MontageView() {
                         if (v != null && Math.abs(v - selectedAudio.at) > 0.001) patchAudio(selectedAudio.key, { at: +v.toFixed(3) })
                       }}
                       onKeyDown={(e) => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur() }}
-                      className="w-full rounded border border-border bg-[var(--surface-1)] px-2 py-1 font-mono text-xs text-foreground/90 focus:border-[#A78BFA] focus:outline-none"
+                      className="w-full rounded border border-border bg-[var(--surface-1)] px-2 py-1 font-mono text-xs text-foreground/90 focus:border-mode/40 focus:outline-none"
                     />
                   </div>
                   <div className="space-y-1">
@@ -6863,7 +6872,7 @@ export function MontageView() {
                       <span className="text-[11px] font-medium text-foreground/80">{tt("Громкость клипа")}</span>
                       <button
                         onClick={() => { pushHistory(); patchAudio(selectedAudio.key, { vol: 100 }) }}
-                        className="font-mono text-[11px] text-[#A78BFA] hover:underline"
+                        className="font-mono text-[11px] text-mode hover:underline"
                         title={tt("Клик — сбросить в 100%")}
                       >
                         {Math.round(selectedAudio.vol)}%
@@ -6883,7 +6892,7 @@ export function MontageView() {
                       <span className="text-muted-foreground">{tt("Плавный вход звука (↑)")}</span>
                       <button
                         onClick={() => { pushHistory(); patchAudio(selectedAudio.key, { fadeIn: 0 }) }}
-                        className="font-mono text-[#A78BFA] hover:underline"
+                        className="font-mono text-mode hover:underline"
                         title={tt("Клик — выключить плавный вход")}
                       >
                         {(selectedAudio.fadeIn || 0).toFixed(1)} {' '}{tt("с")}
@@ -6903,7 +6912,7 @@ export function MontageView() {
                       <span className="text-muted-foreground">{tt("Затухание звука в конце (↓)")}</span>
                       <button
                         onClick={() => { pushHistory(); patchAudio(selectedAudio.key, { fadeOut: 0 }) }}
-                        className="font-mono text-[#A78BFA] hover:underline"
+                        className="font-mono text-mode hover:underline"
                         title={tt("Клик — выключить затухание")}
                       >
                         {(selectedAudio.fadeOut || 0).toFixed(1)} {' '}{tt("с")}
@@ -6923,8 +6932,8 @@ export function MontageView() {
                   <button
                     onClick={() => { pushHistory(); patchAudio(selectedAudio.key, { muted: !selectedAudio.muted }) }}
                     className={cn(
-                      'rounded border border-border bg-[var(--surface-2)] py-1.5 text-[11px] hover:border-[#A78BFA]',
-                      selectedAudio.muted ? 'text-[#A78BFA]' : 'text-foreground/80',
+                      'rounded border border-border bg-[var(--surface-2)] py-1.5 text-[11px] hover:border-mode/40',
+                      selectedAudio.muted ? 'text-mode' : 'text-foreground/80',
                     )}
                     title={tt("Выключить этот звук в превью и сборке")}
                   >
@@ -6932,7 +6941,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => duplicateAudioClip(selectedAudio.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-[#A78BFA] hover:text-[#A78BFA]"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-mode/40 hover:text-mode"
                     title={tt("Дублировать аудио (D)")}
                   >
                     <CopyIcon className="h-3.5 w-3.5" />
@@ -6940,7 +6949,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => removeAudioClip(selectedAudio.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-red-500/60 hover:text-red-300"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-destructive/60 hover:text-destructive"
                     title={tt("Удалить аудио (Del)")}
                   >
                     <TrashIcon className="h-3.5 w-3.5" />
@@ -6954,7 +6963,7 @@ export function MontageView() {
                 {shots.length > 0 && (
                   <button
                     onClick={() => selectClip('shot', shots[0].key)}
-                    className="mt-2 rounded border border-border bg-[var(--surface-2)] px-2.5 py-1 text-foreground/80 hover:border-[#A78BFA]"
+                    className="mt-2 rounded border border-border bg-[var(--surface-2)] px-2.5 py-1 text-foreground/80 hover:border-mode/40"
                   >
                     {tt("Выбрать 1-й клип")}
                   </button>
@@ -6995,14 +7004,14 @@ export function MontageView() {
                       <span>{tt("Исходник:")}{' '} {selected.duration ? tt("{{p1}} с", { p1: selected.duration.toFixed(2) }) : '…'}</span>
                     </div>
                     {(selected.gap ?? 0) >= 0.02 && (
-                      <div className="flex items-center justify-between rounded bg-[#7C3AED]/15 px-2 py-1 text-[11px] text-[#A78BFA]">
+                      <div className="flex items-center justify-between rounded bg-[var(--primary)]/15 px-2 py-1 text-[11px] text-mode">
                         <span>{tt("Пауза перед клипом:")}{' '} {(selected.gap ?? 0).toFixed(2)} {' '}{tt("с")}</span>
                         <button
                           onClick={() => {
                             pushHistory()
                             setShots((prev) => prev.map((x) => (x.key === selected.key ? { ...x, gap: undefined } : x)))
                           }}
-                          className="rounded border border-[#A78BFA]/40 px-1.5 py-0.5 text-[10px] text-white hover:bg-[#7C3AED]/40"
+                          className="rounded border border-mode/40 px-1.5 py-0.5 text-[10px] text-primary-foreground hover:bg-[var(--primary)]/40"
                         >
                           {tt("Прижать встык")}
                         </button>
@@ -7037,7 +7046,7 @@ export function MontageView() {
                           'rounded border px-2 py-1 text-[11px] transition-colors',
                           shotSpeed(selected) !== 1
                             ? 'cursor-not-allowed border-border text-muted-foreground/50'
-                            : 'border-[#A78BFA]/50 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/30',
+                            : 'border-mode/50 bg-[var(--primary)]/20 text-primary-foreground hover:bg-[var(--primary)]/30',
                         )}
                       >
                         {tt("Отделить аудио")}
@@ -7069,7 +7078,7 @@ export function MontageView() {
                           className={cn(
                             'rounded border py-1 text-[11px] font-mono transition-colors',
                             active
-                              ? 'border-[#A78BFA] bg-[#7C3AED]/30 text-white'
+                              ? 'border-mode/40 bg-[var(--primary)]/30 text-primary-foreground'
                               : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                           )}
                         >
@@ -7097,7 +7106,7 @@ export function MontageView() {
                         className={cn(
                           'rounded border px-2 py-1.5 text-[11px] transition-colors',
                           selected.fx?.[k]
-                            ? 'border-[#A78BFA] bg-[#7C3AED]/30 text-white'
+                            ? 'border-mode/40 bg-[var(--primary)]/30 text-primary-foreground'
                             : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                         )}
                       >
@@ -7111,7 +7120,7 @@ export function MontageView() {
                 <div className="grid grid-cols-3 gap-1.5 pt-1">
                   <button
                     onClick={() => sendShotToRefine(selected)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-[#A78BFA] hover:text-[#A78BFA]"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-mode/40 hover:text-mode"
                     title={tt("Отправить исходник в Refine (результат вернётся и заменит этот клип)")}
                   >
                     <Wand2Icon className="h-3.5 w-3.5" />
@@ -7119,7 +7128,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => duplicateShot(selected.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-[#A78BFA] hover:text-[#A78BFA]"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-mode/40 hover:text-mode"
                     title={tt("Дублировать клип (D)")}
                   >
                     <CopyIcon className="h-3.5 w-3.5" />
@@ -7127,7 +7136,7 @@ export function MontageView() {
                   </button>
                   <button
                     onClick={() => removeShot(selected.key)}
-                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-red-500/60 hover:text-red-300"
+                    className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-2)] py-1.5 text-foreground/80 hover:border-destructive/60 hover:text-destructive"
                     title={tt("Удалить клип (Del)")}
                   >
                     <TrashIcon className="h-3.5 w-3.5" />
@@ -7148,7 +7157,7 @@ export function MontageView() {
                 {shots.length > 0 && (
                   <button
                     onClick={() => selectClip('shot', shots[0].key)}
-                    className="mt-2 rounded border border-border bg-[var(--surface-2)] px-2.5 py-1 text-foreground/80 hover:border-[#A78BFA]"
+                    className="mt-2 rounded border border-border bg-[var(--surface-2)] px-2.5 py-1 text-foreground/80 hover:border-mode/40"
                   >
                     {tt("Выбрать 1-й клип")}
                   </button>
@@ -7182,10 +7191,10 @@ export function MontageView() {
                         className={cn(
                           'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors',
                           isByp(k)
-                            ? 'border-amber-500/50 bg-amber-500/15 text-amber-300'
+                            ? 'border-warning/50 bg-warning/15 text-warning'
                             : off
                               ? 'border-border bg-[var(--surface-1)] text-muted-foreground'
-                              : 'border-[#A78BFA]/40 bg-[#7C3AED]/20 text-foreground/90 hover:border-[#A78BFA]',
+                              : 'border-mode/40 bg-[var(--primary)]/20 text-foreground/90 hover:border-mode/40',
                         )}
                         title={
                           isByp(k)
@@ -7206,7 +7215,7 @@ export function MontageView() {
                             {fxTarget.name}
                             {/* (правка 876) подпись дорожки: слой V2+ или базовая V1 */}
                             {'track' in fxTarget ? (
-                              <span className="ml-1.5 font-mono text-[10px] text-[#A78BFA]">{tt("слой V")}{fxTarget.track + 1}</span>
+                              <span className="ml-1.5 font-mono text-[10px] text-mode">{tt("слой V")}{fxTarget.track + 1}</span>
                             ) : null}
                           </div>
                           <div className="text-[10px] text-muted-foreground">
@@ -7230,8 +7239,8 @@ export function MontageView() {
                             className={cn(
                               'inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors',
                               isAllBypassed
-                                ? 'border-amber-500/60 bg-amber-500/20 text-amber-200'
-                                : 'border-[#A78BFA]/50 bg-[#7C3AED]/25 text-white hover:bg-[#7C3AED]/40',
+                                ? 'border-warning/60 bg-warning/20 text-warning'
+                                : 'border-mode/50 bg-[var(--primary)]/25 text-primary-foreground hover:bg-[var(--primary)]/40',
                             )}
                             title={tt("Общий байпас всех эффектов клипа: сравнить До / После одним кликом")}
                           >
@@ -7241,7 +7250,7 @@ export function MontageView() {
                           {hasFx(fxTarget.fx) && (
                             <button
                               onClick={resetSelectedFx}
-                              className="shrink-0 rounded border border-border bg-[var(--surface-1)] px-2 py-1 text-[11px] text-foreground/80 hover:border-red-500/50 hover:text-red-300"
+                              className="shrink-0 rounded border border-border bg-[var(--surface-1)] px-2 py-1 text-[11px] text-foreground/80 hover:border-destructive/50 hover:text-destructive"
                             >
                               {tt("Сбросить")}
                             </button>
@@ -7328,7 +7337,7 @@ export function MontageView() {
                               </div>
                               <button
                                 onClick={() => { pushHistory(); setChannelPts(undefined) }}
-                                className="text-[10px] text-muted-foreground hover:text-[#A78BFA]"
+                                className="text-[10px] text-muted-foreground hover:text-mode"
                                 title={tt("Сбросить выбранный канал кривой")}
                               >
                                 {tt("Сброс канала")}
@@ -7338,9 +7347,9 @@ export function MontageView() {
                             <div className="grid grid-cols-4 gap-1">
                               {([
                                 ['master', 'RGB', 'text-foreground/90'],
-                                ['r', 'R (Красн)', 'text-red-400'],
-                                ['g', 'G (Зел)', 'text-emerald-400'],
-                                ['b', 'B (Син)', 'text-blue-400'],
+                                ['r', 'R (Красн)', 'text-destructive'],
+                                ['g', 'G (Зел)', 'text-success'],
+                                ['b', 'B (Син)', 'text-mode'],
                               ] as const).map(([ch, label, col]) => (
                                 <button
                                   key={ch}
@@ -7348,7 +7357,7 @@ export function MontageView() {
                                   className={cn(
                                     'rounded border py-1 text-[10px] font-medium transition-colors',
                                     curveCh === ch
-                                      ? 'border-[#A78BFA] bg-[#7C3AED]/25 ' + col
+                                      ? 'border-mode/40 bg-[var(--primary)]/25 ' + col
                                       : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
                                   )}
                                 >
@@ -7465,7 +7474,7 @@ export function MontageView() {
                                     pushHistory()
                                     updateSelectedFx((cur) => ({ ...cur, curves: preset }))
                                   }}
-                                  className="rounded border border-border bg-[var(--surface-1)] px-2 py-0.5 text-[10px] text-foreground/80 hover:border-[#A78BFA] hover:text-white"
+                                  className="rounded border border-border bg-[var(--surface-1)] px-2 py-0.5 text-[10px] text-foreground/80 hover:border-mode/40 hover:text-white"
                                 >
                                   {name}
                                 </button>
@@ -7490,7 +7499,7 @@ export function MontageView() {
                                 sat: undefined,
                               })
                             }}
-                            className="text-[10px] text-muted-foreground hover:text-[#A78BFA]"
+                            className="text-[10px] text-muted-foreground hover:text-mode"
                             title={tt("Сбросить температуру, оттенок, яркость, контраст и насыщенность")}
                           >
                             {tt("Сброс")}
@@ -7507,7 +7516,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ temp: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — сбросить в 0")}
                             >
                               {Math.round(fxTarget.fx?.temp ?? 0) > 0 ? `+${Math.round(fxTarget.fx?.temp ?? 0)}` : `${Math.round(fxTarget.fx?.temp ?? 0)}`}
@@ -7535,7 +7544,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ hue: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — сбросить в 0°")}
                             >
                               {Math.round(fxTarget.fx?.hue ?? 0) > 0 ? `+${Math.round(fxTarget.fx?.hue ?? 0)}°` : `${Math.round(fxTarget.fx?.hue ?? 0)}°`}
@@ -7561,7 +7570,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ bright: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — сбросить в 0")}
                             >
                               {Math.round((fxTarget.fx?.bright ?? 0) * 100) > 0 ? `+${Math.round((fxTarget.fx?.bright ?? 0) * 100)}%` : `${Math.round((fxTarget.fx?.bright ?? 0) * 100)}%`}
@@ -7588,7 +7597,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ contrast: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — сбросить в 0")}
                             >
                               {Math.round((fxTarget.fx?.contrast ?? 0) * 100) > 0 ? `+${Math.round((fxTarget.fx?.contrast ?? 0) * 100)}%` : `${Math.round((fxTarget.fx?.contrast ?? 0) * 100)}%`}
@@ -7615,7 +7624,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ sat: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — сбросить в 100%")}
                             >
                               {Math.round((fxTarget.fx?.sat ?? 1) * 100)}%
@@ -7644,7 +7653,7 @@ export function MontageView() {
                               pushHistory()
                               updateSelectedFx({ dispersion: undefined, dispersionMask: undefined, grain: undefined })
                             }}
-                            className="text-[10px] text-muted-foreground hover:text-[#A78BFA]"
+                            className="text-[10px] text-muted-foreground hover:text-mode"
                             title={tt("Сбросить дисперсию, радиальную маску и киношный шум")}
                           >
                             {tt("Сброс")}
@@ -7662,7 +7671,7 @@ export function MontageView() {
                               </div>
                               <button
                                 onClick={() => { pushHistory(); updateSelectedFx({ dispersion: undefined }) }}
-                                className="font-mono text-[#A78BFA] hover:underline"
+                                className="font-mono text-mode hover:underline"
                                 title={tt("Клик — выключить дисперсию")}
                               >
                                 {fxTarget.fx?.dispersion ?? 0} {' '}{tt("пикс")}
@@ -7690,7 +7699,7 @@ export function MontageView() {
                               </span>
                               <button
                                 onClick={() => { pushHistory(); updateSelectedFx({ dispersionMask: undefined }) }}
-                                className="font-mono text-[#A78BFA] hover:underline"
+                                className="font-mono text-mode hover:underline"
                                 title={tt("Клик — сбросить маску центра в 35%")}
                               >
                                 {Math.round(fxTarget.fx?.dispersionMask ?? 35)}%
@@ -7720,7 +7729,7 @@ export function MontageView() {
                             </div>
                             <button
                               onClick={() => { pushHistory(); updateSelectedFx({ grain: undefined }) }}
-                              className="font-mono text-[#A78BFA] hover:underline"
+                              className="font-mono text-mode hover:underline"
                               title={tt("Клик — выключить шум")}
                             >
                               {fxTarget.fx?.grain ?? 0}%
@@ -7751,7 +7760,7 @@ export function MontageView() {
                         setCopiedFx(cloneFx(fxTarget.fx))
                         showToast('Эффекты клипа скопированы в буфер')
                       }}
-                      className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-1)] py-1.5 text-[11px] text-foreground/90 hover:border-[#A78BFA]"
+                      className="flex items-center justify-center gap-1 rounded border border-border bg-[var(--surface-1)] py-1.5 text-[11px] text-foreground/90 hover:border-mode/40"
                     >
                       <CopyIcon className="h-3 w-3" />
                       {' '}{tt("Скопировать")}
@@ -7762,7 +7771,7 @@ export function MontageView() {
                         if (!copiedFx) return
                         applyFxToTargets(copiedFx, [fxTarget.key], `Эффекты вставлены в «${fxTarget.name}»`)
                       }}
-                      className="rounded border border-border bg-[var(--surface-1)] py-1.5 text-[11px] text-foreground/90 hover:border-[#A78BFA] disabled:opacity-40"
+                      className="rounded border border-border bg-[var(--surface-1)] py-1.5 text-[11px] text-foreground/90 hover:border-mode/40 disabled:opacity-40"
                     >
                       {tt("Вставить сюда")}
                     </button>
@@ -7780,7 +7789,7 @@ export function MontageView() {
                           `Эффекты применены ко всем клипам и слоям (${shots.length + layers.length})`,
                         )
                       }
-                      className="w-full rounded bg-[#7C3AED] py-1.5 text-[11px] font-medium text-white hover:bg-[#6D28D9]"
+                      className="w-full rounded bg-[var(--primary)] py-1.5 text-[11px] font-medium text-primary-foreground hover:brightness-95"
                     >
                       {tt("Скопировать на все клипы и слои (")}{shots.length + layers.length - 1})
                     </button>
@@ -7814,7 +7823,7 @@ export function MontageView() {
                 onClick={() => { setCtxMenu(null); it.run() }}
                 className={cn(
                   'flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs transition-colors disabled:pointer-events-none disabled:opacity-40',
-                  it.danger ? 'text-red-400 hover:bg-red-500/15' : 'text-foreground hover:bg-[var(--surface-3)]',
+                  it.danger ? 'text-destructive hover:bg-destructive/15' : 'text-foreground hover:bg-[var(--surface-3)]',
                 )}
               >
                 <span className="whitespace-nowrap font-medium">{it.label}</span>
@@ -7828,7 +7837,7 @@ export function MontageView() {
       {/* (правка 720 v11) подсказка новой длительности при тяге за край клипа */}
       {trimBadge && (
         <div
-          className="pointer-events-none fixed z-[10000] rounded border border-[#A78BFA] bg-black/80 px-1.5 py-0.5 font-mono text-[11px] text-white"
+          className="pointer-events-none fixed z-[10000] rounded border border-mode/40 bg-black/80 px-1.5 py-0.5 font-mono text-[11px] text-white"
           style={{ left: trimBadge.x + 14, top: trimBadge.y + 14 }}
         >
           {tt(trimBadge.text)}

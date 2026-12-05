@@ -77,8 +77,8 @@ function analyze(prompt: string, refsCount: number): Item[] {
 }
 
 const KIND_CLASS = {
-  ok: 'text-emerald-400/90 bg-emerald-500/10 border-emerald-500/20',
-  warn: 'text-amber-300 bg-amber-500/10 border-amber-500/25',
+  ok: 'text-success/90 bg-success/10 border-success/20',
+  warn: 'text-warning bg-warning/10 border-warning/25',
   muted: 'text-muted-foreground bg-[var(--surface-2)]/70 border-border',
 } as const
 

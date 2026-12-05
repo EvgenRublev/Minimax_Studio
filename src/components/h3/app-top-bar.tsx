@@ -140,7 +140,7 @@ function GenerationInfo() {
           </span>
         )}
         {cw && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-cyan-200/90">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-mode/90">
             {t('Окно')} {cw.index}{cw.total > 0 ? `/${cw.total}` : ''}: {t('кадры')} {cw.start}–{cw.end}{cw.frames > 0 ? ` ${t('из')} ${cw.frames}` : ''}
           </span>
         )}
@@ -162,7 +162,7 @@ function GenerationInfo() {
       </div>
       <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-[var(--surface-3)]">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-blue-500 transition-[width] duration-500"
+          className="h-full rounded-full bg-gradient-to-r from-mode/20 to-mode/5 transition-[width] duration-500"
           style={{ width: `${pct}%` }}
         />
       </div>
@@ -175,7 +175,7 @@ export function AppTopBar({ activeTab }: { activeTab?: string }) {
     <header className="relative z-40 flex h-14 w-full shrink-0 items-center border-b border-border bg-[var(--surface-1)]">
       {/* Слева — бренд, ширина совпадает с сайдбаром */}
       <div className="flex h-full w-[240px] shrink-0 items-center gap-2.5 border-r border-border px-4">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg gradient-creative shadow-lg shadow-cyan-500/20">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg gradient-creative shadow-lg ">
           <span className="text-sm font-bold tracking-tight text-white">H3</span>
         </div>
         <div className="flex min-w-0 flex-col">

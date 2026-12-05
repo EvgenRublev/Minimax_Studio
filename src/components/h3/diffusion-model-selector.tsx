@@ -133,7 +133,7 @@ export function DiffusionModelSelector() {
           onClick={() => setExpanded(!expanded)}
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
         >
-          <PackageIcon className={cn('w-4 h-4 shrink-0', isDefault ? 'text-muted-foreground' : 'text-cyan-400')} />
+          <PackageIcon className={cn('w-4 h-4 shrink-0', isDefault ? 'text-muted-foreground' : 'text-mode')} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-xs font-medium text-foreground">{displayName}</span>
             <span className="text-[10px] text-muted-foreground">
@@ -166,7 +166,7 @@ export function DiffusionModelSelector() {
         <div className="space-y-1 px-3.5 py-2.5">
           <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-1)]">
             <div
-              className="h-full rounded-full bg-cyan-400 transition-all duration-200"
+              className="h-full rounded-full bg-mode transition-all duration-200"
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
@@ -186,7 +186,7 @@ export function DiffusionModelSelector() {
               className={cn(
                 'flex w-full items-center gap-2 px-3.5 py-1.5 text-left text-xs transition-colors',
                 selected === m
-                  ? 'bg-cyan-500/10 text-cyan-300'
+                  ? 'bg-mode/10 text-mode'
                   : 'text-foreground/80 hover:bg-[var(--surface-1)]',
               )}
             >
@@ -206,7 +206,7 @@ export function DiffusionModelSelector() {
               type="button"
               onClick={() => handleSelect('')}
               disabled={saving}
-              className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left text-xs text-amber-400/80 transition-colors hover:bg-amber-500/10 hover:text-amber-300"
+              className="flex w-full items-center gap-2 px-3.5 py-1.5 text-left text-xs text-warning/80 transition-colors hover:bg-warning/10 hover:text-warning"
             >
               <RotateCcwIcon className="w-3 h-3 shrink-0" />
               {' '}{t("Вернуть базовую модель")}

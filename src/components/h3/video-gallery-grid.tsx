@@ -717,8 +717,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       className={cn(
                         'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
                         selIndex === 0
-                          ? 'bg-cyan-500/85 text-black border-cyan-100/80'
-                          : 'bg-fuchsia-500/85 text-black border-fuchsia-100/80',
+                          ? 'bg-mode/85 text-black border-white/55'
+                          : 'bg-assistant/85 text-black border-white/55',
                       )}
                       title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
                     >
@@ -754,7 +754,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                     className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
                     title={file.liked ? tt("Убрать из избранного") : tt("В избранное")}
                   >
-                    <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-amber-400 text-warning' : '')} />
+                    <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-[var(--warning)] text-warning' : '')} />
                   </button>
                 )}
                 <button
@@ -872,7 +872,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("В Tile Upscale")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <Grid3x3Icon className="w-4 h-4 shrink-0 text-pink-400" />
+                      <Grid3x3Icon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['tile-upscale'] }} />
                       Tile Upscale
                     </button>
                     <button
@@ -883,7 +883,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Перерисовать лица (вкладка «Face Refine»)")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <ScanFaceIcon className="w-4 h-4 shrink-0 text-lime-400" />
+                      <ScanFaceIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['face-refine'] }} />
                       Face Refine
                     </button>
                     <button
@@ -894,7 +894,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Использовать как контрольное видео (вкладка «ControlNet»)")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <WaypointsIcon className="w-4 h-4 shrink-0 text-orange-400" />
+                      <WaypointsIcon className="w-4 h-4 shrink-0 text-warning" />
                       {' '}{tt("ControlNet (движение)")}
                     </button>
                     <button
@@ -928,7 +928,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("В Монтаж")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <ClapperboardIcon className="w-4 h-4 shrink-0 text-[#A78BFA]" />
+                      <ClapperboardIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.montage }} />
                       {' '}{tt("В Монтаж")}
                     </button>
                     <button
@@ -950,7 +950,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                           setActionsOpenIndex(null)
                         }}
                         title={tt("Удалить")}
-                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-red-500/10 transition-colors text-left"
+                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
                       >
                         <Trash2Icon className="w-4 h-4 shrink-0" />
                         {' '}{tt("Удалить")}

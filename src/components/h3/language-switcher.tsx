@@ -48,8 +48,8 @@ export function LanguageSwitcher() {
           className={cn(
             'h-8 rounded-md border text-xs font-medium transition-colors',
             current === lang
-              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
-              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-cyan-500/30 hover:text-foreground',
+              ? 'border-mode/50 bg-mode/15 text-mode'
+              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-mode/30 hover:text-foreground',
           )}
         >
           {LANG_NAMES[lang]}

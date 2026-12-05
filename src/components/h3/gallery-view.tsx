@@ -344,7 +344,7 @@ export function GalleryView() {
         className={cn(
           'group flex items-center gap-2 px-3 py-2 cursor-pointer border-b border-border/40 transition-colors',
           active ? 'bg-mode/10' : 'hover:bg-white/5',
-          dragOver === key && 'ring-1 ring-violet-400/60 bg-violet-500/15',
+          dragOver === key && 'ring-1 ring-assistant/60 bg-assistant/15',
         )}
       >
         <span className={cn('shrink-0', active ? 'text-mode' : 'text-muted-foreground/60')}>{icon}</span>

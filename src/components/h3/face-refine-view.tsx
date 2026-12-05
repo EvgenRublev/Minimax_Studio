@@ -26,6 +26,10 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { ViewHeader } from '@/components/h3/kit/view'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -358,15 +362,26 @@ export function FaceRefineView() {
     : null
 
   return (
-    <div className="flex h-full w-full min-w-0">
+    <div
+      className="flex h-full w-full min-w-0"
+      // (правка 1197) цветовой код вкладки на корне: от него зависят
+      // подсветки полей, пилюли и активной секции внутри вкладки
+      style={colorVar(MODE_COLOR['face-refine'])}
+    >
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <ScanFaceIcon className="w-4 h-4 text-yellow-400" />
-            <h2 className="text-sm font-semibold text-foreground">Face Refine</h2>
-            <HintIcon text={t("H3 плохо рисует лица, когда голова занимает малую долю кадра. Нода находит лицо, перерисовывает его крупно и вклеивает обратно — остальной кадр остаётся исходным.")} />
-          </div>
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
+            вкладки (MODE_COLOR), а не зашитый жёлтый; подсказка — в actions,
+            группы параметров делит hairline контейнера .ui-stack. */}
+        <ViewHeader
+          compact
+          mode="face-refine"
+          icon={ScanFaceIcon}
+          title={'Face Refine'}
+          actions={<HintIcon text={t("H3 плохо рисует лица, когда голова занимает малую долю кадра. Нода находит лицо, перерисовывает его крупно и вклеивает обратно — остальной кадр остаётся исходным.")} />}
+        />
+
 
           {/* Источник */}
           <div className="space-y-2">
@@ -378,7 +393,7 @@ export function FaceRefineView() {
                 onDrop={dropHandler}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-yellow-400 ring-1 ring-yellow-400/50' : 'border-border',
+                  dragOver ? 'border-warning ring-1 ring-warning/50' : 'border-border',
                 )}
               >
                 <RefPreviewThumb
@@ -399,7 +414,7 @@ export function FaceRefineView() {
                 </RefPreviewThumb>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-foreground truncate">{source.filename}</p>
-                  {uploadingSrc && <p className="text-[10px] text-yellow-400">{t("загрузка…")}</p>}
+                  {uploadingSrc && <p className="text-[10px] text-warning">{t("загрузка…")}</p>}
                 </div>
                 {!busy && (
                   <button onClick={() => setSourceSafe(null)}
@@ -419,7 +434,7 @@ export function FaceRefineView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-yellow-400 bg-yellow-500/10' : 'border-border hover:border-yellow-500/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-warning bg-warning/10' : 'border-border hover:border-warning/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -446,8 +461,8 @@ export function FaceRefineView() {
             {/* (правка 723) Клик по лицу: правило видит только геометрию кадра и
                 в толпе упирается в одно и то же лицо. Точка задаёт цель напрямую. */}
             {facePoint ? (
-              <div className="flex items-center gap-2 rounded-lg border border-yellow-500/40 bg-yellow-500/10 p-2">
-                <CrosshairIcon className="w-4 h-4 text-yellow-400 shrink-0" />
+              <div className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning/10 p-2">
+                <CrosshairIcon className="w-4 h-4 text-warning shrink-0" />
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-foreground">{t("Лицо выбрано кликом")}</p>
                   <p className="text-[10px] text-muted-foreground font-mono">
@@ -458,7 +473,7 @@ export function FaceRefineView() {
                   <div className="flex items-center gap-1.5 shrink-0">
                     <button
                       onClick={() => setPickOpen(true)}
-                      className="text-[10px] text-yellow-400 hover:text-yellow-300"
+                      className="text-[10px] text-warning hover:text-warning"
                     >
                       {t("изменить")}
                     </button>
@@ -480,7 +495,7 @@ export function FaceRefineView() {
                 type="button"
                 onClick={() => setPickOpen(true)}
                 disabled={!source || busy}
-                className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground hover:border-yellow-500/40 hover:bg-[var(--surface-2)] transition-all disabled:opacity-50"
+                className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-border px-3 py-2 text-xs text-muted-foreground hover:border-warning/40 hover:bg-[var(--surface-2)] transition-all disabled:opacity-50"
                 title={t("Открыть кадр исходника и кликнуть по нужному лицу")}
               >
                 <CrosshairIcon className="w-3.5 h-3.5" />
@@ -533,7 +548,7 @@ export function FaceRefineView() {
                 </SelectContent>
               </Select>
               {identityOverridesSelection && (
-                <p className="text-[10px] leading-snug text-yellow-400/90">
+                <p className="text-[10px] leading-snug text-warning/90">
                   {t("Выбран референс конкретного человека — нода использует его, а правило и номер в рейтинге игнорируются. Чтобы вернуть правило, уберите фото референса.")}
                 </p>
               )}
@@ -558,7 +573,7 @@ export function FaceRefineView() {
                     // (правка 723) С точкой клика фото в воркфлоу не идёт.
                     facePoint && 'opacity-60',
                     // (правка 780) Дроп нового фото поверх карточки заменяет референс.
-                    refDragOver ? 'border-yellow-400 ring-1 ring-yellow-400/50' : 'border-border',
+                    refDragOver ? 'border-warning ring-1 ring-warning/50' : 'border-border',
                   )}>
                   {identityPreview && (
                     // (правка 908) Фото человека получило тот же просмотрщик,
@@ -598,7 +613,7 @@ export function FaceRefineView() {
                     {/* (правка 908) подпись: фото уже обрезано */}
                     {identityRef.originalName && (
                       <span
-                        className="ml-1 text-[9px] text-yellow-400/80"
+                        className="ml-1 text-[9px] text-warning/80"
                         title={t("Фото обрезано — оригинал сохранён в ComfyUI input/")}
                       >
                         {t("кроп")}
@@ -624,7 +639,7 @@ export function FaceRefineView() {
                   disabled={busy}
                   className={cn(
                     'w-full flex items-center justify-center gap-2 rounded-lg border border-dashed px-3 py-2 text-xs text-muted-foreground transition-all disabled:opacity-50',
-                    refDragOver ? 'border-yellow-400 bg-yellow-500/10' : 'border-border hover:border-yellow-500/40 hover:bg-[var(--surface-2)]',
+                    refDragOver ? 'border-warning bg-warning/10' : 'border-border hover:border-warning/40 hover:bg-[var(--surface-2)]',
                   )}
                 >
                   {uploadingRef
@@ -646,7 +661,7 @@ export function FaceRefineView() {
               />
               {/* (правка 1013) Точка и фото теперь работают вместе. */}
               {facePoint && identityRef && (
-                <p className="text-[10px] text-cyan-300/90 leading-snug">
+                <p className="text-[10px] text-mode/90 leading-snug">
                   {t("Точка задаёт, кого вести на выбранном кадре; референс помогает удерживать этого человека дальше.")}
                 </p>
               )}
@@ -717,7 +732,7 @@ export function FaceRefineView() {
           <label
             className={cn(
               'flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5 transition-all',
-              busy ? 'opacity-60' : 'cursor-pointer hover:border-yellow-500/40',
+              busy ? 'opacity-60' : 'cursor-pointer hover:border-warning/40',
             )}
           >
             <input
@@ -725,7 +740,7 @@ export function FaceRefineView() {
               checked={params.audioGuide}
               onChange={(e) => patchParams({ audioGuide: e.target.checked })}
               disabled={busy}
-              className="mt-0.5 accent-yellow-400"
+              className="mt-0.5 accent-[var(--warning)]"
             />
             <span className="space-y-0.5">
               <span className="block text-xs font-medium text-foreground">
@@ -742,7 +757,7 @@ export function FaceRefineView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-yellow-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-warning/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{t("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>
@@ -841,7 +856,7 @@ export function FaceRefineView() {
                   className={cn(
                     'flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5 transition-all',
                     fallbackAvailable === true && !busy
-                      ? 'cursor-pointer hover:border-yellow-500/40'
+                      ? 'cursor-pointer hover:border-warning/40'
                       : 'opacity-60',
                   )}
                 >
@@ -850,7 +865,7 @@ export function FaceRefineView() {
                     checked={params.fallback && fallbackAvailable === true}
                     onChange={(e) => patchParams({ fallback: e.target.checked })}
                     disabled={busy || fallbackAvailable !== true}
-                    className="mt-0.5 accent-yellow-400"
+                    className="mt-0.5 accent-[var(--warning)]"
                   />
                   <span className="space-y-0.5">
                     <span className="block text-xs font-medium text-foreground">

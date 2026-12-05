@@ -181,9 +181,9 @@ export function VoiceInputButton({
           ? 'absolute bottom-2 right-2 z-10 h-8 w-8 shadow-sm backdrop-blur-sm'
           : 'h-8 w-8',
         recording
-          ? 'border-red-500/60 bg-red-500/20 text-red-300 animate-pulse'
+          ? 'border-destructive/60 bg-destructive/20 text-destructive animate-pulse'
           : processing
-            ? 'border-amber-500/50 bg-amber-500/15 text-amber-300 cursor-wait'
+            ? 'border-warning/50 bg-warning/15 text-warning cursor-wait'
             : 'border-border bg-[var(--surface-2)]/80 text-muted-foreground hover:text-foreground hover:bg-[var(--surface-3)]',
         disabled && 'opacity-40 cursor-not-allowed',
         className,

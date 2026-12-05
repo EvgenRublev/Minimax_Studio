@@ -266,16 +266,16 @@ export function VideoCompareDialog({ a, b, onClose }: VideoCompareDialogProps) {
     <div className="fixed inset-0 z-[400] flex flex-col bg-black/95 backdrop-blur-sm">
       {/* ── Шапка ── */}
       <div className="shrink-0 flex items-center gap-3 px-4 py-2.5 border-b border-white/10">
-        <ArrowLeftRightIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+        <ArrowLeftRightIcon className="w-4 h-4 text-mode shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-white leading-tight">{tt("Сравнение до / после")}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-white/60">
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0 rounded bg-cyan-500/20 border border-cyan-400/40 px-1 text-[10px] font-bold text-cyan-300">A</span>
+              <span className="shrink-0 rounded bg-mode/20 border border-mode/40 px-1 text-[10px] font-bold text-mode">A</span>
               <span className="truncate max-w-[42vw]">{a.filename}</span>
             </span>
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0 rounded bg-fuchsia-500/20 border border-fuchsia-400/40 px-1 text-[10px] font-bold text-fuchsia-300">B</span>
+              <span className="shrink-0 rounded bg-assistant/20 border border-assistant/40 px-1 text-[10px] font-bold text-assistant">B</span>
               <span className="truncate max-w-[42vw]">{b.filename}</span>
             </span>
           </div>
@@ -347,11 +347,11 @@ export function VideoCompareDialog({ a, b, onClose }: VideoCompareDialogProps) {
         </div>
 
         {/* Подписи A/B прямо на кадре */}
-        <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-cyan-300 border border-cyan-400/40 pointer-events-none">
+        <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-mode border border-mode/40 pointer-events-none">
           <span className="text-[10px]">A</span>
           <span className="max-w-[30vw] truncate text-white/80">{shortName(a.filename)}</span>
         </span>
-        <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-fuchsia-300 border border-fuchsia-400/40 pointer-events-none">
+        <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-assistant border border-assistant/40 pointer-events-none">
           <span className="text-[10px]">B</span>
           <span className="max-w-[30vw] truncate text-white/80">{shortName(b.filename)}</span>
         </span>
@@ -444,7 +444,7 @@ export function VideoCompareDialog({ a, b, onClose }: VideoCompareDialogProps) {
             step={1 / FPS}
             value={Math.min(time, duration || 0)}
             onChange={(e) => seek(Number(e.target.value))}
-            className="flex-1 min-w-0 h-1 accent-cyan-400 cursor-pointer"
+            className="flex-1 min-w-0 h-1 accent-[var(--primary)] cursor-pointer"
             title={tt("Позиция в видео")}
           />
 

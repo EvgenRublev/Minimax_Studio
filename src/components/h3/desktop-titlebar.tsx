@@ -43,7 +43,7 @@ function CaptionButton({
       className={
         'h3-no-drag h-full w-11 flex items-center justify-center text-[#8b8b94] transition-colors ' +
         (danger
-          ? 'hover:bg-red-500/80 hover:text-white'
+          ? 'hover:bg-destructive/80 hover:text-white'
           : 'hover:bg-white/10 hover:text-white')
       }
     >
@@ -87,7 +87,7 @@ export function DesktopTitleBar() {
           type="button"
           onClick={() => api.close()}
           title={t("Закрыть")}
-          className="h3-no-drag h-7 w-8 mr-1 flex items-center justify-center rounded-md text-[#8b8b94] hover:bg-red-500/80 hover:text-white transition-colors"
+          className="h3-no-drag h-7 w-8 mr-1 flex items-center justify-center rounded-md text-[#8b8b94] hover:bg-destructive/80 hover:text-white transition-colors"
         >
           <XIcon className="w-3.5 h-3.5" />
         </button>

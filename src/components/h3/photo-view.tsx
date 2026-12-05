@@ -42,7 +42,6 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
-import { Separator } from '@/components/ui/separator'
 import {
   Select,
   SelectContent,
@@ -499,7 +498,6 @@ export function PhotoView() {
           {/* (правка 1190) Переключателя «Качество прохода» (Драфт/Полное) здесь
               больше нет: картинка всегда делается двумя проходами. */}
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Разрешение: качество + соотношение (+ свободное разрешение) */}
           <div className="grid grid-cols-2 gap-2">
@@ -579,7 +577,6 @@ export function PhotoView() {
             />
           </div>
 
-          <Separator className="bg-border opacity-50" />
 
           {/* Референсы — (правка 1190) в режиме «Текст» секции нет целиком:
               картинки-референсы и правка ими живут только в режиме «Референсы». */}
@@ -813,7 +810,7 @@ export function PhotoView() {
 
       {/* ══════════ RIGHT: промпт и результаты ══════════ */}
       <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface-1)]">
-        <div className="p-5 pb-3 space-y-3 aurora-bg overflow-hidden flex flex-col shrink-0">
+        <div className="p-5 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
           <div className="space-y-2 flex flex-col">
             <div className="flex items-center justify-between shrink-0">
               <Label className="text-sm font-medium text-foreground flex items-center gap-2">

@@ -46,6 +46,10 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { Pill, ViewHeader } from '@/components/h3/kit/view'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -290,7 +294,7 @@ function OptToggle({ label, checked, onChange }: {
       <span
         className={cn(
           'relative h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors',
-          checked ? 'bg-violet-500' : 'bg-muted-foreground/30',
+          checked ? 'bg-assistant' : 'bg-muted-foreground/30',
         )}
       >
         <span
@@ -706,7 +710,7 @@ export function UpscaleView() {
     <button
       type="button"
       onClick={onToggle}
-      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-violet-500/30 transition-all text-left"
+      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-assistant/30 transition-all text-left"
     >
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
       <span className={cn('text-[10px] text-muted-foreground transition-transform', open && 'rotate-180')}>▼</span>
@@ -716,22 +720,20 @@ export function UpscaleView() {
   /* ───────────────────────────────────────────────────────────── */
 
   return (
-    <div className="flex-1 flex min-h-0">
+    <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.upscale)}>
       {/* LEFT: панель параметров (как во вкладке «Генерация»; правка 472 — фон surface-1, как у Refine/Tile/FPS) */}
       <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {/* Header */}
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2 min-w-0">
-              <SparklesIcon className="w-4 h-4 text-violet-400 shrink-0" />
-              <h2 className="text-sm font-semibold text-foreground truncate">{tt("Параметры")}</h2>
-            </div>
-            <Badge className="text-[10px] bg-violet-500/15 text-violet-400 border-violet-500/30 hover:bg-violet-500/15">
-              DLSS 5
-            </Badge>
-          </div>
-
-          <Separator className="bg-border opacity-50" />
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
+            вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
+            в actions, группы параметров делит hairline контейнера .ui-stack. */}
+        <ViewHeader
+          compact
+          mode="upscale"
+          icon={SparklesIcon}
+          title={tt("Параметры")}
+          actions={<Pill>DLSS 5</Pill>}
+        />
 
           {/* Сервис — всегда виден, не сворачивается */}
           <div
@@ -740,13 +742,13 @@ export function UpscaleView() {
           >
             <div className="flex items-center justify-between gap-2">
               {disabled ? (
-                <span className="text-xs font-medium text-red-300">{tt("Вкладка отключена")}</span>
+                <span className="text-xs font-medium text-destructive">{tt("Вкладка отключена")}</span>
               ) : svcRunning ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> {' '}{tt("сервис запущен")}
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-success">
+                  <span className="w-1.5 h-1.5 rounded-full bg-success" /> {' '}{tt("сервис запущен")}
                 </span>
               ) : svcStarting ? (
-                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-amber-300">
+                <span className="inline-flex items-center gap-1.5 text-xs font-medium text-warning">
                   <Loader2Icon className="w-3 h-3 animate-spin" /> {' '}{tt("запуск…")}
                 </span>
               ) : (
@@ -778,7 +780,7 @@ export function UpscaleView() {
 
             {/* (правка 77) Живая строка лога моста во время запуска. */}
             {(svcStarting || startBusy) && (
-              <p className="text-xs text-amber-300/80 flex items-start gap-1.5 min-w-0">
+              <p className="text-xs text-warning/80 flex items-start gap-1.5 min-w-0">
                 <Loader2Icon className="w-3.5 h-3.5 shrink-0 animate-spin" />
                 <span className="truncate" title={startLog ?? undefined}>
                   {startLog ?? tt("Подготовка рантайма DLSS…")}
@@ -787,7 +789,7 @@ export function UpscaleView() {
             )}
 
             {svcError && (
-              <p className="text-xs text-red-300 break-words flex items-start gap-1.5">
+              <p className="text-xs text-destructive break-words flex items-start gap-1.5">
                 <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                 <span className="break-words">{svcError}</span>
               </p>
@@ -795,7 +797,7 @@ export function UpscaleView() {
 
             <div className="flex flex-wrap gap-1.5">
               {svcRunning && runtimeReady && (
-                <Badge className="bg-violet-500/10 text-violet-300 border-violet-500/30 text-[10px]">
+                <Badge className="bg-assistant/10 text-assistant border-assistant/30 text-[10px]">
                   {tt("рантайм готов")}
                 </Badge>
               )}
@@ -805,7 +807,7 @@ export function UpscaleView() {
                 </Badge>
               )}
               {svcRunning && !runtimeReady && !runtimeError && (
-                <Badge className="bg-amber-500/10 text-amber-300 border-amber-500/30 text-[10px]">
+                <Badge className="bg-warning/10 text-warning border-warning/30 text-[10px]">
                   <Loader2Icon className="w-3 h-3 animate-spin" /> {' '}{tt("подготовка рантайма…")}
                 </Badge>
               )}
@@ -856,7 +858,7 @@ export function UpscaleView() {
           {isBusy ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-violet-300 inline-flex items-center gap-1.5">
+                <span className="font-medium text-assistant inline-flex items-center gap-1.5">
                   <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
                   {job?.status === 'queued' ? tt("В очереди…") : tt("Идёт обработка…")}
                 </span>
@@ -881,7 +883,7 @@ export function UpscaleView() {
             </div>
           ) : job?.status === 'done' ? (
             <div className="space-y-1.5">
-              <div className="flex items-center gap-2 text-sm font-medium text-emerald-300">
+              <div className="flex items-center gap-2 text-sm font-medium text-success">
                 <CheckCircle2Icon className="w-4 h-4" /> {' '}{tt("Готово")}
               </div>
               {/* (правка 77) Скачивание убрано: результат в общей галерее. */}
@@ -891,10 +893,10 @@ export function UpscaleView() {
             </div>
           ) : job?.status === 'error' ? (
             <div className="space-y-1">
-              <div className="flex items-center gap-2 text-sm font-medium text-red-300">
+              <div className="flex items-center gap-2 text-sm font-medium text-destructive">
                 <AlertTriangleIcon className="w-4 h-4" /> {' '}{tt("Ошибка")}
               </div>
-              <p className="text-xs text-red-300/80 break-words">{tt(job.error ?? '')}</p>
+              <p className="text-xs text-destructive/80 break-words">{tt(job.error ?? '')}</p>
             </div>
           ) : job?.status === 'cancelled' ? (
             <p className="text-xs text-muted-foreground">{tt("Обработка отменена.")}</p>
@@ -909,7 +911,7 @@ export function UpscaleView() {
                 <Button
                   onClick={() => cancel()}
                   disabled={cancelBusy}
-                  className="flex-1 h-9 gap-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-xs font-semibold"
+                  className="flex-1 h-9 gap-1.5 bg-destructive/15 hover:bg-destructive/25 text-destructive border border-destructive/30 text-xs font-semibold"
                 >
                   <SquareIcon className="w-3.5 h-3.5 fill-current" />
                   {cancelBusy ? tt("Отмена…") : tt("Остановить")}
@@ -919,7 +921,7 @@ export function UpscaleView() {
                   disabled={!canRun}
                   title={tt("Добавить ещё в очередь")}
                   aria-label={tt("Добавить ещё в очередь")}
-                  className="h-9 w-11 shrink-0 px-0 gap-0.5 bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-cyan-300 border border-cyan-500/30 text-xs font-bold disabled:opacity-40"
+                  className="h-9 w-11 shrink-0 px-0 gap-0.5 bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-mode border border-mode/30 text-xs font-bold disabled:opacity-40"
                 >
                   <PlusIcon className="w-3.5 h-3.5" />
                   1
@@ -934,7 +936,7 @@ export function UpscaleView() {
                     ? tt("Запустить обработку (DLSS 5)")
                     : tt("Сначала загрузите видео")
                 }
-                className="w-full h-9 gap-1.5 bg-gradient-to-r from-violet-500 to-fuchsia-600 hover:from-violet-400 hover:to-fuchsia-500 text-white border-0 text-xs font-semibold shadow-lg shadow-violet-500/20 disabled:opacity-50"
+                className="w-full h-9 gap-1.5 ui-btn--primary border-0 text-xs font-semibold shadow-lg  disabled:opacity-50"
               >
                 <PlayIcon className="w-3.5 h-3.5" />
                 {tt("Запустить")}
@@ -947,13 +949,13 @@ export function UpscaleView() {
       {/* RIGHT: режим + файл + CTA, снизу — общая галерея */}
       <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface-1)]">
         {/* Card — режим обработки + загрузка + CTA (аналог карточки промпта) */}
-        <div className="p-5 pb-3 space-y-3 aurora-bg overflow-hidden flex flex-col shrink-0">
+        <div className="p-5 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
           <div className="flex items-center justify-between shrink-0">
             <Label
               className="text-sm font-medium text-foreground flex items-center gap-2"
               title={tt("Загрузите видео, выберите режим и нажмите «Запустить». Результат появится в общей галерее справа.")}
             >
-              <SparklesIcon className="w-4 h-4 text-violet-400" />
+              <SparklesIcon className="w-4 h-4 text-assistant" />
               {' '}{tt("Режим обработки")}
             </Label>
             <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
@@ -962,7 +964,7 @@ export function UpscaleView() {
           </div>
 
           {disabled && (
-            <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 flex items-center gap-2">
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive flex items-center gap-2">
               <AlertTriangleIcon className="w-3.5 h-3.5 shrink-0" />
               {' '}{tt("Вкладка отключена: config.ini → [upscale] enabled=1")}
             </div>
@@ -978,11 +980,11 @@ export function UpscaleView() {
                 className={cn(
                   'rounded-lg border px-3 py-2.5 text-left transition-colors',
                   tab === m.id
-                    ? 'border-violet-500/60 bg-violet-500/10'
+                    ? 'border-assistant/60 bg-assistant/10'
                     : 'border-input bg-[var(--surface-2)]/50 hover:bg-accent/50',
                 )}
               >
-                <div className={cn('text-sm font-medium', tab === m.id ? 'text-violet-200' : 'text-foreground/90')}>
+                <div className={cn('text-sm font-medium', tab === m.id ? 'text-assistant' : 'text-foreground/90')}>
                   {tt(m.label)}
                 </div>
                 <div className="text-xs text-muted-foreground mt-0.5">{tt(m.hint)}</div>
@@ -1000,7 +1002,7 @@ export function UpscaleView() {
             onDrop={onDrop}
             className={cn(
               'rounded-xl border border-dashed p-4 transition-colors',
-              dragOver ? 'border-violet-500 bg-violet-500/10' : 'border-input',
+              dragOver ? 'border-assistant bg-assistant/10' : 'border-input',
             )}
           >
             {!file ? (
@@ -1010,7 +1012,7 @@ export function UpscaleView() {
                   {tt("Перетащите видео сюда — можно прямо с превьюшки в галерее — или")}{' '}
                   <button
                     type="button"
-                    className="text-violet-300 underline underline-offset-2 hover:text-violet-200"
+                    className="text-assistant underline underline-offset-2 hover:text-assistant"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || isBusy}
                   >
@@ -1045,7 +1047,7 @@ export function UpscaleView() {
                       className="flex items-center gap-2 text-left min-w-0 group"
                       title={tt("Открыть файл во весь экран")}
                     >
-                      <FileVideoIcon className="w-4 h-4 text-violet-300 shrink-0" />
+                      <FileVideoIcon className="w-4 h-4 text-assistant shrink-0" />
                       <span className="text-sm font-medium truncate group-hover:underline">
                         {file.name}
                       </span>
@@ -1058,9 +1060,9 @@ export function UpscaleView() {
                     {probe && probe.duration ? <span>{humanDuration(probe.duration)}</span> : null}
                     {probe?.frames && <span>{probe.frames} {' '}{tt("кадров")}</span>}
                     {probe?.codec && <span className="font-mono">{probe.codec}</span>}
-                    {probe?.hdr ? <span className="text-amber-300">HDR</span> : null}
+                    {probe?.hdr ? <span className="text-warning">HDR</span> : null}
                     {/* (правка 727) Куда ляжет результат: папка источника. */}
-                    <span className="text-violet-300/90">
+                    <span className="text-assistant/90">
                       {tt("Результат:")}{' '} {file.subfolder ? tt("папка «{{p1}}»", { p1: file.subfolder }) : tt("общая папка")}
                     </span>
                   </div>
@@ -1110,12 +1112,12 @@ export function UpscaleView() {
                 </Badge>
               )}
               {svcRunning && runtimeReady && (
-                <Badge className="bg-violet-500/10 text-violet-300 border-violet-500/30 text-[10px]">
+                <Badge className="bg-assistant/10 text-assistant border-assistant/30 text-[10px]">
                   {tt("готово к работе")}
                 </Badge>
               )}
               {svcRunning && !runtimeReady && (
-                <Badge className="bg-amber-500/10 text-amber-300 border-amber-500/30 text-[10px]">
+                <Badge className="bg-warning/10 text-warning border-warning/30 text-[10px]">
                   <Loader2Icon className="w-3 h-3 animate-spin" /> {' '}{tt("ждём рантайм DLSS…")}
                 </Badge>
               )}

@@ -182,7 +182,7 @@ export function ModelMigrationPanel() {
               <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-foreground/80">
                 <input
                   type="checkbox"
-                  className="h-3.5 w-3.5 accent-cyan-500"
+                  className="h-3.5 w-3.5 accent-[var(--primary)]"
                   checked={selModels}
                   onChange={(e) => setSelModels(e.target.checked)}
                   disabled={migrating}
@@ -192,7 +192,7 @@ export function ModelMigrationPanel() {
               <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-foreground/80">
                 <input
                   type="checkbox"
-                  className="h-3.5 w-3.5 accent-cyan-500"
+                  className="h-3.5 w-3.5 accent-[var(--primary)]"
                   checked={selInput}
                   onChange={(e) => setSelInput(e.target.checked)}
                   disabled={migrating}
@@ -202,7 +202,7 @@ export function ModelMigrationPanel() {
               <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-foreground/80">
                 <input
                   type="checkbox"
-                  className="h-3.5 w-3.5 accent-cyan-500"
+                  className="h-3.5 w-3.5 accent-[var(--primary)]"
                   checked={selOutput}
                   onChange={(e) => setSelOutput(e.target.checked)}
                   disabled={migrating}
@@ -212,7 +212,7 @@ export function ModelMigrationPanel() {
               <label className="flex cursor-pointer select-none items-center gap-1.5 text-xs text-foreground/80">
                 <input
                   type="checkbox"
-                  className="h-3.5 w-3.5 accent-cyan-500"
+                  className="h-3.5 w-3.5 accent-[var(--primary)]"
                   checked={selData}
                   onChange={(e) => setSelData(e.target.checked)}
                   disabled={migrating}
@@ -270,12 +270,12 @@ function CategoryCard({ label, cat, unit = 'файлов' }: { label: string; ca
     <div className="space-y-1.5 rounded-md border border-border/60 bg-[var(--surface-1)] p-2.5">
       <div className="flex items-center gap-2 text-xs">
         {cat.found ? (
-          <CheckCircleIcon className="w-3.5 h-3.5 text-emerald-500" />
+          <CheckCircleIcon className="w-3.5 h-3.5 text-success" />
         ) : (
-          <AlertTriangleIcon className="w-3.5 h-3.5 text-amber-500" />
+          <AlertTriangleIcon className="w-3.5 h-3.5 text-warning" />
         )}
         <span className="font-medium text-foreground/90">{label}</span>
-        <span className={cn('ml-auto text-xs', cat.found ? 'text-emerald-500' : 'text-amber-500')}>
+        <span className={cn('ml-auto text-xs', cat.found ? 'text-success' : 'text-warning')}>
           {cat.found ? t("Готово") : t("Не найдено")}
         </span>
       </div>
@@ -289,22 +289,22 @@ function CategoryCard({ label, cat, unit = 'файлов' }: { label: string; ca
             </p>
           )}
           <p>
-            {t("Перенесено")}{' '} {unit}: <span className="text-emerald-400 font-medium">{cat.moved}</span>
+            {t("Перенесено")}{' '} {unit}: <span className="text-success font-medium">{cat.moved}</span>
             {cat.renamed > 0 && (
               <>
                 {' · '}
-                {' '}{t("Под новым именем:")}{' '} <span className="text-sky-400 font-medium">{cat.renamed}</span>
+                {' '}{t("Под новым именем:")}{' '} <span className="text-mode font-medium">{cat.renamed}</span>
               </>
             )}
             {' · '}
-            {' '}{t("Дубликатов пропущено:")}{' '} <span className="text-amber-400 font-medium">{cat.skipped}</span>
+            {' '}{t("Дубликатов пропущено:")}{' '} <span className="text-warning font-medium">{cat.skipped}</span>
           </p>
           {cat.errors.length > 0 && (
             <>
-              <p className="text-red-400">{t("Ошибок:")}{' '} {cat.errors.length}</p>
+              <p className="text-destructive">{t("Ошибок:")}{' '} {cat.errors.length}</p>
               <ul className="list-disc pl-4 space-y-0.5 max-h-24 overflow-y-auto">
                 {cat.errors.map((e, i) => (
-                  <li key={i} className="text-red-300/80 text-xs break-all">{e}</li>
+                  <li key={i} className="text-destructive/80 text-xs break-all">{e}</li>
                 ))}
               </ul>
             </>
@@ -312,7 +312,7 @@ function CategoryCard({ label, cat, unit = 'файлов' }: { label: string; ca
         </div>
       ) : (
         cat.errors.length > 0 && (
-          <p className="text-xs text-amber-400">{cat.errors[0]}</p>
+          <p className="text-xs text-warning">{cat.errors[0]}</p>
         )
       )}
     </div>

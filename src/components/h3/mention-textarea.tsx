@@ -81,14 +81,14 @@ export function renderHighlightedPrompt(text: string): React.ReactNode[] {
     }
     if (/^<Subject \d+>$/.test(p)) {
       return (
-        <span key={i} className="rounded bg-pink-500/25 text-pink-200">
+        <span key={i} className="rounded bg-kind-subject/25 text-kind-subject">
           {p}
         </span>
       )
     }
     if (/^<(?:Scene|Location) \d+>$/.test(p)) {
       return (
-        <span key={i} className="rounded bg-sky-500/25 text-sky-200">
+        <span key={i} className="rounded bg-kind-scene/25 text-kind-scene">
           {p}
         </span>
       )
@@ -710,7 +710,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
             <div
               className={cn(
                 'w-10 h-0.5 rounded-full transition-colors',
-                isResizing ? 'bg-cyan-400' : isHovering ? 'bg-cyan-400/60' : 'bg-transparent',
+                isResizing ? 'bg-mode' : isHovering ? 'bg-mode/60' : 'bg-transparent',
               )}
             />
           </div>

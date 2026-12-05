@@ -148,7 +148,7 @@ export function FacePickDialog({
       <DialogContent className="sm:max-w-[900px] max-h-[92vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm">
-            <CrosshairIcon className="w-4 h-4 text-yellow-400" />
+            <CrosshairIcon className="w-4 h-4 text-warning" />
             {' '}{tt("Кого перерисовывать")}
           </DialogTitle>
           <DialogDescription className="text-xs">
@@ -187,8 +187,8 @@ export function FacePickDialog({
                 className="absolute -translate-x-1/2 -translate-y-1/2 pointer-events-none"
                 style={markerPct}
               >
-                <span className="absolute -inset-3 rounded-full border-2 border-yellow-400" />
-                <span className="absolute left-1/2 top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-yellow-400" />
+                <span className="absolute -inset-3 rounded-full border-2 border-warning" />
+                <span className="absolute left-1/2 top-1/2 w-2 h-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-warning" />
               </div>
             )}
           </div>
@@ -197,7 +197,7 @@ export function FacePickDialog({
         {/* Таймлайн и кадр */}
         <div className="space-y-1">
           {loadFailed && (
-            <p className="text-[10px] text-yellow-400">
+            <p className="text-[10px] text-warning">
               {tt("Браузер не открыл этот файл (контейнер не читается) — выберите лицо правилом в панели слева.")}
             </p>
           )}
@@ -208,12 +208,12 @@ export function FacePickDialog({
             step={1 / (fps > 0 ? fps : 24)}
             value={Math.min(time, duration || 0)}
             onChange={(e) => seek(parseFloat(e.target.value))}
-            className="w-full accent-yellow-400"
+            className="w-full accent-[var(--warning)]"
             aria-label={tt("Позиция в ролике")}
           />
           <div className="flex items-center justify-between text-[10px] text-muted-foreground font-mono">
             <span>{fmtTime(time)} / {fmtTime(duration)}</span>
-            <span className="text-yellow-400">
+            <span className="text-warning">
               {tt("кадр")}{' '} {frameOf(time)}{frames > 0 ? tt("из {{p1}}", { p1: frames }) : ''}
               {marker ? tt("· точка на кадре {{p1}}", { p1: marker.frame }) : ''}
             </span>
@@ -246,7 +246,7 @@ export function FacePickDialog({
           <Button
             size="sm"
             onClick={() => onOpenChange(false)}
-            className="h-8 px-4 text-xs bg-yellow-500 hover:bg-yellow-400 text-black border-0 font-medium"
+            className="h-8 px-4 text-xs bg-warning hover:bg-warning text-black border-0 font-medium"
           >
             {tt("Готово")}
           </Button>

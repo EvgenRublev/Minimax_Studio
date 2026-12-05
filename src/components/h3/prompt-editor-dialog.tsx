@@ -220,7 +220,7 @@ export function PromptEditorDialog({
               type="button"
               onClick={handleImprove}
               title={tt("Отправить в LLM-ассистент с указанием, что именно изменить")}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-gradient-to-r from-violet-500/20 to-fuchsia-500/20 text-violet-300 border border-violet-500/30 hover:from-violet-500/30 hover:to-fuchsia-500/30 transition-colors"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium bg-assistant/10 text-assistant border border-assistant/30 hover:from-assistant/20 hover:to-assistant/5 transition-colors"
             >
               <WandSparklesIcon className="w-3.5 h-3.5" />
               {' '}{tt("Исправить промпт")}
@@ -257,7 +257,7 @@ export function PromptEditorDialog({
               <Button
                 size="sm"
                 onClick={handleSaveAndRun}
-                className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white border-0 font-semibold"
+                className="bg-[var(--primary)] hover:bg-[var(--primary)]/90 text-white border-0 font-semibold"
                 title="Ctrl+Enter"
               >
                 {tt("Сохранить и запустить")}
@@ -506,7 +506,7 @@ export function PromptEditorDialog({
               }}
               rows={4}
               placeholder={tt("Например: сделай камеру статичной, убери дождь, реплику героя — короче…")}
-              className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-violet-500/50"
+              className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-assistant/50"
             />
             <p className="text-[10px] text-muted-foreground/70 leading-relaxed">
               {tt("Промпт и ваше задание уйдут в чат ассистента этой вкладки — ответ можно будет вставить обратно кнопкой «В промпт». Ctrl+Enter — отправить, Esc — отмена.")}
@@ -519,7 +519,7 @@ export function PromptEditorDialog({
                 size="sm"
                 onClick={submitFix}
                 disabled={!fixText.trim()}
-                className="gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25 hover:border-violet-500/50 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                className="gap-1.5 rounded-lg border border-assistant/30 bg-assistant/15 text-assistant hover:bg-assistant/25 hover:border-assistant/50 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <WandSparklesIcon className="w-3.5 h-3.5" />
                 {' '}{tt("Отправить ассистенту")}
@@ -574,7 +574,7 @@ export function PromptFixButton({
       type="button"
       onClick={onFix}
       title={tt("Исправить промпт с ассистентом: напишите, что изменить — промпт и задание уйдут в чат")}
-      className="p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-violet-300 hover:text-violet-200 transition-colors border border-violet-500/30 backdrop-blur-sm"
+      className="p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-assistant hover:text-assistant transition-colors border border-assistant/30 backdrop-blur-sm"
     >
       <WandSparklesIcon className="w-3.5 h-3.5" />
     </button>
@@ -697,7 +697,7 @@ export function PromptFixDialog({
             }}
             rows={4}
             placeholder={tt("Например: сделай камеру статичной, убери дождь, реплику героя — короче…")}
-            className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-violet-500/50"
+            className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-assistant/50"
           />
           <p className="text-[10px] text-muted-foreground/70 leading-relaxed">
             {hint ?? 'Промпт и ваше задание уйдут в чат ассистента этой вкладки — ответ можно будет вставить обратно кнопкой «В промпт». Ctrl+Enter — отправить, Esc — отмена.'}
@@ -710,7 +710,7 @@ export function PromptFixDialog({
               size="sm"
               onClick={submit}
               disabled={!text.trim()}
-              className="gap-1.5 rounded-lg border border-violet-500/30 bg-violet-500/15 text-violet-200 hover:bg-violet-500/25 hover:border-violet-500/50 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              className="gap-1.5 rounded-lg border border-assistant/30 bg-assistant/15 text-assistant hover:bg-assistant/25 hover:border-assistant/50 font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
               <WandSparklesIcon className="w-3.5 h-3.5" />
               {' '}{tt("Отправить ассистенту")}

@@ -79,7 +79,7 @@ function CopyButton({ text, label = 'Скопировать' }: { text: string; 
         setTimeout(() => setDone(false), 2000)
       }}
     >
-      {done ? <CheckIcon className="w-3.5 h-3.5 text-emerald-400" /> : <CopyIcon className="w-3.5 h-3.5" />}
+      {done ? <CheckIcon className="w-3.5 h-3.5 text-success" /> : <CopyIcon className="w-3.5 h-3.5" />}
       {tt(label)}
     </Button>
   )
@@ -102,7 +102,7 @@ function Section({
   return (
     <section className="space-y-3">
       <div className="flex items-start gap-3">
-        <span className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center shrink-0 text-cyan-400">
+        <span className="w-8 h-8 rounded-lg bg-mode/10 border border-mode/25 flex items-center justify-center shrink-0 text-mode">
           {icon}
         </span>
         <div>
@@ -132,12 +132,12 @@ function PromptSample({ text, note }: { text: string; note?: string }) {
             const isAudio = p.startsWith('<Audio')
             const isSubject = p.startsWith('<Subject')
             const cls = isVideo
-              ? 'bg-cyan-500/15 text-cyan-300'
+              ? 'bg-kind-video/15 text-kind-video'
               : isAudio
-                ? 'bg-emerald-500/15 text-emerald-300'
+                ? 'bg-kind-audio/15 text-kind-audio'
                 : isSubject
-                  ? 'bg-pink-500/15 text-pink-300'
-                  : 'bg-purple-500/15 text-purple-300'
+                  ? 'bg-kind-subject/15 text-kind-subject'
+                  : 'bg-kind-image/15 text-kind-image'
             return (
               <span key={i} className={cn('px-1.5 py-0.5 rounded font-mono text-xs font-medium', cls)}>
                 {p}
@@ -146,14 +146,14 @@ function PromptSample({ text, note }: { text: string; note?: string }) {
           }
           if (/^<(?:Scene|Location) \d+>$/.test(p)) {
             return (
-              <span key={i} className="px-1.5 py-0.5 rounded bg-sky-500/15 text-sky-300 font-mono text-xs font-medium">
+              <span key={i} className="px-1.5 py-0.5 rounded bg-kind-scene/15 text-kind-scene font-mono text-xs font-medium">
                 {p}
               </span>
             )
           }
           if (/^<d>[\s\S]*<\/d>$/.test(p)) {
             return (
-              <span key={i} className="px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 font-mono text-xs">
+              <span key={i} className="px-1.5 py-0.5 rounded bg-warning/15 text-warning font-mono text-xs">
                 {p}
               </span>
             )
@@ -365,8 +365,8 @@ export function PromptGuide() {
               ['Описания сцены по кадрам', 'движение во времени, с таймкодами'],
             ].map(([k, v], i) => (
               <div key={k} className="flex items-center gap-2">
-                <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-2.5 py-1.5">
-                  <p className="text-xs font-semibold text-cyan-300">{tt(k)}</p>
+                <div className="rounded-lg border border-mode/25 bg-mode/10 px-2.5 py-1.5">
+                  <p className="text-xs font-semibold text-mode">{tt(k)}</p>
                   <p className="text-[10px] text-muted-foreground">{tt(v)}</p>
                 </div>
                 {i < 2 && <span className="text-muted-foreground/50 text-xs">→</span>}
@@ -393,7 +393,7 @@ export function PromptGuide() {
               <li>• <span className="text-foreground/80 font-mono">I2VA</span>: <span className="font-mono text-[10px]">For the target video, at 0.00 seconds into the target video, &lt;Picture 1&gt; (from [Shot 1]) is fully referenced.</span></li>
               <li>• <span className="text-foreground/80 font-mono">FL2VA</span>: <span className="font-mono text-[10px]">How the reference pictures align with the target video — Picture 1 (from Shot 1) aligns with the 0.00-second mark...</span></li>
             </ul>
-            <p className="text-[11px] text-muted-foreground/80 leading-relaxed mt-2 border-l-2 border-cyan-500/40 pl-2">
+            <p className="text-[11px] text-muted-foreground/80 leading-relaxed mt-2 border-l-2 border-mode/40 pl-2">
               {tt("В студии эту строку писать")}{' '} <span className="text-foreground/80">{tt("не нужно")}</span>{tt(": кадры и их привязка ко времени подставляются самой программой, а ассистент всегда начинает промпт с первого поля (")}<span className="font-mono text-[10px]">integrated_multimodal_description</span> {' '}{tt("или")}{' '}
               <span className="font-mono text-[10px]">subject_definitions</span>{tt("). Строка выше — справка по официальному API MiniMax, если вы пишете промпт для другой обвязки.")}
             </p>
@@ -687,7 +687,7 @@ export function PromptGuide() {
               ].map(([k, v], i) => (
                 <div key={k} className="rounded-lg border border-border bg-[var(--surface-1)]/60 p-2.5">
                   <div className="flex items-center gap-1.5">
-                    <span className="w-4 h-4 rounded-full bg-cyan-500/15 text-cyan-300 text-[10px] font-bold flex items-center justify-center">{i + 1}</span>
+                    <span className="w-4 h-4 rounded-full bg-mode/15 text-mode text-[10px] font-bold flex items-center justify-center">{i + 1}</span>
                     <span className="font-mono text-[10px] text-foreground/90">{k}</span>
                   </div>
                   <p className="text-[10px] text-muted-foreground mt-1 leading-relaxed">{tt(v)}</p>
@@ -782,7 +782,7 @@ export function PromptGuide() {
               'Проверка приёмки называет самое важное: идентичность, текст на экране, переход, тайминг, звук или финальный кадр.',
             ].map((item, i) => (
               <li key={i} className="flex gap-2 text-xs text-muted-foreground leading-relaxed">
-                <span className="text-cyan-400 shrink-0 mt-0.5">☐</span>
+                <span className="text-mode shrink-0 mt-0.5">☐</span>
                 {tt(item)}
               </li>
             ))}
@@ -796,14 +796,14 @@ export function PromptGuide() {
         title={tt("LLM-ассистент в студии")}
         subtitle="Встроенный локальный помощник (Bonsai 2 27B по умолчанию / Gemma 4 12B / Qwen3.5 9B) — видит референсы, а видео-кадры — по флажку в Настройки → LLM"
       >
-        <div className="rounded-xl border border-violet-500/25 bg-violet-500/5 p-4 space-y-3">
+        <div className="rounded-xl border border-assistant/25 bg-assistant/5 p-4 space-y-3">
           <div className="flex items-start gap-3">
-            <span className="w-8 h-8 rounded-lg bg-violet-500/15 border border-violet-500/30 flex items-center justify-center shrink-0">
-              <BotIcon className="w-4 h-4 text-violet-300" />
+            <span className="w-8 h-8 rounded-lg bg-assistant/15 border border-assistant/30 flex items-center justify-center shrink-0">
+              <BotIcon className="w-4 h-4 text-assistant" />
             </span>
             <div className="space-y-1">
               <p className="text-xs text-foreground leading-relaxed">
-                <span className="text-violet-300 font-medium">{tt("«Ассистент»")}</span> {' '}{tt("— правая панель на вкладках «Генерация» и «Продление» (ширину можно тянуть за край, кнопка в шапке сворачивает в узкий рейл). Это локальная LLM (по умолчанию Bonsai 2 27B, тернарная, vision; альтернативы: Gemma 4 12B, Qwen3.5 9B), которая работает прямо на вашей видеокарте. Она уже знает полный гайд по MiniMax H3,")}{' '} <span className="text-violet-300 font-medium">{tt("видит прикреплённые картинки И видео-кадры")}</span>{tt(", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются (правка 150).")}
+                <span className="text-assistant font-medium">{tt("«Ассистент»")}</span> {' '}{tt("— правая панель на вкладках «Генерация» и «Продление» (ширину можно тянуть за край, кнопка в шапке сворачивает в узкий рейл). Это локальная LLM (по умолчанию Bonsai 2 27B, тернарная, vision; альтернативы: Gemma 4 12B, Qwen3.5 9B), которая работает прямо на вашей видеокарте. Она уже знает полный гайд по MiniMax H3,")}{' '} <span className="text-assistant font-medium">{tt("видит прикреплённые картинки И видео-кадры")}</span>{tt(", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются (правка 150).")}
               </p>
               <p className="text-xs text-muted-foreground leading-relaxed">
                 {tt("Отвечает по-русски, готовый промпт выдаёт на английском. Если референсов нет — не использует теги; если есть — привязывает только существующие")}{' '} <span className="font-mono text-[10px]">&lt;Picture N&gt;</span>, <span className="font-mono text-[10px]">&lt;Video N&gt;</span>, <span className="font-mono text-[10px]">&lt;Audio N&gt;</span>.
@@ -817,7 +817,7 @@ export function PromptGuide() {
               ['Вставь готовый промпт', 'Ответ ассистента копируешь в поле генерации — теги и персонажи уже привязаны к твоим рефам.'],
             ].map(([t, d]) => (
               <div key={t} className="rounded-xl border border-border bg-[var(--surface-2)]/40 p-3">
-                <p className="text-xs font-semibold text-violet-400">{tt(t)}</p>
+                <p className="text-xs font-semibold text-assistant">{tt(t)}</p>
                 <p className="text-xs text-muted-foreground mt-1 leading-relaxed">{tt(d)}</p>
               </div>
             ))}
@@ -852,12 +852,12 @@ export function PromptGuide() {
         subtitle="Наведите курсор на тег — увидите, какой файл за ним стоит"
       >
         <div className="rounded-xl border border-border bg-[var(--surface-2)]/40 p-4 flex items-start gap-3">
-          <span className="w-8 h-8 rounded-lg bg-cyan-500/10 border border-cyan-500/25 flex items-center justify-center shrink-0">
-            <MousePointerClickIcon className="w-4 h-4 text-cyan-400" />
+          <span className="w-8 h-8 rounded-lg bg-mode/10 border border-mode/25 flex items-center justify-center shrink-0">
+            <MousePointerClickIcon className="w-4 h-4 text-mode" />
           </span>
           <div className="space-y-1">
             <p className="text-xs text-foreground leading-relaxed">
-              {tt("В поле промпта, редакторе и чате с LLM наведение курсора на тег")}{' '} <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-purple-500/15 text-purple-300">&lt;Picture N&gt;</span> {' '}{tt("или")}{' '} <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-cyan-500/15 text-cyan-300">&lt;Video N&gt;</span> {' '}{tt("показывает плавающее превью: картинку или постер видео. Это помогает не путать номера референсов в длинных промптах.")}
+              {tt("В поле промпта, редакторе и чате с LLM наведение курсора на тег")}{' '} <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-assistant/15 text-assistant">&lt;Picture N&gt;</span> {' '}{tt("или")}{' '} <span className="font-mono text-[10px] px-1 py-0.5 rounded bg-mode/15 text-mode">&lt;Video N&gt;</span> {' '}{tt("показывает плавающее превью: картинку или постер видео. Это помогает не путать номера референсов в длинных промптах.")}
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
               {tt("Аудио-референсы (")}<span className="font-mono text-[10px]">&lt;Audio N&gt;</span>{tt(") превью не показывают — для звука нет визуального представления.")}
@@ -893,7 +893,7 @@ export function PromptGuide() {
         <ul className="space-y-1.5">
           {DONT_LIST.map((t, i) => (
             <li key={i} className="flex gap-2.5 rounded-lg border border-border bg-[var(--surface-2)]/40 px-3 py-2">
-              <span className="text-red-400 text-xs shrink-0 mt-0.5">✕</span>
+              <span className="text-destructive text-xs shrink-0 mt-0.5">✕</span>
               <p className="text-xs text-muted-foreground leading-relaxed">{tt(t)}</p>
             </li>
           ))}

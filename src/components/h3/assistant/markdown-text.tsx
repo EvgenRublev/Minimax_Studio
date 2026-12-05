@@ -52,7 +52,7 @@ function MarkdownTextInner({ text, previewFor, className, onRefClick }: Props) {
         const index = parseInt(m[2], 10)
         if (kindName === 'Audio') {
           return (
-            <span className="rounded bg-emerald-500/15 text-emerald-300">
+            <span className="rounded bg-success/15 text-success">
               {`<Audio ${index}>`}
             </span>
           )
@@ -60,7 +60,7 @@ function MarkdownTextInner({ text, previewFor, className, onRefClick }: Props) {
         const kind = kindName === 'Picture' ? 'image' : 'video'
         const { url, label } = previewFor(kind, index)
         const cls =
-          kind === 'video' ? 'bg-cyan-500/15 text-cyan-300' : 'bg-purple-500/15 text-purple-300'
+          kind === 'video' ? 'bg-mode/15 text-mode' : 'bg-assistant/15 text-assistant'
         return (
           <MentionTagWithPreview
             triggerText={`<${kindName} ${index}>`}
@@ -86,7 +86,7 @@ function MarkdownTextInner({ text, previewFor, className, onRefClick }: Props) {
     h3: ({ children }) => <h3 className="my-1.5 text-sm font-bold first:mt-0">{children}</h3>,
     h4: ({ children }) => <h4 className="my-1.5 text-sm font-semibold first:mt-0">{children}</h4>,
     a: ({ children, href }) => (
-      <a href={href} target="_blank" rel="noreferrer" className="text-amber-300 underline underline-offset-2 hover:text-amber-200">
+      <a href={href} target="_blank" rel="noreferrer" className="text-warning underline underline-offset-2 hover:text-warning">
         {children}
       </a>
     ),

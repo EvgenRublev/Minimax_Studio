@@ -554,7 +554,7 @@ export function RefineView() {
                 }}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-cyan-400 ring-1 ring-mode/50' : 'border-border',
+                  dragOver ? 'border-mode ring-1 ring-mode/50' : 'border-border',
                 )}
               >
                 {/* (правка 457) Превью: src — САМО видео (source.url), а не
@@ -634,7 +634,7 @@ export function RefineView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-cyan-400 bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -673,7 +673,7 @@ export function RefineView() {
                 ? t("Исходник помечен как зацикленный: рефайн добавит 5 кадров хвоста, сэмплер получит обёрнутый контекст, а декод отдаст ровно один цикл — стык «конец → начало» сохранится.")
                 : t("В режиме «Частями» цикл не поддерживается: окна режутся независимо, стык не собрать. Рефайн пойдёт обычным проходом.")}
             >
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-violet-400" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-assistant" />
               {mode === 'whole'
                 ? t("Зациклено ✓ — рефайн сохранит цикл")
                 : t("Зациклено — в «Частями» цикл не сохраняется")}
@@ -684,10 +684,11 @@ export function RefineView() {
               подменит тот клип (подрезки и настройки сохранятся) */}
           {backToMontage && (
             <p
-              className="text-[10px] -mt-1 flex items-center gap-1.5 text-[#A78BFA]"
+              className="text-[10px] -mt-1 flex items-center gap-1.5"
+              style={{ color: MODE_COLOR.montage }}
               title={t("Клип отправлен в Refine из монтажки: когда генерация закончится, вернись на вкладку «Монтаж» — чистовик заменит этот клип, его подрезка и настройки останутся на месте.")}
             >
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-[#A78BFA]" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-current" />
               {' '}{t("Клип из монтажки — результат вернётся и заменит его")}
             </p>
           )}
@@ -709,7 +710,7 @@ export function RefineView() {
                   : t("Окна режима «Частями» режутся токенами прямо из латента генерации — без потерь на кодировании")
               }
             >
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              <span className="inline-block h-1.5 w-1.5 rounded-full bg-success" />
               {' '}{t("Латент ✓ — рефайн без потерь")}
             </p>
           )}
@@ -719,7 +720,7 @@ export function RefineView() {
               (правка 1169) его можно открыть и отредактировать: пустое поле
               по-прежнему означает «как в метаданных». */}
           {source && (
-            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-mode/30 bg-cyan-500/5 p-2.5')}>
+            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-mode/30 bg-mode/5 p-2.5')}>
               <Label
                 className="text-xs text-muted-foreground font-medium"
                 title={source.inputSource
@@ -784,7 +785,7 @@ export function RefineView() {
                       type="button"
                       onClick={() => setPrompt('')}
                       title={t("Очистить поле промпта")}
-                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-destructive transition-colors border border-border/50 z-10 backdrop-blur-sm"
+                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-destructive/15 text-muted-foreground hover:text-destructive transition-colors border border-border/50 z-10 backdrop-blur-sm"
                     >
                       <Trash2Icon className="w-3.5 h-3.5" />
                     </button>
@@ -872,7 +873,7 @@ export function RefineView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); refsInputRef.current?.click() } }}
                 className={cn(
                   'rounded-lg border border-dashed p-2.5 text-[11px] text-muted-foreground text-center cursor-pointer transition-all',
-                  refsDragOver ? 'border-cyan-400 bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
+                  refsDragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <input

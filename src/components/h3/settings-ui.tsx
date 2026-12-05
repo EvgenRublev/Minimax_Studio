@@ -120,7 +120,7 @@ export function SettingsCard({
     <section
       className={cn(
         'overflow-hidden rounded-lg border bg-[var(--surface-2)]',
-        tone === 'danger' ? 'border-red-500/25' : 'border-border',
+        tone === 'danger' ? 'border-destructive/25' : 'border-border',
         className,
       )}
     >
@@ -131,7 +131,7 @@ export function SettingsCard({
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h3 className={cn('text-sm font-medium leading-tight', tone === 'danger' ? 'text-red-300' : 'text-foreground')}>
+          <h3 className={cn('text-sm font-medium leading-tight', tone === 'danger' ? 'text-destructive' : 'text-foreground')}>
             {title}
           </h3>
           {description && (
@@ -240,7 +240,7 @@ export function SettingsToggle({
       onClick={() => onChange(!checked)}
       className={cn(
         'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-        checked ? 'bg-cyan-500/40 border-mode/50' : 'bg-[var(--surface-4)] border-border',
+        checked ? 'bg-mode/40 border-mode/50' : 'bg-[var(--surface-4)] border-border',
         disabled && 'opacity-50 pointer-events-none',
       )}
     >

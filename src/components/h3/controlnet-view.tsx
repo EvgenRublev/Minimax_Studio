@@ -29,6 +29,10 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
+// (правка 1197) единый каркас вкладок: цветовой код + примитивы
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
+import { ViewHeader } from '@/components/h3/kit/view'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -491,21 +495,32 @@ export function ControlNetView() {
   }
 
   return (
-    <div className="flex h-full w-full min-w-0">
+    <div
+      className="flex h-full w-full min-w-0"
+      // (правка 1197) цветовой код вкладки на корне: от него зависят
+      // подсветки полей, пилюли и активной секции внутри вкладки
+      style={colorVar(MODE_COLOR.controlnet)}
+    >
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <WaypointsIcon className="w-4 h-4 text-orange-400" />
-            <h2 className="text-sm font-semibold text-foreground">ControlNet</h2>
-            <HintIcon text={tt("Генерация видео, следующего движению контрольного ролика (3D-болванка, превиз или референс) покадрово.")} />
-          </div>
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
+            вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
+            в actions, группы параметров делит hairline контейнера .ui-stack. */}
+        <ViewHeader
+          compact
+          mode="controlnet"
+          icon={WaypointsIcon}
+          title={'ControlNet'}
+          actions={<HintIcon text={tt("Генерация видео, следующего движению контрольного ролика (3D-болванка, превиз или референс) покадрово.")} />}
+        />
+
 
           {/* Баннер недостающих моделей */}
           {modelsMissing && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3">
-              <AlertTriangleIcon className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
-              <p className="text-xs text-amber-300">
+            <div className="flex items-start gap-2 rounded-lg border border-warning/30 bg-warning/10 p-3">
+              <AlertTriangleIcon className="w-4 h-4 text-warning shrink-0 mt-0.5" />
+              <p className="text-xs text-warning">
                 {tt("Для режима ControlNet нужно скачать модели:")}{' '} {missingModels.map((l) => tt(l)).join(', ')} {' '}{tt("— Настройки → Модели (категория Препроцессоры)")}
               </p>
             </div>
@@ -551,8 +566,8 @@ export function ControlNetView() {
                       'h-8 rounded-md border px-1 text-xs font-medium transition-all min-w-0 truncate text-center',
                       mapDisabled && 'opacity-40 cursor-not-allowed',
                       active
-                        ? 'bg-orange-500/15 border-orange-500/50 text-orange-300'
-                        : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-orange-500/30',
+                        ? 'bg-warning/15 border-warning/50 text-warning'
+                        : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-warning/30',
                     )}
                   >
                     {tt(label)}
@@ -572,7 +587,7 @@ export function ControlNetView() {
                 onDrop={dropHandler}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-orange-400 ring-1 ring-orange-400/50' : 'border-border',
+                  dragOver ? 'border-warning ring-1 ring-warning/50' : 'border-border',
                 )}
               >
                 {/* Превью: src — САМО видео (source.url); JPEG-постер в poster=
@@ -598,7 +613,7 @@ export function ControlNetView() {
                 </RefPreviewThumb>
                 <div className="min-w-0 flex-1">
                   <p className="text-xs font-medium text-foreground truncate">{source.filename}</p>
-                  {uploadingSrc && <p className="text-[10px] text-orange-400">{tt("загрузка…")}</p>}
+                  {uploadingSrc && <p className="text-[10px] text-warning">{tt("загрузка…")}</p>}
                 </div>
                 {!busy && (
                   <button onClick={() => setSourceSafe(null)}
@@ -618,7 +633,7 @@ export function ControlNetView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-orange-400 bg-orange-500/10' : 'border-border hover:border-orange-500/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-warning bg-warning/10' : 'border-border hover:border-warning/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -647,7 +662,7 @@ export function ControlNetView() {
                 type="checkbox"
                 checked={params.compressSource}
                 onChange={(e) => patchParams({ compressSource: e.target.checked })}
-                className="accent-orange-500"
+                className="accent-[var(--warning)]"
               />
               {' '}{tt("Сжать видео до 480p")}
             </label>
@@ -680,7 +695,7 @@ export function ControlNetView() {
               onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); refsInputRef.current?.click() } }}
               className={cn(
                 'rounded-lg border border-dashed p-2.5 text-[11px] text-muted-foreground text-center cursor-pointer transition-all',
-                refsDragOver ? 'border-orange-400 bg-orange-500/10' : 'border-border hover:border-orange-500/40 hover:bg-[var(--surface-2)]',
+                refsDragOver ? 'border-warning bg-warning/10' : 'border-border hover:border-warning/40 hover:bg-[var(--surface-2)]',
               )}
             >
               <input
@@ -695,7 +710,7 @@ export function ControlNetView() {
                 }}
               />
               {uploadingRefs ? (
-                <span className="text-orange-400">{tt("Загрузка референсов…")}</span>
+                <span className="text-warning">{tt("Загрузка референсов…")}</span>
               ) : (
                 <span className="flex items-center justify-center gap-1.5">
                   <UploadIcon className="w-3.5 h-3.5" />
@@ -728,13 +743,13 @@ export function ControlNetView() {
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <img src={r.previewUrl || comfyInputUrl(r.path, 200)} alt={r.name} className="w-full h-full object-cover" />
                     </RefPreviewThumb>
-                    <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-orange-300 pointer-events-none">
+                    <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-warning pointer-events-none">
                       &lt;Picture {i + 1}&gt;
                     </span>
                     {!busy && (
                       <button
                         onClick={() => removeRef(r.id)}
-                        className="absolute right-0.5 top-0.5 p-0.5 rounded bg-black/70 text-muted-foreground hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="absolute right-0.5 top-0.5 p-0.5 rounded bg-black/70 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                         title={tt("Удалить ({{p1}})", { p1: r.name })}
                       >
                         <XIcon className="w-3 h-3" />
@@ -763,7 +778,7 @@ export function ControlNetView() {
                     className={cn(
                       'px-2 py-1.5 rounded-md border text-xs transition-colors',
                       params.refImageSize === m
-                        ? 'border-orange-500/40 text-orange-300 bg-orange-500/10'
+                        ? 'border-warning/40 text-warning bg-warning/10'
                         : 'border-border text-muted-foreground hover:text-foreground',
                     )}
                   >
@@ -842,7 +857,7 @@ export function ControlNetView() {
             <button
               type="button"
               onClick={() => setShowAdvanced(!showAdvanced)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-orange-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-warning/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{tt("Дополнительные параметры")}</span>
               <span className={cn('text-[10px] text-muted-foreground transition-transform', showAdvanced && 'rotate-180')}>▼</span>
@@ -881,7 +896,7 @@ export function ControlNetView() {
                   <button
                     type="button"
                     onClick={() => setShowPass1(!showPass1)}
-                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-orange-500/30 transition-all text-left"
+                    className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-warning/30 transition-all text-left"
                   >
                     <span className="text-xs font-medium text-muted-foreground">
                       {isDraft ? tt("Драфт — единственный проход") : 'Pass 1 — Low-res'}
@@ -991,7 +1006,7 @@ export function ControlNetView() {
                     <button
                       type="button"
                       onClick={() => setShowPass2(!showPass2)}
-                      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-orange-500/30 transition-all text-left"
+                      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-warning/30 transition-all text-left"
                     >
                       <span className="text-xs font-medium text-muted-foreground">Pass 2 — High-res</span>
                       <span className={cn('text-[10px] text-muted-foreground transition-transform', showPass2 && 'rotate-180')}>▼</span>
@@ -1087,10 +1102,10 @@ export function ControlNetView() {
             MentionTextarea + PromptEditButton (карандаш) + VoiceInputButton
             (диктовка) + PromptEditorDialog (полноэкранный редактор) +
             PromptQuality (живые подсказки) + История + Готовые примеры. */}
-        <div className="p-5 pb-3 space-y-3 aurora-bg shrink-0">
+        <div className="p-5 pb-3 space-y-3 shrink-0">
           <div className="flex items-center justify-between shrink-0">
             <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-              <SparklesIcon className="w-4 h-4 text-orange-400" />
+              <SparklesIcon className="w-4 h-4 text-warning" />
               {' '}{tt("Описание видео")}
             </Label>
             <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
@@ -1112,7 +1127,7 @@ export function ControlNetView() {
                 label: `Picture ${i + 1}`,
                 trigger: `<Picture ${i + 1}>`,
                 kind: 'image',
-                color: 'bg-purple-500/15 text-purple-400',
+                color: 'bg-assistant/15 text-assistant',
                 previewUrl: r.previewUrl,
               }))}
               className="h-[220px] pr-12"
@@ -1152,7 +1167,7 @@ export function ControlNetView() {
                 label: `Picture ${i + 1}`,
                 trigger: `<Picture ${i + 1}>`,
                 kind: 'image',
-                color: 'bg-purple-500/15 text-purple-400',
+                color: 'bg-assistant/15 text-assistant',
                 previewUrl: r.previewUrl,
               }))}
               improveOptions={{ mode: 'controlnet' }}
@@ -1182,7 +1197,7 @@ export function ControlNetView() {
               className={cn(
                 'inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border transition-colors',
                 historyOpen
-                  ? 'border-orange-500/40 text-orange-300 bg-orange-500/10'
+                  ? 'border-warning/40 text-warning bg-warning/10'
                   : 'border-border text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1204,7 +1219,7 @@ export function ControlNetView() {
               className={cn(
                 'inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border transition-colors',
                 examplesOpen
-                  ? 'border-orange-500/40 text-orange-300 bg-orange-500/10'
+                  ? 'border-warning/40 text-warning bg-warning/10'
                   : 'border-border text-muted-foreground hover:text-foreground',
               )}
             >
@@ -1235,7 +1250,7 @@ export function ControlNetView() {
                     <button
                       type="button"
                       onClick={clearHistory}
-                      className="text-[10px] text-muted-foreground hover:text-red-400"
+                      className="text-[10px] text-muted-foreground hover:text-destructive"
                     >
                       {tt("очистить всё")}
                     </button>
@@ -1265,7 +1280,7 @@ export function ControlNetView() {
                       title={e.favorite ? tt("Убрать из избранного") : tt("В избранное")}
                       className={cn(
                         'shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center transition-colors',
-                        e.favorite ? 'text-amber-400' : 'text-muted-foreground/40 hover:text-amber-400',
+                        e.favorite ? 'text-warning' : 'text-muted-foreground/40 hover:text-warning',
                       )}
                     >
                       <StarIcon className="w-3 h-3" fill={e.favorite ? 'currentColor' : 'none'} />
@@ -1279,7 +1294,7 @@ export function ControlNetView() {
                         ev.stopPropagation()
                         removeHistoryEntry(e.id)
                       }}
-                      className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="shrink-0 mt-0.5 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                       title={tt("Удалить из истории")}
                     >
                       <XIcon className="w-3 h-3" />

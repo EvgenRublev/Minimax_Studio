@@ -231,9 +231,9 @@ export function UpdatePanel() {
   // Приложения «взведено» — ждём только перезапуска.
   if (data.armed && !dlActive) {
     return (
-      <div className="space-y-2 bg-emerald-500/[0.06] px-3.5 py-3">
+      <div className="space-y-2 bg-success/[0.06] px-3.5 py-3">
         <div className="text-xs">
-          <span className="font-medium text-emerald-400">
+          <span className="font-medium text-success">
             {t("Обновлено скачано: v")}{data.armed.version}
           </span>
           {data.armed.depsChanged && (
@@ -284,7 +284,7 @@ export function UpdatePanel() {
         </div>
         <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
           <div
-            className="h-full bg-violet-500 transition-[width] duration-500"
+            className="h-full bg-assistant transition-[width] duration-500"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -310,11 +310,11 @@ export function UpdatePanel() {
         <span className="text-muted-foreground">
           {t("Обновления студии")}{' '}
           {alreadyDownloaded && data.downloadedVersion ? (
-            <span className="text-emerald-400"> — v{data.downloadedVersion} {' '}{t("скачано, ждёт установки")}</span>
+            <span className="text-success"> — v{data.downloadedVersion} {' '}{t("скачано, ждёт установки")}</span>
           ) : data.update ? (
-            <span className="text-violet-400 font-medium"> {t("— доступно v")}{data.update.version}</span>
+            <span className="text-assistant font-medium"> {t("— доступно v")}{data.update.version}</span>
           ) : data.ok ? (
-            <span className="text-emerald-400"> {t("— актуальная версия")}</span>
+            <span className="text-success"> {t("— актуальная версия")}</span>
           ) : (
             <span className="text-muted-foreground/70"> — {data.error || 'сервис недоступен'}</span>
           )}
@@ -331,7 +331,7 @@ export function UpdatePanel() {
       </div>
 
       {failedDl && (
-        <div className="text-[11px] text-red-400">
+        <div className="text-[11px] text-destructive">
           {failedDl.status === 'cancelled'
             ? t("Загрузка остановлена — начните заново (прогресс сохранён).")
             : t("Ошибка загрузки: {{p1}}", { p1: failedDl.error || 'неизвестная' })}

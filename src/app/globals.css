@@ -71,6 +71,8 @@
   --color-kind-video: var(--kind-video);
   --color-kind-audio: var(--kind-audio);
   --color-kind-dialogue: var(--kind-dialogue);
+  --color-kind-subject: var(--kind-subject);
+  --color-kind-scene: var(--kind-scene);
   --color-assistant: var(--assistant);
   --color-loop: var(--feature-loop);
 }
@@ -699,6 +701,8 @@ input[type="checkbox"]:disabled {
   --kind-video: #22d3ee;
   --kind-audio: #34d399;
   --kind-dialogue: #fbbf24;
+  --kind-subject: #f472b6;
+  --kind-scene: #38bdf8;
   --assistant: #a78bfa;
   /* «Зациклено» — маркер особого режима сэмплирования, а не акцент вкладки. */
   --feature-loop: #8b5cf6;

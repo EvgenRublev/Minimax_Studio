@@ -117,14 +117,14 @@ function ComfyHealthDot({ collapsed }: { collapsed: boolean }) {
         <span
           className={cn(
             'absolute inline-flex h-full w-full rounded-full opacity-60',
-            state === 'up' ? 'animate-ping bg-emerald-400' : 'bg-red-400',
+            state === 'up' ? 'animate-ping bg-success' : 'bg-destructive',
           )}
         />
       )}
       <span
         className={cn(
           'relative inline-flex h-2 w-2 rounded-full',
-          state === 'up' ? 'bg-emerald-400' : state === 'down' ? 'bg-red-400' : 'bg-muted-foreground',
+          state === 'up' ? 'bg-success' : state === 'down' ? 'bg-destructive' : 'bg-muted-foreground',
         )}
       />
     </span>

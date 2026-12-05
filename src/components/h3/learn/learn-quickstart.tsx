@@ -27,73 +27,74 @@ import {
   WaypointsIcon,
   ZapIcon,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+// (правка 1197) тот же цветовой код вкладок, что и в сайдбаре
+import { MODE_COLOR } from '@/lib/mode-colors'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
 const TABS = [
   {
     icon: SparklesIcon,
-    color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/25',
+        tab: 'generate', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Генерация',
     text: 'Создать видео с нуля: описать сцену словами, по картинкам или по начальному кадру.',
   },
   {
     icon: FilmIcon,
-    color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
+        tab: 'extend', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Продление',
     text: 'Продолжить готовое видео: программа допишет следующие секунды в той же сцене.',
   },
   {
     icon: WandSparklesIcon,
-    color: 'text-violet-400 bg-violet-500/10 border-violet-500/25',
+        tab: 'refine', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Refine',
     text: 'Улучшить готовое видео: больше деталей, чёткости и аккуратности.',
   },
   {
     icon: WaypointsIcon,
-    color: 'text-orange-400 bg-orange-500/10 border-orange-500/25',
+        tab: 'controlnet', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'ControlNet',
     text: 'Взять движение из другого видео, а внешний вид придумать по описанию.',
   },
   {
     icon: Grid3x3Icon,
-    color: 'text-pink-400 bg-pink-500/10 border-pink-500/25',
+        tab: 'tile-upscale', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Tile Upscale',
     text: 'Увеличить разрешение видео — например, сделать 720p или 1080p.',
   },
   {
     icon: GaugeIcon,
-    color: 'text-cyan-400 bg-cyan-500/10 border-cyan-500/25',
+        tab: 'fps', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'FPS',
     text: 'Сделать движение плавнее: добавить кадры между уже существующими.',
   },
   {
     icon: ScanFaceIcon,
-    color: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/25',
+        tab: 'face-refine', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Face Refine',
     text: 'Аккуратно перерисовать лица, если они получились мелкими или размытыми.',
   },
   {
     icon: ZapIcon,
-    color: 'text-violet-400 bg-violet-500/10 border-violet-500/25',
+        tab: 'upscale', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'DLSS',
     text: 'Быстрое улучшение чёткости на видеокартах NVIDIA RTX.',
   },
   {
     icon: ImagesIcon,
-    color: 'text-sky-400 bg-sky-500/10 border-sky-500/25',
+        tab: 'gallery', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Галерея',
     text: 'Все готовые видео: смотреть, сравнивать, искать по папкам и удалять.',
   },
   {
     icon: ScissorsIcon,
-    color: 'text-amber-400 bg-amber-500/10 border-amber-500/25',
+        tab: 'montage', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Монтаж',
     text: 'Собрать несколько видео в один ролик, обрезать и добавить эффекты.',
   },
   {
     icon: RocketIcon,
-    color: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/25',
+        tab: 'learn', // (правка 1197) цвет = кодировка вкладки из MODE_COLOR
     title: 'Обучение',
     text: 'Эта подсказка. Сюда всегда можно вернуться, если что-то забыли.',
   },
@@ -199,7 +200,7 @@ const TERMS = [
 function SectionTitle({ icon: Icon, title, sub }: { icon: typeof SparklesIcon; title: string; sub?: string }) {
   return (
     <div className="flex items-start gap-2.5">
-      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
+      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-success/15 text-success">
         <Icon className="h-4 w-4" />
       </span>
       <div>
@@ -216,8 +217,8 @@ export function LearnQuickStart() {
   return (
     <div className="select-text mx-auto w-full max-w-5xl space-y-7 pb-8 pt-1">
       {/* Приветствие */}
-      <div className="rounded-2xl border border-emerald-500/25 bg-gradient-to-br from-emerald-500/10 via-cyan-500/5 to-transparent p-5">
-        <div className="flex items-center gap-2 text-xs font-medium text-emerald-300">
+      <div className="rounded-2xl border border-success/25 bg-gradient-to-br from-success/20 via-mode/10 to-transparent p-5">
+        <div className="flex items-center gap-2 text-xs font-medium text-success">
           <RocketIcon className="h-3.5 w-3.5" />
           {' '}{tt("Быстрый старт")}
         </div>
@@ -229,13 +230,13 @@ export function LearnQuickStart() {
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)]/60 px-2.5 py-1 text-[11px] text-foreground/80">
-            <CheckIcon className="h-3 w-3 text-emerald-400" /> {' '}{tt("Первое видео — 5–10 минут")}
+            <CheckIcon className="h-3 w-3 text-success" /> {' '}{tt("Первое видео — 5–10 минут")}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)]/60 px-2.5 py-1 text-[11px] text-foreground/80">
-            <CheckIcon className="h-3 w-3 text-emerald-400" /> {' '}{tt("Всё на русском")}
+            <CheckIcon className="h-3 w-3 text-success" /> {' '}{tt("Всё на русском")}
           </span>
           <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-[var(--surface-2)]/60 px-2.5 py-1 text-[11px] text-foreground/80">
-            <CheckIcon className="h-3 w-3 text-emerald-400" /> {' '}{tt("Настройки можно менять без страха")}
+            <CheckIcon className="h-3 w-3 text-success" /> {' '}{tt("Настройки можно менять без страха")}
           </span>
         </div>
       </div>
@@ -266,10 +267,10 @@ export function LearnQuickStart() {
           ].map((s) => (
             <div key={s.n} className="rounded-xl border border-border bg-[var(--surface-2)]/40 p-4">
               <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-[11px] font-bold text-white">
+                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-success text-[11px] font-bold text-white">
                   {s.n}
                 </span>
-                <s.icon className="h-4 w-4 text-emerald-400" />
+                <s.icon className="h-4 w-4 text-success" />
               </div>
               <p className="mt-2.5 text-sm font-semibold text-foreground">{s.title}</p>
               <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{s.text}</p>
@@ -288,7 +289,11 @@ export function LearnQuickStart() {
         <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
           {TABS.map((t) => (
             <div key={t.title} className="flex gap-3 rounded-xl border border-border bg-[var(--surface-1)] p-3">
-              <span className={cn('flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border', t.color)}>
+              <span
+  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--r-ctl)] border border-[var(--tk)]/25 bg-[var(--tk)]/10 text-[var(--tk)]"
+  // (правка 1197) цвет подписи и плашки = цветовой код этой вкладки
+  style={{ ['--tk' as string]: MODE_COLOR[t.tab as keyof typeof MODE_COLOR] }}
+>
                 <t.icon className="h-4 w-4" />
               </span>
               <div className="min-w-0">
@@ -306,7 +311,7 @@ export function LearnQuickStart() {
         <div className="space-y-2">
           {FIRST_VIDEO.map((s) => (
             <div key={s.n} className="flex gap-3 rounded-xl border border-border bg-[var(--surface-2)]/30 p-3.5">
-              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-cyan-500/30 bg-cyan-500/10 text-xs font-bold text-cyan-300">
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-mode/30 bg-mode/10 text-xs font-bold text-mode">
                 {s.n}
               </span>
               <div className="min-w-0">
@@ -316,10 +321,10 @@ export function LearnQuickStart() {
             </div>
           ))}
         </div>
-        <div className="flex gap-3 rounded-xl border border-amber-500/25 bg-amber-500/5 p-3.5">
-          <LightbulbIcon className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-          <div className="text-xs leading-relaxed text-amber-100/80">
-            <p className="font-medium text-amber-300">{tt("Не знаете, что написать?")}</p>
+        <div className="flex gap-3 rounded-xl border border-warning/25 bg-warning/5 p-3.5">
+          <LightbulbIcon className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+          <div className="text-xs leading-relaxed text-warning/80">
+            <p className="font-medium text-warning">{tt("Не знаете, что написать?")}</p>
             <p className="mt-1">
               {tt("Откройте ассистента справа и нажмите «Предложить идеи» или «Исправить мой промпт». Он задаст пару вопросов и сам соберёт описание. Готовый текст можно сразу отправить в генерацию.")}
             </p>
@@ -334,7 +339,7 @@ export function LearnQuickStart() {
           {IMPROVE.map((c) => (
             <div key={c.title} className="rounded-xl border border-border bg-[var(--surface-2)]/40 p-4">
               <div className="flex items-center gap-2">
-                <c.icon className="h-4 w-4 text-cyan-400" />
+                <c.icon className="h-4 w-4 text-mode" />
                 <p className="text-sm font-semibold text-foreground">{tt(c.title)}</p>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{tt(c.text)}</p>
@@ -350,7 +355,7 @@ export function LearnQuickStart() {
           {FAQ.map((q) => (
             <div key={q.title} className="rounded-xl border border-border bg-[var(--surface-1)] p-4">
               <div className="flex items-center gap-2">
-                <q.icon className="h-4 w-4 text-violet-400" />
+                <q.icon className="h-4 w-4 text-assistant" />
                 <p className="text-xs font-semibold text-foreground">{tt(q.title)}</p>
               </div>
               <p className="mt-1.5 text-[11px] leading-relaxed text-muted-foreground">{tt(q.text)}</p>
@@ -388,14 +393,14 @@ export function LearnQuickStart() {
       </section>
 
       {/* Финал */}
-      <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-cyan-500/25 bg-cyan-500/5 p-5 sm:flex-row sm:items-center">
+      <div className="flex flex-col items-start justify-between gap-3 rounded-2xl border border-mode/25 bg-mode/5 p-5 sm:flex-row sm:items-center">
         <div>
           <p className="text-sm font-semibold text-foreground">{tt("Готово — можно пробовать")}</p>
           <p className="mt-1 text-xs text-muted-foreground">
             {tt("Откройте «Генерацию», опишите сцену и нажмите большую кнопку. Если что-то непонятно — вернитесь сюда или загляните в «Подробный тур».")}
           </p>
         </div>
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs font-medium text-cyan-300">
+        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-mode/30 bg-mode/10 px-3 py-1.5 text-xs font-medium text-mode">
           {tt("Первый шаг — «Генерация»")}{' '} <ArrowRightIcon className="h-3.5 w-3.5" />
         </span>
       </div>
