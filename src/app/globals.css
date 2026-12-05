@@ -73,6 +73,8 @@
   --color-kind-dialogue: var(--kind-dialogue);
   --color-kind-subject: var(--kind-subject);
   --color-kind-scene: var(--kind-scene);
+  --color-mark-a: var(--mark-a);
+  --color-mark-b: var(--mark-b);
   --color-assistant: var(--assistant);
   --color-loop: var(--feature-loop);
 }
@@ -703,6 +705,11 @@ input[type="checkbox"]:disabled {
   --kind-dialogue: #fbbf24;
   --kind-subject: #f472b6;
   --kind-scene: #38bdf8;
+  /* Маркеры пары «до/после» в сравнении: подписи лежат ПОВЕРХ кадра, их
+     цвет не должен зависеть ни от темы, ни от вкладки (в «Галерее» код
+     вкладки фиолетовый, и A/B совпали бы). */
+  --mark-a: #22d3ee;
+  --mark-b: #a78bfa;
   --assistant: #a78bfa;
   /* «Зациклено» — маркер особого режима сэмплирования, а не акцент вкладки. */
   --feature-loop: #8b5cf6;

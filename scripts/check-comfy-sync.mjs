@@ -771,9 +771,27 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       const hits = read(join('src/components', rel)).replace(/\/\/.*$/gm, '').match(HEX) || []
       expect(hits.length === 0, `${rel}: нет hex-акцентов в классах (найдено ${hits.length}: ${[...new Set(hits)].slice(0, 3).join(', ')})`)
     }
-    const montage = read('src/components/h3/montage-view.tsx')
     // hex остаётся только там, где цвет уходит в canvas-2D (кривые R/G/B —
     // var() там не работает); классы и тени — из токенов
+    // (правка 1197, этап 5) класс `*-assistant` означает только одно: чат
+    // локальной LLM. Своп по цвету почти превратил его в «вообще фиолетовый»,
+    // поэтому проверяем, что в остальных разделах он не появляется.
+    const ASSISTANT_OK = new Set([
+      'h3\\assistant\\assistant-view.tsx',
+      'h3\\assistant\\assistant-panel.tsx',
+      'h3\\assistant\\markdown-text.tsx',
+      // UI той же функции: «улучшить промпт» и выбор LLM
+      'h3\\prompt-editor-dialog.tsx',
+      'h3\\models-panel.tsx',
+    ])
+    for (const f of readdirSync(join(ROOT, 'src/components'), { recursive: true })) {
+      const rel = String(f)
+      if (!/\.tsx$/.test(rel) || ASSISTANT_OK.has(rel) || rel.includes('learn')) continue
+      const hits = read(join('src/components', rel)).replace(/\/\/.*$/gm, '').match(/(?:text|bg|border|ring|fill)-assistant(?:\/\d+)?/g) || []
+      expect(hits.length === 0, `${rel}: класс assistant не используется вне чата (найдено ${hits.length}: ${[...new Set(hits)].slice(0, 3).join(', ')})`)
+    }
+
+    const montage = read('src/components/h3/montage-view.tsx')
     expect(!/#(?:7C3AED|6D28D9|C4B5FD)/i.test(montage) && !/\[#A78BFA\]/.test(montage)
       && !/shadow-\[0_0_8px_#A78BFA\]/.test(montage) && /colorVar\(MODE_COLOR\.montage\)/.test(montage),
       'montage-view: таймлайн красится кодом вкладки и акцентом темы')

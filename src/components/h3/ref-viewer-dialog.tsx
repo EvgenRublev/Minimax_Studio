@@ -712,7 +712,7 @@ export function RefViewerDialog({
             style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, transparent 100%)' }}
           >
             <div className="flex items-center gap-2 min-w-0">
-              {data.kind === 'image' && <ImageIcon className="w-4 h-4 text-assistant shrink-0" />}
+              {data.kind === 'image' && <ImageIcon className="w-4 h-4 text-kind-image shrink-0" />}
               {data.kind === 'video' && <FilmIcon className="w-4 h-4 text-mode shrink-0" />}
               {data.kind === 'audio' && <AudioLinesIcon className="w-4 h-4 text-success shrink-0" />}
               <h3 className="text-sm text-white/90 font-medium truncate">{data.name}</h3>

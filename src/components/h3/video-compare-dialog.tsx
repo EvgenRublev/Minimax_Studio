@@ -271,11 +271,11 @@ export function VideoCompareDialog({ a, b, onClose }: VideoCompareDialogProps) {
           <p className="text-sm font-semibold text-white leading-tight">{tt("Сравнение до / после")}</p>
           <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[11px] text-white/60">
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0 rounded bg-mode/20 border border-mode/40 px-1 text-[10px] font-bold text-mode">A</span>
+              <span className="shrink-0 rounded bg-mark-a/20 border border-mark-a/40 px-1 text-[10px] font-bold text-mark-a">A</span>
               <span className="truncate max-w-[42vw]">{a.filename}</span>
             </span>
             <span className="inline-flex items-center gap-1.5 min-w-0">
-              <span className="shrink-0 rounded bg-assistant/20 border border-assistant/40 px-1 text-[10px] font-bold text-assistant">B</span>
+              <span className="shrink-0 rounded bg-mark-b/20 border border-mark-b/40 px-1 text-[10px] font-bold text-mark-b">B</span>
               <span className="truncate max-w-[42vw]">{b.filename}</span>
             </span>
           </div>
@@ -347,11 +347,11 @@ export function VideoCompareDialog({ a, b, onClose }: VideoCompareDialogProps) {
         </div>
 
         {/* Подписи A/B прямо на кадре */}
-        <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-mode border border-mode/40 pointer-events-none">
+        <span className="absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-mark-a border border-mark-a/40 pointer-events-none">
           <span className="text-[10px]">A</span>
           <span className="max-w-[30vw] truncate text-white/80">{shortName(a.filename)}</span>
         </span>
-        <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-assistant border border-assistant/40 pointer-events-none">
+        <span className="absolute top-3 right-3 inline-flex items-center gap-1.5 rounded-md bg-black/60 backdrop-blur-sm px-2 py-1 text-[11px] font-semibold text-mark-b border border-mark-b/40 pointer-events-none">
           <span className="text-[10px]">B</span>
           <span className="max-w-[30vw] truncate text-white/80">{shortName(b.filename)}</span>
         </span>

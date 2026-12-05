@@ -127,13 +127,13 @@ function RefRow({ ref, index, onView }: { ref: RefEntry; index: number; onView?:
           onError={() => setThumbFailed(true)}
           className={cn(
             'w-10 h-10 rounded-md object-cover border shrink-0',
-            type === 'image' ? 'border-assistant/30' : 'border-mode/30',
+            type === 'image' ? 'border-kind-image/30' : 'border-mode/30',
           )}
         />
       ) : (
         <Icon className={cn(
           'w-3.5 h-3.5 shrink-0 mt-0.5',
-          type === 'image' ? 'text-assistant' : type === 'video' ? 'text-mode' : 'text-success',
+          type === 'image' ? 'text-kind-image' : type === 'video' ? 'text-kind-video' : 'text-kind-audio',
         )} />
       )}
       <div className="min-w-0 flex-1">
@@ -576,7 +576,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                     клипов контекста с каждой стороны, views — видов сэмплинга). */}
                 {params?.loop === true && (
                   <ParamCell label={t("Цикл")}>
-                    <span className="text-assistant">
+                    <span className="text-loop">
                       {t("бесшовный · pad")}{' '} {typeof params.loop_pad_clips === 'number' ? params.loop_pad_clips : 1}
                       {typeof params.loop_views === 'number' ? ` · views ${params.loop_views}` : ''}
                     </span>
@@ -619,13 +619,13 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                   <p className="text-[10px] font-medium text-muted-foreground">{t("Кадры (fl2va)")}</p>
                   {firstFrame && (
                     <div className="flex items-center gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5">
-                      <ImageIcon className="w-3.5 h-3.5 text-assistant shrink-0" />
+                      <ImageIcon className="w-3.5 h-3.5 text-kind-image shrink-0" />
                       <span className="text-xs text-foreground/90 truncate flex-1" title={firstFrame}>{t("Первый кадр:")}{' '} {basename(firstFrame)}</span>
                     </div>
                   )}
                   {lastFrame && (
                     <div className="flex items-center gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5">
-                      <ImageIcon className="w-3.5 h-3.5 text-assistant shrink-0" />
+                      <ImageIcon className="w-3.5 h-3.5 text-kind-image shrink-0" />
                       <span className="text-xs text-foreground/90 truncate flex-1" title={lastFrame}>{t("Последний кадр:")}{' '} {basename(lastFrame)}</span>
                     </div>
                   )}

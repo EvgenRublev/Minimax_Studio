@@ -644,7 +644,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
           placeholder={placeholder}
           className={cn(
             TEXT_CLASSES,
-            'relative bg-transparent text-transparent caret-cyan-300 focus:outline-none focus:ring-1 focus:ring-mode/50',
+            'relative bg-transparent text-transparent caret-[var(--primary)] focus:outline-none focus:ring-1 focus:ring-mode/50',
             className,
           )}
           rows={6}

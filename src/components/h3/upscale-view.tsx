@@ -294,7 +294,7 @@ function OptToggle({ label, checked, onChange }: {
       <span
         className={cn(
           'relative h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors',
-          checked ? 'bg-assistant' : 'bg-muted-foreground/30',
+          checked ? 'bg-mode' : 'bg-muted-foreground/30',
         )}
       >
         <span
@@ -710,7 +710,7 @@ export function UpscaleView() {
     <button
       type="button"
       onClick={onToggle}
-      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-assistant/30 transition-all text-left"
+      className="w-full flex items-center justify-between px-3 py-1.5 rounded-md bg-[var(--surface-3)] border border-border/60 hover:border-mode/30 transition-all text-left"
     >
       <span className="text-xs font-medium text-muted-foreground">{title}</span>
       <span className={cn('text-[10px] text-muted-foreground transition-transform', open && 'rotate-180')}>▼</span>
@@ -797,7 +797,7 @@ export function UpscaleView() {
 
             <div className="flex flex-wrap gap-1.5">
               {svcRunning && runtimeReady && (
-                <Badge className="bg-assistant/10 text-assistant border-assistant/30 text-[10px]">
+                <Badge className="bg-mode/10 text-mode border-mode/30 text-[10px]">
                   {tt("рантайм готов")}
                 </Badge>
               )}
@@ -858,7 +858,7 @@ export function UpscaleView() {
           {isBusy ? (
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs">
-                <span className="font-medium text-assistant inline-flex items-center gap-1.5">
+                <span className="font-medium text-mode inline-flex items-center gap-1.5">
                   <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
                   {job?.status === 'queued' ? tt("В очереди…") : tt("Идёт обработка…")}
                 </span>
@@ -955,7 +955,7 @@ export function UpscaleView() {
               className="text-sm font-medium text-foreground flex items-center gap-2"
               title={tt("Загрузите видео, выберите режим и нажмите «Запустить». Результат появится в общей галерее справа.")}
             >
-              <SparklesIcon className="w-4 h-4 text-assistant" />
+              <SparklesIcon className="w-4 h-4 text-mode" />
               {' '}{tt("Режим обработки")}
             </Label>
             <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
@@ -980,11 +980,11 @@ export function UpscaleView() {
                 className={cn(
                   'rounded-lg border px-3 py-2.5 text-left transition-colors',
                   tab === m.id
-                    ? 'border-assistant/60 bg-assistant/10'
+                    ? 'border-mode/60 bg-mode/10'
                     : 'border-input bg-[var(--surface-2)]/50 hover:bg-accent/50',
                 )}
               >
-                <div className={cn('text-sm font-medium', tab === m.id ? 'text-assistant' : 'text-foreground/90')}>
+                <div className={cn('text-sm font-medium', tab === m.id ? 'text-mode' : 'text-foreground/90')}>
                   {tt(m.label)}
                 </div>
                 <div className="text-xs text-muted-foreground mt-0.5">{tt(m.hint)}</div>
@@ -1002,7 +1002,7 @@ export function UpscaleView() {
             onDrop={onDrop}
             className={cn(
               'rounded-xl border border-dashed p-4 transition-colors',
-              dragOver ? 'border-assistant bg-assistant/10' : 'border-input',
+              dragOver ? 'border-mode bg-mode/10' : 'border-input',
             )}
           >
             {!file ? (
@@ -1012,7 +1012,7 @@ export function UpscaleView() {
                   {tt("Перетащите видео сюда — можно прямо с превьюшки в галерее — или")}{' '}
                   <button
                     type="button"
-                    className="text-assistant underline underline-offset-2 hover:text-assistant"
+                    className="text-mode underline underline-offset-2 hover:text-mode/80"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={uploading || isBusy}
                   >
@@ -1047,7 +1047,7 @@ export function UpscaleView() {
                       className="flex items-center gap-2 text-left min-w-0 group"
                       title={tt("Открыть файл во весь экран")}
                     >
-                      <FileVideoIcon className="w-4 h-4 text-assistant shrink-0" />
+                      <FileVideoIcon className="w-4 h-4 text-mode shrink-0" />
                       <span className="text-sm font-medium truncate group-hover:underline">
                         {file.name}
                       </span>
@@ -1062,7 +1062,7 @@ export function UpscaleView() {
                     {probe?.codec && <span className="font-mono">{probe.codec}</span>}
                     {probe?.hdr ? <span className="text-warning">HDR</span> : null}
                     {/* (правка 727) Куда ляжет результат: папка источника. */}
-                    <span className="text-assistant/90">
+                    <span className="text-mode/90">
                       {tt("Результат:")}{' '} {file.subfolder ? tt("папка «{{p1}}»", { p1: file.subfolder }) : tt("общая папка")}
                     </span>
                   </div>
@@ -1112,7 +1112,7 @@ export function UpscaleView() {
                 </Badge>
               )}
               {svcRunning && runtimeReady && (
-                <Badge className="bg-assistant/10 text-assistant border-assistant/30 text-[10px]">
+                <Badge className="bg-mode/10 text-mode border-mode/30 text-[10px]">
                   {tt("готово к работе")}
                 </Badge>
               )}

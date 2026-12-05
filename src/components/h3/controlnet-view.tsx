@@ -1127,7 +1127,7 @@ export function ControlNetView() {
                 label: `Picture ${i + 1}`,
                 trigger: `<Picture ${i + 1}>`,
                 kind: 'image',
-                color: 'bg-assistant/15 text-assistant',
+                color: 'bg-kind-image/15 text-kind-image',
                 previewUrl: r.previewUrl,
               }))}
               className="h-[220px] pr-12"
@@ -1167,7 +1167,7 @@ export function ControlNetView() {
                 label: `Picture ${i + 1}`,
                 trigger: `<Picture ${i + 1}>`,
                 kind: 'image',
-                color: 'bg-assistant/15 text-assistant',
+                color: 'bg-kind-image/15 text-kind-image',
                 previewUrl: r.previewUrl,
               }))}
               improveOptions={{ mode: 'controlnet' }}

@@ -506,7 +506,7 @@ export function PromptEditorDialog({
               }}
               rows={4}
               placeholder={tt("Например: сделай камеру статичной, убери дождь, реплику героя — короче…")}
-              className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-assistant/50"
+              className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-[var(--ring)]/50"
             />
             <p className="text-[10px] text-muted-foreground/70 leading-relaxed">
               {tt("Промпт и ваше задание уйдут в чат ассистента этой вкладки — ответ можно будет вставить обратно кнопкой «В промпт». Ctrl+Enter — отправить, Esc — отмена.")}
@@ -697,7 +697,7 @@ export function PromptFixDialog({
             }}
             rows={4}
             placeholder={tt("Например: сделай камеру статичной, убери дождь, реплику героя — короче…")}
-            className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-assistant/50"
+            className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-2.5 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-[var(--ring)]/50"
           />
           <p className="text-[10px] text-muted-foreground/70 leading-relaxed">
             {hint ?? 'Промпт и ваше задание уйдут в чат ассистента этой вкладки — ответ можно будет вставить обратно кнопкой «В промпт». Ctrl+Enter — отправить, Esc — отмена.'}

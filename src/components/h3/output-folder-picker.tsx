@@ -39,7 +39,7 @@ export function OutputFolderPicker({
       className={cn('flex items-center gap-2 text-[11px] text-muted-foreground', className)}
       title={t("Куда сохранить результат: общая папка output или выбранная папка проекта")}
     >
-      <FolderIcon className="h-3.5 w-3.5 shrink-0 text-assistant" />
+      <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="shrink-0">{t("Папка:")}</span>
       <select
         value={value}

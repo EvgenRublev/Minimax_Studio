@@ -1831,7 +1831,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     href={l.url}
                     target="_blank"
                     rel="noreferrer"
-                    className="min-w-0 flex-1 truncate text-mode underline decoration-cyan-500/30 underline-offset-2 hover:text-mode"
+                    className="min-w-0 flex-1 truncate text-mode underline decoration-mode/40 underline-offset-2 hover:text-mode"
                   >
                     {l.url}
                   </a>
@@ -2338,7 +2338,7 @@ function ManualDownloadPanel() {
             </button>
           </div>
           <div className="flex items-center gap-2 rounded-md border border-border bg-[var(--surface-1)] px-2.5 py-2">
-            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-assistant" />
+            <FolderOpenIcon className="w-3.5 h-3.5 shrink-0 text-muted-foreground" />
             <code className="min-w-0 flex-1 break-all font-mono text-[11px] text-foreground/80">
               Bonsai: {bonsaiModelsRoot}
             </code>

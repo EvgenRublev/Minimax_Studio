@@ -60,7 +60,7 @@ function MarkdownTextInner({ text, previewFor, className, onRefClick }: Props) {
         const kind = kindName === 'Picture' ? 'image' : 'video'
         const { url, label } = previewFor(kind, index)
         const cls =
-          kind === 'video' ? 'bg-mode/15 text-mode' : 'bg-assistant/15 text-assistant'
+          kind === 'video' ? 'bg-kind-video/15 text-kind-video' : 'bg-kind-image/15 text-kind-image'
         return (
           <MentionTagWithPreview
             triggerText={`<${kindName} ${index}>`}

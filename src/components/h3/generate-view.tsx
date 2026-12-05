@@ -1375,9 +1375,11 @@ export function GenerateView() {
                   disabled={video.mode === 'extend'}
                   className={cn(
                     'h-8 rounded-md border text-xs font-medium transition-all',
+                    // (правка 1197) подсветка выбранного варианта — код вкладки,
+                    // как у остальных переключателей, а не отдельный зелёный
                     video.pipeline === pl
-                      ? 'bg-success/15 border-success/50 text-success'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-success/30',
+                      ? 'bg-mode/15 border-mode/50 text-mode'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/30',
                     video.mode === 'extend' && 'opacity-50 cursor-not-allowed',
                   )}
                 >

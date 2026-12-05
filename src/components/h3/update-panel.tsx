@@ -284,7 +284,7 @@ export function UpdatePanel() {
         </div>
         <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
           <div
-            className="h-full bg-assistant transition-[width] duration-500"
+            className="h-full bg-[var(--primary)] transition-[width] duration-500"
             style={{ width: `${pct}%` }}
           />
         </div>
@@ -312,7 +312,7 @@ export function UpdatePanel() {
           {alreadyDownloaded && data.downloadedVersion ? (
             <span className="text-success"> — v{data.downloadedVersion} {' '}{t("скачано, ждёт установки")}</span>
           ) : data.update ? (
-            <span className="text-assistant font-medium"> {t("— доступно v")}{data.update.version}</span>
+            <span className="text-foreground font-medium"> {t("— доступно v")}{data.update.version}</span>
           ) : data.ok ? (
             <span className="text-success"> {t("— актуальная версия")}</span>
           ) : (

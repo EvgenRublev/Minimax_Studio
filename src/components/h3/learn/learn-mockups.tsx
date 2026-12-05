@@ -146,8 +146,8 @@ export function MockRefCard() {
 
   return (
     <div className="flex items-center gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2">
-      <div className="w-9 h-9 rounded bg-assistant/20 border border-assistant/30 flex items-center justify-center shrink-0">
-        <span className="text-[10px] text-assistant font-bold">IMG</span>
+      <div className="w-9 h-9 rounded bg-kind-image/20 border border-kind-image/30 flex items-center justify-center shrink-0">
+        <span className="text-[10px] text-kind-image font-bold">IMG</span>
       </div>
       <div className="min-w-0 flex-1">
         <p className="text-[10px] text-foreground truncate font-mono">photo_girl.png</p>
@@ -163,7 +163,7 @@ export function MockPrompt({ withMention }: { withMention?: boolean }) {
       {withMention ? (
         <>
           A girl with{' '}
-          <span className="px-1 py-0.5 rounded bg-assistant/15 text-assistant text-[10px]">&lt;Picture 1&gt;</span>{' '}
+          <span className="px-1 py-0.5 rounded bg-kind-image/15 text-kind-image text-[10px]">&lt;Picture 1&gt;</span>{' '}
           walks through the market and says:{' '}
           <span className="px-1 py-0.5 rounded bg-mode/10 text-mode text-[10px] font-mono">&lt;d&gt;Almost there.&lt;/d&gt;</span>
         </>
@@ -230,7 +230,7 @@ export function MockGalleryTile({ hovered, index, upscaled }: { hovered?: boolea
     <div className="relative aspect-video rounded-lg overflow-hidden border border-border bg-[var(--surface-2)] group">
       <div className="absolute inset-0 bg-[var(--surface-3)]" />
       {upscaled && (
-        <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-assistant border border-assistant/40">✦ DLSS 5</span>
+        <span className="absolute top-1 left-1 inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-mode border border-mode/40">✦ DLSS 5</span>
       )}
       {hovered && (
         /* (правка 719) В реальной галерее при наведении появляется НЕ панель
@@ -630,7 +630,7 @@ export function MockUpscalePanel() {
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
       <div className="flex items-center justify-between">
         <p className="text-[10px] font-semibold text-foreground">Upscale</p>
-        <span className="px-1.5 py-0.5 rounded bg-assistant/15 text-assistant text-[10px] border border-assistant/30 font-medium">NVIDIA RTX</span>
+        <span className="px-1.5 py-0.5 rounded bg-info/15 text-info text-[10px] border border-info/30 font-medium">NVIDIA RTX</span>
       </div>
       <div className="border-2 border-dashed border-border rounded-lg py-2 text-center">
         <p className="text-[10px] text-muted-foreground">{tt("загрузите видео (MP4 / MOV / MKV…)")}</p>

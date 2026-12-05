@@ -717,8 +717,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       className={cn(
                         'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
                         selIndex === 0
-                          ? 'bg-mode/85 text-black border-white/55'
-                          : 'bg-assistant/85 text-black border-white/55',
+                          ? 'bg-mark-a/85 text-black border-white/55'
+                          : 'bg-mark-b/85 text-black border-white/55',
                       )}
                       title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
                     >

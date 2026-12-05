@@ -446,13 +446,13 @@ export const LEARN_STEPS: LearnStep[] = [
           <Hl n={1}>
             <div className="rounded-lg border border-border bg-[var(--surface-2)] p-2 space-y-1">
               <p className="text-[10px] text-muted-foreground">Вы: Опиши сцену: девушка с рефа идёт по рынку, говорит привет</p>
-              <p className="text-[10px] text-foreground/90 leading-relaxed">A girl with <span className="px-1 py-0.5 rounded bg-assistant/15 text-assistant text-[10px]">&lt;Picture 1&gt;</span> walks through the evening market, string lights… She says: <span className="px-1 py-0.5 rounded bg-warning/15 text-warning text-[10px] font-mono">&lt;d&gt;Hi there!&lt;/d&gt;</span> Smooth pan, warm light.</p>
+              <p className="text-[10px] text-foreground/90 leading-relaxed">A girl with <span className="px-1 py-0.5 rounded bg-kind-image/15 text-kind-image text-[10px]">&lt;Picture 1&gt;</span> walks through the evening market, string lights… She says: <span className="px-1 py-0.5 rounded bg-warning/15 text-warning text-[10px] font-mono">&lt;d&gt;Hi there!&lt;/d&gt;</span> Smooth pan, warm light.</p>
             </div>
           </Hl>
           <Hl n={2}>
-            <div className="rounded-lg border border-dashed border-assistant/30 bg-assistant/5 p-2 flex items-center gap-2">
-              <div className="w-7 h-7 rounded bg-assistant/20 border border-assistant/30 flex items-center justify-center shrink-0">
-                <span className="text-[10px] text-assistant font-bold">IMG</span>
+            <div className="rounded-lg border border-dashed border-kind-image/30 bg-kind-image/5 p-2 flex items-center gap-2">
+              <div className="w-7 h-7 rounded bg-kind-image/20 border border-kind-image/30 flex items-center justify-center shrink-0">
+                <span className="text-[10px] text-kind-image font-bold">IMG</span>
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[10px] text-foreground/90 font-mono truncate">photo_girl.png</p>
@@ -730,14 +730,14 @@ export const LEARN_STEPS: LearnStep[] = [
                 <p className="text-[10px] text-muted-foreground">RTX VSR</p>
               </div>
               <div className="rounded-md border border-border bg-[var(--surface-2)]/70 p-1.5 space-y-1">
-                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-assistant border border-assistant/40">✦ DLSS 5</span>
+                <span className="inline-flex items-center gap-0.5 rounded bg-black/60 px-1 py-0.5 text-[10px] font-semibold text-mode border border-mode/40">✦ DLSS 5</span>
                 <p className="text-[10px] text-muted-foreground">Neural Rendering</p>
               </div>
             </div>
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[180px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1">
+          <div className="w-[180px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
             <p className="text-[10px] font-semibold text-foreground">Требования</p>
             <p className="text-[10px] text-muted-foreground">• видеокарта NVIDIA RTX</p>
             <p className="text-[10px] text-muted-foreground">• только видео (MP4 / MOV / MKV…)</p>
@@ -829,7 +829,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Что делает Refine</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Прогоняет готовое видео через нейросеть ещё раз в бóльшем разрешении: промпт и референсы подставляются из метаданных оригинала. Не просто апскейл — нейросеть «дорисовывает» детали.</p>
           </div>
@@ -878,7 +878,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Как работает</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Видео разбивается на тайлы (чанки), каждый апскейлится отдельно. Экономит VRAM — можно гнать 4K даже на 12 ГБ.</p>
           </div>
@@ -925,7 +925,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">Как работает</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">С болванки снимается карта глубины (или контуры) покадрово, и нейросеть генерирует новое видео, точно повторяя движение и камеру.</p>
           </div>
@@ -1023,7 +1023,7 @@ export const LEARN_STEPS: LearnStep[] = [
           </div>
         </Hl>
         <Hl n={3}>
-          <div className="w-[200px] rounded-lg border border-assistant/25 bg-[var(--surface-1)] p-2.5 space-y-1.5">
+          <div className="w-[200px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
             <p className="text-[10px] font-semibold text-foreground">VFI — что это</p>
             <p className="text-[10px] text-muted-foreground leading-relaxed">Video Frame Interpolation: нейросеть «дорисовывает» промежуточные кадры между существующими. 24 fps → 48 fps (×2) — движение становится плавнее.</p>
           </div>
@@ -1082,13 +1082,13 @@ export const LEARN_STEPS: LearnStep[] = [
             <div className="grid grid-cols-2 gap-1.5">
               <div className="relative rounded-md overflow-hidden border-2 border-mode/70">
                 <div className="aspect-video bg-mode/20" />
-                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-mode text-black text-[9px] font-bold">A</span>
-                <span className="absolute bottom-1 left-1 text-[9px] text-mode font-mono">до · слева</span>
+                <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-mark-a text-black text-[9px] font-bold">A</span>
+                <span className="absolute bottom-1 left-1 text-[9px] text-mark-a font-mono">до · слева</span>
               </div>
-              <div className="relative rounded-md overflow-hidden border-2 border-assistant/70">
-                <div className="aspect-video bg-assistant/20" />
-                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-assistant text-black text-[9px] font-bold">B</span>
-                <span className="absolute bottom-1 left-1 text-[9px] text-assistant font-mono">после · справа</span>
+              <div className="relative rounded-md overflow-hidden border-2 border-mark-b/70">
+                <div className="aspect-video bg-mark-b/20" />
+                <span className="absolute top-1 right-1 px-1.5 py-0.5 rounded bg-mark-b text-black text-[9px] font-bold">B</span>
+                <span className="absolute bottom-1 left-1 text-[9px] text-mark-b font-mono">после · справа</span>
               </div>
             </div>
             <p className="text-[10px] text-muted-foreground/70">третий Ctrl+клик вытесняет самый первый</p>
@@ -1097,11 +1097,11 @@ export const LEARN_STEPS: LearnStep[] = [
         <Hl n={2}>
           <div className="w-[240px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-2">
             <div className="relative h-24 rounded-lg overflow-hidden bg-black/60">
-              <div className="absolute inset-0 bg-assistant/15" />
-              <div className="absolute inset-y-0 left-0 w-1/2 bg-mode/20 border-r-2 border-white/80" />
+              <div className="absolute inset-0 bg-mark-b/15" />
+              <div className="absolute inset-y-0 left-0 w-1/2 bg-mark-a/20 border-r-2 border-white/80" />
               <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-7 h-7 rounded-full bg-white text-black flex items-center justify-center text-[10px] font-bold">⇔</div>
-              <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-mode font-bold border border-mode/40">A</span>
-              <span className="absolute top-1 right-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-assistant font-bold border border-assistant/40">B</span>
+              <span className="absolute top-1 left-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-mark-a font-bold border border-mark-a/40">A</span>
+              <span className="absolute top-1 right-1 px-1 py-0.5 rounded bg-black/60 text-[9px] text-mark-b font-bold border border-mark-b/40">B</span>
             </div>
             <p className="text-[10px] text-muted-foreground/70">тяните шторку мышью или пальцем</p>
           </div>
