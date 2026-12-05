@@ -52,7 +52,12 @@ function SelectedAssetRow({
   if (!asset || !cur) return null
   // (правка 1178) Строку подставили метаданные исходника, а не пользователь.
   const isInherited = (sel.inherited[mode] ?? []).includes(id)
-  const thumb = assetPreviewUrl(asset, 120)
+  // (правка 1200) превью было 40 px: на нём нельзя было разобрать, какой это
+  // персонаж/локация, — а именно по картинке ассет и выбирают. Учтён и
+  // масштаб интерфейса: приложение рисует UI с zoom 0.8 (src/lib/ui-scale.ts),
+  // так что 40 CSS-px на экране = 32 px. Теперь 88 CSS-px (≈70 на экране) и
+  // серверный ресайз 320, чтобы на hidpi картинка не мылилась.
+  const thumb = assetPreviewUrl(asset, 320)
 
   return (
     /* (правка 1176) Два ряда: шапка (превью, имя, плашки, корзина) и ползунок
@@ -62,11 +67,11 @@ function SelectedAssetRow({
        живут в его карточке. */
     <div className="rounded-lg border border-border bg-[var(--surface-2)]/70 px-2.5 py-2">
       <div className="flex items-center gap-2.5">
-        <div className="h-10 w-10 shrink-0 overflow-hidden rounded-md border border-border bg-black/40">
+        <div className="h-[88px] w-[88px] shrink-0 overflow-hidden rounded-md border border-border bg-black/40">
           {thumb ? (
-            <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
+            <img src={thumb} alt={asset.title} className="h-full w-full object-cover" loading="lazy" />
           ) : (
-            <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
+            <div className="flex h-full w-full items-center justify-center text-base text-muted-foreground">
               {asset.title.slice(0, 2)}
             </div>
           )}
@@ -182,7 +187,10 @@ function LibraryPickerDialog({
           <div className="max-h-[54vh] space-y-2 overflow-y-auto pr-1">
             {shown.map((a) => {
               const on = selected.some((m) => m.id === a.id)
-              const thumb = assetPreviewUrl(a, 160)
+              // (правка 1200) в списке выбора превью тоже увеличено — выбирать
+              // приходится именно по картинке, а 48 CSS-px с учётом zoom 0.8
+              // давали 38 px на экране
+              const thumb = assetPreviewUrl(a, 320)
               return (
                 <button
                   key={a.id}
@@ -197,11 +205,11 @@ function LibraryPickerDialog({
                     !on && full && 'opacity-40',
                   )}
                 >
-                  <div className="h-12 w-12 shrink-0 overflow-hidden rounded-md border border-border bg-black/40">
+                  <div className="h-[72px] w-[72px] shrink-0 overflow-hidden rounded-md border border-border bg-black/40">
                     {thumb ? (
-                      <img src={thumb} alt="" className="h-full w-full object-cover" loading="lazy" />
+                      <img src={thumb} alt={a.title} className="h-full w-full object-cover" loading="lazy" />
                     ) : (
-                      <div className="flex h-full w-full items-center justify-center text-sm text-muted-foreground">
+                      <div className="flex h-full w-full items-center justify-center text-base text-muted-foreground">
                         {a.title.slice(0, 2)}
                       </div>
                     )}

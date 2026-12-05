@@ -787,6 +787,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'photo-store: есть moveRef — порядок референсов задаёт нумерацию тегов')
     expect(/PHOTO_DND_MIME/.test(photo) && /addPhotoAsRef/.test(photo),
       '«Изображения»: карточку галереи можно перетащить в зону референсов, как видео в «Генерации»')
+    // (правка 1200) превью прикреплённого ассета: 40 CSS-px с учётом масштаба
+    // интерфейса 0.8 давали 32 px на экране — лицо персонажа не разобрать.
+    const strip = read('src/components/h3/refmod-strip.tsx')
+    expect(/h-\[88px\] w-\[88px\]/.test(strip) && /assetPreviewUrl\(asset, 3\d\d\)/.test(strip)
+      && /assetPreviewUrl\(a, 3\d\d\)/.test(strip),
+      'refmod-strip: превью ассетов крупное (88 px), запрос ресайза ≥300 px')
     expect(/Картинка/.test(card) && /кроп/.test(card),
       'ref-card: чип типа референса и метка кропа на месте')
     expect(tags.length > 0, 'src/lib/ref-tags.ts существует')
