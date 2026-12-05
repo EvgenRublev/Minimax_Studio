@@ -47,6 +47,8 @@ import {
 } from '@/components/ui/dialog'
 import { useGenStore } from '@/lib/gen-store'
 import { VideoGalleryGrid, H3_VIDEO_DND_MIME } from './video-gallery-grid'
+// (правка 1197) Каркас вкладок: общая шапка (метка в цветовом коде вкладки).
+import { ViewHeader } from '@/components/h3/kit/view'
 import { useVideoGallery } from './use-video-gallery'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -338,11 +340,11 @@ export function GalleryView() {
         title={typeof key === 'string' && key.includes('/') ? key : undefined}
         className={cn(
           'group flex items-center gap-2 px-3 py-2 cursor-pointer border-b border-border/40 transition-colors',
-          active ? 'bg-violet-500/10' : 'hover:bg-white/5',
+          active ? 'bg-mode/10' : 'hover:bg-white/5',
           dragOver === key && 'ring-1 ring-violet-400/60 bg-violet-500/15',
         )}
       >
-        <span className={cn('shrink-0', active ? 'text-violet-400' : 'text-muted-foreground/60')}>{icon}</span>
+        <span className={cn('shrink-0', active ? 'text-mode' : 'text-muted-foreground/60')}>{icon}</span>
         {opts?.hasChildren && opts.onToggle ? (
           <button
             type="button"
@@ -373,13 +375,13 @@ export function GalleryView() {
                 if (e.key === 'Escape') setRenaming(null)
               }}
               placeholder={t("Новое имя…")}
-              className="w-full min-w-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-violet-500/40"
+              className="w-full min-w-0 rounded-md border border-border bg-background px-1.5 py-0.5 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-ring/40"
               maxLength={60}
             />
             <button
               type="button"
               onClick={() => void renameFolder(key)}
-              className="shrink-0 w-4 h-4 flex items-center justify-center text-emerald-400/80 hover:text-emerald-300"
+              className="shrink-0 w-4 h-4 flex items-center justify-center text-success/80 hover:text-success"
               title={t("Сохранить (Enter)")}
             >
               <CheckIcon className="w-3 h-3" />
@@ -405,7 +407,7 @@ export function GalleryView() {
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); startCreate(key) }}
-            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-violet-300 opacity-0 group-hover:opacity-100 transition-opacity"
+            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-mode opacity-0 group-hover:opacity-100 transition-opacity"
             title={t("Создать подпапку")}
           >
             <FolderPlusIcon className="w-3 h-3" />
@@ -419,7 +421,7 @@ export function GalleryView() {
               setRenaming(key)
               setRenameValue(label)
             }}
-            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-violet-300 opacity-0 group-hover:opacity-100 transition-opacity"
+            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-mode opacity-0 group-hover:opacity-100 transition-opacity"
             title={t("Переименовать папку")}
           >
             <PencilIcon className="w-3 h-3" />
@@ -429,7 +431,7 @@ export function GalleryView() {
           <button
             type="button"
             onClick={(e) => { e.stopPropagation(); setFolderToDelete(key) }}
-            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+            className="shrink-0 w-4 h-4 flex items-center justify-center text-muted-foreground/40 hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
             title={t("Удалить папку (только пустую)")}
           >
             <Trash2Icon className="w-3 h-3" />
@@ -443,29 +445,27 @@ export function GalleryView() {
     <div className="flex-1 flex flex-row min-h-0 bg-[var(--surface-1)]">
       {/* Main content */}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
-        {/* Header */}
-        <div className="px-6 pt-5 pb-3 shrink-0 aurora-bg">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <h1 className="text-xl font-semibold text-foreground flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-xl gradient-creative flex items-center justify-center shrink-0 shadow-lg shadow-violet-500/20">
-                  <FilmIcon className="w-4.5 h-4.5 text-white" />
-                </span>
-                {' '}{t("Галерея")}
-              </h1>
-              <p className="text-xs text-muted-foreground mt-1.5">
-                {filter === '__all__'
-                  ? t("Все видео из всех папок")
-                  : filter === ''
-                    ? t("Общая папка (без проектов)")
-                    : t("Папка «{{p1}}» (включая подпапки)", { p1: filter })}
-                {!loading && (
-                  <> · <span className="text-foreground/80 font-medium">{visibleFiles.length}</span> {' '}{t("шт.")}</>
-                )}
-              </p>
-            </div>
-          </div>
-        </div>
+        {/* Header (правка 1197) — общий примитив шапки: метка в цветовом коде
+            вкладки (вместо градиентной плашки с цветной тенью), заголовок 15 px,
+            одна строка пояснения. Размытые цветные пятна за шапкой убраны: они
+            не несут информации и подсвечивают край карточек. */}
+        <ViewHeader
+          mode="gallery"
+          icon={FilmIcon}
+          title={t("Галерея")}
+          sub={
+            <>
+              {filter === '__all__'
+                ? t("Все видео из всех папок")
+                : filter === ''
+                  ? t("Общая папка (без проектов)")
+                  : t("Папка «{{p1}}» (включая подпапки)", { p1: filter })}
+              {!loading && (
+                <> · <span className="text-foreground/80 font-medium">{visibleFiles.length}</span> {' '}{t("шт.")}</>
+              )}
+            </>
+          }
+        />
 
         {/* Grid */}
         <motion.div
@@ -520,7 +520,7 @@ export function GalleryView() {
                 if (e.key === 'Escape') setCreating(false)
               }}
               placeholder={t("Имя папки…")}
-              className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-violet-500/40"
+              className="w-full rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground placeholder:text-muted-foreground/50 focus:outline-none focus:ring-1 focus:ring-ring/40"
               maxLength={120}
             />
             <div className="flex gap-1.5">
@@ -582,7 +582,7 @@ export function GalleryView() {
         >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Trash2Icon className="w-4 h-4 text-red-400" />
+              <Trash2Icon className="w-4 h-4 text-destructive" />
               {' '}{t("Удалить папку?")}
             </DialogTitle>
             <DialogDescription>

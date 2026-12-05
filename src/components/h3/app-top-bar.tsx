@@ -123,11 +123,11 @@ function GenerationInfo() {
   return (
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-xs font-medium text-cyan-300">
+        <span className="shrink-0 text-xs font-medium text-mode">
           {t(TYPE_LABEL[current.type])} · {statusLabel}
         </span>
         {hasPct && (
-          <span className="shrink-0 text-[11px] font-mono tabular-nums text-cyan-300">{pct}%</span>
+          <span className="shrink-0 text-[11px] font-mono tabular-nums text-mode">{pct}%</span>
         )}
         {startedAt > 0 && (
           <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground/70">

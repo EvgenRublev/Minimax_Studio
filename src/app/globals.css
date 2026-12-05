@@ -52,6 +52,21 @@
   --radius-xl: calc(var(--radius) + 4px);
   --color-creative: var(--creative);
   --color-creative-foreground: var(--creative-foreground);
+  /* (правка 1197) Уровень поверхностей и семантические цвета — классами
+     (`bg-surface-2`, `text-success`, `border-mode`), а не зашитной палитрой
+     Tailwind (`bg-[#10141c]`, `text-cyan-400`). Пока компонент использует
+     зашитный оттенок, он не следует за темой: в «Студии» (тёплый акцент)
+     половина интерфейса оставалась бирюзовой. `--mode` — цветовой код
+     вкладки; там, где он не задан, класс откатывается к акценту темы. */
+  --color-surface-0: var(--surface-0);
+  --color-surface-1: var(--surface-1);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-surface-4: var(--surface-4);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+  --color-info: var(--info);
+  --color-mode: var(--mode, var(--primary));
 }
 
 :root {
@@ -414,13 +429,16 @@
   background: transparent;
 }
 
+/* (правка 1197) Скроллбар больше не «фирменно-бирюзовый»: в цветной полосе
+   на фоне любой темы он читался как третий акцент. Полоса нейтральная,
+   цвет — только у активного состояния (правило ниже для «Студии» остаётся). */
 ::-webkit-scrollbar-thumb {
-  background: rgba(6, 182, 212, 0.28);
+  background: color-mix(in srgb, var(--foreground) 22%, transparent);
   border-radius: 2px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(6, 182, 212, 0.5);
+  background: color-mix(in srgb, var(--foreground) 38%, transparent);
 }
 
 /* Fix: ensure all dropdown/popover/select content has a solid background */
@@ -531,20 +549,21 @@ select {
 
 /* (правка 1005) Чекбоксы в стиле программы: раньше нативный белый квадрат
    выбивался из тёмного интерфейса. Оставляем нативный контрол (у него
-   гарантированно рисуется галочка), но включаем тёмную схему и фиолетовый
-   accent-color — фон тёмный, галочка фирменная. */
+   гарантированно рисуется галочка), но цвет — акцент текущей темы
+   (правка 1197): раньше стоял фиксированный #8b5cf6, и в теме «Студия»
+   (тёплый акцент) галочки оставались фиолетовыми. */
 input[type="checkbox"] {
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
   vertical-align: middle;
-  accent-color: #8b5cf6;
-  color-scheme: dark;
+  accent-color: var(--primary);
+  color-scheme: inherit;
   cursor: pointer;
 }
 
 input[type="checkbox"]:focus-visible {
-  outline: 2px solid color-mix(in srgb, #22d3ee 55%, transparent);
+  outline: 2px solid color-mix(in srgb, var(--ring) 55%, transparent);
   outline-offset: 2px;
 }
 
@@ -642,3 +661,220 @@ input[type="checkbox"]:disabled {
   width: 11px !important;
   height: 11px !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════
+ * (правка 1197) Единый слой интерфейса — «каркас» вкладок.
+ *
+ * Почему отдельным слоем, а не правкой каждой вкладки: разнобой в программе
+ * получился не из-за layout-ов, а из-за 1494 зашитых цветов Tailwind
+ * (`text-cyan-400`, `bg-violet-500/10`, …) вперемешку с токенами тем. Из-за
+ * этого в теме «Студия» (тёплый акцент) половина интерфейса оставалась
+ * бирюзовой, а в «Ночной» — фиолетовой. Ниже — классы, которые берут цвет,
+ * радиус и высоту ТОЛЬКО из токенов темы; перевод вкладок на них и убирает
+ * разнобой. Порядок: каркас → пилоты («Refine», «Галерея») → остальные.
+ *
+ * Цвет режима (у каждой вкладки свой, это сохранено по решению пользователя)
+ * приходит локальной переменной `--mode`, которую ставит компонент-обёртка:
+ * `style={{ ['--mode' as string]: MODE_COLOR[tab] }}`.
+ * ══════════════════════════════════════════════════════════════════════ */
+
+:root {
+  /* Одна ступень радиуса на контрол, вторая — на панель. Третьей нет:
+     `rounded-2xl`/`rounded-xl` вперемешку и давали «разномастность». */
+  --r-ctl: 6px;
+  --r-panel: 10px;
+  /* Высота строчного контрола и главной кнопки вкладки. 36 px — ровно то,
+     что уже используют SelectTrigger (h-9) и кнопка запуска, иначе в одной
+     колонке вырастают контролы разной высоты. */
+  --ctl-h: 36px;
+  --ctl-h-lg: 36px;
+}
+
+/* Цветовая схема документа: нативные элементы (скроллбар, `<select>`,
+   автозаполнение, дата-пикеры) обязаны жить в теме, а не в «светлой по
+   умолчанию». Отдельно от next-themes, иначе на первой отрисовке получается
+   тёмный UI со светлыми системными контролами. */
+.dark, .dark-gray, .dark-calm { color-scheme: dark; }
+:root:not(.dark):not(.dark-gray):not(.dark-calm) { color-scheme: light; }
+
+/* Группа параметров внутри вкладки. Рамок у групп нет: колонка параметров
+   читается как один список, а «рамка у каждой группы» превращала её в стопку
+   карточек. Разделитель — hairline между группами. */
+.ui-stack { display: flex; flex-direction: column; }
+.ui-stack > * { padding-block: 14px; }
+.ui-stack > *:first-child { padding-block-start: 0; }
+.ui-stack > *:last-child { padding-block-end: 0; }
+.ui-stack > * + * { border-top: 1px solid var(--border); }
+
+/* Панель — единственный контейнер-группа. Без теней: тень в плоском тёмном
+   интерфейсе читается как «карточка из SaaS-шаблона». */
+.ui-panel {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+}
+.ui-panel__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.ui-panel__title { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.ui-panel__body { padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.ui-panel__foot { padding: 8px 10px; border-top: 1px solid var(--border); }
+
+/* Подпись контрола, подсказка, число. */
+.ui-label { font-size: 12px; font-weight: 500; color: var(--muted-foreground); }
+.ui-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  /* Не --muted-foreground: на мелком тексте (11 px) он давал ~3.5:1.
+     Смесь foreground с приглушённым держет ~7:1 в тёмных темах. */
+  color: color-mix(in srgb, var(--foreground) 62%, var(--muted-foreground));
+}
+.ui-num { font-variant-numeric: tabular-nums; }
+
+/* Шапка вкладки: метка режима + заголовок + подзаголовок + действия. */
+.ui-view-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 16px;
+  flex: 0 0 auto;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--border);
+}
+.ui-view-title { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; color: var(--foreground); }
+.ui-view-sub { font-size: 11px; color: var(--muted-foreground); }
+.ui-mode-mark {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-ctl);
+  color: var(--mode, var(--primary));
+  background: color-mix(in srgb, var(--mode, var(--primary)) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--mode, var(--primary)) 28%, transparent);
+}
+
+/* Кнопки: спокойная, первичная (акцент темы) и большая «запустить». */
+.ui-btn {
+  height: var(--ctl-h);
+  padding: 0 10px;
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.ui-btn:hover:not(:disabled) { background: var(--surface-3); }
+.ui-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.ui-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ui-btn--primary {
+  background: var(--primary);
+  border-color: transparent;
+  color: var(--primary-foreground);
+}
+.ui-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 86%, var(--foreground));
+}
+/* Главная кнопка вкладки — широкая, на всю колонку параметров. Никакого
+   сине-фиолетового градиента: на фоне тёмной панели он давал контраст
+   подписи ~3:1 и выглядел «шаблонно». */
+.ui-btn--go { width: 100%; height: var(--ctl-h-lg); font-size: 13px; font-weight: 600; }
+
+/* Сегментированный выбор (режим, качество прохода, размер превью). */
+.ui-seg { display: grid; gap: 6px; }
+.ui-seg__item {
+  height: var(--ctl-h);
+  border-radius: var(--r-ctl);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.ui-seg__item:hover { color: var(--foreground); background: var(--surface-3); }
+.ui-seg__item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ui-seg__item[aria-pressed='true'] {
+  color: var(--foreground);
+  border-color: color-mix(in srgb, var(--mode, var(--primary)) 55%, transparent);
+  background: color-mix(in srgb, var(--mode, var(--primary)) 12%, transparent);
+}
+
+/* Пилюля: только там, где цвет несёт смысл (тип работы, «улучшено», «избрано»). */
+.ui-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--mode, var(--muted-foreground)) 32%, transparent);
+  background: color-mix(in srgb, var(--mode, var(--muted-foreground)) 10%, transparent);
+  color: var(--mode, var(--muted-foreground));
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+/* Пилюля поверх превью: под текстом тёмная пластина, иначе бейдж теряется
+   на светлом кадре (а цветной фон пилюли поверх кадра читаются плохо). */
+.ui-pill--on-media {
+  background: rgba(0, 0, 0, 0.58);
+  border-color: color-mix(in srgb, var(--mode, #ffffff) 45%, transparent);
+  backdrop-filter: blur(2px);
+}
+
+/* Индикаторы ресурсов: раньше были четыре разных цвета на пустые полосы —
+   цвет теперь только у состояния (порог/предупреждение). */
+.ui-meter { height: 6px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.ui-meter__fill {
+  height: 100%;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--foreground) 45%, transparent);
+  transition: width 0.4s ease;
+}
+.ui-meter--warn .ui-meter__fill { background: var(--warning); }
+.ui-meter--busy .ui-meter__fill { background: var(--primary); }
+
+/* Иконочные сегменты (размер превью, вид сетки): активная кнопка — акцент
+   темы, а не фиксированный `bg-cyan-500/20 text-cyan-300`, который оставался
+   бирюзовым и в тёплой теме «Студия». */
+.ui-icon-seg {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: var(--surface-2);
+}
+.ui-icon-seg__item {
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.ui-icon-seg__item:hover { background: var(--surface-3); color: var(--foreground); }
+.ui-icon-seg__item:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ui-icon-seg__item[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--mode, var(--primary)) 18%, transparent);
+  color: var(--foreground);
+}
+

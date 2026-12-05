@@ -187,7 +187,7 @@ function AssetCard({
           </div>
           <div className="shrink-0 text-right text-xs tabular-nums leading-tight text-white/65">
             {(asset.tokens || 0).toLocaleString('ru-RU')}
-            <div className="text-[11px] uppercase tracking-wide opacity-70">
+            <div className="text-[11px] opacity-70">
               {t('токенов')}{asset.copies > 1 ? ` · ×${asset.copies}` : ''}
             </div>
           </div>
@@ -341,7 +341,7 @@ function AssetEditDialog({ asset, onClose }: { asset: RefModAssetView | null; on
           {/* (правка 1180) Превью карточки: отдельная картинка с кропом.
               В генерацию она не входит — это только облик ассета в галерее. */}
           <div className="rounded-lg border border-border bg-[var(--surface-2)]/40 p-2.5">
-            <div className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+            <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
               {t('Превью в галерее')}
             </div>
             <AssetPreviewPicker value={preview} onChange={setPreview} onCropEditorChange={setCropEditorOpen} />

@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react'
 import { AlertTriangleIcon, CpuIcon, MemoryStickIcon, MonitorCogIcon, Trash2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import { cn } from '@/lib/utils'
+import { Meter } from '@/components/h3/kit/view' // (правка 1197)
 
 const POLL_INTERVAL = 5000 // 5 seconds
 
@@ -52,18 +54,34 @@ function parseStats(data: unknown): StatsData | null {
   }
 }
 
-function StatBar({ value, max, color, label, titleSuffix }: { value: number; max: number; color: string; label: string; titleSuffix?: string }) {
+/**
+ * (правка 1197) Полосы индикаторов — из примитива `Meter`: заполнение
+ * нейтральное, цвет появляется только у состояния (метрика близка к пределу).
+ * Раньше у четырёх метрик было четыре цвета (бирюза / фиолет / зелёный /
+ * янтарь), и в сайдбаре они перетягивали внимание на себя, споря с акцентом
+ * темы и с цветовым кодом вкладок.
+ */
+function StatBar({
+  value,
+  max,
+  label,
+  titleSuffix,
+  warn,
+}: {
+  value: number
+  max: number
+  label: string
+  titleSuffix?: string
+  warn?: boolean
+}) {
   const pct = max > 0 ? Math.min(100, (value / max) * 100) : 0
   return (
-    <div
-      className="flex-1 h-1.5 bg-[var(--surface-3)] rounded-full overflow-hidden"
+    <Meter
+      pct={pct}
+      state={warn ? 'warn' : 'idle'}
+      className="flex-1"
       title={`${label}: ${value.toFixed(1)} / ${max.toFixed(1)} GB (${pct.toFixed(0)}%)${titleSuffix ? '\n' + titleSuffix : ''}`}
-    >
-      <div
-        className="h-full rounded-full transition-all duration-700"
-        style={{ width: `${pct}%`, backgroundColor: color }}
-      />
-    </div>
+    />
   )
 }
 
@@ -102,27 +120,27 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
   const vramWarn = stats.gpu_available && vramPct >= VRAM_WARN_PCT
 
   if (collapsed) {
-    // Collapsed: only colored bars, no icons or labels
+    // Collapsed: only bars, no icons or labels (правка 1197 — полосы нейтральные,
+    // янтарь только когда VRAM у предела)
     return (
       <div className="px-2 py-1 space-y-0.5 border-t border-border">
         {stats.gpu_available && stats.vram_total_gb > 0 && (
-          <div className="h-1 bg-[var(--surface-3)] rounded-full overflow-hidden" title={`VRAM: ${vramPct.toFixed(0)}%${vramWarn ? '\n' + VRAM_WARN_TEXT : ''}`}>
-            <div className="h-full rounded-full" style={{ width: `${vramPct}%`, backgroundColor: vramWarn ? '#F59E0B' : '#06B6D4' }} />
-          </div>
+          <Meter
+            pct={vramPct}
+            state={vramWarn ? 'warn' : 'idle'}
+            title={`VRAM: ${vramPct.toFixed(0)}%${vramWarn ? '\n' + VRAM_WARN_TEXT : ''}`}
+          />
         )}
         {stats.gpu_available && (
-          <div className="h-1 bg-[var(--surface-3)] rounded-full overflow-hidden" title={`GPU: ${stats.gpu_util_percent.toFixed(0)}%`}>
-            <div className="h-full rounded-full" style={{ width: `${Math.min(100, stats.gpu_util_percent)}%`, backgroundColor: '#8B5CF6' }} />
-          </div>
+          <Meter pct={stats.gpu_util_percent} title={`GPU: ${stats.gpu_util_percent.toFixed(0)}%`} />
         )}
         {stats.ram_total_gb > 0 && (
-          <div className="h-1 bg-[var(--surface-3)] rounded-full overflow-hidden" title={`RAM: ${(stats.ram_used_gb / stats.ram_total_gb * 100).toFixed(0)}%`}>
-            <div className="h-full rounded-full" style={{ width: `${(stats.ram_used_gb / stats.ram_total_gb * 100)}%`, backgroundColor: '#10B981' }} />
-          </div>
+          <Meter
+            pct={(stats.ram_used_gb / stats.ram_total_gb) * 100}
+            title={`RAM: ${((stats.ram_used_gb / stats.ram_total_gb) * 100).toFixed(0)}%`}
+          />
         )}
-        <div className="h-1 bg-[var(--surface-3)] rounded-full overflow-hidden" title={`CPU: ${stats.cpu_percent.toFixed(0)}%`}>
-          <div className="h-full rounded-full" style={{ width: `${Math.min(100, stats.cpu_percent)}%`, backgroundColor: '#F59E0B' }} />
-        </div>
+        <Meter pct={stats.cpu_percent} title={`CPU: ${stats.cpu_percent.toFixed(0)}%`} />
       </div>
     )
   }
@@ -132,21 +150,21 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       {/* GPU VRAM — (правка 787) turns amber with an exclamation when nearly full */}
       {stats.gpu_available && stats.vram_total_gb > 0 && (
         <div className="flex items-center gap-2">
-          <MonitorCogIcon className={`w-3 h-3 shrink-0 ${vramWarn ? 'text-amber-400' : 'text-cyan-400'}`} />
-          <span className={`text-[10px] w-10 shrink-0 ${vramWarn ? 'text-amber-400' : 'text-muted-foreground'}`}>VRAM</span>
+          <MonitorCogIcon className={cn('w-3 h-3 shrink-0', vramWarn ? 'text-[var(--warning)]' : 'text-muted-foreground')} />
+          <span className={cn('text-[10px] w-10 shrink-0', vramWarn ? 'text-[var(--warning)]' : 'text-muted-foreground')}>VRAM</span>
           <StatBar
             value={stats.vram_used_gb}
             max={stats.vram_total_gb}
-            color={vramWarn ? '#F59E0B' : '#06B6D4'}
             label="VRAM"
+            warn={vramWarn}
             titleSuffix={vramWarn ? VRAM_WARN_TEXT : undefined}
           />
           {vramWarn && (
             <span title={VRAM_WARN_TEXT} className="shrink-0 inline-flex">
-              <AlertTriangleIcon className="w-3 h-3 text-amber-400" />
+              <AlertTriangleIcon className="w-3 h-3 text-[var(--warning)]" />
             </span>
           )}
-          <span className={`text-[10px] font-mono tabular-nums shrink-0 ${vramWarn ? 'text-amber-400' : 'text-muted-foreground'}`}>
+          <span className={cn('text-[10px] font-mono tabular-nums shrink-0', vramWarn ? 'text-[var(--warning)]' : 'text-muted-foreground')}>
             {vramPct.toFixed(0)}%
           </span>
         </div>
@@ -155,14 +173,9 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       {/* GPU Utilization */}
       {stats.gpu_available && (
         <div className="flex items-center gap-2">
-          <MonitorCogIcon className="w-3 h-3 text-violet-400 shrink-0" />
+          <MonitorCogIcon className="w-3 h-3 text-muted-foreground shrink-0" />
           <span className="text-[10px] text-muted-foreground w-10 shrink-0">GPU</span>
-          <div className="flex-1 h-1.5 bg-[var(--surface-3)] rounded-full overflow-hidden">
-            <div
-              className="h-full rounded-full transition-all duration-700"
-              style={{ width: `${Math.min(100, stats.gpu_util_percent)}%`, backgroundColor: '#8B5CF6' }}
-            />
-          </div>
+          <Meter pct={stats.gpu_util_percent} className="flex-1" title={`GPU: ${stats.gpu_util_percent.toFixed(0)}%`} />
           <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
             {stats.gpu_util_percent.toFixed(0)}%
           </span>
@@ -172,9 +185,9 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       {/* RAM */}
       {stats.ram_total_gb > 0 && (
         <div className="flex items-center gap-2">
-          <MemoryStickIcon className="w-3 h-3 text-emerald-400 shrink-0" />
+          <MemoryStickIcon className="w-3 h-3 text-muted-foreground shrink-0" />
           <span className="text-[10px] text-muted-foreground w-10 shrink-0">RAM</span>
-          <StatBar value={stats.ram_used_gb} max={stats.ram_total_gb} color="#10B981" label="RAM" />
+          <StatBar value={stats.ram_used_gb} max={stats.ram_total_gb} label="RAM" />
           <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
             {((stats.ram_used_gb / stats.ram_total_gb) * 100).toFixed(0)}%
           </span>
@@ -183,14 +196,9 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
 
       {/* CPU */}
       <div className="flex items-center gap-1.5">
-        <CpuIcon className="w-3 h-3 text-amber-400 shrink-0" />
+        <CpuIcon className="w-3 h-3 text-muted-foreground shrink-0" />
         <span className="text-[10px] text-muted-foreground w-10 shrink-0">CPU</span>
-        <div className="flex-1 h-1.5 bg-[var(--surface-3)] rounded-full overflow-hidden">
-          <div
-            className="h-full rounded-full transition-all duration-700"
-            style={{ width: `${Math.min(100, stats.cpu_percent)}%`, backgroundColor: '#F59E0B' }}
-          />
-        </div>
+        <Meter pct={stats.cpu_percent} className="flex-1" title={`CPU: ${stats.cpu_percent.toFixed(0)}%`} />
         <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
           {stats.cpu_percent.toFixed(0)}%
         </span>

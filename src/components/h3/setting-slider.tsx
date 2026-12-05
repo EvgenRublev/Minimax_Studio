@@ -101,8 +101,8 @@ export function SettingSlider({
             disabled={disabled}
             className={cn(
               'h-6 w-16 shrink-0 rounded-md border bg-[var(--surface-2)] px-1.5 text-right font-mono text-xs tabular-nums',
-              'focus:border-cyan-500/60 focus:outline-none focus:ring-1 focus:ring-cyan-500/40',
-              outOfSlider ? 'border-amber-500/50 text-amber-300' : 'border-border text-foreground/80',
+              'focus:border-ring focus:outline-none focus:ring-1 focus:ring-ring/40',
+              outOfSlider ? 'border-amber-500/50 text-warning' : 'border-border text-foreground/80',
               disabled && 'opacity-40 pointer-events-none',
             )}
           />
@@ -110,7 +110,7 @@ export function SettingSlider({
           <span
             className={cn(
               'text-xs font-mono tabular-nums',
-              outOfSlider ? 'text-amber-300' : 'text-foreground/80',
+              outOfSlider ? 'text-warning' : 'text-foreground/80',
             )}
             title={outOfSlider ? t("Вне диапазона ползунка (ручной ввод)") : undefined}
           >

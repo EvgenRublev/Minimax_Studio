@@ -49,6 +49,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { VideoGalleryGrid, type VideoGalleryFile } from '@/components/h3/video-gallery-grid'
+// (правка 1197) Каркас вкладок: общая шапка и сегментированные переключатели.
+import { Segmented, ViewHeader } from '@/components/h3/kit/view'
 import { PromptFixDialog } from '@/components/h3/prompt-editor-dialog' // (правка 691) «Исправить промпт» из поля
 import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правка 691) задание → чат ассистента
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files' // (правка 1006)
@@ -510,12 +512,12 @@ export function RefineView() {
     <div className="flex h-full w-full min-w-0">
       {/* ═══ Панель параметров ═══ */}
       <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          <div className="flex items-center gap-2">
-            <Wand2Icon className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-sm font-semibold text-foreground">Refine</h2>
-          </div>
-
+        {/* (правка 1197) Шапка вкладки — общий примитив: метка в цветовом коде
+            режима (Refine — зелёный), заголовок, без градиентной плашки и без
+            цветной тени. Группы параметров разделяет hairline (`.ui-stack`),
+            а не рамка у каждой: колонка читается как один список настроек. */}
+        <ViewHeader compact mode="refine" icon={Wand2Icon} title="Refine" />
+        <div className="flex-1 overflow-y-auto p-4 ui-stack">
           {/* Источник */}
           <div className="space-y-2">
             {/* (правка 459) Лейблы/селекты панели приведены к эталону вкладки
@@ -549,7 +551,7 @@ export function RefineView() {
                 }}
                 className={cn(
                   'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-cyan-400 ring-1 ring-cyan-400/50' : 'border-border',
+                  dragOver ? 'border-cyan-400 ring-1 ring-mode/50' : 'border-border',
                 )}
               >
                 {/* (правка 457) Превью: src — САМО видео (source.url), а не
@@ -585,7 +587,7 @@ export function RefineView() {
                     {source.filename}
                   </p>
                   {uploadingSrc && (
-                    <p className="text-[10px] text-cyan-400">{t("загрузка…")}</p>
+                    <p className="text-[10px] text-mode">{t("загрузка…")}</p>
                   )}
                 </div>
                 {!busy && (
@@ -629,7 +631,7 @@ export function RefineView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
                 className={cn(
                   'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/40 hover:bg-[var(--surface-2)]',
+                  dragOver ? 'border-cyan-400 bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <FileVideoIcon className="w-4 h-4 shrink-0" />
@@ -663,7 +665,7 @@ export function RefineView() {
               в mp4 снова попадёт ровно один цикл. */}
           {source && !source.inputSource && srcLoop && (
             <p
-              className="text-[10px] -mt-1 flex items-center gap-1.5 text-violet-300/90"
+              className="text-[10px] -mt-1 flex items-center gap-1.5 text-mode/90"
               title={mode === 'whole'
                 ? t("Исходник помечен как зацикленный: рефайн добавит 5 кадров хвоста, сэмплер получит обёрнутый контекст, а декод отдаст ровно один цикл — стык «конец → начало» сохранится.")
                 : t("В режиме «Частями» цикл не поддерживается: окна режутся независимо, стык не собрать. Рефайн пойдёт обычным проходом.")}
@@ -697,7 +699,7 @@ export function RefineView() {
               показываем, чтобы не обещать lossless-путь. */}
           {source && !source.inputSource && latentOk && !srcLoop && (
             <p
-              className="text-[10px] -mt-1 flex items-center gap-1.5 text-emerald-400/90"
+              className="text-[10px] -mt-1 flex items-center gap-1.5 text-success/90"
               title={
                 mode === 'whole'
                   ? t("Рефайн стартует с первозданного латента генерации — без потерь от h264 и повторного VAE-кодирования")
@@ -714,7 +716,7 @@ export function RefineView() {
               (правка 1169) его можно открыть и отредактировать: пустое поле
               по-прежнему означает «как в метаданных». */}
           {source && (
-            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-cyan-500/30 bg-cyan-500/5 p-2.5')}>
+            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-mode/30 bg-cyan-500/5 p-2.5')}>
               <Label
                 className="text-xs text-muted-foreground font-medium"
                 title={source.inputSource
@@ -740,7 +742,7 @@ export function RefineView() {
                         if (!prompt.trim()) setPrompt(metaPromptText)
                         setPromptOpen(true)
                       }}
-                      className="inline-flex items-center gap-1 rounded-md border border-violet-500/30 bg-violet-500/10 px-2 py-1 text-[10px] text-violet-200 hover:bg-violet-500/20 transition-colors"
+                      className="inline-flex items-center gap-1 rounded-md border border-mode/30 bg-mode/10 px-2 py-1 text-[10px] text-foreground hover:bg-mode/20 transition-colors"
                       title={t("Открыть промпт из метаданных в поле ввода и поправить его перед рефайном")}
                     >
                       <WandSparklesIcon className="w-3 h-3" />
@@ -770,7 +772,7 @@ export function RefineView() {
                     type="button"
                     onClick={() => setFixOpen(true)}
                     title={t("Исправить промпт с ассистентом: напишите, что изменить — промпт и задание уйдут в чат")}
-                    className="absolute top-2 right-9 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-violet-300 hover:text-violet-200 transition-colors border border-violet-500/30 z-10 backdrop-blur-sm"
+                    className="absolute top-2 right-9 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-mode hover:text-foreground transition-colors border border-mode/30 z-10 backdrop-blur-sm"
                   >
                     <WandSparklesIcon className="w-3.5 h-3.5" />
                   </button>
@@ -779,7 +781,7 @@ export function RefineView() {
                       type="button"
                       onClick={() => setPrompt('')}
                       title={t("Очистить поле промпта")}
-                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-red-400 transition-colors border border-border/50 z-10 backdrop-blur-sm"
+                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-red-500/15 text-muted-foreground hover:text-destructive transition-colors border border-border/50 z-10 backdrop-blur-sm"
                     >
                       <Trash2Icon className="w-3.5 h-3.5" />
                     </button>
@@ -827,7 +829,7 @@ export function RefineView() {
                       <div
                         key={`${r.path}-${i}`}
                         title={r.path}
-                        className="relative w-14 rounded-md border border-purple-500/30 bg-[var(--surface-2)] overflow-hidden"
+                        className="relative w-14 rounded-md border border-mode/30 bg-[var(--surface-2)] overflow-hidden"
                       >
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img
@@ -836,7 +838,7 @@ export function RefineView() {
                           loading="lazy"
                           className="w-14 h-14 object-cover"
                         />
-                        <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-mono text-cyan-300">
+                        <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-mono text-mode">
                           P{i + 1}
                         </span>
                         <p className="px-1 py-0.5 text-[10px] leading-tight text-muted-foreground truncate">
@@ -867,7 +869,7 @@ export function RefineView() {
                 onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); refsInputRef.current?.click() } }}
                 className={cn(
                   'rounded-lg border border-dashed p-2.5 text-[11px] text-muted-foreground text-center cursor-pointer transition-all',
-                  refsDragOver ? 'border-cyan-400 bg-cyan-500/10' : 'border-border hover:border-cyan-500/40 hover:bg-[var(--surface-2)]',
+                  refsDragOver ? 'border-cyan-400 bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
                 )}
               >
                 <input
@@ -882,7 +884,7 @@ export function RefineView() {
                   }}
                 />
                 {uploadingRefs ? (
-                  <span className="text-cyan-400">{t("Загрузка референсов…")}</span>
+                  <span className="text-mode">{t("Загрузка референсов…")}</span>
                 ) : (
                   <span className="flex items-center justify-center gap-1.5">
                     <UploadIcon className="w-3.5 h-3.5" />
@@ -915,12 +917,12 @@ export function RefineView() {
                         {/* eslint-disable-next-line @next/next/no-img-element */}
                         <img src={r.previewUrl || comfyInputUrl(r.path, 200)} alt={r.name} className="w-full h-full object-cover" />
                       </RefPreviewThumb>
-                      <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-cyan-300 pointer-events-none">
+                      <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-mode pointer-events-none">
                         P{metaRefCount + i + 1}
                       </span>
                       <button
                         onClick={() => removeRef(r.id)}
-                        className="absolute right-0.5 top-0.5 p-0.5 rounded bg-black/70 text-muted-foreground hover:text-red-400 opacity-0 group-hover:opacity-100 transition-opacity"
+                        className="absolute right-0.5 top-0.5 p-0.5 rounded bg-black/70 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                         title={t("Удалить ({{p1}})", { p1: r.name })}
                       >
                         <XIcon className="w-3 h-3" />
@@ -948,27 +950,19 @@ export function RefineView() {
             >
               {t("Рефы: режим размера")}
             </Label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {/* (правка 465) Настройки НЕ блокируются во время генерации:
-                  параметры снапшотятся в задачу при enqueue (refine-queue),
-                  поэтому можно крутить настройки и ставить следующий вариант
-                  в очередь, не дожидаясь конца текущего. */}
-              {(['match', 'max'] as const).map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  onClick={() => patchParams({ refDetail: m })}
-                  className={cn(
-                    'px-2 py-1.5 rounded-md border text-xs transition-colors',
-                    refDetail === m
-                      ? 'border-cyan-500/40 text-cyan-300 bg-cyan-500/10'
-                      : 'border-border text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {m === 'match' ? t("Match (быстро)") : t("Max (качество)")}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              mode="refine"
+              value={refDetail}
+              onChange={(m) => patchParams({ refDetail: m })}
+              options={[
+                /* (правка 465) Настройки НЕ блокируются во время генерации:
+                   параметры снапшотятся в задачу при enqueue (refine-queue),
+                   поэтому можно крутить настройки и ставить следующий вариант
+                   в очередь, не дожидаясь конца текущего. */
+                { value: 'match', label: t("Match (быстро)") },
+                { value: 'max', label: t("Max (качество)") },
+              ]}
+            />
           </div>
 
           {/* Целевое разрешение */}
@@ -1038,34 +1032,25 @@ export function RefineView() {
           {/* Режим: целиком / частями */}
           <div className="space-y-2">
             <Label className="text-xs text-muted-foreground font-medium">{t("Режим")}</Label>
-            <div className="grid grid-cols-2 gap-1.5">
-              {([
-                ['whole', 'Целый', 'Один джоб на всё видео'],
-                ['chunks', 'Частями', 'Кусками с перекрытием + бесшовная склейка (для длинных видео)'],
-              ] as const).map(([m, label, hint]) => (
-                <button
-                  key={m}
-                  type="button"
-                  title={t(hint)}
-                  // (правка 698, обновлено 1111) При переключении режима —
-                  // пресет «Pass 2» (сигмы второго прохода генерации) для
-                  // любого режима: раньше «Частями» ставил 80%, и это
-                  // расходилось с эталонной лестницей.
-                  onClick={() => {
-                    if (mode === m) return
-                    patchParams({ mode: m, strength: REFINE_PASS2_SIGMA })
-                  }}
-                  className={cn(
-                    'h-8 rounded-md border text-xs font-medium transition-all',
-                    mode === m
-                      ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-cyan-500/30',
-                  )}
-                >
-                  {t(label)}
-                </button>
-              ))}
-            </div>
+            <Segmented
+              /* (правка 1197) Переключатель режима — общий примитив: та же
+                 высота, что у остальных контролов, подсветка активного
+                 варианта цветовым кодом вкладки, а не «фирменной» бирюзой. */
+              mode="refine"
+              value={mode}
+              onChange={(m) => {
+                if (mode === m) return
+                // (правка 698, обновлено 1111) При переключении режима —
+                // пресет «Pass 2» (сигмы второго прохода генерации) для
+                // любого режима: раньше «Частями» ставил 80%, и это
+                // расходилось с эталонной лестницей.
+                patchParams({ mode: m, strength: REFINE_PASS2_SIGMA })
+              }}
+              options={[
+                { value: 'whole', label: t("Целый"), title: t("Один джоб на всё видео") },
+                { value: 'chunks', label: t("Частями"), title: t("Кусками с перекрытием + бесшовная склейка (для длинных видео)") },
+              ]}
+            />
             {mode === 'chunks' && (
               <div
                 className="space-y-1.5 pt-1"
@@ -1085,13 +1070,13 @@ export function RefineView() {
                 {/* (правка 1057) «Частями по тайлам» (Tessera) — тракт под слабые ГПУ:
                     пространственные тайлы + временные чанки, стриминговые энкод/декод. */}
                 <label
-                  className="flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5 transition-all cursor-pointer hover:border-cyan-500/40"
+                  className="flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5 transition-all cursor-pointer hover:border-mode/40"
                 >
                   <input
                     type="checkbox"
                     checked={tessera}
                     onChange={(e) => patchParams({ tessera: e.target.checked })}
-                    className="mt-0.5 accent-cyan-400"
+                    className="mt-0.5 accent-[var(--primary)]"
                   />
                   <span className="space-y-0.5">
                     <span className="block text-xs font-medium text-foreground">
@@ -1110,7 +1095,7 @@ export function RefineView() {
                     <button
                       type="button"
                       onClick={() => setShowTesseraAdvanced((v) => !v)}
-                      className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/40 transition-all text-left"
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/40 transition-all text-left"
                     >
                       <span className="text-xs font-medium text-muted-foreground">{t("Параметры тайлов")}</span>
                       <span className={cn('text-[10px] text-muted-foreground transition-transform', showTesseraAdvanced && 'rotate-180')}>▼</span>
@@ -1343,12 +1328,12 @@ export function RefineView() {
                           disabled={busy}
                         />
 
-                        <label className="flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2 cursor-pointer hover:border-cyan-500/40">
+                        <label className="flex items-start gap-2 rounded-lg border border-border bg-[var(--surface-2)] p-2 cursor-pointer hover:border-mode/40">
                           <input
                             type="checkbox"
                             checked={tesseraParams.motionAdapt}
                             onChange={(e) => patchTesseraParams({ motionAdapt: e.target.checked })}
-                            className="mt-0.5 accent-cyan-400"
+                            className="mt-0.5 accent-[var(--primary)]"
                           />
                           <span className="space-y-0.5">
                             <span className="block text-xs font-medium text-foreground">{t("Гасить отпускание на движении")}</span>
@@ -1465,8 +1450,8 @@ export function RefineView() {
                 className={
                   steps === String(REFINE_PASS2_STEPS) &&
                   Math.abs(strength - REFINE_PASS2_SIGMA) < 1e-6
-                    ? 'shrink-0 rounded-md border border-cyan-500/50 bg-cyan-500/10 px-1.5 py-0.5 font-mono text-[10px] text-cyan-300'
-                    : 'shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-cyan-500/40 hover:text-foreground'
+                    ? 'shrink-0 rounded-md border border-mode/50 bg-mode/10 px-1.5 py-0.5 font-mono text-[10px] text-mode'
+                    : 'shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-mode/40 hover:text-foreground'
                 }
               >
                 Pass 2

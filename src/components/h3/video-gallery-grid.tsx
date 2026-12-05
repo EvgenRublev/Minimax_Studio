@@ -5,7 +5,7 @@
  * Shows generated videos as a grid with thumbnails, click → VideoLightbox player.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
 import { createPortal } from 'react-dom' // (правка 692) портал меню в body — поверх всех элементов UI
 import { motion, AnimatePresence } from 'framer-motion'
 import {
@@ -34,6 +34,9 @@ import {
   StarIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+// (правка 1197) каркас: пилюля-бейдж и единый цветовой код вкладок
+import { Pill } from '@/components/h3/kit/view'
+import { MODE_COLOR } from '@/lib/mode-colors'
 import { MetaDialog } from './meta-dialog'
 import { VideoTrimDialog } from './video-trim-dialog'
 // (правка 729) Полноэкранное сравнение двух видео «до/после».
@@ -66,6 +69,29 @@ import { useTranslation } from 'react-i18next' // (правка 955)
 
 
 /** Custom MIME для drag&drop видео из галереи в поле загрузки Upscale. */
+/* (правка 1197) Цвет бейджа = цветовая кодировка вкладки из MODE_COLOR
+   (правка 1069): раньше у двенадцати копий бейджа были свои оттенки, и
+   «Face Refine»/«Montage» на карточке спорили с цветом той же вкладки в
+   сайдбаре. Форма и типографика — общие (`.ui-pill`). DLSS 5, Edited и
+   Draft — не вкладки, поэтому цвет у них назван явно. */
+const GALLERY_BADGES: Record<string, {
+  label: string
+  icon: ComponentType<{ className?: string }>
+  color: string
+  title: string
+}> = {
+  upscale: { label: 'Upscale', icon: Maximize2Icon, color: MODE_COLOR.upscale, title: "Результат апскейла (RTX Video SDK, вкладка «Upscale»)" },
+  dlss5: { label: 'DLSS 5', icon: SparklesIcon, color: '#E879F9', title: "Результат апскейла (вкладка «Upscale»)" },
+  refined: { label: 'Refined', icon: Wand2Icon, color: MODE_COLOR.refine, title: "Генеративный апскейл (вкладка «Refine», v2v)" },
+  tileupscale: { label: 'Tile', icon: Grid3x3Icon, color: MODE_COLOR['tile-upscale'], title: "Tiled latent upscale (вкладка «Tile Upscale»)" },
+  controlnet: { label: 'ControlNet', icon: WaypointsIcon, color: MODE_COLOR.controlnet, title: "Генерация по контрольному видео (вкладка «ControlNet»)" },
+  fps: { label: 'FPS', icon: GaugeIcon, color: MODE_COLOR.fps, title: "Увеличение FPS (вкладка «FPS», вставка кадров)" },
+  extended: { label: 'Extended', icon: FilmIcon, color: MODE_COLOR.extend, title: "Результат продления (вкладка «Продление»)" },
+  facerefine: { label: 'Face Refine', icon: ScanFaceIcon, color: MODE_COLOR['face-refine'], title: "Перерисованные лица (вкладка «Face Refine»)" },
+  montage: { label: 'Montage', icon: ClapperboardIcon, color: MODE_COLOR.montage, title: "Смонтировано на вкладке «Монтаж»" },
+  edited: { label: 'Edited', icon: ScissorsIcon, color: 'var(--warning)', title: "Отредактировано (обрезка)" },
+  draft: { label: 'Draft', icon: ZapIcon, color: 'var(--destructive)', title: "Драфт: один проход в черновом разрешении (апгрейд — вкладка «Refine»)" },
+}
 export const H3_VIDEO_DND_MIME = 'application/x-h3-video'
 
 /** Thumbnail width for gallery cards (server-side sharp/ffmpeg resize). */
@@ -246,7 +272,7 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
       layout
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
-      className="group relative aspect-video overflow-hidden rounded-lg border border-cyan-500/40 bg-[var(--surface-2)]"
+      className="group relative aspect-video overflow-hidden rounded-lg border border-mode/40 bg-[var(--surface-2)]"
       // (правка 1189) в сетке картинок карточка превью обязана быть той же
       // формы, что будущий PNG: inline-пропорция перекрывает класс aspect-video.
       style={
@@ -272,14 +298,14 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
         </RefPreviewThumb>
       ) : (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--surface-2)]">
-          <Loader2Icon className="h-7 w-7 animate-spin text-cyan-400" />
+          <Loader2Icon className="h-7 w-7 animate-spin text-mode" />
           <span className="text-[11px] text-muted-foreground">
             {current.status === 'submitting' ? tt("Отправка…") : current.status === 'queued' ? tt("В очереди") : tt("Генерация…")}
           </span>
         </div>
       )}
 
-      <div className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md border border-cyan-400/40 bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300 backdrop-blur-sm">
+      <div className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md border border-mode/40 bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-mode backdrop-blur-sm">
         <Loader2Icon className="h-2.5 w-2.5 animate-spin" />
         {' '}{tt("Генерация")}
       </div>
@@ -288,7 +314,7 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
         <span className="text-[10px] font-mono text-white/70">
           {preview && preview.total > 0 ? tt("шаг {{p1}}/{{p2}}", { p1: preview.step, p2: preview.total }) : '…'}
         </span>
-        <span className="text-[10px] font-mono tabular-nums text-cyan-300/80">{pct}%</span>
+        <span className="text-[10px] font-mono tabular-nums text-mode/80">{pct}%</span>
       </div>
       {preview && <div className="absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/60 to-transparent pointer-events-none" />}
     </motion.div>
@@ -549,7 +575,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
             <Button
               size="sm"
               onClick={openCompare}
-              className="h-7 gap-1.5 px-2.5 text-xs bg-cyan-500 hover:bg-cyan-400 text-black font-semibold"
+              className="h-7 gap-1.5 px-2.5 text-xs font-semibold shadow-none"
               title={tt("Открыть сравнение до/после (Enter)")}
             >
               <ArrowLeftRightIcon className="w-3.5 h-3.5" />
@@ -559,7 +585,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
           {selectedKeys.length > 0 && (
             <button
               onClick={() => setSelectedKeys([])}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-3)] text-muted-foreground transition-colors"
+              className="p-1.5 rounded-[var(--r-ctl)] hover:bg-[var(--surface-3)] text-muted-foreground transition-colors"
               title={tt("Сбросить выбор (Esc)")}
             >
               <XIcon className="w-3.5 h-3.5" />
@@ -571,23 +597,21 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
             <button
               onClick={onToggleOnlyLiked}
               className={cn(
-                'h-7 gap-1.5 px-2.5 rounded-lg text-xs border transition-colors inline-flex items-center',
+                'h-7 gap-1.5 px-2.5 rounded-[var(--r-ctl)] text-xs border transition-colors inline-flex items-center',
                 onlyLiked
-                  ? 'bg-amber-400/15 text-amber-300 border-amber-400/50 font-semibold'
+                  ? 'bg-[color-mix(in_srgb,var(--warning)_15%,transparent)] text-[var(--warning)] border-[color-mix(in_srgb,var(--warning)_45%,transparent)] font-semibold'
                   : 'text-muted-foreground border-transparent hover:bg-[var(--surface-3)]',
               )}
               title={tt("Показывать только видео, отмеченные звёздочкой")}
             >
-              <StarIcon className={cn('w-3.5 h-3.5', onlyLiked && 'fill-amber-400 text-amber-400')} />
+              <StarIcon className={cn('w-3.5 h-3.5', onlyLiked && 'fill-[var(--warning)] text-[var(--warning)]')} />
               {' '}{tt("Только избранные")}{typeof likedCount === 'number' ? ` (${likedCount})` : ''}
             </button>
           )}
-          {/* (правка 981) Размер превью: крупные / средние / мелкие. */}
-          <div
-            className="flex items-center gap-0.5 rounded-lg border border-border p-0.5"
-            role="group"
-            aria-label={tt("Размер превью")}
-          >
+          {/* (правка 981) Размер превью: крупные / средние / мелкие.
+              (правка 1197) оформлен общим классом `.ui-icon-seg` — активная
+              кнопка берёт акцент темы, а не зашитую бирюзу. */}
+          <div className="ui-icon-seg" role="group" aria-label={tt("Размер превью")}>
             {([
               ['large', Maximize2Icon, 'Крупные превью'],
               ['medium', LayoutGridIcon, 'Средние превью'],
@@ -597,12 +621,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                 key={size}
                 type="button"
                 onClick={() => changePreviewSize(size)}
-                className={cn(
-                  'p-1 rounded-md transition-colors',
-                  previewSize === size
-                    ? 'bg-cyan-500/20 text-cyan-300'
-                    : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
-                )}
+                className="ui-icon-seg__item"
                 title={tt(label)}
                 aria-label={tt(label)}
                 aria-pressed={previewSize === size}
@@ -635,9 +654,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
               exit={{ opacity: 0, scale: 0.9 }}
               className={cn(
                 'group relative aspect-video rounded-lg bg-[var(--surface-2)] cursor-pointer transition-shadow',
-                // (правка 729) Подсветка выбранных для сравнения
+                // (правка 729) Подсветка выбранных для сравнения.
+                // (правка 1197) без цветного свечения: `shadow-[0_0_14px_…]`
+                // на тёмном фоне читался как неон, а цвет кольца теперь из темы.
                 selectedKeys.includes(`${file.subfolder}/${file.filename}`) &&
-                  'ring-2 ring-cyan-400 border-cyan-400/60 shadow-[0_0_14px_rgba(34,211,238,0.35)]',
+                  'ring-2 ring-[var(--ring)] border-[var(--ring)]',
               )}
               onClick={(e) => {
                 // (правка 729) Ctrl/⌘+клик — выбор для сравнения, обычный клик — лайтбокс.
@@ -730,10 +751,10 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       e.stopPropagation()
                       void onToggleLike(file)
                     }}
-                    className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white/70 hover:text-amber-300 transition-colors"
+                    className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
                     title={file.liked ? tt("Убрать из избранного") : tt("В избранное")}
                   >
-                    <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-amber-400 text-amber-400' : '')} />
+                    <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-amber-400 text-warning' : '')} />
                   </button>
                 )}
                 <button
@@ -818,7 +839,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Повторить генерацию")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <RotateCcwIcon className="w-4 h-4 shrink-0 text-cyan-400" />
+                      <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
                       {' '}{tt("Повторить генерацию")}
                     </button>
                     <button
@@ -829,7 +850,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Отправить на апскейл (DLSS 5)")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <SparklesIcon className="w-4 h-4 shrink-0 text-violet-400" />
+                      <SparklesIcon className="w-4 h-4 shrink-0 text-mode" />
                       {' '}{tt("Апскейл (DLSS 5)")}
                     </button>
                     <button
@@ -840,7 +861,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("В Refine (v2v-апскейл)")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <Wand2Icon className="w-4 h-4 shrink-0 text-emerald-400" />
+                      <Wand2Icon className="w-4 h-4 shrink-0 text-success" />
                       {' '}{tt("Рефайн (v2v)")}
                     </button>
                     <button
@@ -884,7 +905,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Увеличить FPS")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <GaugeIcon className="w-4 h-4 shrink-0 text-cyan-400" />
+                      <GaugeIcon className="w-4 h-4 shrink-0 text-mode" />
                       {' '}{tt("Увеличить FPS")}
                     </button>
                     <button
@@ -895,7 +916,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Продлить")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <FilmIcon className="w-4 h-4 shrink-0 text-cyan-400" />
+                      <FilmIcon className="w-4 h-4 shrink-0 text-mode" />
                       {' '}{tt("Продлить")}
                     </button>
                     {/* (правка 855) «В Монтаж»: открыть монтаж и добавить следующим клипом */}
@@ -919,7 +940,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       title={tt("Обрезать")}
                       className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
                     >
-                      <ScissorsIcon className="w-4 h-4 shrink-0 text-amber-400" />
+                      <ScissorsIcon className="w-4 h-4 shrink-0 text-warning" />
                       {' '}{tt("Обрезать")}
                     </button>
                     {onDeleteFile && (
@@ -929,7 +950,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                           setActionsOpenIndex(null)
                         }}
                         title={tt("Удалить")}
-                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-red-400 hover:bg-red-500/10 transition-colors text-left"
+                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-red-500/10 transition-colors text-left"
                       >
                         <Trash2Icon className="w-4 h-4 shrink-0" />
                         {' '}{tt("Удалить")}
@@ -943,167 +964,27 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                   / продления. Всегда видна, не только при наведении.
                   (правка 722) Метка ОДНА: videoGalleryBadge отдаёт источник
                   с приоритетом, «Draft» — только если другого источника нет. */}
+              {/* (правки 78, 233, 722, 508, 1197) Пометка источника: апскейл, продление,
+                  монтаж, обрезка. Всегда видна, не только при наведении; одна на карточку
+                  (videoGalleryBadge отдаёт приоритет), «Draft» — если источника нет. */}
               {(() => {
                 const badge = videoGalleryBadge(file)
-                if (!badge) return null
-                if (badge === 'upscale') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300 border border-cyan-400/40"
-                      title={tt("Результат апскейла (RTX Video SDK, вкладка «Upscale»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Maximize2Icon className="w-2.5 h-2.5" />
-                      Upscale
-                    </span>
-                  )
-                }
-                if (badge === 'dlss5') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-fuchsia-300 border border-fuchsia-400/40"
-                      title={tt("Результат апскейла (вкладка «Upscale»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <SparklesIcon className="w-2.5 h-2.5" />
-                      DLSS 5
-                    </span>
-                  )
-                }
-                // «Refined» — генеративный апскейл вкладки «Refine»:
-                // Minimax_Studio_refine_<stamp>.mp4.
-                if (badge === 'refined') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300 border border-emerald-400/40"
-                      title={tt("Генеративный апскейл (вкладка «Refine», v2v)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Wand2Icon className="w-2.5 h-2.5" />
-                      Refined
-                    </span>
-                  )
-                }
-                // «TileUpscale» — tiled latent upscale (вкладка «Tile Upscale»).
-                if (badge === 'tileupscale') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-pink-300 border border-pink-400/40"
-                      title={tt("Tiled latent upscale (вкладка «Tile Upscale»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Grid3x3Icon className="w-2.5 h-2.5" />
-                      Tile
-                    </span>
-                  )
-                }
-                // (правка 497) «ControlNet» — генерация по контрольному видео
-                // (вкладка «ControlNet»): Minimax_Studio_controlnet_<stamp>.mp4.
-                // (правка 508) Двухпроходный режим (pipeline='full' в мете) —
-                // бейдж «ControlNet x2».
-                if (badge === 'controlnet') {
-                  const twoPass = file.pipeline === 'full'
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-orange-300 border border-orange-400/40"
-                      title={twoPass
-                        ? tt("Генерация по контрольному видео, два прохода (вкладка «ControlNet»)")
-                        : tt("Генерация по контрольному видео (вкладка «ControlNet»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <WaypointsIcon className="w-2.5 h-2.5" />
-                      {twoPass ? 'ControlNet x2' : 'ControlNet'}
-                    </span>
-                  )
-                }
-                // (правка 312) «FPS» — вывод вкладки «FPS»:
-                // Minimax_Studio_fps_<stamp>.mp4 (RIFE/FILM VFI, вставка кадров).
-                // Фиолетовый — чтобы не путать с cyan-маркерами Upscale/Extended.
-                if (badge === 'fps') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-violet-300 border border-violet-400/40"
-                      title={tt("Увеличение FPS (вкладка «FPS», вставка кадров)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <GaugeIcon className="w-2.5 h-2.5" />
-                      FPS
-                    </span>
-                  )
-                }
-                // (правка 233) «Extended» — вывод вкладки «Продление»:
-                // Minimax_Studio_extclip_<i> (клип) / Minimax_Studio_combined (склейка).
-                if (badge === 'extended') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-cyan-300 border border-cyan-400/40"
-                      title={tt("Результат продления (вкладка «Продление»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <FilmIcon className="w-2.5 h-2.5" />
-                      Extended
-                    </span>
-                  )
-                }
-                // (правка 722) «Face Refine» — вывод вкладки «Face Refine»:
-                // Minimax_Studio_facerefine_<stamp>.mp4.
-                if (badge === 'facerefine') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-lime-300 border border-lime-400/40"
-                      title={tt("Перерисованные лица (вкладка «Face Refine»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <ScanFaceIcon className="w-2.5 h-2.5" />
-                      Face Refine
-                    </span>
-                  )
-                }
-                // (правка 867) «Montage» — результат сборки на вкладке «Монтаж»:
-                // Minimax_Studio_montage_<i>.mp4. Небесный — свободный оттенок,
-                // не пересекается с cyan (Upscale/Extended) и violet (FPS).
-                if (badge === 'montage') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-sky-300 border border-sky-400/40"
-                      title={tt("Смонтировано на вкладке «Монтаж»")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <ClapperboardIcon className="w-2.5 h-2.5" />
-                      Montage
-                    </span>
-                  )
-                }
-                // (правка 305) «Edited» — результат обрезки видео.
-                if (badge === 'edited') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-amber-300 border border-amber-400/40"
-                      title={tt("Отредактировано (обрезка)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <ScissorsIcon className="w-2.5 h-2.5" />
-                      Edited
-                    </span>
-                  )
-                }
-                // (правка 313) Красный бейдж «Draft» — однопроходная генерация
-                // (pipeline='draft' в .meta.json). Показывается ТОЛЬКО когда
-                // другого источника нет (videoGalleryBadge): у обрезанного
-                // драфта приоритет у «Edited», у ControlNet — у «ControlNet»
-                // (правка 508), у Refine/FPS/Extend/Tile — у их бейджей.
-                if (badge === 'draft') {
-                  return (
-                    <span
-                      className="absolute top-1.5 left-1.5 inline-flex items-center gap-1 rounded-md bg-black/60 backdrop-blur-sm px-1.5 py-0.5 text-[10px] font-semibold text-red-300 border border-red-400/40"
-                      title={tt("Драфт: один проход в черновом разрешении (апгрейд — вкладка «Refine»)")}
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <ZapIcon className="w-2.5 h-2.5" />
-                      Draft
-                    </span>
-                  )
-                }
+                const meta = badge ? GALLERY_BADGES[badge] : undefined
+                if (!meta) return null
+                const twoPass = badge === 'controlnet' && file.pipeline === 'full'
+                return (
+                  <Pill
+                    color={meta.color}
+                    icon={meta.icon}
+                    className="absolute top-1.5 left-1.5 ui-pill--on-media"
+                    title={twoPass
+                      ? tt("Генерация по контрольному видео, два прохода (вкладка «ControlNet»)")
+                      : tt(meta.title)}
+                    onClick={(e) => e.stopPropagation()}
+                  >
+                    {twoPass ? 'ControlNet x2' : meta.label}
+                  </Pill>
+                )
               })()}
 
               {/* Filename + duration badge.
@@ -1131,7 +1012,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                     if (!label) return null
                     return (
                       <span
-                        className="text-[10px] text-cyan-300/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5 backdrop-blur-sm"
+                        className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5 backdrop-blur-sm"
                         title={tt("Время генерации (из метаданных)")}
                       >
                         {label}
@@ -1196,7 +1077,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
         >
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Trash2Icon className="w-4 h-4 text-red-400" />
+              <Trash2Icon className="w-4 h-4 text-destructive" />
               {' '}{tt("Удалить видео?")}
             </DialogTitle>
             <DialogDescription>

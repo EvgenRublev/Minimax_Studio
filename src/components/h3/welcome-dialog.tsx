@@ -101,7 +101,7 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
 
         {/* Steps (краткая инструкция, правка 113 — карточки) */}
         <div className="px-5 py-4 space-y-2.5 overflow-y-auto">
-          <p className="text-xs uppercase tracking-wider text-muted-foreground/70 font-medium">
+          <p className="text-xs text-muted-foreground/70 font-medium">
             {t("Чтобы начать — три шага")}
           </p>
           <Step

@@ -184,7 +184,7 @@ export function PromptEditorDialog({
     <div className="space-y-1.5">
       <div className="flex items-center gap-1.5 text-muted-foreground">
         {icon}
-        <span className="text-[10px] font-medium uppercase tracking-wide">{title}</span>
+        <span className="text-[10px] font-medium">{title}</span>
       </div>
       {children}
     </div>

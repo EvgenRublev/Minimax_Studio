@@ -20,6 +20,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
+// (правка 1197) цвет полосы = единая цветовая кодировка вкладок
+import { MODE_COLOR } from '@/lib/mode-colors'
+import { colorVar } from '@/components/h3/kit/mode'
 import {
   assetKindLabel,
   assetPreviewUrl,
@@ -73,11 +76,11 @@ function SelectedAssetRow({
           {/* (правка 1178) Пометка, что строку подставили НЕ пользователь, а
               метаданные исходника (рефайн берёт ассеты с оригинала). */}
           {isInherited && (
-            <span className="shrink-0 rounded border border-amber-400/30 bg-amber-500/10 px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-amber-200/90">
+            <span className="shrink-0 rounded border border-mode/30 bg-mode/10 px-1.5 py-0.5 text-[11px] text-mode">
               {t('из оригинала')}
             </span>
           )}
-          <span className="shrink-0 rounded border border-violet-400/30 bg-violet-500/10 px-1.5 py-0.5 text-[11px] uppercase tracking-wide text-violet-300">
+          <span className="shrink-0 rounded border border-mode/30 bg-mode/10 px-1.5 py-0.5 text-[11px] text-mode">
             {assetKindLabel(asset.kind)}
           </span>
         </div>
@@ -85,7 +88,7 @@ function SelectedAssetRow({
           type="button"
           onClick={() => sel.remove(mode, id)}
           title={t('Убрать ассет')}
-          className="shrink-0 rounded p-1 text-muted-foreground/60 transition-colors hover:text-red-400"
+          className="shrink-0 rounded p-1 text-muted-foreground/60 transition-colors hover:text-destructive"
         >
           <Trash2Icon className="h-4 w-4" />
         </button>
@@ -99,7 +102,7 @@ function SelectedAssetRow({
           value={Math.round(cur.strength * 100)}
           onChange={(e) => sel.setStrength(mode, id, Number(e.target.value) / 100)}
           title={t('Сила ассета')}
-          className="h-1.5 min-w-0 flex-1 accent-cyan-500"
+          className="h-1.5 min-w-0 flex-1 accent-[var(--primary)]"
         />
         <span className="w-11 shrink-0 text-right text-xs tabular-nums text-muted-foreground">
           {Math.round(cur.strength * 100)}%
@@ -155,7 +158,7 @@ function LibraryPickerDialog({
       <DialogContent className="w-[760px] max-w-[94vw] sm:max-w-[760px] max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
-            <BoxesIcon className="h-5 w-5 text-cyan-400" />
+            <BoxesIcon className="h-5 w-5 text-mode" />
             {t('Ассеты программы')}
           </DialogTitle>
         </DialogHeader>
@@ -189,7 +192,7 @@ function LibraryPickerDialog({
                   className={cn(
                     'flex w-full items-center gap-3 rounded-lg border p-2.5 text-left transition-colors',
                     on
-                      ? 'border-cyan-400/50 bg-cyan-500/10'
+                      ? 'border-cyan-400/50 bg-mode/10'
                       : 'border-border bg-[var(--surface-2)]/60 hover:bg-[var(--surface-3)]/60',
                     !on && full && 'opacity-40',
                   )}
@@ -210,7 +213,7 @@ function LibraryPickerDialog({
                       {a.description ? ` · ${a.description}` : ''}
                     </div>
                   </div>
-                  {on && <XIcon className="h-4 w-4 shrink-0 text-cyan-300" />}
+                  {on && <XIcon className="h-4 w-4 shrink-0 text-mode" />}
                 </button>
               )
             })}
@@ -242,9 +245,12 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
   const missing = selected.filter((m) => !assets.some((a) => a.id === m.id))
 
   return (
-    <div className="space-y-2">
+    <div className="space-y-2" style={colorVar(MODE_COLOR.assets)}>
       <div className="flex items-center gap-2">
-        <span className="flex items-center gap-1.5 text-[13px] font-semibold uppercase tracking-wider text-amber-300/80">
+        {/* (правка 1197) Без ALL-CAPS-«надзаголовка»: трекнутые заглавные буквы
+            над каждой секцией — один из главных признаков шаблонной вёрстки.
+            Подпись обычным регистром, цвет — кодировка вкладки «Ассеты». */}
+        <span className="flex items-center gap-1.5 text-[13px] font-semibold text-mode">
           <BoxesIcon className="h-4 w-4" />
           {t('Ассеты')}
         </span>
@@ -258,7 +264,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
             type="button"
             size="sm"
             variant="outline"
-            className="h-8 gap-1.5 border-amber-500/30 bg-amber-500/5 text-[13px] text-amber-200 hover:bg-amber-500/10"
+            className="h-8 gap-1.5 border-mode/30 bg-mode/5 text-[13px] text-foreground hover:bg-mode/10"
             onClick={() => setPickOpen(true)}
             disabled={!nodesAvailable}
             title={nodesAvailable ? t('Выбрать ассеты') : t('Ноды RefMod недоступны в этом ядре ComfyUI')}
@@ -270,7 +276,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
       </div>
 
       {!nodesAvailable && (
-        <p className="rounded-md border border-amber-500/25 bg-amber-500/5 p-2.5 text-xs leading-snug text-amber-200/90">
+        <p className="rounded-md border border-amber-500/25 bg-mode/5 p-2.5 text-xs leading-snug text-mode">
           {t('Ядро ComfyUI без нод RefMod: ассеты в этот прогон не добавляются. Поможет обновление ядра ComfyUI в настройках программы.')}
         </p>
       )}
@@ -311,7 +317,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
                     <button
                       type="button"
                       onClick={() => useRefModSelection.getState().remove(mode, m.id)}
-                      className="shrink-0 text-red-300/70 hover:text-red-200"
+                      className="shrink-0 text-destructive/70 hover:text-red-200"
                     >
                       <XIcon className="h-4 w-4" />
                     </button>

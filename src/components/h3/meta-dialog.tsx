@@ -150,7 +150,7 @@ function RefRow({ ref, index, onView }: { ref: RefEntry; index: number; onView?:
 function ParamCell({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="space-y-0.5">
-      <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{label}</p>
+      <p className="text-[10px] font-medium text-muted-foreground">{label}</p>
       <div className="text-sm text-foreground/90 break-words">{children}</div>
     </div>
   )
@@ -417,7 +417,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
               {/* (правка 94) Инфо о файле апскейла (DLSS 5 / RTX Video) */}
               {isUpscaleMeta && (
                 <div className="space-y-1">
-                  <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                  <p className="text-[10px] font-medium text-muted-foreground">
                     {t("Результат апскейла")}
                   </p>
                   <div className="grid grid-cols-2 gap-2 rounded-md border border-border bg-[var(--surface-2)] p-3">
@@ -463,7 +463,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
               {prompt && (
                 <div className="space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{t("Промпт")}</p>
+                    <p className="text-[10px] font-medium text-muted-foreground">{t("Промпт")}</p>
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
@@ -509,7 +509,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
               {/* (правка 1110) Модель и LoRA — во всех режимах генерации. */}
               {(diffusionModel || loraList.length > 0) && (
                 <div className="space-y-1">
-                  <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                  <p className="text-[10px] font-medium text-muted-foreground">
                     {t("Модель и LoRA")}
                   </p>
                   <div className="rounded-md border border-border bg-[var(--surface-2)] p-2.5 space-y-1.5">
@@ -616,7 +616,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                   с референсами (это то, что реально шло в генерацию). */}
               {(firstFrame || lastFrame) && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">{t("Кадры (fl2va)")}</p>
+                  <p className="text-[10px] font-medium text-muted-foreground">{t("Кадры (fl2va)")}</p>
                   {firstFrame && (
                     <div className="flex items-center gap-2 rounded-md bg-[var(--surface-2)] border border-border px-2 py-1.5">
                       <ImageIcon className="w-3.5 h-3.5 text-purple-400 shrink-0" />
@@ -635,7 +635,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
               {/* References */}
               {references.length > 0 && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wide">
+                  <p className="text-[10px] font-medium text-muted-foreground">
                     {t("Референсы (")}{references.length})
                   </p>
                   {references.map((r, i) => (

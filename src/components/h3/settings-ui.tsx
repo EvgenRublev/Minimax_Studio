@@ -78,7 +78,7 @@ export function HintIcon({ text, className }: { text: string; className?: string
           type="button"
           aria-label={text}
           className={cn(
-            'inline-flex items-center justify-center text-muted-foreground/60 hover:text-cyan-400 transition-colors shrink-0',
+            'inline-flex items-center justify-center text-muted-foreground/60 hover:text-mode transition-colors shrink-0',
             className,
           )}
         >
@@ -126,7 +126,7 @@ export function SettingsCard({
     >
       <header className="flex items-center gap-2.5 border-b border-border/60 px-3.5 py-2.5">
         {icon && (
-          <span className={cn('shrink-0', tone === 'danger' ? 'text-red-400' : 'text-cyan-400')}>
+          <span className={cn('shrink-0', tone === 'danger' ? 'text-destructive' : 'text-mode')}>
             {icon}
           </span>
         )}
@@ -240,7 +240,7 @@ export function SettingsToggle({
       onClick={() => onChange(!checked)}
       className={cn(
         'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-        checked ? 'bg-cyan-500/40 border-cyan-500/50' : 'bg-[var(--surface-4)] border-border',
+        checked ? 'bg-cyan-500/40 border-mode/50' : 'bg-[var(--surface-4)] border-border',
         disabled && 'opacity-50 pointer-events-none',
       )}
     >
@@ -286,8 +286,8 @@ export function SettingsChoice<T extends string>({
           className={cn(
             'h-8 min-w-0 truncate rounded-md border px-2 text-xs font-medium transition-colors',
             value === opt.value
-              ? 'border-cyan-500/50 bg-cyan-500/15 text-cyan-300'
-              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-cyan-500/30 hover:text-foreground',
+              ? 'border-mode/50 bg-mode/15 text-mode'
+              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-mode/30 hover:text-foreground',
           )}
         >
           {opt.label}

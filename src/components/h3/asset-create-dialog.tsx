@@ -287,7 +287,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 что в ассет она не входит, — иначе человек решит, что «превью =
                 ещё один референс», и удивится, что в ролике её нет. */}
             <div>
-              <div className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
                 {t('Превью в галерее')}
               </div>
               <AssetPreviewPicker value={preview} onChange={setPreview} onCropEditorChange={setCropEditorOpen} />
@@ -301,7 +301,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
 
             {/* ── Тип ── */}
             <div>
-              <div className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
                 {t('Тип ассета')}
               </div>
               <div className="flex gap-2">
@@ -345,7 +345,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
           {/* ── Настройки извлечения ── */}
           <div className="min-w-0 space-y-4 rounded-xl border border-border bg-[var(--surface-1)]/60 p-4">
             <div>
-              <div className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
                 {t('Как сохранять')}
               </div>
               <div className="flex flex-col gap-2">
@@ -381,7 +381,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
             {/* (правка 1176) Повтор — здесь, а не в списке референсов: он
                 относится к ассету и применяется при каждом подмешивании. */}
             <div>
-              <div className="mb-2 text-[13px] font-semibold uppercase tracking-wider text-muted-foreground">
+              <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
                 {t('Повтор ассета')}
               </div>
               <div className="flex items-center gap-2">

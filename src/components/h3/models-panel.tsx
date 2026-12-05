@@ -298,7 +298,7 @@ export function ModelsPanel() {
       <div>
         <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
           <CpuIcon className="w-3 h-3 text-cyan-500/70" />
-          <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+          <span className="text-[10px] font-medium text-muted-foreground/70">
             {t("Minimax H3 (генерация)")}
           </span>
         </div>
@@ -322,7 +322,7 @@ export function ModelsPanel() {
         <div>
           <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
             <GaugeIcon className="w-3 h-3 text-cyan-500/70" />
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+            <span className="text-[10px] font-medium text-muted-foreground/70">
               {t("FPS (вставка кадров)")}
             </span>
           </div>
@@ -347,7 +347,7 @@ export function ModelsPanel() {
         <div>
           <div className="flex items-center gap-1.5 px-3.5 pb-1 pt-2.5">
             <BotIcon className="w-3 h-3 text-violet-500/70" />
-            <span className="text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+            <span className="text-[10px] font-medium text-muted-foreground/70">
               {t("LLM ассистент")}
             </span>
           </div>

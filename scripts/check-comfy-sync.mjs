@@ -672,6 +672,45 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(!/minmax\(\$\{/.test(psLib),
       'preview-size: имя класса не собирается из переменной')
   }
+  // (правка 1197) Каркас вкладок: токен-слой и примитивы. Разнобой программы
+  // шёл от того, что компоненты зашивали палитру Tailwind (`text-cyan-400`,
+  // `bg-amber-500/10`, …) вместо токенов темы: в «Студии» с тёплым акцентом
+  // половина интерфейса оставалась бирюзовой. Провераем, что слой на месте и
+  // пилотные вкладки правда через него ходят.
+  {
+    const css = read('src/app/globals.css')
+    for (const cls of ['.ui-panel', '.ui-view-head', '.ui-stack', '.ui-pill', '.ui-seg__item', '.ui-meter', '.ui-btn--go']) {
+      expect(css.includes(cls), `globals.css: класс каркаса ${cls} объявлен`)
+    }
+    expect(/--color-mode:\s*var\(--mode/.test(css) && /--color-surface-2:\s*var\(--surface-2\)/.test(css)
+      && /--color-warning:\s*var\(--warning\)/.test(css),
+      'globals.css: @theme отдаёт классы mode/surface-N/warning из токенов темы')
+    expect(/input\[type="checkbox"\][^}]*accent-color:\s*var\(--primary\)/s.test(css),
+      'globals.css: акцент чекбоксов берётся из темы, а не зашит #8b5cf6')
+    expect(/^\.dark, \.dark-gray, \.dark-calm \{\s*color-scheme: dark;/m.test(css),
+      'globals.css: цветовая схема документа ставится по теме (нативные контролы и скроллбар)')
+
+    const kit = read('src/components/h3/kit/view.tsx')
+    const kitMode = read('src/components/h3/kit/mode.ts')
+    expect(/export function ViewHeader/.test(kit) && /export function Segmented/.test(kit)
+      && /export function Pill/.test(kit) && /export function Meter/.test(kit),
+      'kit/view.tsx: примитивы каркаса экспортируются')
+    expect(/MODE_COLOR/.test(kitMode), 'kit/mode.ts: цветовой код вкладок — из MODE_COLOR (правка 1069)')
+
+    const refine = read('src/components/h3/refine-view.tsx')
+    const gallery = read('src/components/h3/gallery-view.tsx')
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    expect(/from '@\/components\/h3\/kit\/view'/.test(refine) && /<ViewHeader/.test(refine)
+      && /<Segmented/.test(refine),
+      'refine-view: шапка и переключатели идут через примитивы каркаса')
+    expect(/<ViewHeader[\s\S]*mode="gallery"/.test(gallery) && !/aurora-bg/.test(gallery),
+      'gallery-view: шапка через ViewHeader, декоративный aurora-bg убран')
+    expect(/GALLERY_BADGES/.test(grid) && !/text-cyan-300|text-fuchsia-300|text-lime-300|text-sky-300/.test(grid),
+      'галерея: бейджи источников собраны в одну таблицу без зашитных оттенков')
+    const status = read('src/components/h3/generation-status.tsx')
+    expect(!/bg-gradient-to-r from-cyan-500 to-blue-600/.test(status),
+      'generation-status: кнопка запуска больше не рисуется сине-фиолетовым градиентом')
+  }
   // (правка 1195) «Refine частями»/окна H3: нахлёст обязан быть не меньше шага
   // окна, иначе внутри клипа остаются токены, которые делает ОДНО окно. Их
   // границы идут чередой ~16–18 кадров — это и есть жалоба «картинка меняется

@@ -813,7 +813,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-3">
               {NAV_GROUPS.map((group) => (
                 <div key={group.label}>
-                  <p className="px-3 pb-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground/50">
+                  <p className="px-3 pb-1 text-[10px] font-semibold text-muted-foreground/50">
                     {tt(group.label)}
                   </p>
                   <div className="space-y-0.5">
@@ -2364,7 +2364,7 @@ function ManualDownloadPanel() {
           if (!models.length) return null
           return (
             <div key={key}>
-              <div className="px-3.5 pb-1 pt-2.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground/70">
+              <div className="px-3.5 pb-1 pt-2.5 text-[10px] font-medium text-muted-foreground/70">
                 {tt(label)}
               </div>
               <div className="divide-y divide-border/40">

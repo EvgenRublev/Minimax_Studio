@@ -452,10 +452,10 @@ export function PhotoView() {
           {/* Header */}
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 min-w-0">
-              <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+              <ImageIcon className="w-4 h-4 text-mode shrink-0" />
               <h2 className="text-sm font-semibold text-foreground truncate">{tt('Параметры')}</h2>
             </div>
-            <Badge className="text-[10px] bg-cyan-500/15 text-cyan-400 border-cyan-500/30 hover:bg-cyan-500/15">
+            <Badge className="text-[10px] bg-mode/15 text-mode border-mode/30 hover:bg-mode/15">
               MiniMax H3
             </Badge>
           </div>
@@ -486,8 +486,8 @@ export function PhotoView() {
                   className={cn(
                     'h-8 rounded-md border px-1 text-xs font-medium transition-all min-w-0 truncate text-center',
                     mode === m
-                      ? 'bg-cyan-500/15 border-cyan-500/50 text-cyan-300'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-cyan-500/30',
+                      ? 'bg-mode/15 border-mode/50 text-mode'
+                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/30',
                   )}
                 >
                   {tt(label)}
@@ -546,7 +546,7 @@ export function PhotoView() {
           <label className="flex items-center gap-2 text-[13px]">
             <input
               type="checkbox"
-              className="h-4 w-4 accent-cyan-500"
+              className="h-4 w-4 accent-[var(--primary)]"
               checked={freeResolution}
               onChange={(e) => store.getState().setFreeResolution(e.target.checked)}
             />
@@ -632,11 +632,11 @@ export function PhotoView() {
                         alt={r.name}
                         className="h-full w-full object-cover"
                       />
-                      <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] text-cyan-300">
+                      <span className="absolute left-0.5 top-0.5 rounded bg-black/70 px-1 text-[10px] text-mode">
                         {i + 1}
                       </span>
                       {isCropped(r) && (
-                        <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-cyan-300">
+                        <span className="absolute bottom-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] text-mode">
                           {tt('кроп')}
                         </span>
                       )}
@@ -655,7 +655,7 @@ export function PhotoView() {
                               crop: r.crop,
                             },
                           })}
-                          className="rounded bg-black/70 p-1 text-foreground hover:text-cyan-300"
+                          className="rounded bg-black/70 p-1 text-foreground hover:text-mode"
                         >
                           <PencilIcon className="h-3.5 w-3.5" />
                         </button>
@@ -663,7 +663,7 @@ export function PhotoView() {
                           type="button"
                           title={tt('Убрать')}
                           onClick={() => store.getState().removeRef(r.id)}
-                          className="rounded bg-black/70 p-1 text-foreground hover:text-red-400"
+                          className="rounded bg-black/70 p-1 text-foreground hover:text-destructive"
                         >
                           <Trash2Icon className="h-3.5 w-3.5" />
                         </button>
@@ -697,7 +697,7 @@ export function PhotoView() {
             <button
               type="button"
               onClick={() => setShowAdvanced((v) => !v)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-cyan-500/30 transition-all text-left"
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
             >
               <span className="text-xs font-medium text-muted-foreground">{tt('Дополнительные параметры')}</span>
               <ChevronDownIcon className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', showAdvanced && 'rotate-180')} />
@@ -755,7 +755,7 @@ export function PhotoView() {
                       formatValue={(v) => `${v.toFixed(2)} MP`}
                     />
                     {finalMP > FREE_WARN_MP && (
-                      <p className="text-[10px] leading-tight text-amber-300/90">
+                      <p className="text-[10px] leading-tight text-warning/90">
                         {tt('Цель выше {{mp}} MP: черновой проход поднимается до четверти канвы — рендер дольше, но детали не растягиваются.', { mp: FREE_WARN_MP })}
                       </p>
                     )}
@@ -817,7 +817,7 @@ export function PhotoView() {
           <div className="space-y-2 flex flex-col">
             <div className="flex items-center justify-between shrink-0">
               <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-                <SparklesIcon className="w-4 h-4 text-cyan-400" />
+                <SparklesIcon className="w-4 h-4 text-mode" />
                 {' '}{tt('Описание картинки')}
               </Label>
               <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
@@ -874,7 +874,7 @@ export function PhotoView() {
 
           <div className="flex flex-wrap items-center gap-1.5">
             {freeResolution ? (
-              <Badge className="text-[10px] bg-cyan-500/15 text-cyan-300 border-cyan-500/30 hover:bg-cyan-500/15">
+              <Badge className="text-[10px] bg-mode/15 text-mode border-mode/30 hover:bg-mode/15">
                 {tt('Свободное ·')} {curAspect} · {(finalResolution || 0.7).toFixed(2)} MP
               </Badge>
             ) : (
@@ -915,7 +915,7 @@ export function PhotoView() {
                     className={cn(
                       'p-1 rounded-md transition-colors',
                       previewSize === size
-                        ? 'bg-cyan-500/20 text-cyan-300'
+                        ? 'bg-mode/20 text-mode'
                         : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                     )}
                     title={tt(label)}
@@ -977,7 +977,7 @@ export function PhotoView() {
                     />
                   </button>
                   {f.generationTime != null && (
-                    <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-cyan-300">
+                    <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-mode">
                       {f.generationTime}{tt('с')}
                     </span>
                   )}
@@ -992,7 +992,7 @@ export function PhotoView() {
                         href={outputUrl(f)}
                         download={f.filename}
                         title={tt('Скачать')}
-                        className="rounded p-1 text-muted-foreground hover:text-cyan-300"
+                        className="rounded p-1 text-muted-foreground hover:text-mode"
                       >
                         <DownloadIcon className="h-3.5 w-3.5" />
                       </a>
@@ -1000,7 +1000,7 @@ export function PhotoView() {
                         type="button"
                         title={tt('Править эту картинку')}
                         onClick={() => void editPhoto(f)}
-                        className="rounded p-1 text-muted-foreground hover:text-cyan-300"
+                        className="rounded p-1 text-muted-foreground hover:text-mode"
                       >
                         <PencilIcon className="h-3.5 w-3.5" />
                       </button>
@@ -1008,7 +1008,7 @@ export function PhotoView() {
                         type="button"
                         title={tt('Добавить референсом в «Генерацию»')}
                         onClick={() => void editPhoto(f, true)}
-                        className="rounded p-1 text-muted-foreground hover:text-cyan-300"
+                        className="rounded p-1 text-muted-foreground hover:text-mode"
                       >
                         <SparklesIcon className="h-3.5 w-3.5" />
                       </button>
@@ -1016,7 +1016,7 @@ export function PhotoView() {
                         type="button"
                         title={tt('Удалить')}
                         onClick={() => void deletePhoto(f)}
-                        className="rounded p-1 text-muted-foreground hover:text-red-400"
+                        className="rounded p-1 text-muted-foreground hover:text-destructive"
                       >
                         <Trash2Icon className="h-3.5 w-3.5" />
                       </button>

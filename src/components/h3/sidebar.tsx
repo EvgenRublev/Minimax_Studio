@@ -172,7 +172,12 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
         {/* (правка 987) Логотип и название переехали в общий верхний бар
             (AppTopBar) — сайдбар начинается сразу с навигации. */}
 
-        {/* Navigation */}
+        {/* Navigation (правка 1197) — цветовая кодировка вкладок сохранена, но
+            работает она спокойнее: у активной вкладки цветная иконка и тонкая
+            полоса слева, фон подсветки нейтральный. Подпись больше не
+            «въезжает» по opacity при каждом рендере — движение оставлено там,
+            где оно отвечает на действие человека (полоса переезжает между
+            вкладками). */}
         <nav className="flex-1 py-3 px-2 space-y-1">
           {navItems(t).map((item) => {
             const isActive = activeTab === item.id
@@ -183,7 +188,7 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
                 key={item.id}
                 onClick={() => onTabChange(item.id)}
                 className={cn(
-                  'w-full flex items-center gap-3 rounded-lg transition-all duration-150 group relative',
+                  'w-full flex items-center gap-3 rounded-[var(--r-panel)] transition-colors duration-150 group relative',
                   collapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2.5',
                   isActive
                     ? 'bg-[var(--surface-3)] text-foreground'
@@ -206,15 +211,7 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
                   )}
                   style={isActive ? { color: item.color } : undefined}
                 />
-                {!collapsed && (
-                  <motion.span
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    className="text-sm font-medium truncate"
-                  >
-                    {t(item.label)}
-                  </motion.span>
-                )}
+                {!collapsed && <span className="text-sm font-medium truncate">{t(item.label)}</span>}
               </button>
             )
 

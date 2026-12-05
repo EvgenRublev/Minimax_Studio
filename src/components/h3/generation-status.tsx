@@ -207,7 +207,7 @@ export function GenPreview({
       <div className="rounded-lg border border-dashed border-border bg-[var(--surface-1)]/50 h-28 flex flex-col items-center justify-center gap-1">
         <span className="text-[10px] text-muted-foreground/50 creative-pulse">{tt("Ожидание preview…")}</span>
         {stageOnly && (
-          <span className="text-[10px] text-cyan-300 font-medium">
+          <span className="text-[10px] text-mode font-medium">
             {/* (правка 487) фаза подготовки модели — без ложных «Тайл 1/N»;
                 правка 696 — frozen kind во время генерации */}
             {stageOnly.finalizing
@@ -279,9 +279,9 @@ export function GenPreview({
         )}
       </RefPreviewThumb>
       {isAnimatedWebp && (
-        <span className="absolute bottom-1 right-1 px-1 py-0.5 bg-black/50 rounded text-[10px] text-cyan-300">anim</span>
+        <span className="absolute bottom-1 right-1 px-1 py-0.5 bg-black/50 rounded text-[10px] text-mode">anim</span>
       )}
-      <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-cyan-300 font-medium flex items-center gap-1.5">
+      <div className="absolute top-1 left-1 px-1.5 py-0.5 bg-black/60 rounded text-[10px] text-mode font-medium flex items-center gap-1.5">
         <span>{passLabel}{windowLabel}{stepLabel}</span>
         {previewData.width > 0 && previewData.height > 0 && (
           <span className="text-white/40 font-normal">{previewData.width}×{previewData.height}</span>
@@ -320,9 +320,12 @@ export function GenerationStatus({
         <div className="pt-0.5">
           {isGenerating ? (
             <div className="flex items-center gap-1.5">
+              {/* (правка 1197) Красный остался — это семантика «остановить»,
+                  а не декор. Градиентов и цветных теней больше нет: на тёмной
+                  панели они давали контраст подписи ~3:1. */}
               <Button
                 onClick={onInterrupt}
-                className="flex-1 h-9 gap-1.5 bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 text-xs font-semibold"
+                className="flex-1 h-9 gap-1.5 bg-destructive/15 hover:bg-destructive/25 text-destructive border border-destructive/30 text-xs font-semibold shadow-none"
               >
                 <SquareIcon className="w-3.5 h-3.5 fill-current" />
                 {tt("Остановить")}
@@ -335,7 +338,7 @@ export function GenerationStatus({
                     ? `${tt("Добавить ещё в очередь")} · ${generateTitle}`
                     : tt("Добавить ещё в очередь")}
                   aria-label={tt("Добавить ещё в очередь")}
-                  className="h-9 w-11 shrink-0 px-0 gap-0.5 bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-cyan-300 border border-cyan-500/30 text-xs font-bold disabled:opacity-40"
+                  className="h-9 w-11 shrink-0 px-0 gap-0.5 bg-[var(--surface-2)] hover:bg-[var(--surface-3)] text-foreground/80 border border-border text-xs font-bold disabled:opacity-40 shadow-none"
                 >
                   <PlusIcon className="w-3.5 h-3.5" />
                   1
@@ -343,11 +346,13 @@ export function GenerationStatus({
               )}
             </div>
           ) : onGenerate ? (
+            // Акцент текущей темы, а не фиксированный cyan→blue градиент:
+            // в теме «Студия» (тёплый акцент) кнопка оставалась бирюзовой.
             <Button
               onClick={onGenerate}
               disabled={generateDisabled}
               title={generateTitle}
-              className="w-full h-9 gap-1.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white border-0 text-xs font-semibold shadow-lg shadow-cyan-500/20 disabled:opacity-50"
+              className="w-full h-9 gap-1.5 text-xs font-semibold shadow-none"
             >
               <PlayIcon className="w-3.5 h-3.5" />
               {generateLabel ?? tt("Сгенерировать")}
@@ -363,14 +368,14 @@ export function GenerationStatus({
           animate={{ opacity: 1, y: 0 }}
           className="flex items-start gap-2 p-3 bg-red-500/10 border border-red-500/20 rounded-lg"
         >
-          <span className="text-sm text-red-400 font-medium shrink-0">{tt("Ошибка")}</span>
+          <span className="text-sm text-destructive font-medium shrink-0">{tt("Ошибка")}</span>
           <div className="space-y-1 min-w-0">
-            <p className="text-xs text-red-300/70 break-words">{error}</p>
+            <p className="text-xs text-destructive/70 break-words">{error}</p>
             <Button
               variant="ghost"
               size="sm"
               onClick={onReset}
-              className="h-auto p-1 text-xs text-red-400 hover:text-red-300 hover:bg-red-500/20"
+              className="h-auto p-1 text-xs text-destructive hover:text-red-300 hover:bg-red-500/20"
             >
               {tt("Попробовать снова")}
             </Button>

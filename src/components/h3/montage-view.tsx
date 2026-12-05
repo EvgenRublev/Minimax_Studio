@@ -5318,7 +5318,7 @@ export function MontageView() {
                   <div className="fixed inset-0 z-30" onClick={() => setSeqOpen(false)} />
                   <div className="absolute right-0 top-full z-40 mt-1.5 w-64 space-y-2.5 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-2xl">
                     <div>
-                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tt("Размер кадра")}</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Размер кадра")}</div>
                       <div className="space-y-0.5">
                         {SEQ_SIZES.map((s) => {
                           const active = seqSet.w === s.w && seqSet.h === s.h
@@ -5341,7 +5341,7 @@ export function MontageView() {
                       </div>
                     </div>
                     <div>
-                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tt("Частота кадров")}</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Частота кадров")}</div>
                       <div className="grid grid-cols-4 gap-1">
                         {[0, 24, 30, 60].map((f) => {
                           const active = seqSet.fps === f
@@ -5363,7 +5363,7 @@ export function MontageView() {
                       </div>
                     </div>
                     <div>
-                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tt("Вписывание клипов")}</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Вписывание клипов")}</div>
                       <div className="space-y-0.5">
                         {([
                           ['stretch', 'Растянуть по кадру'],
@@ -5391,7 +5391,7 @@ export function MontageView() {
                       </div>
                     </div>
                     <div>
-                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tt("Качество кодирования")}</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Качество кодирования")}</div>
                       <div className="space-y-0.5">
                         {([
                           ['high', 'Высокое (CRF 18)'],
@@ -5420,7 +5420,7 @@ export function MontageView() {
                     {/* (правка 882) кодировщик результата: NVENC быстрее libx264 в разы,
                         но требует видеокарту NVIDIA; auto сам определит и откатится на CPU */}
                     <div>
-                      <div className="mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{tt("Кодирование")}</div>
+                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Кодирование")}</div>
                       <div className="space-y-0.5">
                         {([
                           ['auto', 'Авто (видеокарта, если есть)'],
