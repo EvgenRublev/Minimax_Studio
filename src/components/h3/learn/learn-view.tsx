@@ -70,6 +70,7 @@ export function LearnView() {
       <div className="shrink-0 px-4 pb-3">
         <Segmented
           mode="learn"
+          label={tt("Обучение")}
           value={subTab}
           onChange={(next) => setSubTab(next)}
           options={SUB_TABS.map((s) => ({ value: s.id as SubTab, label: tt(s.label) }))}

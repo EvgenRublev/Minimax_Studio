@@ -839,7 +839,7 @@ input[type="checkbox"]:disabled {
 }
 .ui-seg__item:hover { color: var(--foreground); background: var(--surface-3); }
 .ui-seg__item:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ui-seg__item[aria-pressed='true'] {
+.ui-seg__item[aria-checked='true'] {
   color: var(--foreground);
   border-color: color-mix(in srgb, var(--mode, var(--primary)) 55%, transparent);
   background: color-mix(in srgb, var(--mode, var(--primary)) 12%, transparent);

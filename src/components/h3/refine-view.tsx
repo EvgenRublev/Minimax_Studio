@@ -956,6 +956,7 @@ export function RefineView() {
             </Label>
             <Segmented
               mode="refine"
+              label={t("Рефы: режим размера")}
               value={refDetail}
               onChange={(m) => patchParams({ refDetail: m })}
               options={[
@@ -1041,6 +1042,7 @@ export function RefineView() {
                  высота, что у остальных контролов, подсветка активного
                  варианта цветовым кодом вкладки, а не «фирменной» бирюзой. */
               mode="refine"
+              label={t("Режим")}
               value={mode}
               onChange={(m) => {
                 if (mode === m) return

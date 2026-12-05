@@ -182,6 +182,7 @@ export function Segmented<T extends string>({
   onChange,
   mode,
   cols,
+  label,
   className,
 }: {
   value: T
@@ -189,13 +190,16 @@ export function Segmented<T extends string>({
   onChange: (next: T) => void
   mode?: ModeColorKey | string
   cols?: number
+  /** подпись группы для скринридера (визуально её рисует соседний `Field`) */
+  label?: string
   className?: string
 }) {
   return (
     <div
       className={cn('ui-seg', className)}
       style={{ ...modeStyle(mode), gridTemplateColumns: `repeat(${cols ?? options.length}, minmax(0, 1fr))` }}
-      role="group"
+      role="radiogroup"
+      aria-label={label}
     >
       {options.map((o) => (
         <button
@@ -203,7 +207,8 @@ export function Segmented<T extends string>({
           type="button"
           title={o.title}
           disabled={o.disabled}
-          aria-pressed={value === o.value}
+          role="radio"
+          aria-checked={value === o.value}
           onClick={() => onChange(o.value)}
           className="ui-seg__item truncate disabled:opacity-45"
         >
@@ -259,24 +264,36 @@ export const GoButton = React.forwardRef<HTMLButtonElement, React.ComponentProps
   },
 )
 
-/** Индикатор ресурса: полоса нейтральная, цвет — только у состояния. */
+/**
+ * Групповой индикатор ресурса: полоса нейтральная, цвет — только у состояния.
+ * (правка 1197) доступность: role="progressbar" с текущим значением, иначе
+ * скринридер читает пустой <div>.
+ */
 export function Meter({
   pct,
   state = 'idle',
   title,
+  label,
   className,
 }: {
   pct: number
   state?: 'idle' | 'busy' | 'warn'
   title?: string
+  label?: string
   className?: string
 }) {
+  const value = Math.max(0, Math.min(100, Math.round(pct)))
   return (
     <div
       className={cn('ui-meter', state === 'warn' && 'ui-meter--warn', state === 'busy' && 'ui-meter--busy', className)}
       title={title}
+      role="progressbar"
+      aria-valuenow={value}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-label={label || title}
     >
-      <div className="ui-meter__fill" style={{ width: `${Math.max(0, Math.min(100, pct))}%` }} />
+      <div className="ui-meter__fill" style={{ width: `${value}%` }} />
     </div>
   )
 }
