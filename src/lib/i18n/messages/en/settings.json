@@ -17,7 +17,7 @@
   "Голос": "Voice",
   "Голосовой ввод": "Voice input",
   "Дисковый режим ComfyUI для DynamicVRAM. Может помочь на быстром NVMe; на SATA SSD может быть медленнее.": "ComfyUI disk-backed mode for DynamicVRAM. May help on a fast NVMe; can be slower on a SATA SSD.",
-  "Длинное видео обрабатывается кусками с небольшим нахлёстом, затем куски незаметно склеиваются. Звук перегенерируется вместе с видео — галочка «Оставить оригинальный звук» ниже подставит дорожку исходника.": "A long video is processed in overlapping chunks that are then blended seamlessly. Audio is regenerated along with the video — the \"Keep original audio\" checkbox below uses the source track instead.",
+  "Длинное видео обрабатывается кусками с перекрытием, затем куски незаметно склеиваются. Звук перегенерируется вместе с видео — галочка «Оставить оригинальный звук» ниже подставит дорожку исходника.": "A long video is processed in overlapping chunks that are then blended seamlessly. Audio is regenerated along with the video — the \"Keep original audio\" checkbox below uses the source track instead.",
   "Для 1080p ориентир: 16 Мбит/с ≈ высокому качеству, 24+ — максимум, 8 — компактно.": "For 1080p as a guide: 16 Mbps ≈ high quality, 24+ is the maximum, 8 is compact.",
   "До 9 картинок — помогают сохранить персонажей и сцену одинаковыми во всех клипах продления.": "Up to 9 images — they keep characters and the scene consistent across all extension clips.",
   "Дополнительный запас для нативного слоя DynamicVRAM (comfy-aimdo): учитывает и чужие приложения. Гарантированный рычаг — «Резерв VRAM».": "Extra headroom for the native DynamicVRAM layer (comfy-aimdo): it also counts other apps. The guaranteed lever is the “VRAM reserve”.",

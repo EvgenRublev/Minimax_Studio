@@ -441,6 +441,12 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     pipeline: draft ? 'draft' : 'full',
     seed: body.seed ?? -1,
     generation_mode: genMode,
+    // (правка 1181) «Изображения»: выход — PNG из 22-кадрового клипа. Флаг
+    // нужен галерее («Править»/«Повторить» возвращаются во вкладку «Изображения»)
+    // и сайдкару (сайдкар пишется на каждом кадре, а не на первом mp4).
+    ...(body.photoMode === true && {
+      photo: true,
+    }),
     ...(genMode === 'ref' && body.audioGuide === true && { audio_guide: true }),
     ...(body.keepOriginalAudio === true && { keep_original_audio: true }),
     ...(genMode === 'flf' && {
@@ -685,7 +691,11 @@ export async function finalizePendingMeta(
     savePending(map)
 
     const primary =
-      outputs.find((o) => o.filename?.match(/\.(mp4|webm|mov|m4v)$/i) && !/Minimax_Studio_cnref/i.test(o.filename ?? '')) || outputs[0]
+      outputs.find((o) => o.filename?.match(/\.(mp4|webm|mov|m4v)$/i) && !/Minimax_Studio_cnref/i.test(o.filename ?? ''))
+      // (правка 1181) «Изображения»: главный выход — картинка с SaveImage,
+      // иначе outputs[0] вполне мог оказаться .latent-файлом.
+      || outputs.find((o) => o.filename?.match(/\.(png|jpe?g|webp)$/i))
+      || outputs[0]
     if (!primary?.filename) return null
 
     // Generation time: prefer the REAL ComfyUI execution window (WS events);
@@ -721,6 +731,24 @@ export async function finalizePendingMeta(
       started_at: entry.started_at,
       generation_time: Math.max(1, Math.round(durationMs / 1000)),
       ...(latentFile && { latent_file: latentFile }),
+    }
+
+    // (правка 1181) «Изображения»: видеоцикл ниже заточен под mp4 (проба
+    // длительности, замена аудиодорожки). У пиксельного джоба свой проход —
+    // сайдкар нужен на каждом кадре, иначе «Править» потеряет промпт у
+    // второго и последующих кадров режима «все кадры».
+    const photoImgs = entry.params.photo === true
+      ? outputs.filter((o) => /\.(png|jpe?g|webp)$/i.test(o.filename ?? ''))
+      : []
+    if (photoImgs.length) {
+      let lastImg: string | null = null
+      photoImgs.forEach((o, idx) => {
+        lastImg = writeMetaSidecar(o.filename, o.subfolder || '', {
+          ...params,
+          ...(photoImgs.length > 1 ? { output_index: idx } : {}),
+        }, { merge: true }) ?? lastImg
+      })
+      if (lastImg) return lastImg
     }
 
     // (правка 410, актуализировано правкой 417) Extend с исходником: probe

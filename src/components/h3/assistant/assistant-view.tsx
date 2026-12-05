@@ -46,6 +46,7 @@ import { getClipboardImageFiles, hasClipboardImage } from '@/lib/paste-utils'
 import { useGenStore } from '@/lib/gen-store'
 import { useAssistantChats, type AssistantChatMessage, type AssistantChatMode } from '@/lib/assistant-chats-store'
 import { useControlNetTarget } from '@/lib/controlnet-target-store' // (правка 502)
+import { usePhotoStore } from '@/lib/photo-store' // (правка 1181) чат вкладки «Изображения»
 import {
   useAssistantStream,
   runAssistantCompletion,
@@ -60,7 +61,7 @@ import { MentionTagWithPreview } from '@/components/h3/mention-preview'
 import { VoiceInputButton } from '@/components/h3/voice-input-button'
 // (правка 719) Превью вложения с полноэкранным просмотром — как на «Генерации».
 import { RefPreviewThumb } from '@/components/h3/ref-preview-thumb'
-import { parseAllFences, parsePlainClipSections, parseClipMarker, stripClipMarker, hasH3Field, hasCompleteFence, isTruncatedAnswer, extractInsertablePrompt, hasRefTags, hasExtendDeadTags, hasDanglingPictureTags, danglingRefTags, unusedRefTags } from '@/lib/assistant-fence'
+import { parseAllFences, parsePlainClipSections, parseClipMarker, stripClipMarker, hasH3Field, hasCompleteFence, isTruncatedAnswer, extractInsertablePrompt, hasRefTags, hasExtendDeadTags, hasDanglingPictureTags, danglingRefTags, unusedRefTags, stripDanglingTags } from '@/lib/assistant-fence'
 import { MarkdownText } from '@/components/h3/assistant/markdown-text'
 // (правка 719) Просмотр референса по клику на тег — как на «Генерации».
 import { RefViewerDialog, type RefViewerData } from '@/components/h3/ref-viewer-dialog'
@@ -154,6 +155,9 @@ export function AssistantView({
   const isExtendChat = activeChatMode === 'extend'
   // (правка 502)
   const isControlNetChat = activeChatMode === 'controlnet'
+  // (правка 1181) Чат вкладки «Изображения»: свои референсы (photo-store), свои
+  // кнопки вставки и своя подсказка — картинный промпт не про движение/звук.
+  const isPhotoChat = activeChatMode === 'photo'
   // (правка 540) guide3d убран — перенос движения через вкладку ControlNet
 
   // (правка 256) Черновик ввода/вложения — в стиле-сторе, а не useState:
@@ -223,17 +227,33 @@ export function AssistantView({
   // Ярлык быстрой кнопки ControlNet-чата: «Исправить» имеет смысл только
   // когда в поле вкладки уже есть промпт; иначе предлагаем придумать с нуля.
   const controlnetHasPrompt = useControlNetTarget((s) => s.prompt.trim().length > 0)
+  // (правка 1181) Photo-чат: <Picture N> нумеруются по референсам вкладки
+  // «Изображения» (photo-store), ярлык быстрой кнопки — по её же промпту.
+  const photoRefs = usePhotoStore((s) => s.refs)
+  const photoHasPrompt = usePhotoStore((s) => s.prompt.trim().length > 0)
 
   /** Build a preview URL for a reference by (kind, 1-based index).
    *  (правка 427) В extend-чате <Picture N> — это extendImageRefs вкладки
    *  «Продление», а не refs вкладки «Генерация».
-   *  (правка 502) В controlnet-чате — refImages вкладки «ControlNet». */
+   *  (правка 502) В controlnet-чате — refImages вкладки «ControlNet».
+   *  (правка 1181) В photo-чате — refs вкладки «Изображения» (только картинки). */
   const previewFor = useCallback(
     (kind: 'image' | 'video', index: number): { url?: string; label?: string; path?: string } => {
       // (правка 502) ControlNet: только картинки (refImages без поля kind).
       if (isControlNetChat) {
         if (kind !== 'image') return {}
         const r = controlnetRefs[index - 1]
+        if (!r) return {}
+        const url =
+          r.previewUrl ||
+          (r.path ? `/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input` : undefined)
+        return { url, label: r.name, path: r.path }
+      }
+      // (правка 1181) «Изображения»: тоже только картинки — полоса референсов
+      // вкладки принимает PNG/JPG, видео-референсов в режиме картинок нет.
+      if (isPhotoChat) {
+        if (kind !== 'image') return {}
+        const r = photoRefs[index - 1]
         if (!r) return {}
         const url =
           r.previewUrl ||
@@ -249,7 +269,7 @@ export function AssistantView({
         (r.path ? `/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input` : undefined)
       return { url, label: r.name, path: r.path }
     },
-    [refs, extendRefs, controlnetRefs, isExtendChat, isControlNetChat],
+    [refs, extendRefs, controlnetRefs, photoRefs, isExtendChat, isControlNetChat, isPhotoChat],
   )
 
   /**
@@ -856,7 +876,23 @@ export function AssistantView({
       }
       const dangling = danglingRefTags(clean, counts)
       if (dangling.length) {
-        toast.warning(tt("Промпт ссылается на референсы, которых нет: {{p1}}. Добавьте их в форму или уберите метки — иначе генерация не запустится.", { p1: dangling.join(', ') }))
+        // (правка 1179) Мало предупредить: ассистент (особенно слабая модель)
+        // ставит <Picture 1>, когда картинок-рефов нет вообще, а в прогоне только
+        // ассеты (RefMod) — т.е. метку брать неоткуда. Генерация такой промпт
+        // отклоняет, поэтому к тосту добавлено действие «Убрать метки».
+        toast.warning(
+          tt("Промпт ссылается на референсы, которых нет: {{p1}}. Добавьте их в форму или уберите метки — иначе генерация не запустится.", { p1: dangling.join(', ') }),
+          {
+            action: {
+              label: tt("Убрать метки"),
+              onClick: () => {
+                const stripped = stripDanglingTags(clean, counts)
+                st.setVideoPrompt(stripped)
+                toast.success(tt("Метки убраны: {{p1}}", { p1: dangling.join(', ') }))
+              },
+            },
+          },
+        )
       }
       const unused = unusedRefTags(clean, counts)
       if (unused.length) {
@@ -883,6 +919,47 @@ export function AssistantView({
     window.dispatchEvent(new CustomEvent('h3:goto-controlnet'))
     toast.success(tt("Промпт вставлен во вкладку ControlNet"))
   }, [])
+
+  /** (правка 1181) Вставка fence-промпта photo-чата в поле «Описание картинки»
+   *  вкладки «Изображения» (photo-store) + переход на вкладку. Проверки меток
+   *  те же, что у «Генерации», но по числу КАРТИНОК-референсов: видео- и
+   *  аудио-рефов в режиме картинок нет, так что <Video N>/<Audio N> — всегда
+   *  метка в пустоту. */
+  const insertIntoPhotoPrompt = useCallback((content: string) => {
+    const clean = extractInsertablePrompt(content)
+    if (!clean) return
+    const st = usePhotoStore.getState()
+    st.setPrompt(clean)
+    if (hasRefTags(clean) && st.mode !== 'ref') {
+      toast.warning(tt("В промпте метки референсов (<Picture N>…), а вкладка «Изображения» в режиме «Текст» — при генерации они будут удалены. Переключите режим на «Референсы» или уберите метки."))
+    }
+    if (st.mode === 'ref') {
+      const counts = { Picture: st.refs.length, Video: 0, Audio: 0 }
+      const dangling = danglingRefTags(clean, counts)
+      if (dangling.length) {
+        toast.warning(
+          tt("Промпт ссылается на референсы, которых нет: {{p1}}. Добавьте их в форму или уберите метки — иначе генерация не запустится.", { p1: dangling.join(', ') }),
+          {
+            action: {
+              label: tt("Убрать метки"),
+              onClick: () => {
+                const stripped = stripDanglingTags(clean, counts)
+                usePhotoStore.getState().setPrompt(stripped)
+                toast.success(tt("Метки убраны: {{p1}}", { p1: dangling.join(', ') }))
+              },
+            },
+          },
+        )
+      }
+      const unused = unusedRefTags(clean, counts)
+      if (unused.length) {
+        toast.warning(tt("Эти референсы не упомянуты в промпте ни одной меткой: {{p1}}. Без метки они не привязаны к кадру — добавьте <Picture N> или уберите лишние референсы.", { p1: unused.join(', ') }))
+      }
+    }
+    void fetch('/api/llm/release', { method: 'POST' }).catch(() => {})
+    window.dispatchEvent(new CustomEvent('h3:goto-photo'))
+    toast.success(tt("Промпт вставлен во вкладку «Изображения»"))
+  }, [tt])
 
   /** (правка 427) Вставка fence-промпта extend-чата в карточку клипа N.
    *  Маркерная строка `clip: N` вырезается (stripClipMarker) — она нужна
@@ -1172,7 +1249,9 @@ export function AssistantView({
                       ? tt("Опишите, как продолжить видео — ассистент соберёт промпты клипов (по одному на клип) с учётом исходника и референсов продления.")
                       : isControlNetChat
                         ? tt("Опишите сцену — ассистент соберёт промпт для ControlNet. Движение и камеру задаёт контрольное видео, в промпте — только сцена, внешность, стиль, свет и звук.")
-                        : tt("Опишите идею видео по-русски — ассистент соберёт готовый промпт (на английском, с тегами ваших референсов) и запомнит диалог.")}
+                        : isPhotoChat
+                          ? tt("Опишите картинку по-русски — ассистент соберёт промпт одного статичного кадра (композиция, свет, стиль, теги ваших референсов). Движение камеры и звук в картинку не попадают — он их не пишет.")
+                          : tt("Опишите идею видео по-русски — ассистент соберёт готовый промпт (на английском, с тегами ваших референсов) и запомнит диалог.")}
                   </p>
                 </div>
               </div>
@@ -1280,12 +1359,20 @@ export function AssistantView({
                         per-fence «В клип N» (по маркеру `clip: N`, а без
                         маркера — ряд кнопок по числу клипов).
                         (правка 502) В чатах «ControlNet» — «В промпт»
-                        вкладки ControlNet. */}
+                        вкладки ControlNet.
+                        (правка 1181) В чатах «Изображения» — «В промпт»
+                        вкладки «Изображения» (photo-store). */}
                     {m.role === 'assistant' && !streaming && !isExtendChat && hasStructuredPrompt(m.content) && (
                       <div className="mt-2 pt-2 border-t border-border/60 flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() => isControlNetChat ? insertIntoControlNetPrompt(m.content) : insertIntoPrompt(m.content)}
+                          onClick={() =>
+                            isPhotoChat
+                              ? insertIntoPhotoPrompt(m.content)
+                              : isControlNetChat
+                                ? insertIntoControlNetPrompt(m.content)
+                                : insertIntoPrompt(m.content)
+                          }
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-violet-500/30 bg-violet-500/10 text-violet-300 hover:bg-violet-500/20 transition-colors"
                         >
                           <ArrowDownToLineIcon className="w-3 h-3" />
@@ -1481,6 +1568,24 @@ export function AssistantView({
                     <WandSparklesIcon className="w-3 h-3" />
                     {controlnetHasPrompt ? tt("Исправить промпт") : tt("Придумать промпт")}
                   </button>
+                ) : isPhotoChat ? (
+                  /* (правка 1181) Photo-чат: промпт ОДНОГО статичного кадра —
+                      движение/звук в картинку не попадают, и просим их не писать. */
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const draft = usePhotoStore.getState().prompt.trim()
+                      void send(
+                        draft
+                          ? `Исправь мой текущий промпт для режима «Изображение», сохранив смысл. Это ОДИН статичный кадр: движение камеры, смену позы по ходу клипа, таймкоды, второй шот и звук НЕ описывай. Текущий промпт:\n\n${draft}`
+                          : 'Придумай 3 разных идеи для одной статичной картинки (композиция, свет, стиль), я выберу и попрошу промпт. Движение камеры и звук не описывай — результат это PNG, один кадр.',
+                      )
+                    }}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-amber-500/30 bg-amber-500/10 text-amber-300 text-xs hover:bg-amber-500/20 transition-colors"
+                  >
+                    <WandSparklesIcon className="w-3 h-3" />
+                    {photoHasPrompt ? tt("Исправить мой промпт") : tt("Предложить идеи")}
+                  </button>
                 ) : (
                 <button
                   type="button"
@@ -1656,9 +1761,10 @@ export function AssistantView({
               (авто-открытие первого чата режима или создание нового).
               (правка 442) В панели скрыт — режим жёстко следует за вкладкой. */}
           {!inPanel && (
-          <div className="grid grid-cols-3 gap-1.5">
-            {/* (правка 502) Третий режим: «ControlNet». */}
-            {([['generate', 'Генерация'], ['extend', 'Продление'], ['controlnet', 'ControlNet']] as const).map(([m, label]) => (
+          <div className="grid grid-cols-2 gap-1.5">
+            {/* (правка 502) Третий режим: «ControlNet».
+                (правка 1181) Четвёртый: «Изображения». */}
+            {([['generate', 'Генерация'], ['extend', 'Продление'], ['controlnet', 'ControlNet'], ['photo', 'Изображения']] as const).map(([m, label]) => (
               <button
                 key={m}
                 type="button"
@@ -1670,7 +1776,7 @@ export function AssistantView({
                     : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-emerald-500/30',
                 )}
               >
-                {label}
+                {tt(label)}
               </button>
             ))}
           </div>
@@ -1788,7 +1894,7 @@ export function AssistantView({
           })}
           {chats.filter((c) => c.mode === assistantMode).length === 0 && (
             <p className="text-[10px] text-muted-foreground/50 text-center py-6 px-3">
-              {tt("Нет чатов в режиме «")}{assistantMode === 'extend' ? tt("Продление") : assistantMode === 'controlnet' ? 'ControlNet' : tt("Генерация")}{tt("». Создайте новый.")}
+              {tt("Нет чатов в режиме «")}{assistantMode === 'extend' ? tt("Продление") : assistantMode === 'controlnet' ? 'ControlNet' : assistantMode === 'photo' ? tt("Изображения") : tt("Генерация")}{tt("». Создайте новый.")}
             </p>
           )}
         </div>

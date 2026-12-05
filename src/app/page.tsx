@@ -5,6 +5,7 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { StudioSidebar, TabType } from '@/components/h3/sidebar'
 import { AppTopBar } from '@/components/h3/app-top-bar' // (правка 987)
 import { GenerateView } from '@/components/h3/generate-view'
+import { PhotoView } from '@/components/h3/photo-view' // (правка 1181)
 import { ExtendView } from '@/components/h3/extend-view'
 import { RefineView } from '@/components/h3/refine-view'
 import { UpscaleView } from '@/components/h3/upscale-view'
@@ -12,6 +13,9 @@ import { TileUpscaleView } from '@/components/h3/tile-upscale-view'
 import { ControlNetView } from '@/components/h3/controlnet-view' // (правка 497)
 import { FpsView } from '@/components/h3/fps-view'
 import { FaceRefineView } from '@/components/h3/face-refine-view'
+// (правка 1175) Вкладка «Ассеты»: библиотека RefMod (свои карточки, свои роуты,
+// к видео-галерее отношения не имеет).
+import { AssetsView } from '@/components/h3/assets-view'
 import { GalleryView } from '@/components/h3/gallery-view'
 import { MontageView } from '@/components/h3/montage-view' // (правка 720)
 import { LearnView } from '@/components/h3/learn/learn-view'
@@ -43,6 +47,7 @@ import { useTranslation } from 'react-i18next' // (правка 955) // (пра�
 
 const TAB_CONTENT = {
   generate: GenerateView,
+  photo: PhotoView, // (правка 1181)
   extend: ExtendView,
   refine: RefineView,
   upscale: UpscaleView,
@@ -50,6 +55,7 @@ const TAB_CONTENT = {
   controlnet: ControlNetView, // (правка 497)
   fps: FpsView,
   'face-refine': FaceRefineView,
+  assets: AssetsView, // (правка 1175)
   gallery: GalleryView,
   montage: MontageView, // (правка 720)
   learn: LearnView,
@@ -99,16 +105,24 @@ export default function Home() {
     const gotoUpscale = () => setActiveTab('upscale')
     const gotoTileUpscale = () => setActiveTab('tile-upscale')
     const gotoControlNet = () => setActiveTab('controlnet') // (правка 497)
+    const gotoPhoto = () => setActiveTab('photo') // (правка 1181) вставка из photo-чата
     const gotoFps = () => setActiveTab('fps')
     const gotoFaceRefine = () => setActiveTab('face-refine')
+    const gotoAssets = () => setActiveTab('assets') // (правка 1175)
     const gotoMontage = () => setActiveTab('montage') // (правка 720)
     // (правка 442) «Открыть ассистента»: вкладки «Ассистент» больше нет —
     // переключаемся на вкладку нужного режима (generate/extend) и разворачиваем
     // правую панель. Стор модульный: панель примонтируется уже развёрнутой.
     const openAssistantPanel = (e: Event) => {
-      const mode = (e as CustomEvent<{ mode?: 'generate' | 'extend' | 'controlnet' }>).detail?.mode
+      const mode = (e as CustomEvent<{ mode?: 'generate' | 'extend' | 'controlnet' | 'photo' }>).detail?.mode
       // (правка 502) 'controlnet' → вкладка «ControlNet».
-      setActiveTab(mode === 'extend' ? 'extend' : mode === 'controlnet' ? 'controlnet' : 'generate')
+      // (правка 1181) 'photo' → вкладка «Изображения».
+      setActiveTab(
+        mode === 'extend' ? 'extend'
+          : mode === 'controlnet' ? 'controlnet'
+            : mode === 'photo' ? 'photo'
+              : 'generate',
+      )
       useAssistantPanel.getState().setCollapsed(false)
     }
     window.addEventListener('h3:goto-generate', gotoGenerate)
@@ -117,8 +131,10 @@ export default function Home() {
     window.addEventListener('h3:goto-upscale', gotoUpscale)
     window.addEventListener('h3:goto-tile-upscale', gotoTileUpscale)
     window.addEventListener('h3:goto-controlnet', gotoControlNet) // (правка 497)
+    window.addEventListener('h3:goto-photo', gotoPhoto) // (правка 1181)
     window.addEventListener('h3:goto-fps', gotoFps)
     window.addEventListener('h3:goto-face-refine', gotoFaceRefine)
+    window.addEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
     window.addEventListener('h3:goto-montage', gotoMontage) // (правка 720)
     window.addEventListener('h3:open-assistant-panel', openAssistantPanel)
     return () => {
@@ -128,8 +144,10 @@ export default function Home() {
       window.removeEventListener('h3:goto-upscale', gotoUpscale)
       window.removeEventListener('h3:goto-tile-upscale', gotoTileUpscale)
       window.removeEventListener('h3:goto-controlnet', gotoControlNet) // (правка 497)
+      window.removeEventListener('h3:goto-photo', gotoPhoto) // (правка 1181)
       window.removeEventListener('h3:goto-fps', gotoFps)
       window.removeEventListener('h3:goto-face-refine', gotoFaceRefine)
+      window.removeEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
       window.removeEventListener('h3:goto-montage', gotoMontage) // (правка 720)
       window.removeEventListener('h3:open-assistant-panel', openAssistantPanel)
     }

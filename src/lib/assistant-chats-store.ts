@@ -30,11 +30,31 @@ export interface AssistantChatMessage {
 
 /** (правка 427) Режим чата ассистента: 'generate' — промпт вкладки
  *  «Генерация», 'extend' — промпты клипов вкладки «Продление»,
- *  (правка 502) 'controlnet' — промпт вкладки «ControlNet». Режим чата
+ *  (правка 502) 'controlnet' — промпт вкладки «ControlNet»,
+ *  (правка 1181) 'photo' — промпт вкладки «Изображения». Режим чата
  *  НЕ меняется после создания: системный промпт, набор референсов и логика
  *  вставки («В промпт» vs «В клип N») у режимов разные, смешение контекстов
  *  давало бы мусор в ответах модели. */
-export type AssistantChatMode = 'generate' | 'extend' | 'controlnet'
+export type AssistantChatMode = 'generate' | 'extend' | 'controlnet' | 'photo'
+
+/**
+ * (правка 1181) Единый whitelist режимов для merge-гардов (persist и серверный
+ * синк чатов). Любое новое значение режима добавляется СЮДА — иначе чат режима
+ * молча превращается в 'generate' при перезагрузке и прячется из его фильтра.
+ */
+export const ASSISTANT_CHAT_MODES: readonly AssistantChatMode[] = [
+  'generate',
+  'extend',
+  'controlnet',
+  'photo',
+]
+
+/** Гард режима из переживанного/серверного значения: чужое → 'generate'. */
+export function normalizeAssistantChatMode(value: unknown): AssistantChatMode {
+  return (ASSISTANT_CHAT_MODES as readonly string[]).includes(String(value))
+    ? (value as AssistantChatMode)
+    : 'generate'
+}
 
 export interface AssistantChat {
   id: string
@@ -255,9 +275,10 @@ export const useAssistantChats = create<AssistantChatsState>()(
         // (extend-режима тогда не существовало).
         chats = chats.map((c) => ({
           ...c,
-          // (правка 831) Whitelist из трёх режимов (как в assistant-chats-sync):
-          // иначе чужое строковое значение прятало чат во всех фильтрах.
-          mode: (c.mode === 'extend' || c.mode === 'controlnet' ? c.mode : 'generate') as AssistantChatMode,
+          // (правка 831) Whitelist режимов (как в assistant-chats-sync);
+          // (правка 1181) общий список + 'photo'. Иначе чужое строковое
+          // значение прятало чат во всех фильтрах.
+          mode: normalizeAssistantChatMode(c.mode),
           // (правка 906) Отпечаток рефов — только строка, иначе undefined
           // (старые персисты/испорченное значение → просто нет блока).
           refSnapshot: typeof c.refSnapshot === 'string' ? c.refSnapshot : undefined,
@@ -277,11 +298,8 @@ export const useAssistantChats = create<AssistantChatsState>()(
             ? (pi as { chatId: string; content: string })
             : null
         // (правка 427) Режим-фильтр из персиста; мусор → 'generate'.
-        // (правка 502) Whitelist из трёх режимов (добавлен 'controlnet').
-        const assistantMode: AssistantChatMode =
-          raw?.assistantMode === 'extend' || raw?.assistantMode === 'controlnet'
-            ? raw.assistantMode
-            : 'generate'
+        // (правка 502) Whitelist режимов; (правка 1181) добавлен 'photo'.
+        const assistantMode: AssistantChatMode = normalizeAssistantChatMode(raw?.assistantMode)
         return { ...current, chats, activeChatId, pendingImprove, assistantMode }
       },
     },

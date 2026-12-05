@@ -20,10 +20,10 @@
  *     при бездействии мыши (как в плеере);
  *   • клик по чёрному фону закрывает, Esc закрывает, колесо скроллит.
  */
-import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { createPortal } from 'react-dom' // (правка 692) портал в body — без рамки, на весь экран
 import { motion, AnimatePresence } from 'framer-motion'
-import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIcon } from 'lucide-react'
+import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from 'lucide-react'
 
 // (правка 908) Тип кропа вынесен в src/lib/crop.ts — он нужен и всем остальным
 // местам, где подключён кроп референсов. Ре-экспорт оставлен, чтобы существующие
@@ -33,6 +33,7 @@ export type { CropRect } from '@/lib/crop'
 // (правка 909) Полноразмерный адрес: вкладки ControlNet/Refine передают сюда
 // миниатюру (`...&width=200`) — во весь экран открывалась она же, крошечная.
 import { fullSizeRefUrl } from '@/lib/ref-url'
+import { pixelFitSize } from '@/lib/pixel-fit' // (правка 1191) реальный масштаб просмотрщика
 import { useTranslation } from 'react-i18next' // (правка 955)
 
 export interface RefViewerData {
@@ -43,6 +44,10 @@ export interface RefViewerData {
   /** (правка 476) Прямой URL источника (blob:-превью свежезагруженного
    *  файла, которого ещё нет в input/). Приоритетнее path. */
   url?: string
+  /** (правка 1181) Адрес ФАЙЛА для кнопки «Скачать». Для картинок галереи —
+   *  полноразмерный /api/comfy/file?...type=output: раньше готовую картинку
+   *  нельзя было забрать к себе на диск вообще. */
+  downloadUrl?: string
   /** (правка 1) Audio: текущая обрезка, секунды. trimEnd null/0 = до конца. */
   trimStart?: number
   trimEnd?: number | null
@@ -410,12 +415,21 @@ function CropOverlay({
   )
 }
 
+export interface RefViewerNav {
+  /** 0-based позиция текущего элемента */
+  index: number
+  total: number
+  onPrev: () => void
+  onNext: () => void
+}
+
 export function RefViewerDialog({
   data,
   onOpenChange,
   onTrimChange,
   onVolumeChange,
   onCropChange,
+  nav,
 }: {
   data: RefViewerData | null
   onOpenChange: (v: boolean) => void
@@ -427,6 +441,9 @@ export function RefViewerDialog({
    *  Родитель загружает кроп в input/ и обновляет путь рефа. Если колбэка
    *  нет, кнопка «Обрезать» не показывается (просмотр только). */
   onCropChange?: (rect: CropRect, blob: Blob) => void
+  /** (правка 1181) Листание списка картинок стрелками ←/→ и кнопками по краям
+   *  (галерея «Изображений»). Без nav просмотр остаётся одиночным. */
+  nav?: RefViewerNav
 }) {
   const { t } = useTranslation() // (правка 955)
 
@@ -446,6 +463,43 @@ export function RefViewerDialog({
   const [croppedSrc, setCroppedSrc] = useState('')
   const [cropRect, setCropRect] = useState<CropRect>(FULL_CROP)
   const lastKeyRef = useRef<string>('')
+
+  /* ─── (правка 1191) показ медиа «пиксел в пиксел», как в видеоплеере ───
+   * Раньше картинка шла с `max-w-full max-h-full object-contain`, т.е.
+   * вписывалась в окно И уменьшалась масштабом UI (80% по умолчанию): 1080p
+   * открывался физическими 1536 px вместо 1920. Теперь размер считается от
+   * физических пикселей экрана (1 пиксел медиа = 1 пиксел экрана) и ужимается
+   * только если медиа не влезает в область — тот же расчёт, что у VideoLightbox
+   * (правка 702), через общий pixelFitSize(). */
+  const areaRef = useRef<HTMLDivElement | null>(null)
+  const [mediaPx, setMediaPx] = useState<{ w: number; h: number } | null>(null)
+  const [fit, setFit] = useState<{ w: number; h: number } | null>(null)
+  const recomputeFit = useCallback(() => {
+    const area = areaRef.current
+    if (!area || !mediaPx) return
+    const next = pixelFitSize(mediaPx.w, mediaPx.h, area.clientWidth, area.clientHeight)
+    setFit((prev) => (prev && prev.w === next.w && prev.h === next.h ? prev : next))
+  }, [mediaPx])
+  // новое медиа — старый размер не тащим: пока naturalWidth не известен,
+  // остаётся прежнее вписывание, потом кадр встаёт в реальный масштаб
+  useEffect(() => {
+    setMediaPx(null)
+    setFit(null)
+  }, [src, croppedSrc])
+  useEffect(() => {
+    const area = areaRef.current
+    if (!area) return
+    recomputeFit()
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recomputeFit) : null
+    ro?.observe(area)
+    window.addEventListener('resize', recomputeFit)
+    return () => {
+      ro?.disconnect()
+      window.removeEventListener('resize', recomputeFit)
+    }
+  }, [recomputeFit])
+  const fitStyle = fit ? { width: fit.w, height: fit.h } : undefined
+  const fitClass = fit ? 'block shrink-0' : 'block max-w-full max-h-full object-contain'
 
   // Сброс при смене рефа/пути (после применения родитель меняет path —
   // предпросмотр подхватывает уже обрезанный файл).
@@ -483,11 +537,18 @@ export function RefViewerDialog({
         // (правка 895) В режиме кропа Esc отменяет рамку, а не закрывает.
         if (cropMode) setCropMode(false)
         else close()
+        return
+      }
+      // (правка 1181) ←/→ — листание галереи. В режиме кропа стрелки не трогаем:
+      // там ими двигают рамку.
+      if (nav && nav.total > 1 && !cropMode) {
+        if (e.key === 'ArrowLeft') { e.preventDefault(); nav.onPrev() }
+        else if (e.key === 'ArrowRight') { e.preventDefault(); nav.onNext() }
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [data, onOpenChange, cropMode])
+  }, [data, onOpenChange, cropMode, nav])
 
   // Таймер автоскрытия гасим при unmount (иначе колбэк стрелял бы по
   // размонтированному компоненту).
@@ -519,7 +580,13 @@ export function RefViewerDialog({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 z-[9999] bg-black flex flex-col"
+          // (правка 1182) pointer-events: auto ОБЯЗАТЕЛЕН. Просмотрщик — портал в
+          // document.body, а Radix-модалка (редактор ассета, мета-диалог) на время
+          // открытости ставит body { pointer-events: none }; свой pointer-events: auto
+          // есть только у её собственного содержимого. Без этой подмены весь оверлей
+          // наследовал none: картинка и кнопка «Обрезать» были видны, но клики
+          // проваливались сквозь них в диалог под ними — «кроп не работает».
+          className="fixed inset-0 z-[9999] bg-black flex flex-col pointer-events-auto"
           onMouseMove={handleMouseMove}
           onClick={(e) => {
             // Закрываем только по клику по ЧЁРНОМУ фону — клик по самой
@@ -529,6 +596,7 @@ export function RefViewerDialog({
         >
           {/* Контент — во весь экран, без полей и рамок */}
           <div
+            ref={areaRef}
             className="flex-1 relative flex items-center justify-center min-h-0 min-w-0 overflow-auto"
             /* (правка 717) Клик по чёрному фону закрывает. Проверка нужна и
                здесь: содержимое перекрывает всю площадь motion.div, поэтому
@@ -557,8 +625,18 @@ export function RefViewerDialog({
                 <img
                   src={croppedSrc || src}
                   alt={data.name}
-                  className="max-w-full max-h-full object-contain"
+                  // (правка 1191) реальный масштаб: width/height из настоящих
+                  // размеров файла и размера области (пиксел в пиксел, с поправкой
+                  // на масштаб UI). Пока файл не загружен — прежнее вписывание.
+                  className={fitClass}
+                  style={fitStyle}
                   draggable={false}
+                  onLoad={(e) => {
+                    const el = e.currentTarget
+                    if (el.naturalWidth > 0 && el.naturalHeight > 0) {
+                      setMediaPx({ w: el.naturalWidth, h: el.naturalHeight })
+                    }
+                  }}
                 />
               )
             )}
@@ -569,7 +647,15 @@ export function RefViewerDialog({
                 autoPlay
                 loop
                 playsInline
-                className="max-w-full max-h-full"
+                // (правка 1191) тот же реальный масштаб, что у картинки выше
+                className={fit ? 'block shrink-0' : 'max-w-full max-h-full'}
+                style={fitStyle}
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget
+                  if (el.videoWidth > 0 && el.videoHeight > 0) {
+                    setMediaPx({ w: el.videoWidth, h: el.videoHeight })
+                  }
+                }}
               />
             )}
             {data.kind === 'audio' && (
@@ -591,6 +677,32 @@ export function RefViewerDialog({
             )}
           </div>
 
+          {/* (правка 1181) Листание галереи: кнопки по краям + счётчик. Клик по
+              кнопке НЕ должен проваливаться в «клик по чёрному = закрыть». */}
+          {nav && nav.total > 1 && !cropMode && (
+            <>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); nav.onPrev() }}
+                className="absolute left-2 top-1/2 z-20 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70"
+                title={t("Предыдущая (←)")}
+              >
+                <ChevronLeftIcon className="pointer-events-none w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); nav.onNext() }}
+                className="absolute right-2 top-1/2 z-20 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70"
+                title={t("Следующая (→)")}
+              >
+                <ChevronRightIcon className="pointer-events-none w-5 h-5" />
+              </button>
+              <span className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded bg-black/50 px-2 py-1 font-mono text-xs text-white/70">
+                {nav.index + 1}/{nav.total}
+              </span>
+            </>
+          )}
+
           {/* Верхняя панель — как в видео-плеере: градиент, имя слева,
               крестик справа; прячется при бездействии мыши. */}
           <div
@@ -606,6 +718,19 @@ export function RefViewerDialog({
               <h3 className="text-sm text-white/90 font-medium truncate">{data.name}</h3>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {/* (правка 1181) «Скачать» — полноразмерный файл на диск. Кнопка
+                  есть только если родитель дал адрес файла (картинки галереи);
+                  blob:-превью свежих референсов скачивать не из чего. */}
+              {data.downloadUrl && (
+                <a
+                  href={data.downloadUrl}
+                  download={data.name}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+                  title={t("Скачать")}
+                >
+                  <DownloadIcon className="pointer-events-none w-4 h-4" />
+                </a>
+              )}
               {/* (правка 895) Кнопка кропа — только для картинок, если родитель
                   умеет сохранять кроп, и пока не в режиме рамки. */}
               {data.kind === 'image' && onCropChange && !cropMode && (

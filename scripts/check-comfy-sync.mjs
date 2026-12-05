@@ -13,7 +13,7 @@ import { spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
-import { createRequire } from 'node:module'
+import Module, { createRequire } from 'node:module'
 
 const ROOT = resolve(process.cwd())
 const problems = []
@@ -31,6 +31,32 @@ function read(rel) {
 function expect(cond, label) {
   if (cond) ok.push(label)
   else problems.push(label)
+}
+
+// TS-модули через require-хуки: у H3/Refine-шаблонов относительные импорты БЕЗ
+// расширения ('../video-format'), а ESM-импорт .ts их не тянет.
+async function loadTs(...rels) {
+  const tsMod = await import('typescript')
+  const ts = tsMod.default ?? tsMod
+  const reqTs = createRequire(import.meta.url)
+  const origResolve = Module._resolveFilename
+  Module._resolveFilename = function (request, ...rest) {
+    if (request.startsWith('@/')) request = join(ROOT, 'src', request.slice(2))
+    return origResolve.call(this, request, ...rest)
+  }
+  reqTs.extensions['.ts'] = function (mod, filename) {
+    const out = ts.transpileModule(readFileSync(filename, 'utf-8'), {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, esModuleInterop: true },
+      fileName: filename,
+    }).outputText
+    mod._compile(out, filename)
+  }
+  try {
+    return rels.map((r) => reqTs(join(ROOT, r)))
+  } finally {
+    Module._resolveFilename = origResolve
+    delete reqTs.extensions['.ts']
+  }
 }
 
 // 1. Синхронизатор умеет и custom nodes, и патчи ядра.
@@ -435,9 +461,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'install/install.ps1: ошибка VC-проверки не прерывает установку')
 }
 
-// 12. (правка 951) Режим «Изображение» удалён полностью: нет вкладки, роутов,
-//     сторов, шаблона и пунктов моделей. Держим регресс, чтобы он не вернулся
-//     случайно (качество официальной image-модели не устроило).
+// 12. (правка 951) Старый режим «Изображение» на официальной image-модели
+//     (p-h3-image) удалён полностью и возвращать его не нужно: его качество не
+//     устроило. (правка 1181) Вместо него — «Изображения» на ВИДЕО-модели:
+//     кадр из 5-кадрового клипа. Регресс держит и то, и другое: старые файлы/
+//     пункты реестра моделей обязаны отсутствовать, а новый тракт — присутствовать.
 {
   const gone = [
     'src/components/h3/image-view.tsx',
@@ -449,15 +477,383 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'src/app/api/comfy/image/route.ts',
     'src/app/api/comfy/image-assets/route.ts',
   ]
-  for (const rel of gone) expect(!existsSync(join(ROOT, rel)), `удалён файл режима «Изображение»: ${rel}`)
+  for (const rel of gone) expect(!existsSync(join(ROOT, rel)), `удалён файл режима «Изображение» (image-модель): ${rel}`)
   const sidebar = read('src/components/h3/sidebar.tsx')
-  expect(!/label: 'Изображение'/.test(sidebar), 'sidebar: вкладки «Изображение» нет')
+  expect(!/label: 'Изображение'/.test(sidebar), 'sidebar: вкладки «Изображение» (image-модель) нет')
   const models = read('src/lib/models-config.ts')
   expect(!/id: 'image_model'/.test(models), 'models-config: нет image_model')
   expect(!/id: 'image_vae'/.test(models), 'models-config: нет image_vae')
   expect(!/id: 'image_prompt_enhancer'/.test(models), 'models-config: нет image_prompt_enhancer')
   const queue = read('src/lib/gen-queue-store.ts')
   expect(!/\|\s*'image'/.test(queue), 'очередь: тип image удалён')
+
+  // (правка 1181) новый режим: своя вкладка, свой стор, SaveImage в графе и
+  // служебная подпапка вывода. Всё это ездит в апдейт-зипе, поэтому проверяем
+  // текстом — как и остальные инварианты файла.
+  for (const rel of [
+    'src/components/h3/photo-view.tsx',
+    'src/lib/photo-store.ts',
+    'src/app/api/comfy/photo-to-ref/route.ts',
+  ]) {
+    expect(existsSync(join(ROOT, rel)), `photo: есть ${rel}`)
+  }
+  expect(/id: 'photo' as TabType/.test(sidebar), 'sidebar: вкладка «Изображения» зарегистрирована')
+  const page = read('src/app/page.tsx')
+  expect(/photo: PhotoView/.test(page), 'page: вкладка photo ведёт в PhotoView')
+  expect(/MODE_COLOR = \{[\s\S]*photo:/.test(read('src/lib/mode-colors.ts')), 'mode-colors: у photo свой цвет')
+  const tpl = read('src/lib/comfy/minimax-h3-template.ts')
+  expect(/class_type: 'SaveImage'/.test(tpl), 'photo: граф сохраняет кадр нодой SaveImage')
+  expect(/class_type: 'ImageFromBatch'/.test(tpl), 'photo: кадр берётся ImageFromBatch')
+  expect(/export const PHOTO_FRAMES = 22/.test(tpl), 'photo: клип картинки = 22 кадра (сетка 17n+5, правка 1186)')
+  // двухпроходная цепочка: картинка идёт тем же полным путём, что и
+  // «Референсы · Полное» (pass 1 6 шагов → 3D-апскейл латента → pass 2 3 шага).
+  // (правка 1181) «Драфт» разрешён как ЯВНЫЙ выбор пользователя — но дефолт
+  // обязан оставаться 'full', иначе картин по умолчанию снова даст мыло.
+  expect(/pipeline: p\.pipeline === 'draft' \? 'draft' : 'full'/.test(tpl)
+    && /DEFAULT_PHOTO_SIGMA_VARIANT = '3step'/.test(tpl)
+    && /DEFAULT_PHOTO_STEPS = \d+/.test(tpl),
+    'photo: цепочка двухпроходная (в «Изображениях» draft не выбирается — правка 1190)')
+  // (правка 1190) В «Изображениях» больше НЕТ однопроходного («Драфт») режима и
+  // НЕТ референсов/ассетов в режиме «Текст» — и в UI, и на сервере, и в хуке.
+  {
+    const photoView = read('src/components/h3/photo-view.tsx')
+    const pStore = read('src/lib/photo-store.ts')
+    const route = read('src/app/api/comfy/generate/route.ts')
+    const hook = read('src/hooks/use-video-gen.ts')
+    expect(!/setPipeline\(/.test(photoView) && !/["']Драфт["']/.test(photoView)
+      && /pipeline: 'full'/.test(photoView),
+      'photo: переключателя «Драфт/Полное» нет, запрос всегда двухпроходный')
+    expect(!/pipeline: s\.pipeline/.test(pStore) && !/setPipeline/.test(pStore)
+      && /version: 4/.test(pStore) && /delete raw\.pipeline/.test(pStore),
+      'photo-store: поле pipeline удалено из стора, персист v4 его выбрасывает')
+    expect(/body\.pipeline = 'full'/.test(route)
+      && /body\.mode !== 'ref'/.test(route) && /body\.refImages = \[\]/.test(route)
+      && /body\.refMods = undefined/.test(route),
+      'generate: photoMode всегда full; в «Текст» референсы и ассеты чистятся на сервере')
+    expect(/photoMode && genMode === 't2v'/.test(hook),
+      'use-video-gen: ассеты не уходят в картинках режима «Текст»')
+    expect(/\{mode === 'ref' && <RefModStrip mode="photo" \/>/.test(photoView)
+      && /\{mode === 'ref' && \(/.test(photoView) && !/Референсы не участвуют/.test(photoView),
+      'photo: секции референсов и ассетов скрыты целиком в режиме «Текст»')
+  }
+  expect(/PHOTO_OUTPUT_SUBFOLDER/.test(read('src/app/api/comfy/files/route.ts')),
+    'files: служебная подпапка photos скрыта из списка папок галереи')
+  // (правка 1189) Карточка картинки обязана повторять ФОРМУ самой картинки, а
+  // не обрезаться квадратом: размеры файла читаются из заголовка на сервере
+  // (без декодирования) и уходят в листинг, а галерея ставит aspectRatio и
+  // раскладывает карточки мультиколонками.
+  {
+    const filesRoute = read('src/app/api/comfy/files/route.ts')
+    expect(/async function readImageDims\(/.test(filesRoute)
+      && /buf\.toString\('latin1', 12, 16\) !== 'IHDR'/.test(filesRoute)
+      && /\.png'/.test(filesRoute),
+      'files: размеры PNG читаются из IHDR (заголовок, без декодирования)')
+    expect(filesRoute.includes('width: dims?.width ?? null') && /isImage \? readImageDims\(filePath, ext\)/.test(filesRoute),
+      'files: листинг отдаёт width/height изображений')
+    const pStore = read('src/lib/photo-store.ts')
+    expect(/width: number \| null/.test(pStore) && /typeof f\.width === 'number'/.test(pStore),
+      'photo-store: пропорция файла доехала до стора галереи')
+    const pView = read('src/components/h3/photo-view.tsx')
+    expect(/aspectRatio: `\$\{f\.width\} \/ \$\{f\.height\}`/.test(pView)
+      && /columnCount/.test(pView) && /gridTemplateColumns/.test(pView),
+      'photo: карточка в настоящей пропорции, галерея — мультиколонки без дырок')
+    expect(!/aspect-square w-full object-cover/.test(pView),
+      'photo: карточка картинки больше не обрезается квадратом (полоска рефов осталась квадратной)')
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    expect(/LiveGenerationCard\(\{ aspectRatio \}/.test(grid) && /aspectRatio=\{targetAspect\}/.test(pView),
+      'photo: живая карточка превью — в пропорции цели, а не 16:9')
+    // (правка 1189) тот же баг, что уронил вкладку при первом же прогоне:
+    // хуки раскладки встали ПОСЛЕ раннего return гидратации → React #310
+    // «Rendered fewer hooks than expected», весь экран «Изображений» падал.
+    const body = pView.slice(pView.indexOf('export function PhotoView'))
+    const guard = body.indexOf('if (!mounted)')
+    const afterGuard = [...body.matchAll(/\buse[A-Z]\w*\(/g)].filter((m) => m.index > guard).length
+    expect(guard > 0 && afterGuard === 0,
+      `photo-view: ни одного хука после раннего return гидратации (после guard их ${afterGuard})`)
+  }
+  // (правка 1191) Просмотрщик картинок/референсов обязан показывать медиа в
+  // РЕАЛЬНОМ размере (пиксел в пиксел), как видеоплеер (правка 702). раньше там
+  // стояло `max-w-full max-h-full object-contain`: картинка вписывалась в окно,
+  // а масштаб UI (80% по умолчанию, правка 579) резал её ещё на 20% — 1080p
+  // открывался физическими 1536 px вместо 1920.
+  {
+    const dialog = read('src/components/h3/ref-viewer-dialog.tsx')
+    const lightbox = read('src/components/h3/video-lightbox.tsx')
+    expect(/from '@\/lib\/pixel-fit'/.test(dialog) && /from '@\/lib\/pixel-fit'/.test(lightbox),
+      'просмотрщики: реальный масштаб считается общим pixelFitSize()')
+    expect(/pixelFitSize\(mediaPx\.w/.test(dialog)
+      && /el\.naturalWidth > 0 && el\.naturalHeight > 0/.test(dialog)
+      && /el\.videoWidth > 0 && el\.videoHeight > 0/.test(dialog),
+      'ref-viewer: размер берётся из настоящих пикселей файла, а не из вписывания')
+    const fit = await import('../src/lib/pixel-fit.ts')
+    const full = fit.pixelFitSize(1920, 1080, 4000, 2200, 1)
+    expect(Math.abs(full.scale - 1) < 1e-9 && full.w === 1920 && full.h === 1080,
+      `pixel-fit: UI 100% и большое окно → ровно 1:1 (получено ${full.w}×${full.h})`)
+    const scaled = fit.pixelFitSize(1920, 1080, 4800, 2700, 0.8)
+    expect(Math.abs(scaled.scale - 1.25) < 1e-9 && scaled.w === 2400 && scaled.h === 1350,
+      `pixel-fit: UI 80% → 2400×1350 CSS px = физические 1920×1080 (получено ${scaled.w}×${scaled.h})`)
+    const small = fit.pixelFitSize(2048, 2048, 1000, 800, 1)
+    expect(small.w <= 1000 && small.h <= 800 && small.scale < 1,
+      `pixel-fit: кадр больше окна — вписывается (${small.w}×${small.h})`)
+    const unknown = fit.pixelFitSize(0, 0, 100, 100, 1)
+    expect(unknown.w === 0 && unknown.h === 0,
+      'pixel-fit: размеры медиа ещё неизвестны → нули (UI оставляет прежнее вписывание)')
+  }
+  // (правка 1192) Галерея картинок: карточки отсортированы по ДАТЕ генерации, но
+  // CSS-мультиколонки (`columns`) заполняются сверху-вниз — визуально порядок
+  // выглядел перемешанным. Колонки считает distributeIntoColumns («в самую
+  // короткую колонку»), инвариант: flatten() == порядок входа.
+  {
+    const masonry = await import('../src/lib/photo-masonry.ts')
+    const items = [
+      { name: 'a', h: 1 }, { name: 'b', h: 0.56 }, { name: 'c', h: 1.2 },
+      { name: 'd', h: 0.56 }, { name: 'e', h: 1 }, { name: 'f', h: 2 },
+    ]
+    const cols = masonry.distributeIntoColumns(items, 3, (x) => x.h)
+    const idxOf = (name) => items.findIndex((x) => x.name === name)
+    const colOf = (name) => cols.findIndex((c) => c.some((x) => x.name === name))
+    const flat = cols.flat()
+    expect(flat.length === items.length && new Set(flat.map((x) => x.name)).size === items.length,
+      `masonry: карточки не теряются и не задваиваются (${flat.map((x) => x.name).join('')})`)
+    expect(cols.every((c) => c.every((x, i) => i === 0 || idxOf(x.name) > idxOf(c[i - 1].name))),
+      `masonry: внутри колонки порядок по дате сохранён (${cols.map((c) => c.map((x) => x.name).join('')).join(' | ')})`)
+    const firstRow = items.slice(0, 3).map((x) => colOf(x.name))
+    expect(new Set(firstRow).size === 3,
+      `masonry: три самые свежие карточки — в разных колонках, читаются строкой (${firstRow.join(',')})`)
+    const heights = cols.map((c) => c.reduce((s, x) => s + x.h, 0))
+    const spread = Math.max(...heights) - Math.min(...heights)
+    expect(spread <= Math.max(...items.map((x) => x.h)) * 1.5,
+      `masonry: колонки сбалансированы (разброс высот ${spread.toFixed(2)})`)
+    expect(masonry.distributeIntoColumns(items, 0, (x) => x.h).length === 1
+      && masonry.distributeIntoColumns([], 4, (x) => x.h).length === 4,
+      'masonry: минимум одна колонка; пустой список не ломает раскладку')
+    expect(Math.abs(masonry.aspectFromSize(2048, 1152) - 1152 / 2048) < 1e-9
+      && masonry.aspectFromSize(null, null) === 1,
+      'masonry: пропорция карточки берётся из пикселей файла')
+    const photoView = read('src/components/h3/photo-view.tsx')
+    expect(/distributeIntoColumns\(/.test(photoView) && !/columns-2/.test(photoView)
+      && !/break-inside-avoid/.test(photoView),
+      'photo: CSS-мультиколонки (заполнение сверху-вниз) из галереи убраны')
+    const pStore = read('src/lib/photo-store.ts')
+    expect(/b\.mtime - a\.mtime/.test(pStore) && /localeCompare/.test(pStore),
+      'photo-store: сортировка по дате генерации + стабильный вторичный ключ')
+  }
+  // (правка 1193) Галерея картинок получила те же режимы размера превью, что
+  // видеогалерея (правка 981): один модуль, один ключ хранилища, три ступени.
+  {
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    const pView = read('src/components/h3/photo-view.tsx')
+    expect(/PREVIEW_SIZE_KEY = 'minimax\.gallery\.preview-size'/.test(read('src/lib/preview-size.ts'))
+      && /large: 450/.test(read('src/lib/preview-size.ts'))
+      && /small: 270/.test(read('src/lib/preview-size.ts')),
+      'preview-size: общая настройка — один ключ и ступени 450/330/270')
+    expect(/from '@\/lib\/preview-size'/.test(grid) && /from '@\/lib\/preview-size'/.test(pView),
+      'галереи: обе берут режимы превью из общего модуля')
+    expect(!/minimax\.gallery\.preview-size/.test(grid) && !/minimax\.gallery\.preview-size/.test(pView),
+      'галереи: ключ хранилища не продублирован в компонентах')
+    expect(/PREVIEW_MIN_WIDTH_PX\[previewSize\]/.test(pView)
+      && /aria-label=\{tt\('Размер превью'\)\}/.test(pView),
+      'photo: переключатель «Крупные/Средние/Мелкие» в шапке галереи картинок')
+    expect(/PHOTO_THUMB_WIDTH\[previewSize\]/.test(pView),
+      'photo: ширина серверной миниатюры следует за режимом превью')
+    const pv = await import('../src/lib/preview-size.ts')
+    expect(pv.previewColumnClass('small').includes('minmax(270px')
+      && pv.readPreviewSize() === 'medium'
+      && pv.normalizePreviewSize('huge') === null,
+      'preview-size: классы сетки, дефолт и кламп значений работают')
+    // (правка 1194) классы должны быть ЛИТРАЛАМИ в исходнике: Tailwind сканирует
+    // текст файлов, а имя класса, собранное из переменной, в CSS не попадает —
+    // так видеогалерея осталась без grid-cols (одна колонка на всю ширину).
+    const psLib = read('src/lib/preview-size.ts')
+    for (const px of [450, 330, 270]) {
+      expect(psLib.includes(`'grid-cols-[repeat(auto-fill,minmax(${px}px,1fr))]'`),
+        `preview-size: класс grid-cols для ${px}px записан литералом (Tailwind его видит)`)
+    }
+    expect(!/minmax\(\$\{/.test(psLib),
+      'preview-size: имя класса не собирается из переменной')
+  }
+  // (правка 1195) «Refine частями»/окна H3: нахлёст обязан быть не меньше шага
+  // окна, иначе внутри клипа остаются токены, которые делает ОДНО окно. Их
+  // границы идут чередой ~16–18 кадров — это и есть жалоба «картинка меняется
+  // каждые 17 кадров». Плюс: окно и нахлёст на сетке 17n+5, шаг кратен 5
+  // латентным токенам (иначе старты окон не на границах «родных» кусков H3),
+  // а план «частями» берёт ТУ ЖЕ геометрию, что и узел MiniMaxH3ContextWindows.
+  {
+    const [h3tpl, refineTpl] = await loadTs('src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts')
+    const latentT = (fc) => (fc <= 5 ? 2 : Math.floor((fc - 5) / 17) * 5 + 2)
+    let bad = 0
+    let worstRatio = 2
+    for (let sec = 2; sec <= 15; sec++) {
+      // Плотный нахлёст — только у Refine (windowedH3Geometry). У «Генерации»
+      // (h3WindowGeometry без флага) нахлёст остаётся лёгким: там окна включает
+      // h3-vram-plan, и удвоение числа прогонов DiT на слабых картах дороже
+      // самих швов (рефайн при σ 0.9035 перерисовывает кадр почти целиком).
+      const g = refineTpl.windowedH3Geometry(sec)
+      if (g.context_length % 17 !== 5 || g.context_overlap % 17 !== 5) bad++
+      const L = latentT(g.context_length)
+      const O = Math.min(latentT(g.context_overlap), L - 5)
+      const stride = L - O
+      if (stride % 5 !== 0) bad++
+      if (O < stride) bad++
+      worstRatio = Math.min(worstRatio, O / L)
+      const lite = h3tpl.h3WindowGeometry(sec)
+      if (lite.context_length !== g.context_length) bad++
+      if (lite.context_overlap >= g.context_overlap) bad++
+    }
+    expect(bad === 0,
+      `окна Refine: сетка 17n+5, шаг кратен 5 токенам, нахлёст ≥ шага; у «Генерации» нахлёст легче (нарушений ${bad}, худшая доля нахлёста ${worstRatio.toFixed(2)})`)
+    const g5 = refineTpl.windowedH3Geometry(5)
+    expect(g5.context_length === 124 && g5.context_overlap === 73,
+      `окна Refine: 5 с → окно 124 кадра, нахлёст 73 (получено ${g5.context_length}/${g5.context_overlap})`)
+    const g5lite = h3tpl.h3WindowGeometry(5)
+    expect(g5lite.context_length === 124 && g5lite.context_overlap === 39,
+      `окна «Генерации» (правка 1131) без изменений: 124/39 (получено ${g5lite.context_length}/${g5lite.context_overlap})`)
+    let planBad = 0
+    for (const sec of [2, 3, 5, 8]) {
+      const g = refineTpl.windowedH3Geometry(sec)
+      for (const frames of [294, 714]) {
+        const w = refineTpl.planChunkWindows(frames, sec)
+        if (frames > g.context_length + g.context_overlap && w.length < 2) planBad++
+        for (let i = 1; i < w.length; i++) {
+          if (w[i - 1].cap !== g.context_length) planBad++
+          if (w[i - 1].cap - (w[i].skip - w[i - 1].skip) !== g.context_overlap) planBad++
+        }
+        const end = w[w.length - 1].skip + w[w.length - 1].cap
+        const grid = frames < 5 ? Math.max(1, frames) : 5 + 17 * Math.floor((frames - 5) / 17)
+        if (end > grid + 1) planBad++
+      }
+    }
+    expect(planBad === 0,
+      `planChunkWindows: те же окно и нахлёст, что у MiniMaxH3ContextWindows, без вылезания за сетку (расхождений ${planBad})`)
+    // Сетка окон исполняется по-настоящему (не поиск текстом): патч берётся
+    // из обоих наборов, функции проверяются на инварианты покрытия.
+    const pyCandidates = [
+      join(ROOT, 'ComfyUI', 'python_embeded', 'python.exe'),
+      join(ROOT, 'ComfyUI-Easy-Install', 'python_embeded', 'python.exe'),
+    ]
+    const py = pyCandidates.find((p) => existsSync(p))
+    if (!py) {
+      problems.push('нет ComfyUI/python_embeded — нечем исполнить scripts/context-windows-schedule-test.py')
+    } else {
+      const r = spawnSync(py, ['-I', join(ROOT, 'scripts', 'context-windows-schedule-test.py')],
+        { encoding: 'utf-8', cwd: ROOT })
+      expect(r.status === 0,
+        `context-windows-schedule-test.py: инварианты сетки окон (выход ${r.status}) ` +
+        `${(r.stdout || r.stderr || '').trim().split(/\r?\n/).slice(0, 3).join(' / ').slice(0, 200)}`)
+    }
+    for (const set of ['comfy-patches', 'comfy-patches-0.33']) {
+      const patch = read(`install/${set}/comfy_extras/nodes_context_windows.py`)
+      expect(/def _h3_static_phased_windows/.test(patch) && /unit = base \+/.test(patch),
+        `${set}: фазовая сетка окон правки 1196 (единицы по 5 токенов) на месте`)
+    }
+  }
+  // (правка 1185) Математика разрешений выше 1080p. Канва pass 1 не должна
+  // отставать от финальной больше чем в ×2 линейно: 3D-апскейлер латента
+  // (MinimaxH3LatentUpscaler3D) при бо́льшем стретче растягивает латент в
+  // 5–10 раз, а pass 2 (3 шага, стартовый sigma 0.9035) обязан «дорисовать»
+  // детали — на практике это сетка латентных патчей и мыло. Прежний поиск по
+  // пресетам оптимизировал только равность множителей по осям: 1440p 16:9 давал
+  // pass 1 512×288 (×5), 1:1 2160p — 224×224 (×9.7).
+  {
+    // Импорт TS-модулей через require-хуки: у H3-шаблона есть относительные
+    // импорты БЕЗ расширения ('../video-format'), а ESM-импорт .ts их не тянет.
+    const [tpl, tiers] = await loadTs('src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/resolution-tiers.ts')
+    let worst = 0
+    let worstLabel = ''
+    let below = 0
+    for (const tier of tiers.H3_RESOLUTION_TIERS) {
+      for (const [aspect, value] of Object.entries(tiers.H3_RESOLUTION_PRESETS[tier])) {
+        const [w, h] = value.split('x').map((n) => Number.parseInt(n, 10))
+        const final = tpl.computeFinalDimensions(w, h)
+        for (const slider of [0.2, 0.5, 2]) {
+          const p1 = tpl.computePass1Canvas(
+            tiers.ASPECT_RATIO_LABELS[aspect] ?? aspect,
+            final,
+            slider,
+            { width: w, height: h },
+            false,
+          )
+          const lin = Math.max(final.genW / p1.w, final.genH / p1.h)
+          if (lin > worst) {
+            worst = lin
+            worstLabel = `${tier} ${aspect} (ползунок ${slider}): ${p1.w}×${p1.h} из ${final.genW}×${final.genH}`
+          }
+          if (p1.w > final.genW || p1.h > final.genH) below++
+        }
+      }
+    }
+    expect(worst <= 2.5, `разрешения: худший стретч pass 1 ×${worst.toFixed(2)} в пределах ×2.5 (${worstLabel})`)
+    expect(below === 0, `разрешения: pass 1 нигде не больше финальной канвы (нарушений ${below})`)
+    // свободное разрешение (MP-путь) — тот же потолок
+    let worstFree = 0
+    for (const mp of [0.7, 2, 4, 8.3]) {
+      const final = tpl.finalDimsFromMegapixels('16:9 (Widescreen)', mp)
+      const p1 = tpl.computePass1Canvas('16:9 (Widescreen)', final, 0.2, undefined, false)
+      worstFree = Math.max(worstFree, Math.max(final.genW / p1.w, final.genH / p1.h))
+    }
+    expect(worstFree <= 2.5, `разрешения: MP-путь, худший стретч ×${worstFree.toFixed(2)}`)
+    // (правка 1186) Клип картинки: 22 кадра — легальная ступень сетки 17n+5, и
+    // служебная длительность обязана давать РОВНО столько кадров и в TS, и в
+    // ноде '46:19' (иначе молча вырастет до 39 или упадёт до 5).
+    const frames = tpl.framesForDuration(tpl.PHOTO_DURATION_SECONDS)
+    expect(tpl.PHOTO_FRAMES % 17 === 5 && frames === tpl.PHOTO_FRAMES,
+      `photo: длительность ${tpl.PHOTO_DURATION_SECONDS.toFixed(3)} с даёт ${frames} кадров, константа PHOTO_FRAMES = ${tpl.PHOTO_FRAMES} (сетка 17n+5)`)
+  }
+  // (правка 1181) Кадр ВСЕГДА один: тумблер «Все 5 кадров» убран из режима, и
+  // возвращать его нельзя — пять почти одинаковых PNG засоряют галерею.
+  // (правка 1186) Кадр снова ПЕРВЫЙ: на живых прогонах последний кадр короткого
+  // клипа оказался хуже (к концу клипа плывёт поза/фон), вместо смены кадра
+  // удлинён сам клип до 22 кадров.
+  expect(!/photoAllFrames/.test(tpl)
+    && !/photoAllFrames/.test(read('src/app/api/comfy/generate/route.ts'))
+    && !/photoAllFrames/.test(read('src/lib/photo-store.ts'))
+    && /batch_index: PHOTO_FRAME_INDEX/.test(tpl)
+    && /export const PHOTO_FRAME_INDEX = 0/.test(tpl)
+    && /_meta: \{ title: PHOTO_FRAME_INDEX < 0 \? 'Save Image \(последний кадр\)'/.test(tpl),
+    'photo: сохраняется ровно один кадр (параметра «все кадры» нет), сейчас — первый')
+  // (правка 1187) Очередь картинок: кнопка не должна гаснуть во время прогона,
+  // иначе «поставить ещё одну в очередь» невозможно (в «Генерации» это работает
+  // правкой 553, панель картинок скопировала её с `&& !busy` в canGenerate).
+  expect(/const canGenerate = prompt\.trim\(\)\.length > 0\s*$/m.test(read('src/components/h3/photo-view.tsx')),
+    'photo: во время прогона картинку можно добавить в очередь')
+  // (правка 1188) Живое превью картинки — ОДИН статичный кадр. KJ-нода делает
+  // `animate_video = preview_frames > 1`, т.е. при 1 кадре отправляет одиночный
+  // JPEG; для картинок это и есть тот кадр, что станет PNG. У видео-ветки
+  // бюджет (min(кадры, ~40)) менять нельзя — там превью показывает движение.
+  expect(/export const PHOTO_PREVIEW_FRAMES = 1/.test(tpl)
+    && /frames: PHOTO_PREVIEW_FRAMES/.test(tpl),
+    'photo: живое превью картинки = 1 кадр, без анимации')
+  // (правка 1181) Галерея картинок: файл можно забрать на диск, а открытый
+  // просмотр листается по галерее. Без этого картинку нельзя ни скачать, ни
+  // сравнить с соседней — жалобы именно на это.
+  const photoView = read('src/components/h3/photo-view.tsx')
+  expect(/download=\{f\.filename\}/.test(photoView) && /href=\{outputUrl\(f\)\}/.test(photoView),
+    'photo: на карточке есть ссылка «Скачать»')
+  expect(/stepPhoto\(-1\)/.test(photoView) && /stepPhoto\(1\)/.test(photoView),
+    'photo: просмотр листается по галерее (←/→ и кнопки)')
+  expect(/case 'ArrowLeft'|e\.key === 'ArrowLeft'/.test(read('src/components/h3/ref-viewer-dialog.tsx'))
+    && /nav\?: RefViewerNav/.test(read('src/components/h3/ref-viewer-dialog.tsx')),
+    'viewer: просмотрщик умеет nav и стрелки клавиатуры')
+  expect(/photoMode/.test(read('src/app/api/comfy/generate/route.ts')),
+    'generate: роут знает режим photoMode')
+  // (правка 1181) Ассистент картинок: режим чата 'photo' должен быть прописан
+  // во всех четырёх местах — иначе чат вкладки молча становится generate-чатом
+  // (гарды персистов) или пишет промпт по видеоправилам.
+  const chatsStore = read('src/lib/assistant-chats-store.ts')
+  expect(/export const ASSISTANT_CHAT_MODES[\s\S]{0,160}'photo'/.test(chatsStore)
+    && /export type AssistantChatMode = [^;]*'photo'/.test(chatsStore),
+    'assistant: режим чата photo в типе и в whitelist гардов')
+  expect(/if \(chatMode === 'photo'\)/.test(read('src/lib/assistant-refs.ts')),
+    'assistant: референсы photo-чата собираются из панели «Изображения»')
+  const streamSrc = read('src/lib/assistant-stream.ts')
+  expect(/function buildPhotoSystemMessage\(/.test(streamSrc)
+    && /chatMode === 'photo'\) return buildPhotoSystemMessage\(/.test(streamSrc),
+    'assistant: у photo-чата свой системный промпт')
+  expect(/byMode\[selMode\]/.test(streamSrc) && /chatMode === 'photo' \? 'photo'/.test(streamSrc),
+    'assistant: photo-чат берёт ассеты из byMode.photo')
+  expect(/<AssistantPanel mode="photo" \/>/.test(read('src/components/h3/photo-view.tsx')),
+    'photo: панель ассистента примонтирована на вкладке')
+  expect(/h3:goto-photo/.test(page), 'page: вставка из photo-чата ведёт на вкладку')
 }
 
 // 13. (правка 1055) Нода-сброс VRAM обязана доезжать до ComfyUI
@@ -946,10 +1342,775 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   for (const [, author] of credits) {
     expect(author.trim().length > 0, 'splash: у работы пустой author — в углу будет пусто')
   }
+
+  // (правка 1177) Порядок показа — случайный на каждый запуск программы.
+  // Ловим классический регресс: перестановку забыли / очередь снова ходит по
+  // индексам массива (тогда первая работа всегда одна и та же).
+  expect(/function shuffledOrder\(n: number\)/.test(splash), 'splash: есть shuffledOrder()')
+  expect(/Math\.random\(\) \* \(i \+ 1\)/.test(splash), 'splash: перестановка — Fisher-Yates с Math.random')
+  expect(/const order = shuffledOrder\(SPLASH_CLIPS\.length\)/.test(splash),
+    'splash: порядок снимается один раз на монтировании страницы')
+  expect(/const next = order\[pos\]/.test(splash) && /indexRef\.current = pos/.test(splash),
+    'splash: очередь идёт по перестановке, а не по индексам массива работ')
+  expect(/pre\.src = SPLASH_CLIPS\[order\[\(pos \+ 1\) % order\.length\]\]/.test(splash),
+    'splash: впрок качается следующий ПО ОЧЕРЕДИ клип')
+  expect(/pre\.src = SPLASH_CLIPS\[order\[1 % order\.length\]\]/.test(splash),
+    'splash: предзагрузка второго клипа учитывает порядок этого запуска')
+  expect(/if \(first !== 0\) \{\s*el\.src = SPLASH_CLIPS\[first\]/.test(splash),
+    'splash: первый клип переставляется до play() — подпись автора не разъедется')
+  expect(/orderRef\.current\.indexOf\(active\)/.test(splash),
+    'splash: счётчик показывает позицию в очереди, а не номер работы')
+  expect(!/const next = \(indexRef\.current \+ 1\) % SPLASH_CLIPS\.length/.test(splash),
+    'splash: старый проход по индексам работ не вернулся')
+  // поведенческая часть: тело shuffledOrder вытаскивается из страницы и
+  // выполняется — проверяем, что это действительно перестановка и что первый
+  // клип меняется от запуска к запуску (иначе «рандом» не работает).
+  const orderSrc = (splash.match(/function shuffledOrder\(n: number\): number\[\] \{([\s\S]*?)\n\}/) || [, ''])[1]
+  expect(orderSrc.length > 0, 'splash: тело shuffledOrder найдено')
+  const shuffled = new Function('n', orderSrc)
+  for (const len of [1, 2, 3, 5]) {
+    const o = shuffled(len)
+    const sorted = [...o].sort((a, b) => a - b)
+    expect(o.length === len && sorted.every((v, i) => v === i),
+      `splash: shuffledOrder(${len}) должен давать перестановку 0..${len - 1}, получено ${JSON.stringify(o)}`)
+  }
+  const firsts = new Set(Array.from({ length: 200 }, () => shuffled(clips.length)[0]))
+  expect(clips.length < 2 || firsts.size > 1,
+    `splash: первый клип не меняется от запуска к запуску (увидено начал: ${[...firsts].join(',')})`)
+}
+
+// (13л) (правка 1174) Чистка устаревших файлов студии.
+//      apply_update.ps1 выполняется ТОТ, что уже установлен (новый прилетает
+//      внутри апдейта), поэтому его шаг 4c сносит старые плитки заставки не у
+//      всех. Второй путь, не зависящий от версии апдейтера: pruneObsoleteFiles
+//      при каждом запуске — из electron/main.js и из CLI (start.bat).
+{
+  const mainSrc = read('electron/main.js')
+  const batSrc = read('start.bat')
+  const splashPage = read('src/app/splash/page.tsx')
+  expect(/function\s+pruneObsoleteFiles\s*\(/.test(sync), 'prune: sync_custom_nodes.js содержит pruneObsoleteFiles()')
+  expect(/module\.exports\s*=\s*\{[^}]*pruneObsoleteFiles/.test(sync), 'prune: pruneObsoleteFiles экспортируется')
+  expect(/const OBSOLETE_FILES\s*=\s*\[/.test(sync), 'prune: есть список OBSOLETE_FILES')
+  expect(/pruneObsoleteFiles\(appRoot\)/.test(sync), 'prune: CLI (start.bat) вызывает чистку')
+  expect(/require\(['"]\.\.\/scripts\/sync_custom_nodes['"]\)/.test(mainSrc) && /pruneObsoleteFiles/.test(mainSrc),
+    'prune: electron/main.js импортирует pruneObsoleteFiles')
+  expect(/pruneObsoleteFiles\(APP_ROOT\)/.test(mainSrc), 'prune: electron/main.js вызывает pruneObsoleteFiles(APP_ROOT)')
+  expect(/scripts\\sync_custom_nodes\.js/.test(batSrc), 'prune: start.bat запускает sync_custom_nodes.js (значит и чистку)')
+  // Шаг 4c обязан остаться: два независимых пути удаления.
+  const updater = read('install/apply_update.ps1')
+  expect(/Remove-IfExists \(Join-Path \$Root 'public\\splash-videos\\tile_01\.mp4'\)/.test(updater),
+    'prune: шаг 4c в apply_update.ps1 на месте')
+
+  const listSrc = (sync.match(/const OBSOLETE_FILES\s*=\s*\[([\s\S]*?)\]/) || [, ''])[1]
+  const obsolete = [...listSrc.matchAll(/'([^']+)'/g)].map((m) => m[1])
+  expect(obsolete.length >= 8, `prune: OBSOLETE_FILES содержит ${obsolete.length} путей (ожидалось >= 8)`)
+  for (const rel of obsolete) {
+    expect(!/^(?:ComfyUI|models|user|output|input|custom nodes)\//i.test(rel),
+      `prune: ${rel} — путь не должен вести в данные пользователя/ComfyUI`)
+    expect(!existsSync(join(ROOT, rel)), `prune: ${rel} всё ещё в репо — удалять его нельзя, он нужен`)
+    expect(!splashPage.includes(rel.split('/').pop()),
+      `prune: ${rel} упоминается в src/app/splash/page.tsx — чистить живой файл нельзя`)
+  }
+
+  // Поведенческий тест: первый запуск удаляет всё, второй — ничего (идемпотентно).
+  const stub = mkdtempSync(join(tmpdir(), 'h3-prune-'))
+  try {
+    for (const rel of obsolete) {
+      const abs = join(stub, ...rel.split('/'))
+      mkdirSync(dirname(abs), { recursive: true })
+      writeFileSync(abs, 'x')
+    }
+    const mod = (await import('./sync_custom_nodes.js')).default
+    const first = mod.pruneObsoleteFiles(stub)
+    const second = mod.pruneObsoleteFiles(stub)
+    expect(first.length === obsolete.length,
+      `prune: первый прогон удалил ${first.length} из ${obsolete.length} файлов`)
+    expect(second.length === 0, 'prune: повторный прогон ничего не удаляет')
+    expect(readdirSync(join(stub, 'public', 'splash-videos')).length === 0,
+      'prune: после прогона папка splash-videos пуста')
+  } catch (err) {
+    expect(false, `prune: прогон функции не удался: ${err && err.message ? err.message : err}`)
+  } finally {
+    rmSync(stub, { recursive: true, force: true })
+  }
+}
+
+// (правка 1175) «Ассеты» (RefMod): вендорный пак ComfyUI-MiniMaxH3Mod и графы,
+//      которые студия строит поверх него. Смысл блока — словить класс багов
+//      правок 866/901 заранее: нода есть в репозитории, но её нет у пользователя
+//      (пак не доехал / не в git), ИЛИ студия пишет вход, которого у ноды нет,
+//      ИЛИ не пишет тот, который у ноды обязателен. ComfyUI 0.44 за
+//      отсутствующий обязательный вход отвечает HTTP 400 «required input is
+//      missing» — промпт не стартует вовсе.
+//      Проверки поведенческие: граф реально строится импортом refmod-graph.ts,
+//      а схема ноды парсится из вендорного nodes.py.
+{
+  const packDir = 'custom nodes/ComfyUI-MiniMaxH3Mod'
+  const packInit = `${packDir}/__init__.py`
+  const packNodes = `${packDir}/nodes.py`
+  const packCore = `${packDir}/core.py`
+  expect(existsSync(join(ROOT, packInit)), `refmod: пак вендорен — есть ${packInit}`)
+  const nodesPy = read(packNodes)
+  const corePy = read(packCore)
+  expect(nodesPy.length > 1000, 'refmod: nodes.py пака непустой')
+
+  // Пак обязан быть в git: без него syncStudioNodes нечего копировать, и у
+  // всех обновившихся пользователей вкладка «Ассеты» мертва.
+  const tracked = spawnSync('git', ['ls-files', '--', packDir], { encoding: 'utf-8' })
+  const trackedFiles = (tracked.stdout || '').trim().split('\n').filter(Boolean)
+  expect(tracked.status === 0 && trackedFiles.length >= 15,
+    `refmod: в git индексе файлов пака ${trackedFiles.length} (ожидалось >= 15)`)
+  const pin = read(`${packDir}/VENDORED.txt`)
+  expect(/[0-9a-f]{40}/.test(pin), 'refmod: VENDORED.txt содержит пин (40 hex)')
+
+  // Какие class_type студия вообще пишет в графах ассетов.
+  const graphTs = read('src/lib/comfy/refmod-graph.ts')
+  const usedClasses = [...new Set([...graphTs.matchAll(/class_type:\s*'([A-Za-z0-9_]+)'/g)].map((m) => m[1]))]
+  expect(usedClasses.includes('MiniMaxH3RefModExtract')
+    && usedClasses.includes('MiniMaxH3RefModsLoader')
+    && usedClasses.includes('MiniMaxH3RefModApply'),
+    `refmod: графы используют три ноды пака (найдено: ${usedClasses.join(', ')})`)
+  const mappings = (nodesPy.match(/NODE_CLASS_MAPPINGS\s*=\s*\{([\s\S]*?)\n\}/) || [, ''])[1]
+  for (const cls of usedClasses) {
+    if (cls === 'LoadImage' || cls === 'VHS_LoadVideo' || cls === 'VAELoader') continue
+    expect(new RegExp(`['"]${cls}['"]\\s*:\\s*${cls}`).test(mappings),
+      `refmod: ${cls} нет в NODE_CLASS_MAPPINGS пака — ComfyUI вернёт missing_node_type`)
+    expect(new RegExp(`^class ${cls}\\b`, 'm').test(nodesPy), `refmod: class ${cls} нет в nodes.py`)
+  }
+  // Папка моделей: нода регистрирует refmods сама, а установщик обязан создать
+  // каталог, иначе первая же запись save=true падает.
+  expect(/add_model_folder_path\(\s*["']refmods["']/.test(nodesPy), 'refmod: пак регистрирует папку моделей refmods')
+  const installPs1 = read('install/install.ps1')
+  expect(/refmods/.test(installPs1), 'refmod: install/install.ps1 создаёт models/refmods')
+
+  // ── разбор схемы ноды из исходника пака ──
+  function classBlock(cls) {
+    const start = nodesPy.search(new RegExp(`^class ${cls}\\b`, 'm'))
+    if (start < 0) return ''
+    const rest = nodesPy.slice(start)
+    const next = rest.slice(1).search(/^class /m)
+    return next < 0 ? rest : rest.slice(0, next + 1)
+  }
+
+  /** v3-схема (io.Schema): имена входов + обязательность + autogrow. */
+  function v3Inputs(block) {
+    const req = new Set()
+    const opt = new Set()
+    // Автослоты вырезаем из текста ДО разбора обычных входов: внутри
+    // TemplatePrefix есть свой io.Image.Input("ref_image"), который иначе
+    // завёлся бы как отдельный (и якобы обязательный) вход ноды.
+    let clean = block
+    const autogrow = []
+    const agRe = /io\.Autogrow\.Input\(\s*"([a-z_0-9]+)"[\s\S]{0,1500}?prefix="([^"]+)"[\s\S]{0,120}?min=(\d+)[\s\S]{0,120}?max=(\d+)\)\)/g
+    let agm
+    while ((agm = agRe.exec(block))) {
+      autogrow.push({
+        group: agm[1], prefix: agm[2], min: Number(agm[3]), max: Number(agm[4]),
+        optional: /optional\s*=\s*True/.test(agm[0]),
+      })
+      clean = clean.slice(0, agm.index) + ' '.repeat(agm[0].length) + clean.slice(agm.index + agm[0].length)
+    }
+    const starts = [...clean.matchAll(/io\.[A-Za-z]+(?:\([^)]*\))?\.Input\(\s*"([a-z_0-9]+)"/g)]
+    for (let i = 0; i < starts.length; i += 1) {
+      const m = starts[i]
+      const chunk = clean.slice(m.index, i + 1 < starts.length ? starts[i + 1].index : clean.length)
+      const name = m[1]
+      const isOpt = /optional\s*=\s*True/.test(chunk)
+      ;(isOpt ? opt : req).add(name)
+    }
+    for (const ag of autogrow) (ag.optional ? opt : req).add(ag.group)
+    return { req, opt, autogrow }
+  }
+
+  /** Классическая INPUT_TYPES: required/optional + слоты-циклы (mod_{i}). */
+  function classicInputs(block) {
+    const req = new Set()
+    const opt = new Set()
+    // Дикт-литерал (`required = { "show_info": (...) }`), а не только прямые
+    // обращения: в загрузчике show_info объявлен именно так.
+    for (const m of block.matchAll(/\n\s*"([a-z_0-9]+)":\s*\(/g)) {
+      const before = block.slice(0, m.index)
+      const inOptional = before.lastIndexOf('optional') > before.lastIndexOf('required')
+      ;(inOptional ? opt : req).add(m[1])
+    }
+    for (const m of block.matchAll(/required\["([a-z_0-9]+)"\]/g)) req.add(m[1])
+    for (const m of block.matchAll(/optional\["([a-z_0-9]+)"/g)) opt.add(m[1])
+    const maxSlots = Number((block.match(/MAX_SLOTS\s*=\s*(\d+)/) || [, '0'])[1])
+    const loops = [...block.matchAll(/required\[f"([a-z_]+)\{i\}"\]/g)].map((m) => m[1])
+    const optLoops = [...block.matchAll(/optional\s*=\s*\{\s*"([a-z_0-9]+)"/g)].map((m) => m[1])
+    for (const n of optLoops) opt.add(n)
+    if (maxSlots > 0) {
+      for (const base of loops) {
+        for (let i = 1; i <= maxSlots; i += 1) req.add(`${base}${i}`)
+      }
+    }
+    return { req, opt, autogrow: [], maxSlots }
+  }
+
+  const extractSchema = /class MiniMaxH3RefModExtract[\s\S]*?io\.Schema\(/.test(nodesPy)
+    ? v3Inputs(classBlock('MiniMaxH3RefModExtract'))
+    : { req: new Set(), opt: new Set(), autogrow: [] }
+  const applySchema = /class MiniMaxH3RefModApply[\s\S]*?io\.Schema\(/.test(nodesPy)
+    ? v3Inputs(classBlock('MiniMaxH3RefModApply'))
+    : { req: new Set(), opt: new Set(), autogrow: [] }
+  const loaderSchema = classicInputs(classBlock('MiniMaxH3RefModsLoader'))
+
+  expect(extractSchema.req.size >= 10, `refmod: у MiniMaxH3RefModExtract разобрано обязательных входов ${extractSchema.req.size}`)
+  expect(loaderSchema.req.size >= 25, `refmod: у загрузчика разобрано обязательных входов ${loaderSchema.req.size} (8 слотов × 3 + show_info)`)
+  expect(applySchema.req.size >= 6, `refmod: у MiniMaxH3RefModApply разобрано обязательных входов ${applySchema.req.size}`)
+
+  // ── поведенческая часть: реальные графы студии против схемы пака ──
+  const mod = await import('../src/lib/comfy/refmod-graph.ts')
+
+  const checkInputs = (label, inputs, schema) => {
+    for (const key of Object.keys(inputs)) {
+      if (schema.opt.has(key) || schema.req.has(key)) continue
+      const am = key.match(/^([a-z_]+)\.([a-z_]+)_(\d+)$/)
+      if (am) {
+        const ag = schema.autogrow.find((x) => x.group === am[1] && am[2] === x.prefix.replace(/_$/, ''))
+        const idx = Number(am[3])
+        expect(!!ag && idx >= ag.min && idx < ag.max,
+          `refmod: ${label} пишет автослот ${key}, а в схеме ноды такого нет`)
+        continue
+      }
+      expect(false, `refmod: ${label} пишет вход "${key}", которого нет в схеме ноды пака`)
+    }
+    for (const need of schema.req) {
+      expect(need in inputs, `refmod: ${label} не пишет обязательный вход "${need}" — ComfyUI отклонит промпт`)
+    }
+  }
+
+  // 0) пустой выбор: ни одного лишнего узла, ссылка прежняя
+  const none = mod.insertRefMods(undefined, ['46:11', 0])
+  expect(Object.keys(none.nodes).length === 0 && none.condSrc[0] === '46:11',
+    'refmod: без ассетов граф не меняется (ни узлов, ни пересылки ссылки)')
+
+  // 1..3 ассета + срез по лимиту + клампы
+  const few = mod.insertRefMods([
+    { id: 'Наташа', strength: 0.4, copies: 3 },
+    { id: 'forest/plate', strength: 2, copies: 0 },
+    { id: 'cup', strength: -1, copies: 99 },
+  ], ['46:11', 0])
+  expect(Object.keys(few.nodes).length === 2, 'refmod: с ассетами добавлено ровно 2 узла (loader + apply)')
+  expect(few.condSrc[0] === 'rm_apply' && few.condSrc[1] === 0,
+    'refmod: потребители conditioning получают хвост цепочки (rm_apply)')
+  const ld = few.nodes.rm_load.inputs
+  expect(ld.mod_1 === 'Наташа' && ld.mod_2 === 'forest/plate' && ld.mod_3 === '(none)',
+    'refmod: слоты заполняются по порядку, сила <=0 пропускается (нода: 0 skips the mod entirely)')
+  expect(ld.mod_4 === '(none)' && ld.mod_8 === '(none)',
+    "refmod: пустые слоты = '(none)' (иначе валидатор пака валит промпт)")
+  expect(ld.strength_1 === 0.4 && ld.copies_1 === 3 && ld.strength_2 === 1 && ld.copies_2 === 1,
+    'refmod: сила и копии клампятся в границы схемы (0..1 и 1..10)')
+  checkInputs('rm_load', ld, loaderSchema)
+  checkInputs('rm_apply', few.nodes.rm_apply.inputs, applySchema)
+
+  const many = mod.insertRefMods(Array.from({ length: 12 }, (_, i) => ({ id: `a${i}`, strength: 1, copies: 1 })), ['46:11', 0])
+  expect(Object.keys(many.nodes).length === 2 && many.nodes.rm_load.inputs.mod_8 === 'a7'
+    && many.nodes.rm_load.inputs.mod_1 === 'a0',
+    `refmod: больше ${mod.REFMOD_MAX_PER_RUN} ассетов не берётся (лимит = слотам загрузчика)`)
+
+  const wf = mod.buildRefModCreateWorkflow({
+    name: 'тест', description: 'd', conceptType: 'identity', mode: 'compressed',
+    images: Array.from({ length: 20 }, (_, i) => `img${i}.png`),
+    videos: Array.from({ length: 10 }, (_, i) => `vid${i}.mp4`),
+    refResolution: 3000, pool: 15, refineSteps: 500, latentFrames: 16,
+    multiplier: 3, maxTokens: 5120, imageRefs: 'separate', merge: true,
+  })
+  expect(extractSchema.req.size > 0, 'refmod: схема MiniMaxH3RefModExtract разобрана')
+  checkInputs('rm_extract', wf.rm_extract.inputs, extractSchema)
+  const imgKeys = Object.keys(wf.rm_extract.inputs).filter((k) => k.startsWith('refs_image.'))
+  const vidKeys = Object.keys(wf.rm_extract.inputs).filter((k) => k.startsWith('refs_video.'))
+  expect(imgKeys.length === 16 && vidKeys.length === 8,
+    `refmod: автослотов в графе создания ${imgKeys.length} картинок / ${vidKeys.length} видео (потолки ноды 16/8)`)
+  expect(wf.rm_extract.inputs.mode === 'Compressed Reference' && wf.rm_extract.inputs.save === true,
+    "refmod: режим 'compressed' → 'Compressed Reference', save=true (иначе файла не будет)")
+  expect(wf.rm_extract.inputs.ref_resolution === 2048 && wf.rm_extract.inputs.pool_h === 16
+    && wf.rm_extract.inputs.pool_w === 16,
+    'refmod: ref_resolution и pool клампятся в границы схемы (256..2048, чётные 2..64)')
+  expect(wf.rm_extract.inputs.concept_type === 'identity', 'refmod: тип ассета попадает в concept_type')
+  // В «Полном» режиме сетка и шаги не нужны, но обязательны — проверим, что они есть.
+  const wfFull = mod.buildRefModCreateWorkflow({
+    name: 'full', description: '', conceptType: 'background', mode: 'full',
+    images: ['a.png'], videos: [], refResolution: 1024, pool: 16, refineSteps: 0,
+    latentFrames: 16, multiplier: 1, maxTokens: 0, imageRefs: 'stack',
+  })
+  checkInputs('rm_extract(full)', wfFull.rm_extract.inputs, extractSchema)
+  expect(wfFull.rm_extract.inputs.mode === 'Full Reference', "refmod: режим 'full' → 'Full Reference'")
+  expect(mod.conceptTypeForKind('person') === 'identity'
+    && mod.conceptTypeForKind('location') === 'background'
+    && mod.conceptTypeForKind('object') === 'generic',
+    'refmod: типы ассетов маппятся в concept_type пака')
+
+  // (правка 1176) Подсказка из описаний ассетов, которую студия дописывает в
+  // промпт. Тегов у RefMod нет, это единственный текстовый канал — и он обязан
+  // совпадать с форматом пакового prompt_hint, иначе мы изобретаем свой синтаксис,
+  // который модель не учила.
+  const hintStr = mod.refModPromptHint([
+    { conceptType: 'identity', description: 'рыжая женщина, тату на шее' },
+    { conceptType: 'background', description: '   ' },
+    { conceptType: '', description: 'медленный поворот к камере' },
+  ])
+  expect(hintStr === 'identity: рыжая женщина, тату на шее; generic: медленный поворот к камере',
+    `refmod: подсказка склеена как у пака (пустое описание пропускается, пустой тип → generic): ${JSON.stringify(hintStr)}`)
+  expect(/parts\.append\(f"\{mod\.concept_type\}: \{mod\.description\}"\)/.test(nodesPy)
+    && /return "; "\.join\(parts\)/.test(nodesPy),
+    'refmod: формат подсказки сверен с _prompt_hint вендорного пака (концепт: описание, через «; »)')
+  expect(mod.appendRefModHint('промпт ', '') === 'промпт ',
+    'refmod: пустая подсказка оставляет промпт нетронутым (даже пробелы по краям)')
+  expect(mod.appendRefModHint('промпт', 'identity: x') === 'промпт\n\nidentity: x',
+    'refmod: подсказка уходит отдельной строкой (не склеивается со словом промпта)')
+  const refineTpl = read('src/lib/comfy/refine-template.ts')
+  expect(/refModHintText\?: string/.test(refineTpl) && /if \(modHint\) prompt \+=/.test(refineTpl),
+    'refmod: refine-шаблон принимает подсказку и дописывает её в conditioning-промпт')
+  const refineRouteSrc = read('src/app/api/comfy/refine/route.ts')
+  expect((refineRouteSrc.match(/refModHintText/g) || []).length >= 4,
+    'refmod: refine-роут передаёт подсказку в оба тракта (целый/частями)')
+  const genRouteSrc = read('src/app/api/comfy/generate/route.ts')
+  expect(/body\.prompt = appendRefModHint\(body\.prompt, resolvedMods\.hint\)/.test(genRouteSrc),
+    'refmod: генерация дописывает подсказку в body.prompt')
+
+  // (правка 1176) Повтор ассета — свойство ассета, а не прогона: ручка живёт в
+  // карточке/диалоге правки и в диалоге создания, в панели референсов её быть не
+  // должно (лишний рычаг в списке = шум), и сервер берёт copies из индекса.
+  const stripSrc = read('src/components/h3/refmod-strip.tsx')
+  expect(!/setCopies\(/.test(stripSrc) && !/copies/.test(stripSrc),
+    'refmod: в панели референсов больше нет ручки повтора')
+  const assetsViewSrc = read('src/components/h3/assets-view.tsx')
+  expect(/patchAsset\(asset\.id,.*copies/s.test(assetsViewSrc),
+    'refmod: повтор правится в диалоге правки ассета')
+  const createDlgSrc = read('src/components/h3/asset-create-dialog.tsx')
+  expect(/\bcopies,\n/.test(createDlgSrc) && /setCopies\(n\)/.test(createDlgSrc),
+    'refmod: повтор задаётся при создании ассета')
+  const selectSrc = read('src/lib/refmod-select.ts')
+  expect(/copies: clampAssetCopies\(asset\.copies\)/.test(selectSrc),
+    'refmod: сервер подставляет copies из индекса ассета, а не из запроса')
+  const createRoute = read('src/app/api/refmods/create/route.ts')
+  expect(/copies: clampAssetCopies\(body\.copies\)/.test(createRoute) && /multiplier: 1,/.test(createRoute),
+    'refmod: создание пишет повтор в индекс и не использует multiplier ноды')
+  const metaPos = genRouteSrc.indexOf('const promptForMeta = body.prompt')
+  const hintPos = genRouteSrc.indexOf('appendRefModHint(body.prompt')
+  expect(metaPos >= 0 && hintPos > metaPos,
+    'refmod: подсказка дописывается ПОСЛЕ capture promptForMeta — «Повторить» не накопит её слоями')
+  const conceptList = (corePy.match(/CONCEPT_TYPES\s*=\s*\(([\s\S]*?)\)/) || [, ''])[1]
+  for (const c of ['identity', 'background', 'generic']) {
+    expect(conceptList.includes(`"${c}"`), `refmod: concept_type "${c}" нет в CONCEPT_TYPES пака`)
+  }
+
+  // ── имена ассетов против валидатора пака (_find_mod_path) ──
+  // Зерло python-проверки: имя обязано быть относительным, непустым, без диска,
+  // без ведущего «/» и без сегментов «..».
+  const cfgTs = read('src/lib/refmod-config.ts')
+  const sanitizeSrc = (cfgTs.match(/export function sanitizeAssetName\(name: string\): string \{([\s\S]*?)\n\}/) || [, ''])[1]
+  expect(sanitizeSrc.length > 0, 'refmod: sanitizeAssetName найден в src/lib/refmod-config.ts')
+  const sanitize = new Function('name', sanitizeSrc)
+  const packAccepts = (n) => !!n && !/^[a-zA-Z]:/.test(n) && !n.startsWith('/') && !n.split('/').includes('..')
+  for (const bad of ['../../etc/passwd', '..', '...', 'C:\\evil', '/abs', '   ', 'имя/../..', 'хвост.', '.']) {
+    const got = sanitize(bad)
+    expect(packAccepts(got) || got === '',
+      `refmod: sanitizeAssetName(${JSON.stringify(bad)}) = ${JSON.stringify(got)} — загрузчик пака такое не примет`)
+  }
+  expect(sanitize('Наташа  анфас / профиль') === 'Наташа анфас _ профиль',
+    'refmod: sanitizeAssetName режет разделители пути, оставляя читаемое имя')
+
+  // ── (правка 1178) ассистент обязан видеть ассеты так же, как референсы ──
+  // Инвариант тот же, что у правки 823 для картинок-рефов: ОДИН снимок уходит и
+  // в системный промпт, и на провод, лимиты на клиенте и сервере общие, а
+  // сервер честно говорит модели, что она НЕ видит.
+  const assetRefsSrc = read('src/lib/assistant-refs.ts')
+  expect(/export const ASSET_LIMIT = \d+/.test(assetRefsSrc) && /export function buildAssetSet\(/.test(assetRefsSrc),
+    'ассистент: есть единый сборщик ассетов (assistant-refs.ts)')
+  expect(/trigger: `Asset \$\{out\.length \+ 1\}`/.test(assetRefsSrc),
+    'ассистент: ассеты нумеруются отдельно от <Picture N>')
+  const streamSrc = read('src/lib/assistant-stream.ts')
+  expect(/function getAttachedAssets\(chatMode/.test(streamSrc) && /const assets = getAttachedAssets\(chatMode\)/.test(streamSrc),
+    'ассистент: снимок ассетов берётся из живых сторов один раз на ход')
+  // (правка 1179) Жалоба: при двух ассетах и НУЛЕ картинок-рефов ассистент
+  // ставил в промпт <Picture 1>. Корень — спека FORMAT B выбиралась по режиму
+  // формы, а не по факту прикреплённых референсов: её примеры
+  // (`<Subject 1> … <Picture 1>`) модель честно копировала, получая противоречие
+  // «спека B» + «референсов НЕТ, это FORMAT A».
+  expect(/mode === 'ref' && entriesForSpec\.length > 0\s*\n?\s*\?\s*H3_SPEC_B/.test(streamSrc),
+    'ассистент: FORMAT B даётся только когда референсы реально прикреплены')
+  // Номеров в блоке ассетов быть не должно: «Asset 1 =» читается как тег.
+  expect(/АССЕТ «\$\{a\.name\}»/.test(streamSrc) && !/\$\{a\.trigger\} = /.test(streamSrc),
+    'ассистент: ассеты названы именами, без «Asset 1 =» (не провоцируем метку)')
+  expect(/картинок-референсов в этом прогоне НЕТ/.test(streamSrc),
+    'ассистент: при нуле картинок-рефов в блоке есть прямой запрет <Picture N>')
+  expect(/buildSystemMessage\(videoVisionOn, chatMode, ac\.signal, refs, assets\)/.test(streamSrc)
+    && /\.\.\.\(assets\.length > 0 \? \{ refModAssets: assets \} : \{\}\)/.test(streamSrc),
+    'ассистент: один и тот же список ассетов идёт в system-промпт и в payload')
+  expect(/\$\{assetsBlock\}/.test(streamSrc) && /ПРИКРЕПЛЁННЫЕ АССЕТЫ/.test(streamSrc),
+    'ассистент: в системном промпте есть блок прикреплённых ассетов')
+  // Тегов у RefMod нет — модель обязана получить запрет выдумывать <Asset N>.
+  expect(/НЕ пиши <Asset 1>|ЗАПРЕЩЕНО писать в промпт <Asset 1>/.test(streamSrc + read('src/app/api/llm/chat/route.ts')),
+    'ассистент: блоком запрещены метки <Asset N> (их не понимает H3)')
+  const chatRoute = read('src/app/api/llm/chat/route.ts')
+  expect(/body\?\.refModAssets as Array</.test(chatRoute), 'ассистент: /api/llm/chat принимает поле refModAssets')
+  // (правка 1179) В серверном блоке ассеты тоже называются именами: «[Asset 1]»
+  // модель читает как тег и начинает писать <Picture 1>.
+  expect(/АССЕТ «\$\{name\}»/.test(chatRoute) && !/\[\$\{trigger\}\]/.test(chatRoute),
+    'ассистент: серверный блок ассетов без меткоподобных номеров')
+  expect(/assetSpecs\.slice\(0, ASSET_LIMIT\)/.test(chatRoute),
+    'ассистент: сервер режет ассеты тем же лимитом, что и клиент')
+  expect(/getReferenceDigest\(\{[\s\S]{0,400}kind: previewIsVideo \? 'video' : 'image'/.test(chatRoute),
+    'ассистент: превью ассета получает digest так же, как картинка-референс')
+  expect(/appendSystemBlock\(messages, assetBlock\)/.test(chatRoute) && /appendSystemBlock\(messages, digestBlock\)/.test(chatRoute),
+    'ассистент: блоки контекста добавляются в system одним хелпером')
+  // preview идёт от клиента — путь обязан резаться до basename и оставаться в input/
+  expect(/String\(a\?\.preview \?\? ''\)/.test(chatRoute)
+    && /assetInputDir \+ path\.sep/.test(chatRoute)
+    && /path\.resolve\(assetInputDir, previewName\)/.test(chatRoute),
+    'ассистент: preview ассета разрешается только внутри ComfyUI input/')
+
+  // Поведенческая часть: ассистентский сборщик ассетов — чистый модуль,
+  // импортируем и прогоняем (ловим дырявую нумерацию и «призраков» с силой 0).
+  const assetMod = await import('../src/lib/assistant-refs.ts')
+  const aset = assetMod.buildAssetSet([
+    { id: 'Деревня', name: 'Деревня', assetKind: 'location', description: 'деревня у реки', strength: 1, preview: 'a.jpg' },
+    { id: 'Деревня', name: 'дубль', assetKind: 'location', strength: 1 },
+    { id: 'Мост', name: '', assetKind: 'object', strength: 0 },
+    { id: 'много//слоёв/Имя', name: 'Имя', assetKind: 'person', strength: 0.5 },
+    ...Array.from({ length: 20 }, (_, i) => ({ id: `x${i}`, name: `x${i}`, assetKind: 'person', strength: 1 })),
+  ])
+  expect(aset.length === assetMod.ASSET_LIMIT,
+    `ассистент: ассетов в списке ${aset.length}, лимит ${assetMod.ASSET_LIMIT}`)
+  expect(aset.map((a) => a.trigger).join(',') === Array.from({ length: assetMod.ASSET_LIMIT }, (_, i) => `Asset ${i + 1}`).join(','),
+    `ассистент: нумерация меток без дырок: ${aset.map((a) => a.trigger).join(',')}`)
+  expect(!aset.some((a) => a.id === 'Мост'), 'ассистент: ассет с силой 0 в список не попадает')
+  expect(!aset.some((a) => a.name === 'дубль'), 'ассистент: дубль ассета не получает вторую метку')
+  expect(aset.some((a) => a.id === 'много//слоёв/Имя' && a.name === 'Имя'),
+    'ассистент: без описания превью ассет всё равно в списке (имя из title)')
+
+  // (правка 1181) photo-чат: референсы — ТОЛЬКО картинки панели «Изображения»,
+  // нумерация компактная, а в режиме «Текст» их вообще быть не должно (иначе
+  // ассистент ставит <Picture N>, которого на проводе нет). И наоборот:
+  // generate-чат не обязан видеть картинки чужой вкладки.
+  const photoInput = {
+    mode: 'ref',
+    refs: [{ path: 'g.png', name: 'g.png', kind: 'image' }],
+    extendImageRefs: [],
+    extendSource: null,
+    controlnet: { controlType: 'depth', source: null, refImages: [] },
+    photo: {
+      mode: 'ref',
+      refs: [
+        { path: 'p1.png', name: 'p1.png', kind: 'image' },
+        { path: 'p2.png', name: 'p2.png', kind: 'image' },
+      ],
+    },
+  }
+  const pr = assetMod.buildReferenceSet(photoInput, 'photo')
+  expect(pr.length === 2 && pr.every((e) => e.kind === 'image')
+    && pr.map((e) => e.trigger).join(',') === 'Picture 1,Picture 2',
+    `ассистент: photo-референсы — только картинки с компактной нумерацией (${JSON.stringify(pr.map((e) => e.trigger))})`)
+  expect(assetMod.buildReferenceSet({ ...photoInput, photo: { mode: 't2v', refs: photoInput.photo.refs } }, 'photo').length === 0,
+    'ассистент: в photo-режиме «Текст» референсов нет')
+  expect(assetMod.buildReferenceSet(photoInput, 'generate').length === 1,
+    'ассистент: generate-чат видит свои референсы, а не картинки вкладки «Изображения»')
+
+  // (правка 1179) Детерминированная подстраховка при вставке: «В промпт» умеет
+  // вычистить метки, которых в форме нет. Модель их всё равно иногда лепит,
+  // а генерация такой промпт отклоняет.
+  const fenceMod = await import('../src/lib/assistant-fence.ts')
+  const dirty = 'subject_definitions:\n<Subject 1> is the girl in <Picture 1>\nintegrated_multimodal_description:\n[Shot 1] <Video 1> walks past <Picture 2> .'
+  const cleanPrompt = fenceMod.stripDanglingTags(dirty, { Picture: 0, Video: 1, Audio: 0 })
+  expect(!cleanPrompt.includes('<Picture 1>') && !cleanPrompt.includes('<Picture 2>'),
+    `вставка: висячие <Picture N> вырезаны (${JSON.stringify(cleanPrompt)})`)
+  expect(cleanPrompt.includes('<Subject 1>') && cleanPrompt.includes('<Video 1>'),
+    'вставка: метки существующих референсов не тронуты')
+  expect(!/ \./.test(cleanPrompt) && !/[ \t]{2,}/.test(cleanPrompt),
+    `вставка: после вырезки нет « .» и двойных пробелов (${JSON.stringify(cleanPrompt)})`)
+  expect(fenceMod.stripDanglingTags('<picture 1> x', { Picture: 0, Video: 0, Audio: 0 }) === 'x',
+    'вставка: регистр метки (<picture 1>) не спасает от вырезки')
+  expect(fenceMod.stripDanglingTags('<Picture 2> ok', { Picture: 3, Video: 0, Audio: 0 }) === '<Picture 2> ok',
+    'вставка: метка реального референса остаётся')
+
+  // ── (правка 1180) превью ассета: отдельная картинка галереи, НЕ вход ассета ──
+  // Инвариант, за которым надо следить отдельно: превью не имеет права попасть
+  // ни в один узел графа. Как только оно оказывается в images ноды извлечения,
+  // «картинка для красоты» начинает влиять на генерацию.
+  const cfgSrc2 = read('src/lib/refmod-config.ts')
+  expect(/previewSource: string/.test(cfgSrc2) && /previewCrop: AssetCrop \| null/.test(cfgSrc2),
+    'превью: индекс хранит оригинал до кропа и рамку (повторный кроп идёт с оригинала)')
+  const createRouteSrc = read('src/app/api/refmods/create/route.ts')
+  expect(/buildRefModCreateWorkflow\(\{[\s\S]*?images,\n\s*videos,/.test(createRouteSrc),
+    'превью: в воркфлоу извлечения идут images/videos, а не превью')
+  const wfCall = (createRouteSrc.match(/buildRefModCreateWorkflow\(\{[\s\S]*?\n {2}\}\)/) || [''])[0]
+  expect(wfCall.length > 0 && !wfCall.includes('preview'),
+    'превью: в воркфлоу извлечения нет ни одного поля preview (только в индексе)')
+  expect(/previewCrop: previewCrop \?\? undefined,/.test(createRouteSrc),
+    'превью: creation пишет в индекс preview + оригинал + рамку кропа')
+  const patchRoute = read('src/app/api/refmods/route.ts')
+  expect(/existsSync\(abs\)/.test(patchRoute) && /Нет этого файла превью/.test(patchRoute),
+    'превью: PATCH не принимает имя файла, которого нет в input/')
+  // Мёртвый файл превью (чистка input/) не имеет права показываться битой
+  // картинкой: listRefMods сверяет пару «показываемый файл / оригинал» с диском.
+  expect(/function liveInputFile\(/.test(cfgSrc2) && /previewCrop: shownFile && sourceFile/.test(cfgSrc2),
+    'превью: listRefMods проверяет файлы превью на диске и снимает кроп без оригинала')
+  const pickerSrc = read('src/components/h3/asset-preview-picker.tsx')
+  expect(/applyRefCrop/.test(pickerSrc) && /RefViewerDialog/.test(pickerSrc),
+    'превью: кроп переиспользует общий оверлей и загрузку кропа, а не свою реализацию')
+  expect(/uploadInputFile\(file\)/.test(pickerSrc), 'превью: выбранная картинка грузится в ComfyUI input/')
+  const createDlg = read('src/components/h3/asset-create-dialog.tsx')
+  const editView = read('src/components/h3/assets-view.tsx')
+  expect(/<AssetPreviewPicker value=\{preview\} onChange=\{setPreview\}/.test(createDlg)
+    && /<AssetPreviewPicker value=\{preview\} onChange=\{setPreview\}/.test(editView)
+    && /onCropEditorChange=\{setCropEditorOpen\}/.test(createDlg)
+    && /onCropEditorChange=\{setCropEditorOpen\}/.test(editView)
+    && /onInteractOutside=/.test(createDlg) && /onInteractOutside=/.test(editView),
+    'превью: пикер есть и в создании ассета, и в его правке')
+  expect(/previewCrop: preview\.previewCrop/.test(createDlg) && /previewCrop: preview\.previewCrop/.test(editView),
+    'превью: рамка кропа уезжает на сервер из обоих диалогов')
+  // (правка 1182) Просмотрщик — портал в body, а Radix-модалка выключает
+  // pointer-events у body: без явного auto оверлей был виден, но не кликабелен.
+  const viewerSrc = read('src/components/h3/ref-viewer-dialog.tsx')
+  expect(/className="fixed inset-0 z-\[9999\][^"]*pointer-events-auto/.test(viewerSrc),
+    'viewer: оверлей просмотрщика возвращает себе pointer-events (кроп в модалке кликабелен)')
+
+  // Поведенчески: sanitizeInputName и clampAssetCrop — чисто, без fs.
+  const sanSrc = (cfgSrc2.match(/export function sanitizeInputName\(name: unknown\): string \{([\s\S]*?)\n\}/) || [, ''])[1]
+  expect(sanSrc.length > 0, 'превью: sanitizeInputName найден')
+  const san = new Function('name', sanSrc)
+  for (const bad of ['../../etc/passwd', 'a\\..\\b.png', '/abs/path.png', '.', '..', 'C:\\x.png']) {
+    const got = String(san(bad))
+    expect(!got.includes('/') && !got.includes('\\'),
+      `превью: sanitizeInputName(${JSON.stringify(bad)}) = ${JSON.stringify(got)} — остался разделитель пути`)
+  }
+  expect(san('..') === '' && san('') === '', 'превью: пустое/«..» имя → пусто')
+  expect(san('models/превью 1.png') === 'превью 1.png', 'превью: имя берётся basename’ом')
+  const cropFn = (cfgSrc2.match(/export function clampAssetCrop\(v: unknown\): AssetCrop \| null \{[\s\S]*?\n\}/) || [''])[0]
+  expect(cropFn.length > 0, 'превью: clampAssetCrop найден')
+  // Функцию прогоняем по-настоящему: внутри у неё TS-аннотации, поэтому сначала
+  // транспиляция (import кэшируется, повторять дёшево).
+  const tsCrop = await import('typescript')
+  const cropJs = tsCrop.transpileModule(cropFn, {
+    compilerOptions: { module: tsCrop.ModuleKind.CommonJS, target: tsCrop.ScriptTarget.ES2020 },
+  }).outputText
+  const clamp = new Function('exports', `${cropJs}\nreturn clampAssetCrop;`)({})
+  expect(clamp({ x: 0.2, y: 0.3, w: 0.5, h: 0.5 }) !== null, 'превью: корректная рамка проходит')
+  expect(Math.abs(clamp({ x: 0.8, y: 0, w: 0.9, h: 0.5 }).w - 0.2) < 1e-9,
+    `превью: рамка не выезжает за кадр (w=${clamp({ x: 0.8, y: 0, w: 0.9, h: 0.5 }).w}, ждали 0.2)`)
+  expect(clamp({ x: 0, y: 0, w: 0.001, h: 1 }) === null, 'превью: кроп-точка отклоняётся')
+  expect(clamp('мусор') === null && clamp(null) === null && clamp([1, 2, 3, 4]) === null,
+    'превью: мусор в рамке → null, а не кроп на пол-экрана')
+
+  // ── (правка 1178) ассеты едут в Refine из метаданных исходника ──
+  // Генерация уже писала applied_refmods в сайдкар, но рефайн о них не знал:
+  // внешность, которую держал ассет, на рефайне терялась. Ловим обрыв цепочки
+  // по всем её звеньям: записал → прочитал → подставил в выбор → отправил.
+  const refineRouteMeta = read('src/app/api/comfy/refine/route.ts')
+  expect(/refineCommonMeta = \{[\s\S]*?\.\.\.\(refMods\s*\?\s*\{\s*applied_refmods: refMods/.test(refineRouteMeta),
+    'refmod: рефайн пишет applied_refmods в сайдкар результата (в refineCommonMeta — его берут все ветки)')
+  const refineViewSrc = read('src/components/h3/refine-view.tsx')
+  expect(/applied_refmods\?:/.test(refineViewSrc) && /applyInherited\('refine', normalizeMetaMods/.test(refineViewSrc),
+    'refmod: Refine читает ассеты из сайдкара источника и подставляет их в выбор')
+  expect(/applyInherited\('refine', \[\]\)/.test(refineViewSrc),
+    'refmod: при смене источника на «без сайдкара» наследные ассеты снимаются')
+  const restoreSrc = read('src/lib/restore-from-meta.ts')
+  expect(/applyInherited\('generate', metaMods\)/.test(restoreSrc),
+    'refmod: «Повторить» возвращает ассеты из сайдкара в выбор генерации')
+  const stripSrc2 = read('src/components/h3/refmod-strip.tsx')
+  expect(/sel\.inherited\[mode\]/.test(stripSrc2) && /из оригинала/.test(stripSrc2),
+    'refmod: строка ассета помечена «из оригинала», когда её подставила мета')
+
+  // Поведенческая часть: сам стор выбора транспилируется и прогоняется со
+  // стабами zustand/библиотеки. Проверяем главное обещание: наследные строки
+  // уходят вместе со сменой источника, а ручные — остаются нетронутыми.
+  const selSrc = read('src/lib/refmod-selection-store.ts')
+  const tsMod = await import('typescript')
+  const selJs = tsMod.transpileModule(selSrc, {
+    compilerOptions: { module: tsMod.ModuleKind.CommonJS, target: tsMod.ScriptTarget.ES2020 },
+  }).outputText
+  let libState = { loaded: true, assets: [{ id: 'Деревня' }, { id: 'Мост' }] }
+  const stubs = {
+    zustand: {
+      create: () => (fn) => {
+        let state
+        const set = (partial) => {
+          const patch = typeof partial === 'function' ? partial(state) : partial
+          state = { ...state, ...patch }
+        }
+        const get = () => state
+        state = fn(set, get, get)
+        const api = (selector) => selector(state)
+        api.getState = get
+        return api
+      },
+    },
+    'zustand/middleware': { persist: (fn) => fn },
+    './refmods-store': { useRefModLibrary: { getState: () => libState } },
+    './comfy/refmod-graph': { REFMOD_MAX_PER_RUN: 8 },
+  }
+  const selMod = { exports: {} }
+  new Function('require', 'module', 'exports', selJs)((id) => stubs[id], selMod, selMod.exports)
+  const selStore = selMod.exports
+  const st = () => selStore.useRefModSelection.getState()
+  const ids = (mode) => (st().byMode[mode] ?? []).map((m) => m.id)
+
+  st().add('refine', 'Деревня')
+  st().applyInherited('refine', [{ id: 'Мост', strength: 0.4 }])
+  expect(JSON.stringify(ids('refine')) === JSON.stringify(['Деревня', 'Мост']),
+    `refmod: ручной выбор + наследие = ${JSON.stringify(ids('refine'))}`)
+  expect(st().byMode.refine.find((m) => m.id === 'Мост')?.strength === 0.4,
+    'refmod: сила наследного ассета берётся из меты')
+  expect(st().byMode.refine.find((m) => m.id === 'Деревня')?.strength === 1,
+    'refmod: силу ручной строки наследие не переписывает')
+  st().applyInherited('refine', [])
+  expect(ids('refine').join(',') === 'Деревня',
+    `refmod: пустая мета снимает только наследные строки (${ids('refine')})`)
+  st().applyInherited('refine', [{ id: 'Деревня', strength: 0.1 }])
+  expect(ids('refine').join(',') === 'Деревня',
+    `refmod: наследный id, уже выбранный вручную, не дублируется (${ids('refine')})`)
+
+  expect(JSON.stringify(selStore.normalizeMetaMods([
+    { id: 'x', strength: '0.42' }, { id: 'x' }, { id: '  ' }, { id: null }, 'мусор', null,
+  ])) === JSON.stringify([{ id: 'x', strength: 0.42 }]),
+    `refmod: normalizeMetaMods чистит сайдкар (${JSON.stringify(selStore.normalizeMetaMods([{ id: 'x', strength: '0.42' }, { id: 'x' }, { id: '  ' }]))})`)
+
+  // мёртвая строка (ассет удалили) не должна приводить к HTTP 400 на весь прогон
+  st().add('refine', 'Когда-тоБыло')
+  expect(ids('refine').includes('Когда-тоБыло'), 'refmod: строка пропавшего ассета видна в UI')
+  expect(!JSON.stringify(selStore.refModsForSubmit('refine') ?? []).includes('Когда-тоБыло'),
+    'refmod: пропавший ассет не уходит на сервер (полоса обещает «будет пропущен»)'
+  )
+  libState = { loaded: false, assets: [] }
+  expect(JSON.stringify(selStore.refModsForSubmit('refine') ?? []).includes('Деревня'),
+    'refmod: до загрузки библиотеки выбор не режется (иначе шлём пустой список)')
+  libState = { loaded: true, assets: [{ id: 'Деревня' }, { id: 'Мост' }] }
+
+  // ── библиотечный индекс НЕ должен уезжать в апдейт-зипе ──
+  // data/refmods.json — имена/описания ассетов ЭТОЙ машины и флаг building:
+  // на чужой машине из него растёт фантомная карточка «Собирается…».
+  const gitignore = read('.gitignore')
+  expect(/^\/data\/refmods\.json$/m.test(gitignore), '.gitignore: /data/refmods.json игнорируется')
+  const testZip = read('scripts/make-test-update-zip.mjs')
+  expect(/update-index', '--force-remove', '--', 'data\/refmods\.json'/.test(testZip),
+    'make-test-update-zip.mjs: индекс ассетов снят из дерева перед упаковкой')
+  expect(/'data\/refmods\.json',/.test(testZip) && /startsWith\('data\/'\)/.test(testZip),
+    'make-test-update-zip.mjs: data/ запрещён в тестовом архиве')
+}
+
+// ── 15) мост Electron ↔ рендерер и «Сохранить стоп-кадр» (правка 1178) ──
+{
+  const mainSrc = read('electron/main.js')
+  const preloadSrc = read('electron/preload.js')
+  const dts = read('src/types/desktop.d.ts')
+
+  // Классическая поломка моста: обработчик в main есть, а метода в preload нет
+  // (или наоборот) — кнопка в UI выглядит живой, но вызов уходит в void.
+  const CH = /ipcMain\.(?:handle|on)\(\s*['"](h3:[^'"]+)['"]/g
+  const BRIDGE = /ipcRenderer\.(?:invoke|send)\(\s*['"](h3:[^'"]+)['"]/g
+  const mainCh = new Set([...mainSrc.matchAll(CH)].map((m) => m[1]))
+  const preloadCh = new Set([...preloadSrc.matchAll(BRIDGE)].map((m) => m[1]))
+  for (const ch of mainCh) {
+    expect(preloadCh.has(ch), `electron: обработчик ${ch} не открыт в preload — из интерфейса не позвать`)
+  }
+  // Обратная сторона: preload зовёт канал, которого main не слушает. События
+  // main→renderer (ipcRenderer.on) сюда не попадают — их BRIDGE не берёт.
+  for (const ch of preloadCh) {
+    expect(mainCh.has(ch), `electron: preload зовёт ${ch}, а в main.js такого обработчика нет`)
+  }
+
+  // Сам «Стоп-кадр»: диалог выбора места, JPEG-фильтр, лимит размера и то, что
+  // имя из интерфейса не может утащить диалог в чужую папку.
+  const handler = (mainSrc.match(/ipcMain\.handle\('h3:save-image'[\s\S]*?\n\}\)/) || [''])[0]
+  expect(handler.length > 0, "electron: обработчик 'h3:save-image' не найден")
+  expect(/await dialog\.showSaveDialog\(win/.test(handler), 'стоп-кадр: место выбирает нативный диалог «Сохранить как»')
+  expect(/extensions: \['jpg', 'jpeg'\]/.test(handler), "стоп-кадр: диалог отдаёт только .jpg/.jpeg")
+  expect(/const PREFIX = 'data:image\/jpeg;base64,'/.test(handler) && /dataUrl\.startsWith\(PREFIX\)/.test(handler),
+    'стоп-кадр: принимаем только JPEG data-URL')
+  expect(/24 \* 1024 \* 1024/.test(handler), 'стоп-кадр: размер data-URL ограничен')
+  const nameSrc = (handler.match(/let name = String\([\s\S]*?const r = await dialog/) || ['', ''])[0]
+    .replace(/const r = await dialog\s*$/, '')
+  expect(nameSrc.length > 0, 'стоп-кадр: имя файла формируется в обработчике')
+  const safeName = new Function('payload', nameSrc + '\nreturn name')
+  const hostile = '../../..\\Windows\\system32\\evil.exe'
+  const got = safeName({ name: hostile })
+  expect(!/[\\/]/.test(got),
+    `стоп-кадр: имя не должно нести разделители пути (диалог уедет в чужую папку), получено ${JSON.stringify(got)}`)
+  expect(/\.jpe?g$/i.test(got) && !/\.exe$/i.test(got),
+    `стоп-кадр: расширение обязано стать JPEG, получено ${JSON.stringify(got)}`)
+  expect(safeName({ name: '' }) === 'frame.jpg', 'стоп-кадр: пустое имя → frame.jpg')
+  expect(safeName({ name: 'кадр' }) === 'кадр.jpg', 'стоп-кадр: имя без расширения получает .jpg')
+
+  // Цепочка целиком: компонент → хелпер → мост → обработчик.
+  const helper = read('src/lib/save-video-frame.ts')
+  expect(/window\.h3desktop/.test(helper) && /\.saveImage/.test(helper),
+    'стоп-кадр: хелпер пользуется мостом h3desktop.saveImage')
+  expect(/videoWidth/.test(helper) && /drawImage\(video, 0, 0, w, h\)/.test(helper),
+    'стоп-кадр: кадр берётся в родном разрешении, а не с экрана')
+  expect(/toDataURL\('image\/jpeg'/.test(helper), 'стоп-кадр: на диск уходит JPEG')
+  expect(/saveImage\?:/.test(dts), 'стоп-кадр: мост описан в src/types/desktop.d.ts')
+  const lightbox = read('src/components/h3/video-lightbox.tsx')
+  expect(/from '@\/lib\/save-video-frame'/.test(lightbox) && /await saveVideoFrame\(v, file\.filename\)/.test(lightbox),
+    'стоп-кадр: видеоплеер вызывает хелпер сохранения')
+  expect(/<CameraIcon/.test(lightbox) && /Сохранить стоп-кадр/.test(lightbox),
+    'стоп-кадр: в плеере есть кнопка с подсказкой')
+  // (правка 1178) Жалоба: кнопка ловила клик только «краем». Класс причин в этом
+  // плеере — кликабельная область меньше видимой: полоса без своего слоя, кнопки,
+  // сжимаемые flex-строкой с длинным именем файла, и гонка авто-скрытия (полоса
+  // ещё видна, а pointer-events уже снят). Эти проверки не дают этому вернуться.
+  const camIdx = lightbox.indexOf('void saveFrame() }}')
+  const camBtn = camIdx >= 0 ? lightbox.slice(Math.max(0, camIdx - 320), camIdx + 420) : ''
+  expect(camBtn.length > 0 && /type="button"/.test(camBtn), 'стоп-кадр: у кнопки явный type="button"')
+  expect(/h-8 w-8/.test(camBtn) && /shrink-0/.test(camBtn),
+    'стоп-кадр: у кнопки фиксированный квадрат и запрет сжатия в flex')
+  expect(/place-items-center/.test(camBtn), 'стоп-кадр: иконка центрирована в фиксированном боксе')
+  expect(/e\.stopPropagation\(\)/.test(camBtn), 'стоп-кадр: клик не уходит в плеер (пауза/закрытие)')
+  const iconTag = (lightbox.match(/<CameraIcon[^>]*\/>/) || [''])[0]
+  expect(/pointer-events-none/.test(iconTag), 'стоп-кадр: иконка не перехватывает клики кнопки')
+  const topBar = (lightbox.match(/\{\/\* Top bar[\s\S]*?\n        >/) || [''])[0]
+  expect(/z-20/.test(topBar) && /opacity-100 pointer-events-auto/.test(topBar),
+    'плеер: у верхней полосы свой слой и явный pointer-events при показе')
+  expect(/flex min-w-0 flex-1 items-center gap-3/.test(lightbox) && /min-w-0 flex-1 truncate/.test(lightbox),
+    'плеер: заголовок гнётся (min-w-0), а не выталкивает кнопки за край')
+  expect((lightbox.match(/onPointerEnter=\{\(\) => \{/g) || []).length >= 2,
+    'плеер: обе панели держат контролы, пока в них курсор (нет гонки авто-скрытия)')
+
+  // Поведенческая часть: хелпер вызывается на стабе <video> и canvas. Ловим
+  // два регресса: кадр начали брать с экрана (мыло вместо FullHD) и имя файла
+  // без позиции кадра.
+  globalThis.window = { h3desktop: { saveImage: async (p) => ({ ok: true, path: 'out:' + p.name }) } }
+  let shotSize = null
+  let jpegQuality = null
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        fillStyle: '',
+        fillRect: () => {},
+        drawImage: (v, x, y, w, h) => {
+          if (w !== v.videoWidth || h !== v.videoHeight || x || y) {
+            shotSize = `${w}x${h}@${x},${y}`
+          }
+        },
+      }),
+      toDataURL: (mime, q) => {
+        jpegQuality = mime === 'image/jpeg' ? q : null
+        return 'data:image/jpeg;base64,AAAA'
+      },
+    }),
+  }
+  const frame = await import('../src/lib/save-video-frame.ts')
+  const vid = { videoWidth: 1920, videoHeight: 1080, currentTime: 75.4 }
+  expect(frame.frameFileName(vid, 'show_01.mp4') === 'show_01_01-15.jpg',
+    `стоп-кадр: имя файла = ${frame.frameFileName(vid, 'show_01.mp4')}, ждали show_01_01-15.jpg`)
+  expect(frame.captureFrameJpeg(vid).dataUrl?.startsWith('data:image/jpeg;base64,'),
+    'стоп-кадр: снимок возвращается JPEG data-URL')
+  expect(shotSize === null, `стоп-кадр: кадр берётся в родном разрешении (смещение/масштаб: ${shotSize})`)
+  expect(jpegQuality >= 0.9, `стоп-кадр: качество JPEG = ${jpegQuality}`)
+  expect(!!frame.captureFrameJpeg({ videoWidth: 0, videoHeight: 0, currentTime: 0 }).error,
+    'стоп-кадр: незагруженное видео даёт ошибку, а не пустой файл')
+  const saved = await frame.saveVideoFrame(vid, 'show_01.mp4')
+  expect(saved.ok && String(saved.path).endsWith('show_01_01-15.jpg'),
+    `стоп-кадр: путь от моста Electron долетает до тоста (${JSON.stringify(saved)})`)
+  delete globalThis.window
+  delete globalThis.document
 }
 
 if (problems.length) {
-  console.error('\n[comfy-sync] ПРОВАЛ — связка обновления нод нарушена:')
+  console.error(`\n[comfy-sync] ПРОВАЛ (${ok.length} пунктов прошли) — связка обновления нод нарушена:`)
   for (const p of problems) console.error('  FAIL  ' + p)
   console.error('\nПравило: любое изменение custom nodes или install/comfy-patches обязано')
   console.error('доезжать до ComfyUI при запуске (электрон и start.bat). Подробности —')

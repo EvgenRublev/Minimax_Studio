@@ -53,6 +53,8 @@ import { useGenDurations, formatDuration, formatSeconds } from '@/lib/gen-durati
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
 import { useUpscaleTarget } from '@/lib/upscale-target-store'
+// (правка 1193) режимы размера превью — общий модуль с галереей картинок
+import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
 import { useRefineTarget } from '@/lib/refine-target-store'
 import { useTileUpscaleTarget } from '@/lib/tile-upscale-target-store'
 import { useControlNetTarget } from '@/lib/controlnet-target-store' // (правка 497)
@@ -183,7 +185,14 @@ function posterUrl(file: VideoGalleryFile): string {
 // (правка 989) Живая карточка генерации: появляется сразу после запуска,
 // сначала со спиннером, затем показывает кадр preview и исчезает, когда
 // готовый файл появляется в галерее.
-function LiveGenerationCard() {
+// (правка 1181) Экспортируется: такая же карточка нужна сетке «Изображений».
+/**
+ * (правка 1189) `aspectRatio` — ширина/высота. В сетке картинок карточка обязана
+ * быть той же формы, что будущий PNG: превью от KJ приходит с кадром канвы, т.е.
+ * с той же пропорцией, поэтому квадрат или 16:9 её обрезал бы. Без значения —
+ * прежнее поведение (16:9, как у видеогалереи).
+ */
+export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {}) {
   const { t: tt } = useTranslation() // (правка 955)
 
   // (правка 996) Берём активную задачу из ОБЩЕЙ очереди, а не из видео-стора:
@@ -238,6 +247,13 @@ function LiveGenerationCard() {
       initial={{ opacity: 0, scale: 0.96 }}
       animate={{ opacity: 1, scale: 1 }}
       className="group relative aspect-video overflow-hidden rounded-lg border border-cyan-500/40 bg-[var(--surface-2)]"
+      // (правка 1189) в сетке картинок карточка превью обязана быть той же
+      // формы, что будущий PNG: inline-пропорция перекрывает класс aspect-video.
+      style={
+        aspectRatio && Number.isFinite(aspectRatio) && aspectRatio > 0
+          ? { aspectRatio }
+          : undefined
+      }
     >
       {preview ? (
         <RefPreviewThumb
@@ -299,25 +315,17 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   // (правка 981) Три размера превью — общая настройка для всех вкладок.
   // Минимум 270px: в карточку гарантированно влезают номер, длительность и
   // бейджи; меньше делать нельзя, иначе текст на превью не читается.
-  type PreviewSize = 'large' | 'medium' | 'small'
-  const PREVIEW_COLUMNS: Record<PreviewSize, string> = {
-    large: 'grid-cols-[repeat(auto-fill,minmax(450px,1fr))]',
-    medium: 'grid-cols-[repeat(auto-fill,minmax(330px,1fr))]',
-    small: 'grid-cols-[repeat(auto-fill,minmax(270px,1fr))]',
-  }
-  const PREVIEW_SIZE_KEY = 'minimax.gallery.preview-size'
+  // (правка 1193) числа, классы и ключ хранилища переехали в
+  // src/lib/preview-size.ts — теперь тот же переключатель и у галереи картинок.
   const [previewSize, setPreviewSize] = useState<PreviewSize>('medium')
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem(PREVIEW_SIZE_KEY)
-      if (saved === 'large' || saved === 'medium' || saved === 'small') setPreviewSize(saved)
-    } catch { /* localStorage недоступен */ }
+    setPreviewSize(readPreviewSize())
   }, [])
   const changePreviewSize = (size: PreviewSize) => {
     setPreviewSize(size)
-    try { localStorage.setItem(PREVIEW_SIZE_KEY, size) } catch { /* ignore */ }
+    savePreviewSize(size)
   }
-  const gridCols = PREVIEW_COLUMNS[previewSize]
+  const gridCols = previewColumnClass(previewSize)
 
   // (правка 1001) Фильтр по выбранной папке — одинаковый на всех вкладках:
   // «Общая папка» показывает ВСЕ видео (включая папки), конкретная папка —

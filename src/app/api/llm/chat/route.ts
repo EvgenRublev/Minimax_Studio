@@ -15,7 +15,7 @@ import {
 } from '@/lib/llm-context-trim'
 // (правка 823) Потолки референсов — ОДНА константа для клиента и сервера
 // (источник: src/lib/assistant-refs.ts, сборщик системного промпта).
-import { REF_LIMITS } from '@/lib/assistant-refs'
+import { ASSET_LIMIT, REF_LIMITS } from '@/lib/assistant-refs'
 import { existsSync, mkdirSync, unlinkSync, rmdirSync, readdirSync, statSync } from 'fs'
 import path, { join } from 'path'
 import sharp from 'sharp'
@@ -38,6 +38,30 @@ export const dynamic = 'force-dynamic'
  * If references are provided, image files are read and injected as
  * vision content into the first user message.
  */
+/** Форма истории, пришедшей от ассистента (client → /api/llm/chat). */
+type ChatMessages = Array<{ role: string; content: string | unknown[]; images?: string[] }>
+
+/**
+ * Добавить текстовый блок в СИСТЕМНОЕ сообщение — контекст, а не запрос
+ * пользователя (правки 53/108: большие блоки в последнем user-сообщении
+ * заставляли модель отвечать на них вместо короткого ответа типа «1»).
+ * (правка 1178) Общий для REFERENCE DIGESTS и блока ассетов (RefMod).
+ */
+function appendSystemBlock(messages: ChatMessages, block: string): void {
+  const sys = messages[0]
+  if (sys && sys.role === 'system') {
+    if (typeof sys.content === 'string') {
+      sys.content = `${sys.content}\n\n${block}`
+    } else if (Array.isArray(sys.content)) {
+      sys.content = [...sys.content, { type: 'text', text: block }]
+    } else {
+      sys.content = block
+    }
+  } else {
+    messages.unshift({ role: 'system', content: block })
+  }
+}
+
 export async function POST(req: NextRequest) {
 
   try {
@@ -475,18 +499,9 @@ export async function POST(req: NextRequest) {
             'These are descriptions of the current generation references, not a user request. Use them as visual context for the actual request in the last user message; do not repeat or summarize this block unless the user asks. Do not mention the word "digest" to the user.',
             ...digestTextParts,
           ].join('\n')
-          const sys = messages[0]
-          if (sys && sys.role === 'system') {
-            if (typeof sys.content === 'string') {
-              messages[0] = { ...sys, content: `${sys.content}\n\n${digestBlock}` }
-            } else if (Array.isArray(sys.content)) {
-              messages[0] = { ...sys, content: [...sys.content, { type: 'text', text: digestBlock }] }
-            } else {
-              messages[0] = { ...sys, content: digestBlock }
-            }
-          } else {
-            messages.unshift({ role: 'system', content: digestBlock })
-          }
+          // (правка 1178) Тот же путь, что у блока ассетов ниже: общий хелпер,
+          // чтобы системное сообщение собиралось в одном месте.
+          appendSystemBlock(messages, digestBlock)
         }
 
         // (правка 53) прикрепляем не только при наличии медиа: textParts могут
@@ -707,6 +722,107 @@ export async function POST(req: NextRequest) {
               ],
             }
           }
+        }
+      }
+
+      // (правка 1178) Ассеты (RefMod), прикреплённые в полосе «Ассеты».
+      // Референсы формы ассистент видел всегда (список в системном промпте +
+      // digest картинок/видео), а про ассеты не знал ничего: модель писала
+      // промпт так, будто персонажа или локацию, которые реально держит латент
+      // RefMod, в прогоне нет. Теперь у ассетов свой блок, свой лимит и свой
+      // digest по превью ассета (кэш дайджестов — тот же, что у референсов).
+      // Ключевое отличие от референсов: тегов у RefMod нет («RefMod currently
+      // has no <Name> trigger parser»), поэтому ассет НЕ имеет права на
+      // <Picture N>/<Asset N> в промпте — об этом прямо сказано в блоке.
+      const assetSpecs = body?.refModAssets as Array<{
+        id?: string
+        name?: string
+        assetKind?: string
+        description?: string
+        strength?: number
+        preview?: string
+        copies?: number
+      }> | undefined
+      if (assetSpecs?.length) {
+        const assetInputDir = path.resolve(path.join(cfg.comfyCore, 'input'))
+        // Тот же отпечаток модели, что у референсных digest'ов: при смене модели
+        // или квантизации старые описания не переиспользуются.
+        const assetModelKey = [
+          activeLlmModelId(),
+          cfg.llmModel,
+          backend === 'custom' ? cfg.llmCustomModel : '',
+        ].filter(Boolean).join('|')
+        const allowDigest = body?.useRefDigest !== false
+        const assetLines: string[] = []
+        let assetNum = 0
+        for (const a of assetSpecs.slice(0, ASSET_LIMIT)) {
+          if (req.signal?.aborted) break
+          assetNum++
+          const trigger = `Asset ${assetNum}`
+          const name = String(a?.name ?? a?.id ?? '').trim().slice(0, 80) || 'asset'
+          const kindLabel = a?.assetKind === 'location'
+            ? 'локация/сцена'
+            : a?.assetKind === 'object' ? 'предмет' : 'персонаж'
+          const desc = String(a?.description ?? '').trim().slice(0, 400)
+          const strengthRaw = Number(a?.strength)
+          const pct = Number.isFinite(strengthRaw)
+            ? Math.max(0, Math.min(100, Math.round(strengthRaw * 100)))
+            : 100
+          // Превью ассета — файл в ComfyUI input/ (источник, из которого ассет
+          // собран). Путь берём basename'ом и требуем остаться в input/:
+          // clientу мы не доверяем (тот же класс проверки, что у референсов).
+          const previewName = String(a?.preview ?? '').split(/[\\/]/).pop() ?? ''
+          const previewIsVideo = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(previewName)
+          let visual = ''
+          if (allowDigest && previewName && (!previewIsVideo || cfg.llmVideoVision)) {
+            const abs = path.resolve(assetInputDir, previewName)
+            const safe = abs.startsWith(assetInputDir + path.sep) && existsSync(abs) ? abs : null
+            if (safe) {
+              const res = await getReferenceDigest({
+                ref: { path: previewName, trigger, kind: previewIsVideo ? 'video' : 'image' },
+                resolvedPath: safe,
+                backend,
+                modelId: assetModelKey,
+                videoVision: cfg.llmVideoVision,
+                signal: req.signal,
+                requestId,
+              })
+              if (res.ok && res.digest) {
+                visual = `\n  visual description of the asset's source image (generated from the actual file, treat as what you observed): ${res.digest}`
+              } else {
+                // Файл есть, но описать не удалось (нет зрения/таймаут) — хотя бы
+                // прошлое описание этого же файла, иначе блок пустой.
+                const prior = await findPriorDigest(previewName, assetModelKey)
+                if (prior) {
+                  visual = `\n  visual description from an EARLIER analysis of this file (it could not be re-analysed now): ${prior}`
+                } else {
+                  visual = '\n  (no visual description available: you know only the name/type/description above — do NOT invent how this asset looks)'
+                }
+              }
+            } else {
+              visual = '\n  (the asset preview file is not on disk: do NOT invent how this asset looks)'
+            }
+          }
+          assetLines.push(
+            // (правка 1179) Метка без номера и без скобок: «[Asset 1]» модель
+            // читает как ещё один тег и начинает ставить <Picture 1>.
+            `АССЕТ «${name}» — ${kindLabel}, сила ${pct}%` +
+            `${desc ? `\n  описание от пользователя: ${desc}` : '\n  (описания пользователь не задал)'}` +
+            visual,
+          )
+        }
+        if (assetLines.length) {
+          const assetBlock = [
+            '=== ПРИКРЕПЛЁННЫЕ АССЕТЫ (RefMod — внешность/локация/предмет, подмешанные латентом) ===',
+            'Это НЕ запрос пользователя: эти ассеты УЖЕ подмешаны в текущую генерацию как латентные референсы (pack ComfyUI-MiniMaxH3Mod), DiT смотрит на них во всех слоях. Контекст для последнего пользовательского сообщения.',
+            '1) Тегов у RefMod НЕТ и быть не может: ЗАПРЕЩЕНО писать в промпт <Asset 1>, <Picture 1>, <Subject 1> или любую другую метку «для ассета». Ассеты НЕ занимают и не сдвигают слоты <Picture N>/<Video N>/<Audio N>: метки берутся ТОЛЬКО из списка референсов выше. Если картинок-референсов в этом прогоне нет — <Picture N> в промпте быть не должно вообще, ни при каких условиях.',
+            '2) Ассет — это НЕ картинка-референс: просить «добавить картинку персонажа», если он уже среди ассетов, ошибки нет — он уже в прогоне. Просят сменить или убрать — скажи снять строку в полосе «Ассеты».',
+            '3) Описывай сцену СОГЛАСОВАННО с ассетом (см. описание и визуальную картину ниже), но не пересказывай ассет в каждом шоте и не выдумывай его деталей, которых там нет.',
+            '4) Если в промпте уже есть строка вида «identity: …; background: …» — это подсказка из описаний ассетов, которую студия дописывает сама; дублировать её не нужно.',
+            ...assetLines,
+          ].join('\n')
+          appendSystemBlock(messages, assetBlock)
+          console.log('[llm] refModAssets:', assetLines.length, 'asset blocks in system context')
         }
       }
 

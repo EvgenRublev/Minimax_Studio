@@ -23,6 +23,9 @@ import { modelExists } from '@/lib/model-downloader'
 import { resolveTesseraTiles, type TesseraTileParams } from '@/lib/comfy/tessera-params'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1076, 1089)
 import { st } from '@/lib/i18n/server'
+// (правка 1175) Ассеты (RefMod): разбор выбора + доступность нод пака.
+import { resolveRefMods } from '@/lib/refmod-select'
+import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
 
 /**
  * POST /api/comfy/refine — генеративный v2v-апскейл готового видео
@@ -259,6 +262,14 @@ export async function POST(req: NextRequest) {
        *  нет .meta.json с референсами. Занимают слоты <Picture 1..N>,
        *  первый кадр исходника добавляется последним, как обычно. */
       refImages?: string[]
+      /**
+       * (правка 1175) Ассеты (RefMod): [{id, strength, copies}]. Разбирает
+       * resolveRefMods — неизвестные имена отбиваются ещё до отправки промпта,
+       * потому что нода-загрузчик пака на неизвестном имени роняет весь промпт.
+       */
+      refMods?: unknown
+      /** (правка 1176) дописывать в промпт подсказку из описаний ассетов. */
+      refModHint?: boolean
     }
 
     if (!body?.sourceFilename && !body?.inputSource) {
@@ -314,6 +325,37 @@ export async function POST(req: NextRequest) {
     const windowFrames = windowedH3Geometry(chunkSeconds).context_length
     const framesFor = (windowed: boolean, totalFrames: number) =>
       windowed ? windowFrames : Math.max(5, totalFrames)
+
+    // (правка 1175) Ассеты (RefMod): те же правила, что и в генерации — имена
+    // сверяются с models/refmods до отправки (нода-загрузчик на неизвестном
+    // имени роняет весь промпт), а без нод пака в текущем ядре ассеты снимаются
+    // и граф уходит ровно прежний.
+    const resolvedMods = resolveRefMods(body.refMods)
+    if (resolvedMods.unknown.length) {
+      return NextResponse.json(
+        { error: `${st('Ассетов нет в библиотеке')}: ${resolvedMods.unknown.join(', ')}` },
+        { status: 400 },
+      )
+    }
+    let refModsSkipped = false
+    if (resolvedMods.mods.length > 0 && !(await refmodNodesAvailable())) {
+      refModsSkipped = true
+      console.warn('[refine] ноды MiniMaxH3RefMod* не отвечают — ассеты в этот прогон не добавлены')
+    }
+    const refMods = refModsSkipped || resolvedMods.mods.length === 0
+      ? undefined
+      : resolvedMods.mods
+    if (refMods) {
+      console.log(`[refine] ассеты (RefMod): ${refMods.map((m) => `${m.id}@${m.strength.toFixed(2)}×${m.copies}`).join(', ')} — ${resolvedMods.tokens} токенов референсов`)
+    }
+    // (правка 1176) Подсказка из описаний ассетов (формат пакового prompt_hint).
+    // Идёт ТОЛЬКО в conditioning-промпт графа, в мету не пишется — иначе
+    // повторный рефайн рефайна наращивал бы подсказку слой за слоем.
+    // В legacy-режиме кусков (chunkJob) ассетов нет, значит и подсказки нет.
+    const refModHintText = refMods && body.refModHint !== false ? resolvedMods.hint : ''
+    if (refMods && body.chunkJob === true && resolvedMods.hint) {
+      console.warn('[refine] chunkJob: ассеты и их подсказка в этот тракт не подставляются')
+    }
 
     // (правка 483) LoRA из настроек — как в /api/comfy/generate: модель
     // получает их цепочкой customLoras (правка 1162: только пользовательские),
@@ -457,6 +499,14 @@ export async function POST(req: NextRequest) {
       // (правка 737) И на выход всегда муксится оригинальная дорожка
       // исходника (вместо перегенерированного звука) — тоже всегда.
       keep_original_audio: true,
+      // (правка 1178) Какие ассеты (RefMod) реально подмешаны в ЭТОТ рефайн.
+      // Сайдкар результата нужен, чтобы повторный рефайн (рефайн рефайна) и
+      // «Взять параметры с оригинала» брали их из меты, а не угадывали: пак
+      // тегов не пишет, так что других следов ассета в файле нет.
+      ...(refMods
+        ? { applied_refmods: refMods, applied_refmods_tokens: resolvedMods.tokens }
+        : {}),
+      ...(refModsSkipped ? { refmods_skipped: true } : {}),
       ...sparseMeta,
       ...loraMeta,
     }
@@ -650,6 +700,10 @@ export async function POST(req: NextRequest) {
           ...loraParams, // (правка 483)
           // (правка 509) Референсы от пользователя (файл с диска)
           ...(userRefImages.length > 0 && { refImages: userRefImages }),
+          // (правка 1175) ассеты (RefMod) — см. разбор выше
+          ...(refMods ? { refMods } : {}),
+          // (правка 1176) их текстовая подсказка — только вместе с самими ассетами
+          ...(refMods && refModHintText ? { refModHintText } : {}),
         }),
       )
       if (!run.ok) {
@@ -1047,6 +1101,10 @@ export async function POST(req: NextRequest) {
         outputSubfolder: outSub,
         // (правка 311) Картинки-рефы из меты исходника (с ролями)
         ...(refineRefImages.length > 0 && { refImages: refineRefImages }),
+        // (правка 1175) ассеты (RefMod) — тот же разбор, что в режиме «Целый»
+        ...(refMods ? { refMods } : {}),
+        // (правка 1176) текстовая подсказка из их описаний
+        ...(refMods && refModHintText ? { refModHintText } : {}),
       }),
     )
     if (!run.ok) {

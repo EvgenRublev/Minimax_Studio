@@ -1,0 +1,459 @@
+/**
+ * (правка 1175) Библиотека «Ассетов» (RefMod) — серверный слой.
+ *
+ * RefMod — это не LoRA и не обучение: один раз закодированный VAE референс
+ * (картинка или видео), сжатый до сетки латентов и сохранённый в
+ * `.safetensors` (~0.2–1.6 МБ). В генерации он едет по РОДНОЙ референс-цепочке
+ * H3 (`minimax_refs`), поэтому DiT смотрит на него во всех блоках, как на
+ * обычную reference-картинку, но стоит он в десятки раз дешевле токенов.
+ *
+ * Ноды, которые всё это делают, — вендорный пак
+ * `custom nodes/ComfyUI-MiniMaxH3Mod` (пин 54f93eb); он же регистрирует папку
+ * моделей `refmods` и сам пишет метаданные внутрь `.safetensors` (ключ
+ * `refmod_meta` в заголовке safetensors).
+ *
+ * Что здесь:
+ *  • каталог файлов: `<comfyCore>/models/refmods/` (с подпапками);
+ *  • наш индекс `data/refmods.json` — только то, чего в файле нет: тип
+ *    ассета (персонаж/локация/объект), превью, дата, статус «создаётся»;
+ *  • чтение заголовка safetensors без torch (нужен только JSON-заголовок) —
+ *    из него берём токены, режим и описание самого RefMod;
+ *  • чистое удаление (файл + превью + запись индекса).
+ */
+import fs from 'fs'
+import path from 'path'
+import { getAppConfig } from './app-config'
+
+/** Тип ассета — три пользовательских категории (не путать с concept_type пака). */
+export type AssetKind = 'person' | 'location' | 'object'
+
+export const ASSET_KINDS: AssetKind[] = ['person', 'location', 'object']
+
+/** Наш тип → concept_type пака (он пишется внутрь файла и используется его prompt_hint). */
+export function assetKindToConcept(kind: AssetKind): string {
+  if (kind === 'person') return 'identity'
+  if (kind === 'location') return 'background'
+  return 'generic'
+}
+
+export interface RefModAsset {
+  /** Имя как его видит ComfyUI: относительный путь в models/refmods без расширения. */
+  id: string
+  /** Показываемое имя. */
+  title: string
+  kind: AssetKind
+  description: string
+  /** Превью — имя файла в ComfyUI input/ (тузы отдаёт /api/comfyfile?type=input). */
+  preview: string
+  /**
+   * (правка 1180) Оригинал превью ДО кропа. Нужен, чтобы повторный кроп
+   * начинался с целой картинки, а не с уже обрезанной (та же семантика, что у
+   * картинок-референсов, правка 895).
+   */
+  previewSource: string
+  /** (правка 1180) Рамка кропа превью (0..1 от оригинала) или null — без кропа. */
+  previewCrop: AssetCrop | null
+  /** Файл ещё не появился на диске (джоб создания в очереди). */
+  building: boolean
+  /** Число токенов, которые ассет стоит сгенерированной последовательности. */
+  tokens: number
+  /**
+   * (правка 1176) Сколько референсов внутри ассета. Пак складывает несколько
+   * картинок в один файл-бандл (kind='bundle', format v5), и тогда токенов у
+   * ассета столько, сколько сумма по участникам — показываем это честно.
+   */
+  members: number
+  /** Режим извлечения: 'training' (сжатый) | 'encode' (полный) | '' если нечитаемо. */
+  mode: string
+  conceptType: string
+  size: number
+  mtime: number
+  createdAt: number
+  /** Файл есть на диске и заголовок читается. */
+  ok: boolean
+  /**
+   * (правка 1176) Сколько раз повторить референс этого ассета при подмешивании
+   * (вход `copies_i` загрузчика пака). Живёт в НАШЕМ индексе, а не в файле:
+   * пак читает copies из ноды, а не из safetensors. Держим внутри ассета, а не
+   * в списке референсов: повтор — свойство самого ассета («этот персонаж надо
+   * держать крепко»), а не конкретного прогона.
+   */
+  copies: number
+}
+
+/** Запись индекса (то, что храним мы, а не пак). */
+interface IndexEntry {
+  id: string
+  title?: string
+  kind?: AssetKind
+  description?: string
+  preview?: string
+  /** (правка 1180) см. RefModAsset.previewSource / previewCrop */
+  previewSource?: string
+  previewCrop?: AssetCrop
+  createdAt?: number
+  /** Помечено при старте джоба создания; снимается, когда файл появился. */
+  building?: boolean
+  copies?: number
+}
+
+/**
+ * (правка 1180) Рамка кропа превью — доли от оригинала (0..1). Тот же формат,
+ * что у `CropRect` в src/lib/crop.ts, но тип определён здесь: crop.ts —
+ * клиентский модуль (upload + toast), а это читает сервер.
+ */
+export interface AssetCrop {
+  x: number
+  y: number
+  w: number
+  h: number
+}
+
+/** Проверка рамки из запроса: клиенту не доверяем, режем по границам кадра. */
+export function clampAssetCrop(v: unknown): AssetCrop | null {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null
+  const o = v as Record<string, unknown>
+  const part = (x: unknown): number | null =>
+    typeof x === 'number' && Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : null
+  const x = part(o.x), y = part(o.y), w = part(o.w), h = part(o.h)
+  if (x === null || y === null || w === null || h === null) return null
+  // Кроп 20×20 px из 4K — мусор; превью от него не отличить от точки.
+  if (w < 0.02 || h < 0.02) return null
+  return { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) }
+}
+
+/**
+ * (правка 1180) Имя файла превью в ComfyUI input/: только basename. Превью
+ * уходит в <img src=/api/comfy/file?filename=…>, и путь с «../» сюда означал бы
+ * чтение произвольного файла чужим полем запроса.
+ */
+export function sanitizeInputName(name: unknown): string {
+  const s = String(name ?? '').split(/[\\/]/).pop() ?? ''
+  if (s === '.' || s === '..') return ''
+  return s.replace(/\u0000/g, '').slice(0, 300)
+}
+
+/** Диапазон повторов: 1 = обычно, 2-3 = держать крепче, больше — медленный прогон. */
+export const REFMOD_COPIES_MAX = 3
+export function clampAssetCopies(v: unknown): number {
+  const n = Number(v)
+  return Number.isFinite(n) ? Math.max(1, Math.min(REFMOD_COPIES_MAX, Math.round(n))) : 1
+}
+
+function indexFile(): string {
+  return path.join(process.cwd(), 'data', 'refmods.json')
+}
+
+/** Каталог RefMod внутри ядра ComfyUI (пак регистрирует ровно эту папку). */
+export function refmodsDir(): string {
+  const cfg = getAppConfig()
+  return path.join(cfg.comfyCore, 'models', 'refmods')
+}
+
+export function ensureRefmodsDir(): string {
+  const dir = refmodsDir()
+  try { fs.mkdirSync(dir, { recursive: true }) } catch { /* права/гонка — разберётся при чтении */ }
+  return dir
+}
+
+function readIndex(): IndexEntry[] {
+  try {
+    const raw = fs.readFileSync(indexFile(), 'utf-8')
+    const arr = JSON.parse(raw)
+    if (Array.isArray(arr)) return arr.filter((e) => e && typeof e.id === 'string')
+  } catch { /* нет файла — пустой индекс */ }
+  return []
+}
+
+function writeIndex(entries: IndexEntry[]): void {
+  try {
+    fs.mkdirSync(path.dirname(indexFile()), { recursive: true })
+    fs.writeFileSync(indexFile(), JSON.stringify(entries, null, 2), 'utf-8')
+  } catch { /* не критично: индекс восстановится из файлов */ }
+}
+
+export function getAssetIndexEntry(id: string): IndexEntry | undefined {
+  return readIndex().find((e) => e.id === id)
+}
+
+/** Создаёт/обновляет запись индекса (для меты, которой нет в файле). */
+export function upsertAssetIndex(id: string, patch: Partial<IndexEntry>): IndexEntry {
+  const all = readIndex()
+  const i = all.findIndex((e) => e.id === id)
+  const next: IndexEntry = { ...(i >= 0 ? all[i] : { id }), ...patch, id }
+  if (i >= 0) all[i] = next
+  else all.push(next)
+  writeIndex(all)
+  return next
+}
+
+export function removeAssetIndex(id: string): void {
+  writeIndex(readIndex().filter((e) => e.id !== id))
+}
+
+/**
+ * Имя файла, пригодное для ComfyUI и для папки моделей: без путей, без
+ * Windows-запретов, без пробелов по краям. Тот же алгоритм, что у LoRA.
+ */
+export function sanitizeAssetName(name: string): string {
+  const flat = String(name ?? '')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 80)
+  // (правка 1175) загрузчик пака отклоняет имя, если сегмент пути — «.» или «..»
+  // (защита от выхода за models/refmods), а safetensors-путь с конечной точкой
+  // вообще не находит файл. Точки по краям (и осевшие после среза на 80
+  // символах) снимаем, пустые сегменты убираем: имя обязано быть относительным,
+  // непустым и без путей.
+  return flat
+    .split('/')
+    .map((seg) => seg.replace(/^\.+/, '').replace(/\.+$/, ''))
+    .filter((seg) => seg.length > 0)
+    .join('/')
+}
+
+/**
+ * (правка 1175) Каталог RefMod внутри ядра ComfyUI (пак регистрирует ровно эту
+ * папку). Подкаталоги-исключения — те же, что у `_MOD_SKIP_DIRS` вендорного
+ * пака: загрузчик их не перечисляет, значит и мы не имеем права предлагать их
+ * как ассеты.
+ */
+const REFMOD_SKIP_DIRS = new Set(['graph_presets', '.git', '__pycache__'])
+
+/** Относительный путь к .safetensors внутри models/refmods (или null). */
+function walkRefmodFiles(dir: string, rel = ''): string[] {
+  const out: string[] = []
+  let names: string[]
+  try { names = fs.readdirSync(dir) } catch { return out }
+  for (const n of names.sort()) {
+    if (n.startsWith('.')) continue
+    const abs = path.join(dir, n)
+    const r = rel ? `${rel}/${n}` : n
+    let st: fs.Stats
+    try { st = fs.statSync(abs) } catch { continue }
+    if (st.isDirectory()) {
+      if (!REFMOD_SKIP_DIRS.has(n)) out.push(...walkRefmodFiles(abs, r))
+    } else if (n.toLowerCase().endsWith('.safetensors')) out.push(r)
+  }
+  return out
+}
+
+const MAX_HEADER_BYTES = 8 * 1024 * 1024 // заголовок RefMod — десятки КБ, не больше
+
+/**
+ * Читает метаданные RefMod из заголовка .safetensors (без torch).
+ * Пак кладёт JSON строкой в `__metadata__.refmod_meta`.
+ *
+ * (правка 1176) ВАЖНО про бандлы. Когда ассет собран из нескольких картинок в
+ * режиме «по отдельности» (image_refs='separate'), пак пишет ОДИН файл вида
+ * `kind: "bundle"` (format v5), а латент-размеры лежат НЕ в корне меты, а в
+ * каждом элементе массива `members`: `{latent_h, latent_w, latent_t}`. Старая
+ * читалка смотрела только в корень → u0442okaenou получался 0 у всех
+ * многoкартинных ассетов, и UI врал про цену прогона. Теперь: для бандла
+ * токены считаются как сумма по участникам, а concept_type/description/mode
+ * берутся из первого участника, где они непустые.
+ */
+export function readRefmodMeta(fullPath: string): {
+  ok: boolean
+  name?: string
+  kind?: string
+  conceptType?: string
+  description?: string
+  mode?: string
+  tokens: number
+  /** Сколько референсов-участников в бандле (1 у одиночного RefMod). */
+  members: number
+} {
+  const empty = { ok: false, tokens: 0, members: 0 }
+  let fd: number | null = null
+  try {
+    const size = fs.statSync(fullPath).size
+    if (size < 8) return empty
+    fd = fs.openSync(fullPath, 'r')
+    const lenBuf = Buffer.alloc(8)
+    if (fs.readSync(fd, lenBuf, 0, 8, 0) < 8) return empty
+    const headerLen = Number(lenBuf.readBigUInt64LE(0))
+    if (!Number.isFinite(headerLen) || headerLen <= 0 || headerLen > Math.min(MAX_HEADER_BYTES, size - 8)) return empty
+    const head = Buffer.alloc(headerLen)
+    if (fs.readSync(fd, head, 0, headerLen, 8) < headerLen) return empty
+    const header = JSON.parse(head.toString('utf-8')) as Record<string, unknown>
+    const meta = (header.__metadata__ || {}) as Record<string, unknown>
+    const raw = meta.refmod_meta ?? meta.audio_refmod_meta
+    if (typeof raw !== 'string') return { ok: true, tokens: 0, members: 0 }
+    const m = JSON.parse(raw) as Record<string, unknown>
+
+    // Формула токенов пака (core.py: H3RefMod.token_count): аудио = 2*T,
+    // иначе T * (H/2) * (W/2). Считаем по одному объекту латента.
+    const tokensOf = (o: Record<string, unknown>): number => {
+      const lh = Number(o.latent_h) || 0
+      const lw = Number(o.latent_w) || 0
+      const lt = Number(o.latent_t) || 0
+      const t = o.kind === 'audio' ? 2 * lt : lt * Math.floor(lh / 2) * Math.floor(lw / 2)
+      return Number.isFinite(t) ? t : 0
+    }
+    const strOf = (o: Record<string, unknown>, key: string): string | undefined =>
+      typeof o[key] === 'string' && (o[key] as string).trim() ? (o[key] as string) : undefined
+
+    const list: Record<string, unknown>[] = Array.isArray(m.members)
+      ? (m.members as unknown[]).filter((x): x is Record<string, unknown> => !!x && typeof x === 'object')
+      : []
+    if (list.length > 0) {
+      const tokens = list.reduce((sum, one) => sum + tokensOf(one), 0)
+      const pick = (key: string): string | undefined => {
+        const fromRoot = strOf(m, key)
+        if (fromRoot) return fromRoot
+        for (const one of list) { const v = strOf(one, key); if (v) return v }
+        return undefined
+      }
+      return {
+        ok: true,
+        name: strOf(m, 'name'),
+        kind: strOf(m, 'kind') || 'bundle',
+        conceptType: pick('concept_type'),
+        description: pick('description'),
+        mode: pick('mode'),
+        tokens,
+        members: list.length,
+      }
+    }
+
+    return {
+      ok: true,
+      name: strOf(m, 'name'),
+      kind: strOf(m, 'kind'),
+      conceptType: strOf(m, 'concept_type'),
+      description: strOf(m, 'description'),
+      mode: strOf(m, 'mode'),
+      tokens: tokensOf(m),
+      members: 1,
+    }
+  } catch {
+    return empty
+  } finally {
+    if (fd !== null) { try { fs.closeSync(fd) } catch { /* ignore */ } }
+  }
+}
+
+/** Полный путь к .safetensors ассета по его id (с защитой от выхода за каталог). */
+export function refmodPathById(id: string): string | null {
+  const clean = String(id ?? '').replace(/\\/g, '/').replace(/\.safetensors$/i, '')
+  if (!clean || clean.includes('..') || clean.startsWith('/')) return null
+  const dir = refmodsDir()
+  const abs = path.join(dir, `${clean}.safetensors`)
+  const rel = path.relative(dir, abs)
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null
+  return abs
+}
+
+/**
+ * (правка 1180) Живой ли файл превью в ComfyUI input/. Папку входа чистят
+ * (и сам ComfyUI, и «сбросить входы»), а карточка не имеет права показывать
+ * битую картинку или кроить то, чего нет: нет файла → превью считается
+ * сброшенным, и галерея честно показывает заглушку.
+ */
+function liveInputFile(name: unknown): string {
+  const n = sanitizeInputName(name)
+  if (!n) return ''
+  try {
+    return fs.existsSync(path.join(getAppConfig().inputDir, n)) ? n : ''
+  } catch {
+    return ''
+  }
+}
+
+/** Полный список ассетов: файлы на диске + наш индекс; «призраков» не показываем. */
+export function listRefMods(): RefModAsset[] {
+  const dir = refmodsDir()
+  const files = walkRefmodFiles(dir)
+  const index = new Map(readIndex().map((e) => [e.id, e]))
+  const out: RefModAsset[] = []
+
+  for (const relPath of files) {
+    const id = relPath.replace(/\.safetensors$/i, '')
+    const abs = path.join(dir, relPath)
+    let st: fs.Stats
+    try { st = fs.statSync(abs) } catch { continue }
+    const meta = readRefmodMeta(abs)
+    const entry = index.get(id)
+    // (правка 1180) пара «показываемый файл / оригинал до кропа» проверяется на
+    // диске целиком: если обрезанная копия пропала, а оригинал жив — показываем
+    // оригинал БЕЗ рамки кропа (кроить заново всё одно не из чего).
+    const shownFile = liveInputFile(entry?.preview)
+    const sourceFile = liveInputFile(entry?.previewSource)
+    const previewFile = shownFile || sourceFile
+    out.push({
+      id,
+      title: entry?.title || meta.name || path.basename(id),
+      kind: (entry?.kind && ASSET_KINDS.includes(entry.kind) ? entry.kind : 'object') as AssetKind,
+      description: entry?.description ?? meta.description ?? '',
+      preview: previewFile,
+      previewSource: sourceFile || shownFile,
+      previewCrop: shownFile && sourceFile ? clampAssetCrop(entry?.previewCrop) : null,
+      building: false,
+      tokens: meta.tokens,
+      members: meta.members,
+      mode: meta.mode ?? '',
+      conceptType: meta.conceptType ?? '',
+      size: st.size,
+      mtime: st.mtimeMs,
+      createdAt: entry?.createdAt ?? Math.round(st.birthtimeMs || st.mtimeMs),
+      ok: meta.ok,
+      copies: clampAssetCopies(entry?.copies ?? 1),
+    })
+  }
+
+  // Джобы, которые ещё не доехали до диска: показываем карточку «создаётся».
+  for (const entry of index.values()) {
+    if (out.some((a) => a.id === entry.id)) continue
+    if (!entry.building) continue // осиротевшая запись без файла — чистим ниже
+    out.push({
+      id: entry.id,
+      title: entry.title || path.basename(entry.id),
+      kind: (entry.kind && ASSET_KINDS.includes(entry.kind) ? entry.kind : 'object') as AssetKind,
+      description: entry.description ?? '',
+      preview: liveInputFile(entry.preview) || liveInputFile(entry.previewSource),
+      // (правка 1180) building-запись: превью пользователь мог выбрать и скроить
+      // ещё до того, как файл появился на диске
+      previewSource: liveInputFile(entry.previewSource) || liveInputFile(entry.preview),
+      previewCrop: liveInputFile(entry.preview) && liveInputFile(entry.previewSource)
+        ? clampAssetCrop(entry.previewCrop)
+        : null,
+      building: true,
+      tokens: 0,
+      members: 0,
+      mode: '',
+      conceptType: '',
+      size: 0,
+      mtime: 0,
+      createdAt: entry.createdAt ?? Date.now(),
+      ok: false,
+      copies: clampAssetCopies(entry.copies ?? 1),
+    })
+  }
+
+  // (аналог правки 89 для LoRA) мусорные записи индекса, у которых нет ни файла,
+  // ни статуса «создаётся», не копим.
+  const live = new Set(out.map((a) => a.id))
+  const pruned = readIndex().filter((e) => live.has(e.id))
+  if (pruned.length !== index.size) writeIndex(pruned)
+
+  return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+}
+
+/** Удаляет файл ассета (+ превью и запись индекса). */
+export function deleteRefMod(id: string): { ok: boolean; error?: string } {
+  const abs = refmodPathById(id)
+  if (!abs) return { ok: false, error: 'некорректное имя ассета' }
+  if (!fs.existsSync(abs)) {
+    removeAssetIndex(id)
+    return { ok: true }
+  }
+  try {
+    fs.rmSync(abs, { force: true })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+  removeAssetIndex(id)
+  return { ok: true }
+}

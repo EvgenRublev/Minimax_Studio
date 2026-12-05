@@ -111,8 +111,8 @@ InstallDir "$PROFILE\Minimax Studio"
 ; версии. VIProductVersion даёт числовую версию (её читает Windows),
 ; VIAddVersionKey — текстовые поля во вкладке «Подробно».
 ; При выпуске новой версии менять APP_VERSION здесь и OutFile выше.
-!define APP_VERSION "7.3.5"
-!define APP_VERSION4 "7.3.5.0"
+!define APP_VERSION "7.3.6"
+!define APP_VERSION4 "7.3.6.0"
 VIProductVersion "${APP_VERSION4}"
 VIFileVersion "${APP_VERSION4}"
 VIAddVersionKey /LANG=${LANG_RUSSIAN} "ProductName" "MiniMax H3 Studio"

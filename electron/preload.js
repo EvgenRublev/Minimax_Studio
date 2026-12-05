@@ -40,6 +40,13 @@ contextBridge.exposeInMainWorld('h3desktop', {
     ipcRenderer.on('h3:window-fullscreen-changed', handler)
     return () => ipcRenderer.removeListener('h3:window-fullscreen-changed', handler)
   },
+  // (правка 1178) «Сохранить стоп-кадр» из видеоплеера: data URL JPEG'а +
+  // предлагаемое имя → нативный диалог «Сохранить как» в main-процессе.
+  // Сохраняем КУДА ЗАХОЧЕТ пользователь, а не в папку студии.
+  saveImage: (payload) => ipcRenderer.invoke('h3:save-image', {
+    dataUrl: String((payload && payload.dataUrl) || ''),
+    name: String((payload && payload.name) || 'frame.jpg'),
+  }),
   // (правка 567) Панель «Консоль»: буфер вывода всех процессов приложения.
   console: {
     /** Полный накопленный лог (кольцевой буфер ~2 МБ). */

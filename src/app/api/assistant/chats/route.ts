@@ -27,10 +27,11 @@ interface Chat {
   title: string
   createdAt: number
   updatedAt: number
-  /** (правка 427) Режим чата ('generate' | 'extend' | 'controlnet' (правка 502));
-   *  необязателен — старые записи без него клиент трактует как 'generate'.
-   *  Поля сверх валидации сохраняются как есть (JSON round-trip). */
-  mode?: 'generate' | 'extend' | 'controlnet'
+  /** (правка 427) Режим чата ('generate' | 'extend' | 'controlnet' (правка 502)
+   *  | 'photo' (правка 1181)); необязателен — старые записи без него клиент
+   *  трактует как 'generate'. Поля сверх валидации сохраняются как есть
+   *  (JSON round-trip). */
+  mode?: 'generate' | 'extend' | 'controlnet' | 'photo'
   messages: ChatMessage[]
 }
 

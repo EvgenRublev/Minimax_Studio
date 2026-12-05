@@ -164,6 +164,16 @@ export interface H3VramPlanInput {
    * не вытесняется стримингом.
    */
   loraPatches?: number
+  /**
+   * (правка 1175) Сколько токенов в упакованную последовательность кладут
+   * ассеты (RefMod). RefMod едет по родной референс-цепочке H3, то есть его
+   * токены живут в последовательности В КАЖДОМ блоке DiT — как у обычной
+   * reference-картинки. До этой правки план считал sequence только по нашему
+   * клипу и про референсы вообще не знал (открытый пункт аудита VRAM-бюджетов),
+   * поэтому «рефайн частями» на 12 ГБ с кучей ассетов мог упираться в OOM там,
+   * где план обещал запас.
+   */
+  refTokens?: number
   /** false — не предлагать временные окна (настройка пользователя). */
   autoWindow?: boolean
 }
@@ -184,6 +194,10 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   // материализует плотные bf16-копии, которые DynamicVRAM не вытесняет.
   const loraPatches = Math.max(0, Math.min(LORA_PATCH_COUNT_CAP, Math.round(Number(input.loraPatches) || 0)))
   const loraPatchGb = loraPatches * LORA_PATCH_GB_PER_LORA
+  // (правка 1175) Токены ассетов (RefMod) прибавляются к последовательности:
+  // референс живёт в упакованной секвенции в каждом блоке, как и кадры клипа.
+  const refTokens = Math.max(0, Math.round(Number(input.refTokens) || 0))
+  const seqWithRefs = (w: number, h: number, frames: number) => seqFor(w, h, frames) + refTokens
   const budgetGb = Math.max(
     MIN_BUDGET_GB,
     effectiveVram - reserveGb - headroomGb - STREAM_OVERHEAD_GB - loraPatchGb,
@@ -196,7 +210,12 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   }
 
   const frames = framesForDuration(Math.max(1, Number(input.seconds) || 5))
-  const fullSeq = seqFor(input.width, input.height, frames)
+  const fullSeq = seqWithRefs(input.width, input.height, frames)
+  if (refTokens > 0) {
+    notes.push(
+      `ассеты (RefMod) добавляют ${refTokens} токенов референсов в последовательность каждого блока`,
+    )
+  }
 
   // Размеры кусков — те же функции, что использует шаблон (один источник истины).
   let tokenChunk = boundedTokenChunk(vramGb, fullSeq, input.tokenChunk)
@@ -231,7 +250,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
     for (let sec = maxSeconds; sec >= MIN_WINDOW_SECONDS; sec--) {
       const geo = h3WindowGeometry(sec)
       if (geo.context_length >= frames) continue
-      const seq = seqFor(input.width, input.height, geo.context_length)
+      const seq = seqWithRefs(input.width, input.height, geo.context_length)
       const chunk = boundedTokenChunk(vramGb, seq, input.tokenChunk)
       const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb)
       const est = estimatePeak(seq, input.bounded, chunk, input.bounded ? Math.max(8, chunks) : chunks)

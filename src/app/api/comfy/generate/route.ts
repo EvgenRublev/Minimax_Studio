@@ -4,6 +4,10 @@ import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { submitVideo, uploadImage, uploadExtenderRef, COMFY_URL } from '@/lib/comfy/minimax-h3-client'
+// (правка 1175) Ассеты (RefMod): разбор выбора + проверка нод пака.
+import { resolveRefMods } from '@/lib/refmod-select'
+import { appendRefModHint } from '@/lib/comfy/refmod-graph'
+import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
 import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { readStaged, deleteStaged } from '@/lib/staging'
@@ -21,7 +25,7 @@ import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists } from '@/lib/model-downloader'
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164)
+import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, PHOTO_DURATION_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
@@ -78,6 +82,11 @@ export async function POST(req: NextRequest) {
       vramTotalGb?: number | null
       /** (правка 1131) Авто-временные окна в «Генерации» (default true). */
       autoContextWindows?: boolean
+      /**
+       * (правка 1176) Дописывать ли в промпт подсказку из описаний ассетов
+       * (format пакового prompt_hint). undefined/true — дописывать, false — нет.
+       */
+      refModHint?: boolean
     }) | null
 
     if (!body) {
@@ -88,6 +97,38 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Prompt is required.' }, { status: 400 })
     }
 
+    // (правка 1181) «Изображения» идут по тому же тракту, что и «Генерация»:
+    // картинка = один кадр короткого клипа (модель H3 не умеет меньше 5, сетка
+    // 17n+5; сейчас клип 22 кадра — правка 1186).
+    // Нормализация ДО валидации длительности — служебная длительность картинки
+    // (22/24 с) ниже пользовательского минимума в 1 с, и ниже неё считать кадры
+    // должен именно шаблон.
+    if (body.photoMode === true) {
+      body.duration = PHOTO_DURATION_SECONDS
+      body.loop = false
+      body.autoContextWindows = false
+      body.contextWindow = undefined
+      // (правка 1181) живое превью НЕ глушим: узел '46:19c' берёт кадры клипа —
+      // при 22 кадрах превью лезет целиком, карточка превью в сетке картинок
+      // работает. Режим цепочки (текст/референсы) — обычный; кадры и продление
+      // не при чём.
+      // (правка 1190) Пайплайн в картинках ВСЕГДА двухпроходный: однопроходного
+      // («Драфт») режима в режиме нет ни в UI, ни здесь — иначе старый клиент
+      // или ручной вызов API получил бы черновой PNG.
+      body.pipeline = 'full'
+      if (body.mode === 'flf' || body.mode === 'extend') body.mode = 'ref'
+      // (правка 1190) в режиме «Текст» картинок не должно быть ни референсов, ни
+      // ассетов: чистим вход, чтобы выбор, оставшийся в сторе (или присланный
+      // вручную), не поехал в граф.
+      if (body.mode !== 'ref') {
+        body.refImages = []
+        body.refImagesBase64 = []
+        body.refVideos = []
+        body.refMods = undefined
+        body.refModHint = undefined
+      }
+    }
+
     // (правка 1047) Строгая валидация числовых и структурных полей. Без неё
     // прямой вызов API мог уронить построение воркфлоу (500) или поставить в
     // ComfyUI задачу на миллиарды кадров: duration уходил в framesForDuration
@@ -96,7 +137,9 @@ export async function POST(req: NextRequest) {
     // (frames_maximum 719 ≈ 30 с на сетке 17n+5; запас +17 кадров на снап).
     const MAX_GEN_FRAMES = 719 + 17
     const durationSec = Number(body.duration ?? 5)
-    if (!Number.isFinite(durationSec) || durationSec < 1 || framesForDuration(durationSec) > MAX_GEN_FRAMES) {
+    // (правка 1181) нижняя граница 1 с — пользовательская; в «Изображениях»
+    // длительность служебная (22 кадра = 22/24 с, правка 1186).
+    if (!Number.isFinite(durationSec) || (body.photoMode !== true && durationSec < 1) || framesForDuration(durationSec) > MAX_GEN_FRAMES) {
       return NextResponse.json(
         { error: st("Недопустимая длительность: {{p1}} (разрешено 1–30 с)", { p1: String(body.duration) }) },
         { status: 400 },
@@ -113,6 +156,24 @@ export async function POST(req: NextRequest) {
         && (!Array.isArray(body.refVideos) || body.refVideos.some((v) => !v || typeof v.path !== 'string'))) {
       return NextResponse.json({ error: st("refVideos — массив объектов с полем path") }, { status: 400 })
     }
+    // (правка 1175) Ассеты (RefMod). Имена сверяются с диском ЗДЕСЬ: нода
+    // MiniMaxH3RefModsLoader валидирует их по своему списку и на неизвестном
+    // имени роняет ВЕСЬ промпт с HTTP 400 (урок правки 901). Если пака нод нет
+    // в текущем ядре (откатное 0.33), ассеты молча снимаются — граф уходит
+    // ровно прежний, а клиент получает флаг и честно пишет подсказку.
+    const resolvedMods = resolveRefMods(body.refMods)
+    if (resolvedMods.unknown.length) {
+      return NextResponse.json(
+        { error: `${st("Ассетов нет в библиотеке")}: ${resolvedMods.unknown.join(', ')}` },
+        { status: 400 },
+      )
+    }
+    let refModsSkipped = false
+    if (resolvedMods.mods.length > 0 && !(await refmodNodesAvailable())) {
+      refModsSkipped = true
+      console.log('[refmod] ноды MiniMaxH3RefMod* не отвечают в /object_info — ассеты в этот прогон не добавлены')
+    }
+    body.refMods = refModsSkipped ? undefined : resolvedMods.mods
     if (body.mode === 'extend') {
       const clips = body.extendClips ?? []
       if (!Array.isArray(clips) || clips.length === 0 || clips.length > 64) {
@@ -487,6 +548,17 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    // (правка 1176) Подсказка из описаний ассетов — в том же формате, что у
+    // пакового выхода prompt_hint («identity: …; background: …»). Делается ПОСЛЕ
+    // capture promptForMeta и триггеров LoRA: в мету уходит чистый промпт, иначе
+    // «Повторить генерацию» дописывал бы подсказку поверх уже дописанного.
+    // Флаг refModHint=false выключает текст, когда пользователь хочет держать
+    // промпт своим.
+    if (!refModsSkipped && body.refModHint !== false && resolvedMods.hint) {
+      body.prompt = appendRefModHint(body.prompt, resolvedMods.hint)
+      console.log(`[refmod] подсказка в промпте: ${resolvedMods.hint.slice(0, 120)}`)
+    }
+
     // Diffusion model: inject from config if set (правка 45).
     // (правка 89) Файл мог быть удалён с диска после выбора — проверяем
     // существование, иначе шаблон падает на UNETLoader с отсутствующим файлом.
@@ -561,6 +633,9 @@ export async function POST(req: NextRequest) {
     body.vramTotalGb = vramGb
     // (правка 1133) Живое превью — общая настройка из config.ini ([ui] live_preview).
     // false: шаблон не ставит узлы превью, сэмплеры берут модель напрямую.
+    // (правка 1181) В «Изображениях» превью тоже работает: '46:19c' берёт
+    // min(кадры клипа, бюджет), то есть 5 кадров вместо 8 — узел не просит
+    // больше, чем есть.
     body.previewEnabled = cfg.livePreview
 
     // (правка 1131) VRAM-план: прогноз пика pass 2 и, если клип не влезает,
@@ -571,6 +646,7 @@ export async function POST(req: NextRequest) {
     // номерам кадров — окна их не проверяли).
     const allowAutoWindow = body.mode !== 'extend' && body.mode !== 'flf'
       && body.loop !== true && body.autoContextWindows !== false
+      && body.photoMode !== true // (правка 1186) клип картинки (22 кадра) окнами не режется
     // (правка 1171) Считаем, сколько LoRA реально сядет в граф: пользовательские
     // (уже отфильтрованные «призраков»/битых) + refiner, если сила > 0. Патч
     // поверх int8-весов стоит резидентной VRAM, и без этого план недооценён.
@@ -588,6 +664,9 @@ export async function POST(req: NextRequest) {
       ffChunks: body.chunkFFChunks,
       autoWindow: allowAutoWindow,
       loraPatches: loraPatchCount,
+      // (правка 1175) Токены ассетов: RefMod едет по родной ref-цепочке, т.е.
+      // его токены живут в последовательности каждого блока DiT.
+      refTokens: refModsSkipped ? 0 : resolvedMods.tokens,
     })
     console.log(formatH3VramPlan(vramPlan))
     if (vramPlan.window) {
@@ -660,6 +739,12 @@ export async function POST(req: NextRequest) {
       // genParamsMap, и оно уходит в сайдкар: метаданные показывают лору только
       // тогда, когда она реально была в графе.
       applied_refiner_detail: body.refinerLoraStrength ?? 0,
+      // (правка 1175) сколько ассетов реально села в граф и сколько токенов они
+      // стоят; skipped = ядро без пака RefMod (откатное 0.33) — UI честно
+      // предупреждает, что ассеты в этом прогоне не участвовали.
+      applied_refmods: refModsSkipped ? [] : resolvedMods.mods,
+      refmods_skipped: refModsSkipped,
+      refmods_tokens: refModsSkipped ? 0 : resolvedMods.tokens,
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)

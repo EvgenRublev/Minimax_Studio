@@ -294,6 +294,36 @@ export function unusedRefTags(
 }
 
 /**
+ * (правка 1179) Вычистить метки, которые ссылаются на несуществующие референсы
+ * (номер больше числа прикреплённых активов вида). Нужно как действие в тосте
+ * «В промпт»: слабая модель упорно ставит <Picture 1>, когда картинок-рефов нет
+ * вовсе (в прогоне только ассеты), а генерация такой промпт отклоняет.
+ * Метки существующих видов не трогаем; `<Subject N>` тоже — его значение
+ * определяет `subject_definitions`, а не счётчик картинок.
+ */
+export function stripDanglingTags(
+  prompt: string,
+  counts: { Picture: number; Video: number; Audio: number },
+): string {
+  if (!prompt) return ''
+  const stripped = prompt.replace(
+    /<(Picture|Video|Audio)\s+(\d+)\s*>/gi,
+    (all, kind: string, num: string) => {
+      const key = (kind[0].toUpperCase() + kind.slice(1).toLowerCase()) as keyof typeof counts
+      const n = parseInt(num, 10)
+      return n >= 1 && n > (counts[key] ?? 0) ? '' : all
+    },
+  )
+  // После вырезанных тегов остаются двойные пробелы и « .» на месте слова —
+  // причёсываем построчно, структуру полей H3 (переносы) не трогаем.
+  return stripped
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([,.;:!?])/g, '$1')
+    .replace(/[ \t]+$/gm, '')
+    .trim()
+}
+
+/**
  * Извлечь вставляемый H3-промпт из ответа ассистента (правка 34):
  * 1) содержимое fence-блока — ровно между ```text и ```, т.е. обрезка
  *    ПО ЗАКРЫВАЮЩЕМУ FENCE, а не до конца строки; (правка 823) только если

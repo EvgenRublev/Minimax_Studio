@@ -24,13 +24,21 @@ import { create } from 'zustand'
 import { toast } from 'sonner'
 import { useAssistantChats, type AssistantChatMessage, type AssistantChatMode } from './assistant-chats-store'
 import { useGenStore } from './gen-store'
-import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS } from './comfy/minimax-h3-template' // (правка 1096)
+import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS, PHOTO_FRAMES, PHOTO_DURATION_SECONDS } from './comfy/minimax-h3-template' // (правка 1096, 1186)
 import { useControlNetTarget } from './controlnet-target-store' // (правка 502)
+import { usePhotoStore } from './photo-store' // (правка 1181) чат вкладки «Изображения»
+// (правка 1178) Ассеты (RefMod), прикреплённые в полосе «Ассеты»: ассистент
+// обязан видеть их так же, как референсы — список + digest по превью ассета.
+import { useRefModSelection, type RefModMode } from './refmod-selection-store'
+import { useRefModLibrary } from './refmods-store'
 import { H3_SPEC_A, H3_SPEC_B, H3_SPEC_EXTEND } from './h3-prompt-spec'
 import {
+  buildAssetSet,
   buildReferenceSet,
   describeRefsChange,
   serializeRefSnapshot,
+  type AssistantAssetEntry,
+  type AssistantAssetSource,
   type AssistantRefEntry,
   type AssistantRefInput,
 } from './assistant-refs'
@@ -64,6 +72,37 @@ export interface LlmStatusResp {
  */
 const HISTORY_LIMIT = 200
 
+/**
+ * (правка 1178) Блок «ПРИКРЕПЛЁННЫЕ АССЕТЫ (RefMod)» — один и тот же текст для
+ * чата «Генерации» и (правка 1181) чата «Изображений»: полоса ассетов на обеих
+ * вкладках одна и та же по механике, отличается только выбор (byMode.generate /
+ * byMode.photo). Разносило бы формулировки — модель в одном режиме читала бы
+ * другие правила про теги.
+ * (правка 1179) Номера в тексте блока НЕ печатаем: строка вида «Asset 1 = …»
+ * слабая модель читает как ещё один тег и начинает ставить <Picture 1> /
+ * <Asset 1>. Ассет называем только именем.
+ */
+function buildAssetsBlock(assets: AssistantAssetEntry[], noPictureRefs: boolean): string {
+  if (assets.length === 0) return ''
+  const assetKindRu = (k: string): string =>
+    k === 'location' ? 'локация' : k === 'object' ? 'предмет' : 'персонаж'
+  return (
+    '\n=== ПРИКРЕПЛЁННЫЕ АССЕТЫ (RefMod — внешность/локация/предмет латентом) ===\n' +
+    assets.map((a) =>
+      `  АССЕТ «${a.name}» (${assetKindRu(a.assetKind)}, сила ${Math.round(a.strength * 100)}%)` +
+      (a.description ? ` — ${a.description}` : ''),
+    ).join('\n') + '\n' +
+    'Это НЕ картинки-референсы: ассет подмешан в генерацию латентом, и DiT смотрит на него во всех слоях — внешность/материалы/пространство уже заданы им.\n' +
+    '1) У ассетов НЕТ и НЕ МОЖЕТ БЫТЬ тегов: любая метка для ассета в промпте (<Asset 1>, <Picture 1>, <Subject 1> «для» ассета) — ОШИБКА. Ассеты не занимают и не сдвигают <Picture N>/<Video N>/<Audio N>: метки берутся ТОЛЬКО из блока «ПРИКРЕПЛЁННЫЕ РЕФЕРЕНСЫ» выше.\n' +
+    (noPictureRefs
+      ? '1a) ⚠️ Прямое следствие: картинок-референсов в этом прогоне НЕТ, поэтому <Picture 1> и любые другие <Picture N> в промпте писать НЕЛЬЗЯ — даже если кажется, что «раз есть визуальный материал, значит есть и тег». Материал ассета — латент, тега у него нет.\n'
+      : '') +
+    '2) Не проси «добавить картинку персонажа/локации», если он уже есть среди ассетов: он уже в прогоне; просят убрать или заменить — скажи снять галочку/удалить строку в полосе «Ассеты».\n' +
+    '3) Описывай сцену СОГЛАСОВАННО с ассетом (внешность из его описания/визуального описания ниже), но не пересказывай ассет в каждом шоте: его держит латент, тексту достаточно не противоречить.\n' +
+    '4) Если включено «Дописать описания ассетов в промпт», студия дописывает их сама — дублировать их текст в своём промпте не нужно.'
+  )
+}
+
 /** System prompt: compact OFFICIAL H3 spec + live session context.
  * (правка 168) Контекст генерации (режим, рефы, кадры, длительность) модель
  * видит АВТОМАТИЧЕСКИ и всегда ТЕКУЩИЙ — без ручных действий, как раньше.
@@ -96,12 +135,20 @@ async function buildSystemMessage(
   // менял рефы, промпт перечислял новый набор, а файлы прикреплялись старые
   // (ровно тот класс бага, что закрывала правка 823).
   refs: AssistantRefEntry[] = [],
+  // (правка 1178) Тот же принцип для ассетов (RefMod): список собирает
+  // вызывающий код, и ОДИН он же уходит в промпт и в payload `refModAssets`.
+  assets: AssistantAssetEntry[] = [],
 ): Promise<string> {
   // (правка 427) extend-чат — свой контекст (клипы, extend-рефы, мета исходника).
   if (chatMode === 'extend') return buildExtendSystemMessage(videoVisionOn, signal, refs)
   // (правка 502) controlnet-чат — свой контекст (контрольное видео,
   // refImages вкладки «ControlNet», параметры контроля).
   if (chatMode === 'controlnet') return buildControlNetSystemMessage(videoVisionOn, refs)
+  // (правка 1181) photo-чат — своя картинка контекста: это не видео, и модель
+  // обязана это понимать, иначе она пишет движение/тайминг/звук, которые в PNG
+  // не попадают, и просит метки <Video N>/<Audio N>, которых в режиме нет.
+  // `videoVisionOn` сюда не передаётся: видео-референсов в режиме картинок нет.
+  if (chatMode === 'photo') return buildPhotoSystemMessage(refs, assets)
   const v = useGenStore.getState().video
   const mode = v.mode // (правка 150) 'ref' | 't2v' | 'flf' | 'extend'
   // (правка 912) минимум 1 с (24 кадра при 24 fps): короче — не генерируем
@@ -121,7 +168,21 @@ async function buildSystemMessage(
   //              противоречивые указания «ФОРМАТ A» + «переключись на
   //              Референсы»).
   const isExtendMode = mode === 'extend'
-  const H3_SPEC = isExtendMode ? H3_SPEC_A : mode === 'ref' ? H3_SPEC_B : H3_SPEC_A
+  // (правка 1179) Спекку выбираем по ФАКТУ прикреплённых референсов, а не по
+  // режиму формы. Раньше режим «Референсы» без единой картинки-рефа (у
+  // пользователя в прогоне были только два ассета) получал FORMAT B: её примеры
+  // (`subject_definitions: <Subject 1> … <Picture 1>`) модель честно копировала
+  // и ставила <Picture 1>, которого нет. Тот же класс бага, что правка 717
+  // закрыла для режима «Продление».
+  // Условие ровно то же, что у FORMAT-B ветки attachedBlock ниже (entries.length
+  // > 0 && mode === 'ref') — иначе промпт получает противоречие «спека B» +
+  // «референсов НЕТ, формат A».
+  const entriesForSpec = refs
+  const H3_SPEC = isExtendMode
+    ? H3_SPEC_A
+    : mode === 'ref' && entriesForSpec.length > 0
+      ? H3_SPEC_B
+      : H3_SPEC_A
 
   // (правка 823) Системный промпт перечисляет РОВНО те референсы, что уйдут
   // на провод: единый сборщик с REF_LIMITS (раньше здесь были ВСЕ v.refs без
@@ -375,6 +436,16 @@ async function buildSystemMessage(
       '3) СВЕТ И ЗВУК: постоянные на всём протяжении клипа — ровный эмбиент без нарастания («swells / builds up / fades in») и без разовых ударов.'
     : ''
 
+  // (правка 1178) Ассеты (RefMod) — то, что модель держит латентом, но раньше
+  // не видела даже списком: полоса «Ассеты» есть, а в контексте ассистента их
+  // не было, и он писал промпт так, будто персонажа/локации в прогоне нет.
+  // Ключевое отличие от референсов: тегов у пака нет («RefMod currently has no
+  // <Name> trigger parser»), поэтому ассеты НЕ занимают слоты <Picture N> и
+  // помечать их в промпте нельзя — за это модель получает отдельный блок и
+  // отдельную же ветку на сервере (дайджест превью как у референсов).
+  const noPictureRefs = images.length === 0
+  const assetsBlock = buildAssetsBlock(assets, noPictureRefs)
+
   return `${H3_SPEC}
 
 === SESSION CONTEXT ===
@@ -383,7 +454,7 @@ async function buildSystemMessage(
 
 === РЕЖИМ И РЕФЕРЕНСЫ ===
 ${attachedBlock}
-${anchorBlock}${audioAnchorBlock}
+${assetsBlock}${anchorBlock}${audioAnchorBlock}
 ${honestyBlock}
 ${cinematicBlock}
 ${guide3dBlock}
@@ -682,6 +753,93 @@ ${rulesBlock}
 Промпт — ОДИН \`\`\`text fence (FORMAT B), на английском. Русская заметка до fence — ОК.
 ${direct ? 'Главная связка: новый вид — из запроса и <Picture N>; анимация, тайминг и камера — из <Video 1>.' : 'Перед промптом перечитывай ТЕКУЩИЙ список референсов выше.'}`
 }
+/**
+ * (правка 1181) Системный промпт чата вкладки «Изображения».
+ *
+ * Отличие от «Генерации» не в цепочке (та же Ref2VA/t2v), а в ВЫВОДЕ: студия
+ * сохраняет ОДИН КАДР короткого 22-кадрового клипа (модель H3 не умеет
+ * один кадр, сетка 17n+5) как PNG. Ассистент обязан это знать, иначе пишет то, что в
+ * картинку физически не попадает: таймкоды, второй шот, движение камеры,
+ * смену позы по ходу клипа, звук и реплики; и требует метки <Video N>/
+ * <Audio N>, которых в режиме картинок не бывает.
+ */
+function buildPhotoSystemMessage(
+  refs: AssistantRefEntry[] = [],
+  assets: AssistantAssetEntry[] = [],
+): string {
+  const p = usePhotoStore.getState()
+  const images = refs.filter((e) => e.kind === 'image' && e.trigger.startsWith('Picture'))
+  // Спека — по ФАКТУ прикреплённых картинок (тот же принцип, что правка 1179
+  // для «Генерации»): FORMAT B без единой картинки даёт модели примеры
+  // «<Subject 1> … <Picture 1>», которых в прогоне нет.
+  const H3_SPEC = images.length > 0 ? H3_SPEC_B : H3_SPEC_A
+  // Соотношение кадра важно: композицию надо подбирать под него.
+  const dims = p.resolution.match(/(\d+)\s*x\s*(\d+)/i)
+  const canvas = p.freeResolution
+    ? `${(p.finalResolution || 0.7).toFixed(2)} МП, соотношение ${dims ? dims[1] + ':' + dims[2] : p.resolution}`
+    : p.resolution
+
+  const lines: string[] = []
+  lines.push('⚠️ РЕЖИМ ГЕНЕРАЦИИ: «Изображения» (photo). Результат — ОДНА СТАТИЧНАЯ КАРТИНКА (PNG), а не видео.')
+  lines.push(
+    `Как это устроено: модель H3 всегда рисует короткий клип (${PHOTO_FRAMES} кадров, ≈${PHOTO_DURATION_SECONDS.toFixed(2)} с), а студия берёт из него ОДИН КАДР (ПЕРВЫЙ — он стабильнее: к концу короткого клипа поза и фон «плывут») и сохраняет его PNG-файлом. Поэтому промпт описывает ОДИН ЗАСТОЙШИЙ КАДР, а не видео и не варианты:`,
+  )
+  lines.push(
+    'ЧТО В КАРТИНКУ НЕ ПОПАДАЕТ (не пиши этого):\n' +
+    '  • таймкоды, второй/третий шот, склейки, «then / after that / cuts to» — шот ровно один, [Shot 1];\n' +
+    `  • движение камеры и перемещения персонажей по кадру, смена позы и плана по ходу клипа (${PHOTO_DURATION_SECONDS.toFixed(1)} с всё равно теряется). Ракурс и крупность задавай ОДИН раз и словами статичной камеры («camera held at eye level, medium shot»);\n` +
+    '  • длительность и ритм монтажа;\n' +
+    '  • реплики, диалоги и <d>…</d>, звуки и музыку: в PNG звук не сохраняется. Поля overall_soundscape/non_diegetic_music заполни кратко (ambient / N/A), но не разворачивай звуковую сцену в описание кадра.',
+  )
+  lines.push(
+    'ЧТО ПИСАТЬ: композицию кадра и её иерархию (что на переднем плане, что в фоне) · крупность и ракурс · объект/персонажа (поза, внешность, одежда, материал, мимика) · окружение и реквизит · свет (источник, характер, тени) · цвет и стиль (медиа: фото/живопись/3 рендер/аниме) · микро-детали фактуры. Дозволено одно статичное «дыхание сцены» (ветер в волосах, дым, блик) — оно не ломает кадр.',
+  )
+  lines.push(`Кадр: ${canvas}. Композицию и кадрирование подбирай под это соотношение.`)
+  lines.push(`Режим цепочки: ${p.mode === 'ref' ? 'Референсы (Ref2VA) — картинки и ассеты доступны' : 'Текст (t2v) — референсов и ассетов НЕТ, только текстовое описание'}; качество: всегда два прохода (черновик в меньшем разрешении → детализация до цели).`)
+
+  // ── ПРИКРЕПЛЁННЫЕ РЕФЕРЕНСЫ ──
+  lines.push('')
+  lines.push('=== ПРИКРЕПЛЁННЫЕ РЕФЕРЕНСЫ (available references) ===')
+  if (images.length) {
+    lines.push(`Изображения-референсы (сейчас: ${images.length}). Ты получаешь визуальное описание (digest) каждого файла по самому файлу:`)
+    images.forEach((r, i) => {
+      lines.push(`  <Picture ${i + 1}> = ${r.name}${r.intent && r.intent !== 'identity' ? ` (используется как: ${r.intent})` : ''}`)
+    })
+    lines.push(`Существующие метки — ровно: ${images.length === 1 ? '<Picture 1>' : `<Picture 1>…<Picture ${images.length}>`}. Номеров вне этого диапазона НЕТ; каждый референс обязан встретиться в промпте хотя бы один раз (<Subject i> привязан к <Picture i>).`)
+    lines.push('КАЖДЫЙ прикреплённый референс — своей меткой: создай <Subject N> в subject_definitions, привяжи к <Picture N> и упомяни в описании кадра.')
+  } else {
+    lines.push('Изображений-референсов НЕТ → метки <Picture N> и <Subject N> ЗАПРЕЩЕНЫ. Внешность, одежду, локацию и стиль описывай словами (FORMAT A).')
+  }
+  lines.push('АУДИО- и ВИДЕО-РЕФЕРЕНСОВ В ЭТОМ РЕЖИМЕ НЕТ → метки <Video N> и <Audio N> ЗАПРЕЩЕНЫ: в режиме картинок они неоткуда возьмутся и уйдут в никуда. Голоса и реплики не пиши вовсе.')
+
+  // ── ПРАВКА ГОТОВОЙ КАРТИНКИ ──
+  lines.push('')
+  lines.push('=== ПРАВКА ГОТОВОЙ КАРТИНКИ ===')
+  lines.push('Правка делается НЕ ключевым кадром, а референсом: пользователь жмёт «Править» на карточке картинки — PNG попадает в референсы и становится <Picture N>, а промпт подставляется из оригинала. Поэтому на просьбу «поменяй фон/одежду/свет» давай ПЕРЕПИСАННЫЙ ПРОМПТ ЦЕЛИКОМ с теми же метками <Picture N> и всеми остальными деталями прежними — меняй только то, о чём просят. Не говори «режим правки недоступен» и не предлагай другой инструмент.')
+
+  const assetsBlock = buildAssetsBlock(assets, images.length === 0)
+
+  const rulesBlock =
+    '\n=== ПРАВИЛА РЕЖИМА «ИЗОБРАЖЕНИЕ» ===\n' +
+    `1) ОДИН кадр: [Shot 1], без склеек, без таймкодов, без «then/cuts to». Формат — ${images.length ? 'FORMAT B (Ref2VA), первое поле subject_definitions' : 'FORMAT A (три поля)'}.\n` +
+    (images.length
+      ? '2) Каждое прикреплённое изображение — своей меткой <Picture N> (создай <Subject N>, привяжи к <Picture N>) и упомяни его в описании кадра. Меток вне списка выше не существует.\n'
+      : '2) Референсов нет — FORMAT A, любые метки <Picture N>/<Subject N> запрещены.\n') +
+    '3) Статика: никаких описаний движения камеры и персонажей, смены плана и позы по ходу клипа — сохраняется ОДИН кадр (сейчас последний). Движение в промпте вредит: оно размывает кадр.\n' +
+    '4) Звук не сохраняется: overall_soundscape/non_diegetic_music — кратко (ambient/N/A); <d>…</d>, диалоги и <Audio N> не писать.\n' +
+    '5) ЧЕСТНОСТЬ: список референсов выше — источник правды о том, что на них изображено; деталей, которых на них нет, референсам не приписывай, но окружение, свет, фон и новые элементы придумывай сам (см. «Референсы и творческое дополнение»).\n' +
+    '6) Этот чат независим: сообщений других чатов ты не видишь, режим «Генерация»/«ControlNet» здесь не участвует. Вложения из чата — только для описания, это НЕ референсы: НИКОГДА не помечай их <Picture N>. Текущий список выше — ТЕКУЩЕЕ состояние вкладки «Изображения».'
+
+  return `${H3_SPEC}
+
+=== SESSION CONTEXT (ИЗОБРАЖЕНИЕ) ===
+${lines.join('\n')}
+${assetsBlock}${rulesBlock}
+
+Промпт — ОДИН \`\`\`text fence, на английском. Русская заметка до fence — ОК.
+Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай.`
+}
+
 /** Ensure roles alternate: merge consecutive same-role, and ensure first is user.
  *  Merge, NOT replace: два подряд user-сообщения появляются, когда прошлый
  *  запрос упал без ответа (409/503/сеть) — при замене терялся первый вопрос
@@ -752,6 +910,7 @@ function numberSelectionHint(msgs: AssistantChatMessage[], n: number): string | 
 function collectRefInput(): AssistantRefInput {
   const v = useGenStore.getState().video
   const cn = useControlNetTarget.getState()
+  const ph = usePhotoStore.getState() // (правка 1181)
   return {
     mode: v.mode,
     refs: v.refs.map((r) => ({
@@ -793,6 +952,17 @@ function collectRefInput(): AssistantRefInput {
         kind: 'image' as const,
       })),
     },
+    // (правка 1181) Вкладка «Изображения»: свои картинки-референсы и свой режим
+    // (Тект/Референсы). Правка готовой картинки идёт этим же списком — PNG
+    // результата копируется в input/ и становится <Picture N>.
+    photo: {
+      mode: ph.mode,
+      refs: ph.refs.map((r) => ({
+        path: r.path,
+        name: r.name,
+        kind: 'image' as const,
+      })),
+    },
   }
 }
 
@@ -805,6 +975,52 @@ function collectRefInput(): AssistantRefInput {
  */
 function getReferences(chatMode: AssistantChatMode = 'generate'): AssistantRefEntry[] {
   return buildReferenceSet(collectRefInput(), chatMode)
+}
+
+/**
+ * (правка 1178) Ассеты (RefMod), прикреплённые в полосе «Ассеты» вкладки
+ * «Генерация». ЕДИНЫЙ источник для system-промпта и payload `refModAssets`
+ * (тот же порядок, что у референсов в правке 823: список и провод из одного
+ * снимка, иначе модель перечисляет то, чего в прогоне нет).
+ *
+ * Почему только generate/photo-чат: полоса не рендерится в режиме «Продление», а
+ * графы «Продления» и «ControlNet» узлов RefMod не содержат вовсе. Если нод
+ * пака нет в текущем ядре ComfyUI — ассеты в прогон не пойдут (полоса сама об
+ * этом говорит), значит и в контекст модели их класть нельзя.
+ * (правка 1181) Вкладка «Изображений» строит тот же Ref2VA-граф и имеет свою
+ * полосу ассетов (byMode.photo) — значит ассистент картинок обязан видеть ИХ,
+ * а не выбор вкладки «Генерация»: выбор режимов сознательно разнесён.
+ */
+function getAttachedAssets(chatMode: AssistantChatMode = 'generate'): AssistantAssetEntry[] {
+  const selMode: RefModMode | null =
+    chatMode === 'generate' ? 'generate' : chatMode === 'photo' ? 'photo' : null
+  if (selMode === null) return []
+  if (selMode === 'generate' && useGenStore.getState().video.mode === 'extend') return []
+  // (правка 1190) в картинках режима «Текст» ассетов нет — их снимает и UI, и
+  // сервер, поэтому ассистент не имеет права обещать <Asset N> в промпте.
+  if (selMode === 'photo' && usePhotoStore.getState().mode !== 'ref') return []
+  const lib = useRefModLibrary.getState()
+  if (!lib.nodesAvailable) return []
+  const sel = useRefModSelection.getState().byMode[selMode] ?? []
+  if (sel.length === 0) return []
+  const byId = new Map(lib.assets.map((a) => [a.id, a]))
+  const sources: AssistantAssetSource[] = sel.map((m) => {
+    const a = byId.get(m.id)
+    return {
+      id: m.id,
+      // Без библиотеки (её ещё не загрузили) остаётся id — ассистент видит
+      // имя файла ассета и не придумывает ему внешность.
+      name: a?.title || m.id.split('/').pop() || m.id,
+      assetKind: a?.kind ?? 'person',
+      description: a?.description ?? '',
+      strength: m.strength,
+      // Превью — файл в ComfyUI input/; сервер по нему строит digest, как для
+      // картинок-референсов.
+      preview: a?.preview ?? '',
+      copies: a?.copies ?? 1,
+    }
+  })
+  return buildAssetSet(sources)
 }
 
 /* ── Live stream state (subscribed by mounted views) ────────────────── */
@@ -932,6 +1148,21 @@ export function runAssistantCompletion(
       // (правка 906) ЭТОТ ЖЕ массив уходит в системный промпт (ниже) и в
       // `references` — один снимок состояния на запрос.
       const refs = getReferences(chatMode)
+      // (правка 1178) Ассеты (RefMod) — тот же снимок в системный промпт и в
+      // payload (`refModAssets`), что правка 823 сделала для референсов:
+      // иначе модель перечисляет ассеты, которых в прогоне нет (или молчит про
+      // те, что реально подмешаны латентом).
+      // Библиотеку просим один раз, если её ещё не грузили: без неё у ассистента
+      // остались только id файлов ассета — ни имени, ни описания, ни превью.
+      if (
+        useRefModSelection.getState().byMode.generate.length > 0
+        && !useRefModLibrary.getState().loaded
+      ) {
+        try {
+          await useRefModLibrary.getState().load(true)
+        } catch { /* сервер списка недоступен — ассистент работает по id */ }
+      }
+      const assets = getAttachedAssets(chatMode)
       // (правка 906) Что модель видела в прошлый раз: если набор изменился
       // (реф заменили/добавили/убрали), в системный промпт попадёт блок
       // «РЕФЕРЕНСЫ ИЗМЕНИЛИСЬ» — иначе <Picture 2> молча меняет смысл.
@@ -1007,7 +1238,7 @@ export function runAssistantCompletion(
       // (правка 906) Системный промпт строится из ТОГО ЖЕ снимка рефов, что
       // уходит в payload (`refs`), и в него добавляется блок «референсы
       // изменились», если набор разошёлся с прошлым ходом этого чата.
-      const systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs)
+      const systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs, assets)
       const systemWithRefs = refsChangeNote ? `${systemContent}\n\n${refsChangeNote}` : systemContent
       const res = await fetch('/api/llm/chat', {
         method: 'POST',
@@ -1032,6 +1263,11 @@ export function runAssistantCompletion(
           ],
           // Send image references so the server can inject them as vision
           ...(refs.length > 0 ? { references: refs } : {}),
+          // (правка 1178) Ассеты (RefMod) — отдельное поле, НЕ references:
+          // в графе это латент, а не картинка, и тегов у них нет. Сервер по
+          // preview-файлу строит digest (кэш тот же, что у референсов) и кладёт
+          // в системный контекст блок «ASSET ANCHORS» с запретом меток.
+          ...(assets.length > 0 ? { refModAssets: assets } : {}),
           // (правка 108) Вложения чата — отдельное поле (НЕ references):
           // сервер читает их из data/chat-attachments/ (или legacy input/)
           // и прикрепляет к LLM как «Chat N» с запретом тегов <Picture N>.

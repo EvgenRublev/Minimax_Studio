@@ -40,12 +40,14 @@ import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFA
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 // (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
 // «Свободного разрешения» — из общего справочника.
-import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
+import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from '@/lib/comfy/resolution-tiers'
 
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { cn } from '@/lib/utils'
 import { useGenStore, type VideoFrameSlot, type VideoRefItem } from '@/lib/gen-store'
+// (правка 1175) полоса «Ассеты (RefMod)» рядом с референсами
+import { RefModStrip } from '@/components/h3/refmod-strip'
 import {
   DurationSlider,
   SeedBlock,
@@ -1532,6 +1534,16 @@ export function GenerateView() {
                     </div>
                   </motion.div>
                 )}
+
+                {/* (правка 1185) То же предупреждение для пресетов: у тиров 1440p и
+                    2160p финальная канва тоже выше порога, и шаблон поднимает
+                    черновой проход до четверти канвы (раньше этого не делал — отсюда
+                    сетка латентных патчей на разрешениях выше 1080p). */}
+                {!freeOn && tierMegapixels(curQuality) > FREE_WARN_MP && (
+                  <p className="text-[10px] leading-tight text-amber-300/90">
+                    {tt("Цель выше {{mp}} MP: черновой проход поднимается до четверти канвы, attention ставится поблочным — рендер дольше, но без провалов по VRAM.", { mp: FREE_WARN_MP })}
+                  </p>
+                )}
               </div>
             )
           })()}
@@ -1830,6 +1842,12 @@ export function GenerateView() {
                 </div>
               )}
 
+              {/* (правка 1175) Ассеты (RefMod) — рядом с обычными референсами:
+                  тот же смысл (удержать персонажа/локацию/предмет), но дешёвое
+                  по токенам и живёт между запусками. В «Продлении» не показан:
+                  у Extender своей референс-тракт. */}
+              {video.mode !== 'extend' && <RefModStrip mode="generate" />}
+
               {/* ref + аудио: Audio Guide ведёт генерацию, а в готовый ролик
                   сервер подставляет оригинальную дорожку. Опция — только когда
                   есть аудио-реф; в t2v/flf аудио-гайд уже штатный. */}
@@ -1976,7 +1994,7 @@ export function GenerateView() {
                                 return (
                                   <SettingSlider
                                     label={tt("Low-res разрешение (MP)")}
-                                    labelTitle="Размер чернового прохода: чем меньше, тем быстрее. В конце видео всё равно доводится до полного разрешения. (правка 525) При пресетах качества (480p/720p/1080p) шаблон сам подбирает канву pass 1 с той же пропорцией, что и финальное разрешение — апскейл равномерный, без искажения. Слайдер задаёт максимальный размер pass 1; шаблон может уменьшить его для сохранения пропорции."
+                                    labelTitle={tt("Размер чернового прохода: чем меньше, тем быстрее. В конце ролик всё равно доводится до полного разрешения. Ползунок — ПОТОЛОК: шаблон не опускает канву pass 1 ниже четверти финальной (иначе 3D-апскейлер растягивает латент в 5–10 раз и по финалу идёт сетка латентных патчей), и может уменьшить её, чтобы сохранить пропорцию сторон.")}
                                     value={typeof video.lowResMP === 'number' ? Math.min(video.lowResMP, maxLowRes) : 0.2}
                                     onChange={(v) => {
                                       const clamped = Math.min(maxLowRes, Math.round(v * 100) / 100)

@@ -123,6 +123,14 @@ export async function GET(req: NextRequest) {
       const local = await serveLocalFile(req, filename, staged)
       if (local) return local
     }
+    // (правка 1184) и сам ComfyUI input/ с диска. Без этой ветки полноразмерный
+    // входной файл отдавался только через /view: просмотр оригинала (кроп
+    // референса или превью ассета) ловил 502, пока ядро не запущено, хотя файл
+    // лежит рядом. HEAD проверяет этот путь ещё правкой 782 — GET просто
+    // повторяет тот же порядок: стейдж → input/ на диске → /view.
+    const candidate = path.join(getAppConfig().comfyCore, 'input', path.basename(filename))
+    const local = await serveLocalFile(req, filename, candidate)
+    if (local) return local
   }
 
   /* ── Fallback: stream from ComfyUI /view (no buffering) ── */

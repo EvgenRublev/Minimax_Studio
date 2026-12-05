@@ -1,0 +1,128 @@
+/**
+ * (правка 1178) Стоп-кадр из <video> — наружу, в файл на ПК пользователя.
+ *
+ * Сценарий: открыл ролик в плеере, поставил паузу на нужном кадре, нажал
+ * «Сохранить стоп-кадр» → окно выбора места → JPEG на диске. Это именно кадр,
+ * а не скачанный ролик: файл может быть недоступен (ролик ещё дописывается) или
+ * нужный момент лежит внутри другого контейнера.
+ *
+ * Как снимается: кадр берём НЕ из экрана, а из самого декодера —
+ * `drawImage(video)` в canvas размером `videoWidth × videoHeight`, то есть в
+ * родном разрешении ролика (1920×1080 из окна 600 px шириной даст полноценный
+ * FullHD jpg, а не мыло). `toDataURL('image/jpeg', .92)` — качество ближе к
+ * максимальному, но без экзотических размеров.
+ *
+ * Куда пишем:
+ *  • Electron — preload-мост `h3desktop.saveImage`: main-процесс показывает
+ *    нативный «Сохранить как» (диалог, а не автоматическая папка загрузок).
+ *  • Браузер — File System Access API (`showSaveFilePicker`), он тоже даёт
+ *    системный диалог выбора места.
+ *  • Если и его нет (Firefox/Safari) — обычная ссылка download: сохранение
+ *    уйдёт в папку загрузок, выбора места не будет — об этом говорит тост.
+ *
+ * Про безопасность canvas: `drawImage` «отравит» canvas, если видео пришло с
+ * другого origin без CORS. Все плееры студии берут ролик через
+ * `/api/comfy/file?...` — тот же origin, поэтому `toDataURL` разрешён. Если
+ * вдруг кадр окажется отравлен, браузер кинет SecurityError — его мы
+ * превращаем в понятную ошибку, а не в тихую пустоту.
+ */
+
+export interface SaveFrameResult {
+  ok: boolean
+  /** Пользователь закрыл диалог — ошибка не нужна. */
+  canceled?: boolean
+  /** Куда лег файл (Electron/FS Access возвращают полный путь или имя). */
+  path?: string
+  error?: string
+}
+
+/** Имя файла из имени ролика + позиция кадра: `show_01_00-12.jpg`. */
+export function frameFileName(video: HTMLVideoElement, sourceName: string): string {
+  const base = String(sourceName || '')
+    .replace(/\.[A-Za-z0-9]{1,5}$/, '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '')
+    .trim()
+    .slice(0, 80) || 'frame'
+  const t = Math.max(0, Math.floor(video.currentTime || 0))
+  const mm = String(Math.floor(t / 60)).padStart(2, '0')
+  const ss = String(t % 60).padStart(2, '0')
+  return `${base}_${mm}-${ss}.jpg`
+}
+
+/** data URL JPEG'а текущего кадра или ошибка (без IPC — только снимок). */
+export function captureFrameJpeg(video: HTMLVideoElement, quality = 0.92): { dataUrl?: string; error?: string } {
+  const w = video.videoWidth
+  const h = video.videoHeight
+  if (!w || !h) return { error: 'видео ещё не загрузилось' }
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { error: 'canvas недоступен' }
+  // JPEG не умеет прозрачность: без подложки нечётные/пустые области стали бы
+  // зелёно-чёрными артефактами.
+  ctx.fillStyle = '#000'
+  ctx.fillRect(0, 0, w, h)
+  try {
+    ctx.drawImage(video, 0, 0, w, h)
+    return { dataUrl: canvas.toDataURL('image/jpeg', quality) }
+  } catch (e) {
+    // SecurityError = «canvas отравлен» чужим origin. В студии такого быть не
+    // должно (видо отдаём со своего /api/comfy/file), но сообщение делаем явным.
+    const msg = e instanceof Error ? e.message : String(e)
+    return { error: /security/i.test(msg) ? 'кадр защищён политикой источника' : msg }
+  }
+}
+
+/** Браузерный фолбэк: File System Access API (диалог выбора) → иначе download. */
+async function saveInBrowser(dataUrl: string, name: string): Promise<SaveFrameResult> {
+  const blob = await (await fetch(dataUrl)).blob()
+  const w = window as unknown as {
+    showSaveFilePicker?: (opts: unknown) => Promise<{
+      createWritable: () => Promise<{ write: (b: Blob) => Promise<void>; close: () => Promise<void> }>
+    }>
+  }
+  if (typeof w.showSaveFilePicker === 'function') {
+    try {
+      const handle = await w.showSaveFilePicker({
+        suggestedName: name,
+        types: [{ description: 'JPEG', accept: { 'image/jpeg': ['.jpg'] } }],
+      })
+      const writable = await handle.createWritable()
+      await writable.write(blob)
+      await writable.close()
+      return { ok: true, path: name }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return { ok: false, canceled: true }
+      // Пользователь мог выбрать «Отмена» в нативном диалоге или закрыть окно —
+      // в остальных случаях пробуем обычный download.
+      const msg = e instanceof Error ? e.message : String(e)
+      if (!/abort/i.test(msg)) return { ok: false, error: msg }
+      return { ok: false, canceled: true }
+    }
+  }
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  a.click()
+  // Разговор о «папке загрузок» — в вызывающем коде (там перевод и тост).
+  setTimeout(() => URL.revokeObjectURL(url), 10_000)
+  return { ok: true, path: '' }
+}
+
+/** Полный путь: снимок кадра + сохранение туда, куда выберет пользователь. */
+export async function saveVideoFrame(video: HTMLVideoElement, sourceName: string): Promise<SaveFrameResult> {
+  const shot = captureFrameJpeg(video)
+  if (!shot.dataUrl) return { ok: false, error: shot.error || 'не удалось снять кадр' }
+  const name = frameFileName(video, sourceName)
+  const bridge = typeof window !== 'undefined' ? window.h3desktop : undefined
+  if (bridge?.saveImage) {
+    try {
+      return await bridge.saveImage({ dataUrl: shot.dataUrl, name })
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  return saveInBrowser(shot.dataUrl, name)
+}

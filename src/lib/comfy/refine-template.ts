@@ -13,6 +13,8 @@ import { clampVedaSparsity, sanitizeVedaIndexList, buildCustomLoraNodes, getLast
 // (правка 723) Лестница сигм/пресет Pass 2 вынесены в отдельный модуль без импортов,
 // чтобы вкладка Refine могла их импортировать, не таща в клиентский бандл весь шаблон.
 import { refineSigmaLadder } from './refine-sigmas'
+// (правка 1175) Ассеты (RefMod) в Refine — те же узлы, что в генерации.
+import { insertRefMods, type RefModSelection } from './refmod-graph'
 import { clampPreviewFrames } from './preview-limit'
 // (правка 1058) Ручки тайлового режима: типы/дефолты/климпы — в отдельном
 // модуле без импортов (его же использует клиентская вкладка Refine).
@@ -122,6 +124,20 @@ export interface RefineParams {
   targetShortSide: 'same' | 'x2' | number
   /** Caption (default: enhance-промпт). */
   prompt?: string
+  /**
+   * (правка 1175) Ассеты (RefMod) — те же файлы из models/refmods, что и в
+   * генерации: дописываются в родную референс-цепочку H3 и держат
+   * внешность/стиль исходника сильнее, чем только текстовые мета-референсы.
+   * Пусто → узлов RefMod в графе нет вообще.
+   */
+  refMods?: RefModSelection[]
+  /**
+   * (правка 1176) Готовая подсказка из описаний ассетов (формат пакового
+   * prompt_hint: «identity: …; background: …»). Дописывается в промпт
+   * conditioning'а и ТОЛЬКО в граф: в мету промпт уходит без неё, иначе
+   * повторный рефайн накапливал бы подсказку слоями.
+   */
+  refModHintText?: string
   /** Seed (-1 = random). */
   seed?: number
   /** Сигма-лестница Pass 2: 3 (default) | 4 | 5 | 6 | 7 шагов. */
@@ -248,19 +264,22 @@ export function refineDimensions(
  * (правка 1056) Геометрия окон режима «Частями». MiniMaxH3ContextWindows
  * принимает длину и нахлёст только вида 17n+5 кадров (клип 17 к + хвост 5 к —
  * родная сетка H3, на ней синхронизировано аудио). Выбранные секунды
- * приклеиваются к ближайшему узлу сетки, нахлёст — ~31.5% окна на той же
- * сетке: это ровно воспроизводит исторические 124/39 для 5 с и даёт
- *   2 с → 56/22, 3 с → 73/22, 5 с → 124/39, 8 с → 192/56.
+ * приклеиваются к ближайшему узлу сетки.
+ * (правка 1195) Для Refine нахлёст берётся «плотным» (≥ половины окна в
+ * латент-токенах): шаг окна не должен превышать нахлёст, иначе в середине шага
+ * остаются токены, которые делает ОДНО окно, а границы таких зон идут чередой
+ * ~16–18 кадров — «картинка меняется каждые 17 кадров». Плотный нахлёст даёт
+ *   2 с → 56/39, 3 с → 73/39, 4 с → 90/56, 5 с → 124/73, 8 с → 192/107.
  * Шаг окна (длина − нахлёст) в латент-токенах кратен 5 — фазовый график
  * правки 1052 остаётся корректным для любой из этих пар.
  * (правка 1131) Формула переехала в minimax-h3-template — её использует и
- * «Генерация»; здесь оставлен прежний экспорт для роутов и UI.
+ * «Генерация»; здесь плотный режим включён явно, генерация остаётся на лёгком.
  */
 export function windowedH3Geometry(chunkSeconds?: number): {
   context_length: number
   context_overlap: number
 } {
-  return h3WindowGeometry(chunkSeconds)
+  return h3WindowGeometry(chunkSeconds, true)
 }
 
 /* (правка 1057) Канвас тайлового режима «Частями (Tessera)». Ноды Tessera
@@ -316,7 +335,26 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // (правка 483) Триггерные слова пользовательских LoRA — в конец промпта
   const pSuffix = p.promptSuffix?.trim()
   if (pSuffix) prompt += ` ${pSuffix}`
+  // (правка 1176) Подсказка из описаний ассетов — отдельной строкой, после
+  // подписей <Picture N> и триггеров LoRA: текст промпта остаётся читаемым, а
+  // модель получает ту же формулировку, что дал бы её prompt_hint-выход ноды.
+  const modHint = p.refModHintText?.trim()
+  if (modHint) prompt += `\n\n${modHint}`
   const condNodeId = '46:11r'
+  // (правка 1175) Ассеты (RefMod): conditioning узла «46:11r» прогоняется через
+  // MiniMaxH3RefModApply, и все, кто берёт conditioning (аудио-гайд r_ag,
+  // TesseraEncode, guider'ы), берут уже хвост этой цепочки. Если ассетов нет —
+  // condTail остаётся ['46:11r', 0], а в графе не появляется ни одного узла.
+  const refModChain = insertRefMods(p.refMods, [condNodeId, 0])
+  const condTail: [string, number] = refModChain.condSrc
+  // (правка 1175) Где граф берёт готовый conditioning для сброса VRAM, гайдеров
+  // и сэмплера: в обычном тракте — после аудио-гайда r_ag, в legacy chunkJob —
+  // напрямую от cond-узла. В обоих случаях внутри уже может быть цепочка
+  // ассетов (rm_apply), поэтому ссылки идут через condTail, а не через
+  // голый condNodeId.
+  const condConsumer: [string, number] = p.chunkJob
+    ? condTail
+    : (['r_ag', 0] as [string, number])
   const final = refineDimensions(p.sourceWidth, p.sourceHeight, p.targetShortSide)
   const needsCrop = final.genW !== final.outW || final.genH !== final.outH
   const sub = p.outputSubfolder ? `${p.outputSubfolder}/` : ''
@@ -854,7 +892,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           inputs: {
             images: ['t_res', 0],
             vae: ['46:3', 0],
-            positive: [condNodeId, 0],
+            // (правка 1175) conditioning может нести узлы ассетов — берём хвост
+            // цепочки, а не голый узло cond.
+            positive: condTail,
             upscale_by: 1.0,
             upscale_method: 'lanczos',
             segment_frames: 56,
@@ -1011,6 +1051,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         ? `Conditioning (${metaRefs.length} мета-рефов, без якоря кадра)`
         : `Conditioning (${1 + metaRefs.length} рефов: меты + кадр)` },
     },
+    // (правка 1175) узлы ассетов (RefMod) — только когда ассеты выбраны
+    ...refModChain.nodes,
     // (правка 736, 737) Audio Guide: тот же MiniMaxH3AddGuide, что в
     // Generate-ref — conditioning якорит дорожку исходника на кадр 0, и
     // модель ведёт губы по реальному звуку. Всегда в графе (кроме legacy
@@ -1026,7 +1068,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           // голый id: ComfyUI принимал строку '46:11r' как литерал, и
           // MiniMaxH3AddGuide падал на positive[0][1] с «string index out of
           // range» (0.44 читает minimax_keyframes из positive[0][1]).
-          positive: tesseraOn ? (['t_enc', 0] as [string, number]) : ([condNodeId, 0] as [string, number]),
+          positive: tesseraOn ? (['t_enc', 0] as [string, number]) : condTail,
           latent: samplerSeedLatent,
           frame_idx: 0,
           // (правка 829) цикл — подровненная по длине латента дорожка.
@@ -1056,7 +1098,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         // энкодера (conditioning) и ПЕРЕД первым fault'ом модели. Без него
         // сброс шёл раньше cond, TE загружался уже после и висел в VRAM всё
         // сэмплирование — окна «Частями» упирались в 97% и ползли минутами.
-        gate: [p.chunkJob ? condNodeId : 'r_ag', 0],
+        gate: condConsumer,
         label: 'рефайн, перед сэмплом',
       },
       class_type: 'MiniMaxStudioVRAMReset',
@@ -1164,7 +1206,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           pixel_out: true,
           console_progress: 'overall',
           prompt,
-          positive: [p.chunkJob ? condNodeId : 'r_ag', 0],
+          positive: condConsumer,
           negative: ['t_neg', 0],
           // (правка 1061) сброс резидентности перед первым fault'ом Tessera
           latent: ['r_rst_pre', 0],
@@ -1184,7 +1226,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         model: previewOn ? ['12', 0] : modelTail,
         // (правка 736, 737) Audio Guide — conditioning с якорем дорожки
         // исходника (в legacy chunkJob гайда нет — см. блок 'r_ag').
-        conditioning: [p.chunkJob ? condNodeId : 'r_ag', 0],
+        conditioning: condConsumer,
       },
       class_type: 'BasicGuider',
       _meta: { title: 'Guider' },
@@ -1447,38 +1489,40 @@ export function refineChunkStages(sourceFrames: number, chunkSeconds?: number): 
   return windows.map((_, k) => [`cs_${k}`])
 }
 
-const snapUpGrid = (n: number) => {
-  let x = Math.max(5, Math.round(n))
-  while ((x - 5) % 17 !== 0) x += 1
-  return x
-}
 const alignDownG = (n: number) => (n < 5 ? Math.max(1, n) : 5 + 17 * Math.floor((n - 5) / 17))
 const tokOf = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
 
-/** План окон: [{skip, cap}] — все cap на сетке; покрытие до N−16 максимум. */
+/**
+ * План окон «частями». (правка 1195) Длина окна и нахлёст берутся из той же
+ * `windowedH3Geometry`, что и узел MiniMaxH3ContextWindows в режимах «Целый
+ * (окна)» и «Частями», — раньше план жил своими числами (`snapUpGrid` +
+ * CHAIN_OVERLAP = 39) и для 2–4 с разминулся с фактическими окнами: прогресс
+ * обещал 3 стадии там, где модель крутит 5 окон, и наоборот.
+ */
 export function planChunkWindows(
   totalFrames: number,
   chunkSeconds: number,
-): Array<{ skip: number; cap: number }> {
-  const target = Math.max(3, Math.min(15, chunkSeconds)) * 24
-  const T = snapUpGrid(target)
-  if (totalFrames <= T + 56) return [{ skip: 0, cap: alignDownG(totalFrames) }]
-  const windows: Array<{ skip: number; cap: number }> = []
+): Array<{ skip: number; cap: number; overlap: number }> {
+  const geo = windowedH3Geometry(chunkSeconds)
+  const T = geo.context_length
+  const ov = geo.context_overlap
+  if (totalFrames <= T + ov) return [{ skip: 0, cap: alignDownG(totalFrames), overlap: 0 }]
+  const windows: Array<{ skip: number; cap: number; overlap: number }> = []
   let s = 0
   while (true) {
     const remaining = totalFrames - s
-    if (remaining <= T + 56) {
+    if (remaining <= T + ov) {
       const cap = alignDownG(remaining)
       if (cap < 22) {
         const back = Math.max(0, totalFrames - T)
-        windows.push({ skip: back, cap: Math.min(T, alignDownG(totalFrames - back)) })
+        windows.push({ skip: back, cap: Math.min(T, alignDownG(totalFrames - back)), overlap: ov })
       } else {
-        windows.push({ skip: s, cap })
+        windows.push({ skip: s, cap, overlap: Math.min(ov, cap) })
       }
       break
     }
-    windows.push({ skip: s, cap: T })
-    s += T - CHAIN_OVERLAP
+    windows.push({ skip: s, cap: T, overlap: ov })
+    s += T - ov
   }
   return windows
 }
@@ -1568,7 +1612,13 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
    * остаётся как есть (контекст), новый контент — рефинится.
    * Никаких дублей на стыке.
    */
-  const oTok = Math.max(1, tokOf(CHAIN_OVERLAP))
+  // (правка 1195) голова = фактический нахлёст плана окон, а не фиксированные
+  // 39 кадров: с новой геометрией нахлёст 39…73, и при 56–73 часть перехлёста
+  // не сохранялась — следующее окно перерисовывало её заново (дубли на стыке).
+  const chainOverlap = windows.length > 1
+    ? Math.max(CHAIN_OVERLAP, ...windows.map((w) => w.overlap))
+    : CHAIN_OVERLAP
+  const oTok = Math.max(1, tokOf(chainOverlap))
 
   /**
    * (правка 314) Позиционный паттерн кадров H3 video-VAE:

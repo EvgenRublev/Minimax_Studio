@@ -85,6 +85,16 @@ export interface RefineTask {
   /** (правка 509) Картинки-референсы от пользователя (имена в input/) —
    *  для источников с диска без метаданных. */
   refImages?: string[]
+  /**
+   * (правка 1175) Ассеты (RefMod) — файлы из models/refmods, которые Refine
+   * подмешивает в родную референс-цепочку H3 поверх мета-референсов.
+   */
+  refMods?: Array<{ id: string; strength: number; copies?: number }>
+  /**
+   * (правка 1176) Дописывать ли описания ассетов в промпт (подсказка в формате
+   * пакового prompt_hint). undefined трактуется как «да».
+   */
+  refModHint?: boolean
 }
 
 /** Задачи, ожидающие своей очереди (module-level — переживает вкладки). */
@@ -281,6 +291,10 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
         ? { tesseraParams: task.tesseraParams }
         : {}),
       ...(task.latentUpscaler3D !== undefined && { latentUpscaler3D: task.latentUpscaler3D }),
+      // (правка 1175) ассеты (RefMod) — только когда реально выбраны
+      ...(task.refMods && task.refMods.length > 0 ? { refMods: task.refMods } : {}),
+      // (правка 1176) флаг подсказки из описаний ассетов
+      ...(task.refMods && task.refMods.length > 0 ? { refModHint: task.refModHint !== false } : {}),
       // (правка 968) тогглы оптимизаций из настроек — иначе Refine всегда
       // включал LowVRAM/Chunk FF, даже если пользователь их выключил.
       ...(task.lowVramAttention !== undefined && { lowVramAttention: task.lowVramAttention }),

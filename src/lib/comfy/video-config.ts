@@ -32,6 +32,11 @@ export interface VideoGenerateParams {
   modelType: string
   /** (правка 146) Режим генерации: 'ref' (default) | 't2v' | 'flf' | 'extend' (правка 161). */
   mode?: 'ref' | 't2v' | 'flf' | 'extend'
+  /**
+   * (правка 1181) Вкладка «Изображения»: тот же тракт, что и «Генерация», но
+   * результат — PNG (один кадр 22-кадрового клипа) в output/photos/.
+   */
+  photoMode?: boolean
   /** Пайплайн: 'draft' — один проход на low-res канве (черновик для отбора,
    *  апгрейд вкладкой Refine); 'full' (default) — два прохода, как раньше. */
   pipeline?: 'draft' | 'full'

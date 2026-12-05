@@ -24,6 +24,10 @@ export interface H3DesktopBridge {
     /** (правка 1080) смена поколения ядра: 'rollback' (0.33.x) | 'current' (0.44+). */
     switchCore?: (to: 'rollback' | 'current') => Promise<{ ok: boolean; error?: string; version?: string }>
   }
+  /** (правка 1178) «Сохранить стоп-кадр» из плеера: JPEG (data URL) → нативный
+   *  диалог «Сохранить как», файл уходит туда, куда выбрал пользователь. */
+  saveImage?: (payload: { dataUrl: string; name?: string }) =>
+    Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
   console: {
     /** Полный накопленный лог (кольцевой буфер ~2 МБ). */
     get: () => Promise<string>

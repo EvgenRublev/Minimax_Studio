@@ -372,9 +372,9 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
       : 0
 
   // (правка 442) Отступ справа: панель ассистента на generate/extend
-  // (правка 502: и controlnet) + зазор 16px.
+  // (правка 502: и controlnet) + зазор 16px. (правка 1181: и photo)
   const rightOffset =
-    (activeTab === 'generate' || activeTab === 'extend' || activeTab === 'controlnet' ? panelSpace : 0) + 16
+    (activeTab === 'generate' || activeTab === 'extend' || activeTab === 'controlnet' || activeTab === 'photo' ? panelSpace : 0) + 16
 
   return (
     // (правка 987) embedded — индикатор живёт в правом краю верхней панели,

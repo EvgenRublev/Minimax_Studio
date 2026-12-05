@@ -2,6 +2,8 @@ import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { PREVIEW_MAX_FRAMES } from './preview-limit'
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
+// (правка 1175) Ассеты (RefMod): узлы вставки готовых референс-адаптеров.
+import { insertRefMods, type RefModSelection } from './refmod-graph'
 // (правка 1164) Тиры разрешений и границы по VRAM — общий справочник API и UI.
 import { FREE_MAX_MP_4K } from './resolution-tiers'
 /**
@@ -90,6 +92,59 @@ export const EXTEND_CLIP_MIN_SECONDS = 3
 /** Кадровый потолок окна одного клипа: max `length` ноды (3600), вниз по сетке 17k+5. */
 export const EXTEND_CLIP_MAX_FRAMES = 3592 // 17·211 + 5 ≤ 3600
 
+/* ── (правка 1181) Режим «Изображения» ── */
+
+/**
+ * Клип, из которого берётся картинка. Минимум кадров H3 — 5: время в латенте
+ * квантуется сеткой `align_frame_count` (`length ≡ 5 (mod 17)`, а
+ * `temporal_shape()` клампит вход к 5 — патч ядра
+ * comfy_extras/nodes_minimax_h3.py), поэтому «изображение» — это ОДИН КАДР
+ * короткого клипа (какой именно — PHOTO_FRAME_INDEX).
+ *
+ * (правка 1186) Клип картинки — 22 кадра, а не 5: следующая легальная ступень
+ * сетки 17n+5 (дальше 39, 56…; между 5 и 22 ничего нет). Кадров больше — больше
+ * временного контекста и у DiT, и у причинного VAE, и первый кадр перестаёт
+ * быть «недогретым»: на 5 кадрах он давал детали хуже, чем кадр из нормального
+ * видео. Цена — латент t=2 → t=7 (`video_latent_t`), т.е. примерно ×3.5
+ * токенов attention/FFN за проход.
+ */
+export const PHOTO_FRAMES = 22
+/**
+ * Длительность, дающая ровно PHOTO_FRAMES кадров и в TS (framesForDuration),
+ * и в ноде '46:19' (`max(5, round(a*24)) + (5 - …%17)%17`): 22/24 с →
+ * round(22)=22, а 22 ≡ 5 (mod 17), поэтому выравнивание не добавляет кадров.
+ * (Было 0.2 с = 5 кадров; 0.25 с промахивалась: round(6)=6 → 22 кадра.)
+ */
+export const PHOTO_DURATION_SECONDS = 22 / 24
+/**
+ * Шаги первого (чернового) прохода в «Изображениях» — те же 6, что и в
+ * двухпроходной «Генерации» (правка 1181).
+ */
+export const DEFAULT_PHOTO_STEPS = 6
+/** Sigma-профиль второго прохода: 3 шага — как в эталонном двухпроходном видео. */
+export const DEFAULT_PHOTO_SIGMA_VARIANT = '3step'
+/** Подпапка вывода картинок в ComfyUI `output/` (галерея фильтрует по ней). */
+export const PHOTO_OUTPUT_SUBFOLDER = 'photos'
+/**
+ * Какой кадр клипа становится картинкой: 0 = ПЕРВЫЙ.
+ * (правка 1183) Пробовали брать последний (`-1`) — на живых прогонах он оказался
+ * ХУЖЕ первого: к концу короткого клипа модель успевает «поплыть» (плывёт поза и
+ * фон), а детали при этом не лучше. (правка 1186) Вместо смены кадра удлинили
+ * сам клип (PHOTO_FRAMES = 22), так что первый кадр теперь рисуется уже с
+ * полным временным контекстом.
+ * `ImageFromBatch` понимает и отрицательный индекс (`batch_index += batch_size`,
+ * comfy_extras/nodes_images.py) — -1 вернёт экспериментальный последний кадр.
+ */
+export const PHOTO_FRAME_INDEX = 0
+/**
+ * (правка 1188) Превью в «Изображениях» — ОДИН кадр, а не мини-анимация.
+ * KJ ModelPreviewOverrideKJ при preview_frames=1 декодирует и отправляет
+ * одиночный JPEG (`animate_video = preview_frames > 1`), поэтому живая карточка
+ * показывает ровно тот кадр, который потом станет PNG, и tiny-VAE на каждом
+ * шаге декодирует 1 кадр вместо 8.
+ */
+export const PHOTO_PREVIEW_FRAMES = 1
+
 /* ── (правка 399) Veda Sparse Attention — настройки ноды ── */
 
 /**
@@ -120,6 +175,13 @@ export interface MiniMaxH3Params {
   prompt: string
   /** Uploaded image filenames in ComfyUI input/ (max 9). */
   refImages: string[]
+  /**
+   * (правка 1175) Ассеты (RefMod) — готовые `.safetensors` из
+   * `models/refmods`, которые дописываются в родную референс-цепочку H3.
+   * `id` — относительный путь без расширения (как его видит ноды пака).
+   * Пусто/undefined → в графе нет ни одного узла RefMod.
+   */
+  refMods?: RefModSelection[]
   /** (правка 146) Режим генерации:
    *  • 'ref' — референсы (как раньше, default): refImages/refVideos/refAudios
    *    через MiniMaxH3ReferenceToVideo;
@@ -130,6 +192,13 @@ export interface MiniMaxH3Params {
    *  В t2v/flf аудио-референсы подаются через цепочку MiniMaxH3AddGuide
    *  (у самой ноды аудио-входов нет). */
   mode?: 'ref' | 't2v' | 'flf' | 'extend'
+  /**
+   * (правка 1181) «Изображения»: тот же граф, но вывод — PNG, а не mp4.
+   * Модель H3 не умеет один кадр (см. PHOTO_FRAMES), поэтому кадр берётся
+   * из короткого клипа (22 кадра — правка 1186). `mode` при этом
+   * остаётся 'ref' или 't2v' — цепочки референсов/ассетов не меняются.
+   */
+  photoMode?: boolean
   /** (правка 161) extend: клипы для продления. Каждый клип — промпт + длительность + seed. */
   extendClips?: Array<{ prompt: string; duration: number; seed: number }>
   /** (правка 161) extend: имена файлов-рефов для метаданных («Повторить»).
@@ -821,13 +890,30 @@ export function autoChunkFFChunks(
  * attention/FFN зависит от ЧИСЛА ТОКЕНОВ окна, а не всего клипа.
  * Раньше эта формула жила только в Refine (правка 1056) — здесь общий источник.
  */
-export function h3WindowGeometry(chunkSeconds?: number): {
+export function h3WindowGeometry(
+  chunkSeconds?: number,
+  // (правка 1195) «Плотный» нахлёст — не меньше половины окна в латентных
+  // токенах. По умолчанию ВЫКЛ: у авто-окон «Генерации» (h3-vram-plan) он
+  // удвоил бы число прогонов DiT на слабых картах, а жалоба на швы касалась
+  // «Рефайна частями», где σ 0.9035 перерисовывает кадр почти целиком.
+  denseOverlap = false,
+): {
   context_length: number
   context_overlap: number
 } {
   const sec = Math.max(2, Math.min(15, Number(chunkSeconds) || 5))
   const length = 17 * Math.max(1, Math.round((sec * 24 - 5) / 17)) + 5
-  const overlap = 17 * Math.max(0, Math.round((0.315 * length - 5) / 17)) + 5
+  // (правка 1195) Нахлёст 31.5% окна даёт шаг (длина − нахлёст) БОЛЬШЕ нахлёста:
+  // в середине шага остаются токены, которые делает ОДНО окно, а границы таких
+  // зон идут чередой ~16–18 кадров. При рефайне это читается как «картинка
+  // меняется каждые 17 кадров». Плотный нахлёст: ≥ половины окна в ЛАТЕНТНЫХ
+  // токенах (окну в `length` кадров соответствуют 5·(length−5)/17 + 2 токена),
+  // по-прежнему на сетке 17n+5. Пик VRAM не меняется — он зависит от длины
+  // окна, а не от нахлёста; растёт только число прогонов (×1.4…2).
+  const tokens = ((length - 5) / 17) * 5 + 2
+  const overlap = denseOverlap
+    ? 17 * Math.max(1, Math.ceil((tokens / 2 - 2) / 5)) + 5
+    : 17 * Math.max(0, Math.round((0.315 * length - 5) / 17)) + 5
   // Нахлёст не может съедать окно целиком: минимум один клип нового содержимого.
   return { context_length: length, context_overlap: Math.min(overlap, length - 17) }
 }
@@ -913,13 +999,24 @@ export function computePass1Canvas(
   } else if (targetDimensions) {
     // 'full' с пресетом: ищем lowResMP с минимальным |x_factor - y_factor|,
     // lowRes ≤ final по обеим осям и апскейл не «пустой» (< 1.25×).
+    // (правка 1185) Тот же потолок стретча, что уже введён для свободного
+    // разрешения правкой 1092: канва pass 1 не меньше четверти финальной по
+    // площади. Раньше поиск оптимизировал ТОЛЬКО равность множителей по осям и
+    // потому на 1440p выбирал 512×288 (стретч ×5), а на 1:1 2160p — вообще
+    // 224×224 (×9.7): 3D-апскейлер растягивал латент в 10 раз, а pass 2 с
+    // стартовым sigma 0.9035 (≈10% шума) обязан был «дорисовать» детали — отсюда
+    // сетка латентных патчей и мыло на разрешениях выше 1080p. Теперь нижняя
+    // граница поиска — четверть канвы, верхняя — четверть, увеличенная минимум
+    // до 0.5 Мп или до значения ползунка (если пользователь просит больше).
     const finalMP = (final.genW * final.genH) / (1024 * 1024)
+    const quarterMP = finalMP / 4
     const userMP = lowResMP
-    const searchHi = Math.min(Math.max(userMP, 0.5), finalMP)
-    const searchLo = 0.05
+    const searchHi = Math.min(finalMP, Math.max(userMP, 0.5, quarterMP))
+    const searchLo = Math.min(searchHi, Math.max(0.05, quarterMP))
+    let bestMP = -1
     let bestDistortion = Infinity
-    let bestResult = selectResolution(aspect, userMP)
-    const numSteps = 50
+    let bestResult = selectResolution(aspect, searchLo)
+    const numSteps = 60
     for (let i = 0; i <= numSteps; i++) {
       const mp = searchLo + (searchHi - searchLo) * (i / numSteps)
       const r = selectResolution(aspect, mp)
@@ -929,13 +1026,17 @@ export function computePass1Canvas(
       const distortion = Math.abs(xFactor - yFactor)
       const isTrivial = xFactor < 1.25 && yFactor < 1.25
       if (isTrivial) continue
-      if (distortion < bestDistortion) {
+      // при равной пропорции берём бо́льшую канву: иначе минимальная по MP
+      // точка диапазона выигрывает «всухую» (тот же баг, что давал 224×224)
+      const nearTie = Math.abs(distortion - bestDistortion) <= 0.02
+      if (distortion < bestDistortion - 0.02 || (nearTie && mp > bestMP)) {
         bestDistortion = distortion
+        bestMP = mp
         bestResult = r
       }
     }
     // (правка 439 аналог) Ничего не нашли — pass 1 = final (early-return).
-    lowRes = bestDistortion === Infinity ? { w: final.genW, h: final.genH } : bestResult
+    lowRes = bestMP < 0 ? { w: final.genW, h: final.genH } : bestResult
   } else {
     // 'full' без targetDimensions (свободное разрешение).
     // (правка 1092) Раньше канва pass 1 = selectResolution(aspect, lowResMP),
@@ -1014,6 +1115,28 @@ function pickSigmaVariant(p: { sigmaVariant?: string; latentUpscaler3D?: boolean
 }
 
 export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unknown> {
+  // (правка 1181) «Изображения»: картинка = один кадр 22-кадрового клипа.
+  // Цепочка — ТАКАЯ ЖЕ двухпроходная, как у «Референсов · Полное»: pass 1 на
+  // low-res канве (6 шагов), 3D-апскейл латента, pass 2 по sigma-профилю
+  // «3 шага» (правка: однопроходный вариант давал мыло даже на 20 шагах).
+  // Бессмысленное на 5 кадрах выключено: окна контекста, живое превью,
+  // «Зациклено» и сохранение AV-латента (рефайн работает только с роликом).
+  // Цеппочка «Текст»/«Референсы», ассеты, LoRA и сид — без изменений.
+  const photo = p.photoMode === true
+  if (photo) {
+    p = {
+      ...p,
+      duration: PHOTO_DURATION_SECONDS,
+      // «Драфт»/«Полное» — как в «Генерации»: один проход или два с 3D-апскейлом.
+      pipeline: p.pipeline === 'draft' ? 'draft' : 'full',
+      firstSamplerSteps: p.firstSamplerSteps ?? DEFAULT_PHOTO_STEPS,
+      firstSamplerTotalSteps: p.firstSamplerTotalSteps ?? p.firstSamplerSteps ?? DEFAULT_PHOTO_STEPS,
+      draftSteps: p.draftSteps ?? DEFAULT_PHOTO_STEPS,
+      sigmaVariant: p.sigmaVariant || DEFAULT_PHOTO_SIGMA_VARIANT,
+      loop: false,
+      contextWindow: undefined,
+    }
+  }
   const seed = p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
   // (правка 386) входы VHS-вывода из настроек формата
   const vhsEnc = vhsEncodeInputs(p.videoFormat)
@@ -1362,6 +1485,16 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     }
   }
 
+  // (правка 1175) Ассеты (RefMod) — факультативная вставка в conditioning:
+  // загрузчик выбранных файлов + Apply, который дописывает их латенты в родную
+  // референс-цепочку H3 (minimax_refs). Дальше по graph всё идёт как раньше:
+  // оба guider’а (pass 1 и pass 2) берут condSrc, поэтому ассеты видны в обоих
+  // проходах. Если ассетов нет — узлы не добавляются вовсе (тот же приём, что
+  // с refiner-Лорой при силе 0, правка 1170): ни одного лишнего узла, ни одного
+  // лишнего прогона. Ноды пака роут проверяет до сборки графа.
+  const refModChain = insertRefMods(p.refMods, condSrc)
+  condSrc = refModChain.condSrc
+
   // ─── Model optimization chain (optional nodes) ───
   // UNET → [LowVRAM] → [ChunkFF] → (LoRA input). `modelSrc` walks down
   // the chain as nodes get enabled, so the LoRA always receives the
@@ -1391,7 +1524,14 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // (правка 1133) Живое превью можно выключить совсем (настройка [ui] live_preview):
   // тогда узлы превью не ставятся, а сэмплеры/гайдеры берут модель напрямую.
   const previewOn = p.previewEnabled !== false
-  const preview = h3PreviewParams(chainVramGb, p.duration ?? 5, final.genW, final.genH)
+  // (правка 1188) В «Изображениях» превью — ОДИН статичный кадр: у картиночного
+  // клипа 22 кадра, и гонять tiny-VAE на 8 из них бессмысленно — пользователь
+  // ждёт именно тот кадр, который станет PNG. KJ-нода при preview_frames=1
+  // отправляет одиночный JPEG (animate_video = preview_frames > 1), поэтому
+  // карточка превью сама становится статичной, без анимации.
+  const preview = photo
+    ? { frames: PHOTO_PREVIEW_FRAMES, fps: 1 }
+    : h3PreviewParams(chainVramGb, p.duration ?? 5, final.genW, final.genH)
   // (правка 1131) На 8–12 ГБ число групп голов и чанков FFN подбирается по
   // объёму карты (математика та же, меньше транзиентов). Пользовательское
   // значение >0 по-прежнему главнее.
@@ -1688,6 +1828,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     ...flfNodes,
     // (правка 146) t2v/flf: цепочка аудио-гайдов
     ...audioGuideNodes,
+    // (правка 1175) узлы ассетов (RefMod) — только когда ассеты выбраны
+    ...refModChain.nodes,
 
     // ═══════════════════════════════════════════════
     //  SAMPLING COMMON
@@ -2003,7 +2145,9 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
         _meta: { title: `Точный кроп → ${final.outW}×${final.outH}` },
       },
     }),
-    ...(!loopOn ? {
+    // (правка 1181) В «Изображениях» звука нет — аудиоголова декодируется
+    // впустую, узел не ставится.
+    ...(!loopOn && !photo ? {
       '46:14': {
         inputs: {
           samples: ['h3_rst_dec', 0],
@@ -2018,7 +2162,33 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     //  OUTPUT
     // ═══════════════════════════════════════════════
 
-    '45': {
+    // (правка 1181) Картинка: SaveImage вместо VHS_VideoCombine. Кадр ВСЕГДА
+    // один: тумблер «все кадры» из ранней версии убран, несколько одинаковых PNG
+    // только засоряли галерею. Какой именно кадр — PHOTO_FRAME_INDEX: правка 1186
+    // вернула ПЕРВЫЙ (правка 1183 брала последний, но на коротком клипе к концу
+    // плывёт поза и фон), а сам клип удлинён до 22 кадров — чтобы первый кадр
+    // рисовался уже с полным временным контекстом. Файл уходит в output/photos/,
+    // галерея фильтрует по этой папке.
+    ...(photo ? {
+      '45:pick': {
+        inputs: {
+          image: needsCrop ? ['46:48', 0] : decodeImageSrc,
+          batch_index: PHOTO_FRAME_INDEX,
+          length: 1,
+        },
+        class_type: 'ImageFromBatch',
+        _meta: { title: PHOTO_FRAME_INDEX < 0 ? 'Последний кадр' : 'Первый кадр' },
+      },
+      '45': {
+        inputs: {
+          images: ['45:pick', 0],
+          filename_prefix: PHOTO_OUTPUT_SUBFOLDER + '/Minimax_Studio',
+        },
+        class_type: 'SaveImage',
+        _meta: { title: PHOTO_FRAME_INDEX < 0 ? 'Save Image (последний кадр)' : 'Save Image (первый кадр)' },
+      },
+    } : {
+      '45': {
       inputs: {
         frame_rate: 24,
         loop_count: 0,
@@ -2037,7 +2207,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       },
       class_type: 'VHS_VideoCombine',
       _meta: { title: 'Video Combine' },
-    },
+      },
+    }),
 
     // ═══════════════════════════════════════════════
     //  SAVE AV LATENT (правка 375) — латент-пайплайн «драфт → рефайн»
@@ -2054,7 +2225,10 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     // 5 кадров хвоста модели), а в mp4 — ровно 17k. Рефайн с такого латента
     // сделал бы ролик на 5 кадров длиннее mp4, поэтому для цикла пусть идёт
     // обычный путь через mp4 (кадры совпадают).
-    ...(!loopOn ? {
+    // (правка 1181) В «Изображениях» латент НЕ сохраняем вовсе: рефайн умеет
+    // работать только с роликом (mp4 + его сайдкар), а файл в output/photos/
+    // остался бы мусором, который не за кем подчистить.
+    ...(!loopOn && !photo ? {
     '46:49': {
       inputs: {
         samples: ['h3_rst_dec', 0],

@@ -1,0 +1,280 @@
+'use client'
+
+/**
+ * (правка 1181) Стор вкладки «Изображения».
+ *
+ * Режим построен на ТОМ ЖЕ тракте, что и «Генерация»: те же цепочки «Текст»/
+ * «Референсы», те же ассеты (RefMod), то же разрешение и сид, та же очередь и
+ * тот же /api/comfy/generate. Отличается только вывод: картинка = ОДИН КАДР
+ * короткого клипа (22 кадра — правка 1186; модель H3 не умеет один кадр, см.
+ * PHOTO_FRAMES в minimax-h3-template), и пишется он PNG-файлом в output/photos/.
+ *
+ * Свой стор, а не поля gen-store: вкладки размонтируются (`page.tsx` ключует
+ * содержимое по activeTab), а настройки картинки должны жить отдельно от
+ * настроек видео — картинка чаще всего держит другую композицию.
+ */
+import { create } from 'zustand'
+import { persist } from 'zustand/middleware'
+import type { CropRect } from './crop' // (правка 1181) тот же тип кропа, что у референсов
+
+export interface PhotoRef {
+  /** локальный id строки (не путь) — для ключей и croп-обновлений */
+  id: string
+  /** имя файла для подписи (не меняется при кропе) */
+  name: string
+  /** имя файла в input/ ComfyUI (или staged-имя до переноса) */
+  path: string
+  /** размеры оригинала — нужны, чтобы превью не прыгало до/после кропа */
+  width?: number
+  height?: number
+  /** исходное имя (кроп делает «<имя>-crop-…png», подпись остаётся прежней) */
+  originalName?: string
+  /** файл в input/ ДО первого кропа — с него начинается повторный кроп */
+  originalPath?: string
+  /** локальное blob-превью (пусто = берём из input/) */
+  previewUrl?: string
+  /** кроп (доли 0..1 от оригинала) — рамка при повторном открытии */
+  crop?: CropRect
+}
+
+export interface PhotoSettings {
+  prompt: string
+  /**
+   * Режим цепочки — как в «Генерации»: 'ref' (картинки-референсы) или 't2v'
+   * (только текст). «Кадры» (flf) в картинках нет: правка делается референсом.
+   */
+  mode: 'ref' | 't2v'
+  /** пресет в том же формате, что у «Генерации» ('1280x720') */
+  resolution: string
+  /** свободное разрешение вместо пресета (MP-путь) */
+  freeResolution: boolean
+  /** мегапиксели в свободном режиме (0 = авто по пресету) */
+  finalResolution: number
+  /**
+   * (правка 1181) Шаги ПЕРВОГО (чернового) прохода. Картинка делается той же
+   * двухпроходной цепочкой, что «Референсы · Полное»: pass 1 на low-res канве →
+   * 3D-апскейл латента → pass 2 по sigma-профилю. Стандарт — 6.
+   */
+  firstSteps: number
+  /** Sigma-профиль второго прохода: '3step' (3 шага) … '7step' */
+  sigmaVariant: string
+  /** Канва первого прохода в Мп (меньше — быстрее; финал всё равно полный) */
+  lowResMP: number
+  /** Сила refiner-LoRA Open-Regenerate 2K на втором проходе (0 = выключено) */
+  refinerDetail: number
+  /** -1 = каждый раз новый сид */
+  seed: number
+}
+
+interface PhotoState extends PhotoSettings {
+  refs: PhotoRef[]
+  setPrompt: (v: string) => void
+  setMode: (v: 'ref' | 't2v') => void
+  setResolution: (v: string) => void
+  setFreeResolution: (on: boolean) => void
+  setFinalResolution: (mp: number) => void
+  setFirstSteps: (v: number) => void
+  setSigmaVariant: (v: string) => void
+  setLowResMP: (v: number) => void
+  setRefinerDetail: (v: number) => void
+  setSeed: (v: number) => void
+  addRef: (ref: PhotoRef) => void
+  updateRef: (id: string, patch: Partial<PhotoRef>) => void
+  removeRef: (id: string) => void
+  clearRefs: () => void
+  patch: (p: Partial<PhotoSettings>) => void
+}
+
+// Дефолты совпадают с эталонным двухпроходным видео: 6 шагов pass 1 и
+// sigma-профиль «3step» (3 шага pass 2).
+export const PHOTO_DEFAULT_FIRST_STEPS = 6
+export const PHOTO_MAX_REFS = 9
+export const PHOTO_SIGMA_VARIANTS = ['3step', '4step', '5step', '6step', '7step'] as const
+
+export const usePhotoStore = create<PhotoState>()(
+  persist(
+    (set) => ({
+      prompt: '',
+      mode: 'ref',
+      resolution: '1280x720',
+      freeResolution: false,
+      finalResolution: 0,
+      firstSteps: PHOTO_DEFAULT_FIRST_STEPS,
+      sigmaVariant: '3step',
+      lowResMP: 0.2,
+      refinerDetail: 0,
+      seed: -1,
+      refs: [],
+
+      setPrompt: (prompt) => set({ prompt }),
+      setMode: (mode) => set({ mode }),
+      setResolution: (resolution) => set({ resolution }),
+      setFreeResolution: (freeResolution) => set({ freeResolution }),
+      setFinalResolution: (finalResolution) => set({ finalResolution }),
+      setFirstSteps: (firstSteps) => set({ firstSteps: Math.max(4, Math.min(30, Math.round(firstSteps))) }),
+      setSigmaVariant: (sigmaVariant) => set({
+        sigmaVariant: (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(sigmaVariant) ? sigmaVariant : '3step',
+      }),
+      setLowResMP: (lowResMP) => set({ lowResMP: Math.max(0.1, Math.min(2, Math.round(lowResMP * 100) / 100)) }),
+      setRefinerDetail: (refinerDetail) => set({ refinerDetail: Math.max(0, Math.min(2, refinerDetail)) }),
+      setSeed: (seed) => set({ seed }),
+      addRef: (ref) => set((s) => (
+        // дубль того же файла не плодим: полоса референсов и так показывает,
+        // что картинка уже в списке
+        s.refs.some((r) => r.path === ref.path)
+          ? s
+          : { refs: [...s.refs, ref].slice(0, PHOTO_MAX_REFS) }
+      )),
+      updateRef: (id, patch) => set((s) => ({
+        refs: s.refs.map((r) => (r.id === id ? { ...r, ...patch } : r)),
+      })),
+      removeRef: (id) => set((s) => ({ refs: s.refs.filter((r) => r.id !== id) })),
+      clearRefs: () => set({ refs: [] }),
+      patch: (p) => set(p),
+    }),
+    {
+      name: 'h3-photo-settings',
+      // v2 (правка 1181): режим переехал на двухпроходную цепочку — вместо
+      // одного поля `steps` (шаги единственного прохода) теперь firstSteps +
+      // sigmaVariant + lowResMP + refinerDetail, как в «Генерации · Полное».
+      // v4 (правка 1190): однопроходного («Драфт») режима в картинках больше
+      // нет — поле pipeline удалено из стора и из персиста.
+      version: 4,
+      partialize: (s) => ({
+        prompt: s.prompt,
+        mode: s.mode,
+        resolution: s.resolution,
+        freeResolution: s.freeResolution,
+        finalResolution: s.finalResolution,
+        firstSteps: s.firstSteps,
+        sigmaVariant: s.sigmaVariant,
+        lowResMP: s.lowResMP,
+        refinerDetail: s.refinerDetail,
+        seed: s.seed,
+        refs: s.refs,
+      }),
+      migrate: (persisted) => {
+        const raw = (persisted ?? {}) as Record<string, unknown>
+        // (правка 1181) «Все 5 кадров» убрано из режима: картинка всегда один
+        // кадр, поэтому старый персистный флаг просто выбрасываем.
+        delete raw.allFrames
+        // (правка 1190) драфта в картинках нет: старое поле pipeline не должен
+        // вернуть ни один персист прошлой версии.
+        delete raw.pipeline
+        const num = (v: unknown, def: number, min: number, max: number) => {
+          const n = Number(v)
+          return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def
+        }
+        const legacy = Number(raw.firstSteps ?? raw.steps)
+        return {
+          ...raw,
+          mode: raw.mode === 't2v' ? 't2v' : 'ref',
+          firstSteps: Number.isFinite(legacy) ? Math.max(4, Math.min(30, Math.round(legacy))) : PHOTO_DEFAULT_FIRST_STEPS,
+          sigmaVariant: typeof raw.sigmaVariant === 'string'
+            && (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(raw.sigmaVariant)
+            ? raw.sigmaVariant
+            : '3step',
+          lowResMP: num(raw.lowResMP, 0.2, 0.1, 2),
+          refinerDetail: num(raw.refinerDetail, 0, 0, 2),
+        }
+      },
+    },
+  ),
+)
+
+/* ─── Галерея картинок (output/photos/) ─── */
+
+export interface PhotoFile {
+  /** имя файла в output/photos/ */
+  filename: string
+  subfolder: string
+  /** mtime в секундах (как в /api/comfy/files) */
+  mtime: number
+  size: number
+  /** есть ли рядом .meta.json */
+  hasMeta: boolean
+  generationTime: number | null
+  liked: boolean
+  /** (правка 1189) пиксели картинки из заголовка файла (null — не распознан):
+   *  галерея рисует карточку в настоящей пропорции, а не обрезает квадратом. */
+  width: number | null
+  height: number | null
+}
+
+/** Путь к файлу относительно output/ — его принимают /api/comfy/file и /api/comfy/meta. */
+export function photoPath(f: PhotoFile): string {
+  return `${f.subfolder ? f.subfolder + '/' : ''}${f.filename}`
+}
+
+interface PhotoGalleryState {
+  photos: PhotoFile[]
+  loaded: boolean
+  loading: boolean
+  error: string | null
+  load: () => Promise<void>
+  remove: (f: PhotoFile) => Promise<void>
+}
+
+export const usePhotoGallery = create<PhotoGalleryState>()((set, get) => ({
+  photos: [],
+  loaded: false,
+  loading: false,
+  error: null,
+
+  // Служебная подпапка 'photos' исключена из списка папок видеогалереи
+  // (files/route.ts), но её файлы приходят общим списком — отфильтровываем
+  // их здесь. type=image: PNG/JPEG, постеры видео живут в .thumbs (dot-папка,
+  // наружу не отдаётся), поэтому пересечения нет.
+  load: async () => {
+    if (get().loading) return
+    set({ loading: true })
+    try {
+      const res = await fetch(`/api/comfy/files?type=image&include_hot=1&_t=${Date.now()}`, { cache: 'no-store' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        set({ loading: false, error: data?.error || `Ошибка ${res.status}` })
+        return
+      }
+      const data = await res.json()
+      const photos: PhotoFile[] = (data.files ?? [])
+        .filter((f: { subfolder?: string }) => (f.subfolder || '') === 'photos')
+        .map((f: { filename: string; subfolder?: string; mtime?: number; size?: number; hasMeta?: boolean; generationTime?: number | null; liked?: boolean; width?: number | null; height?: number | null }) => ({
+          filename: f.filename,
+          subfolder: f.subfolder || '',
+          mtime: f.mtime ?? 0,
+          size: f.size ?? 0,
+          hasMeta: !!f.hasMeta,
+          generationTime: f.generationTime ?? null,
+          liked: !!f.liked,
+          // (правка 1189) пропорция файла из заголовка — форма карточки
+          width: typeof f.width === 'number' ? f.width : null,
+          height: typeof f.height === 'number' ? f.height : null,
+        }))
+      // (правка 1192) порядок — по дате генерации (mtime убыв.), со стабильным
+      // вторичным ключом: у карточек одного и того же mtime порядок не должен
+      // меняться от перезагрузки страницы (иначе галерея «прыгает»).
+      photos.sort((a, b) => (b.mtime - a.mtime) || b.filename.localeCompare(a.filename))
+      set({ photos, loaded: true, loading: false, error: null })
+    } catch (e) {
+      set({ loading: false, error: e instanceof Error ? e.message : String(e) })
+    }
+  },
+
+  remove: async (f) => {
+    try {
+      const res = await fetch('/api/comfy/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: f.filename, subfolder: f.subfolder || '' }),
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data?.error || `Ошибка ${res.status}`)
+      }
+      set((s) => ({ photos: s.photos.filter((x) => !(x.filename === f.filename && x.subfolder === f.subfolder)) }))
+    } catch (e) {
+      // удаление — из UI; ошибку покажет вызывающий компонент
+      throw e
+    }
+  },
+}))

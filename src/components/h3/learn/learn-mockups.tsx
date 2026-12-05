@@ -110,6 +110,7 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'up
         {item('FPS', MODE_COLOR.fps, false)}
         {item('Face Refine', MODE_COLOR['face-refine'], false)}
         {item('DLSS', MODE_COLOR.upscale, active === 'upscale')}
+        {item('Ассеты', MODE_COLOR.assets, false)}
         {item('Галерея', MODE_COLOR.gallery, active === 'gallery')}
         {item('Монтаж', MODE_COLOR.montage, false)}
         {item('Обучение', MODE_COLOR.learn, active === 'learn')}

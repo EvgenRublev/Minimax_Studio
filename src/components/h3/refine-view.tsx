@@ -57,6 +57,9 @@ import { GenerationStatus } from '@/components/h3/generation-status'
 import { RefPreviewThumb } from '@/components/h3/ref-preview-thumb'
 // (правка 908) Общий кроп картинок-референсов (загрузка PNG + поля оригинала).
 import { applyCropToRef, comfyInputUrl, cropOriginalSrc } from '@/lib/crop'
+// (правка 1175) полоса «Ассеты (RefMod)» + снимок выбора в задачу очереди
+import { RefModStrip } from '@/components/h3/refmod-strip'
+import { normalizeMetaMods, refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
 import { SettingSlider } from '@/components/h3/setting-slider' // (правка 458)
 // (правка 723) Пресет Pass 2 и показ фактической лестницы сигм: маленький модуль
 // без импортов — шаблон воркфлоу (95 КБ) в клиентский бандл не тянем.
@@ -180,7 +183,12 @@ export function RefineView() {
     setSrcLoop(false)
     setMetaPromptText('')
     setPromptOpen(false)
-    if (!source || source.inputSource || !source.filename) return
+    if (!source || source.inputSource || !source.filename) {
+      // (правка 1178) Источника нет или это файл с диска (сайдкара нет) —
+      // наследные ассеты снимаем, чтобы они не висели в следующей пробе.
+      useRefModSelection.getState().applyInherited('refine', [])
+      return
+    }
     const sub = source.subfolder ?? ''
     const p = sub ? `${sub}/${source.filename}` : source.filename
     let cancelled = false
@@ -192,6 +200,8 @@ export function RefineView() {
           prompt?: string // (правка 1169) что пойдёт в рефайн из метаданных
           references?: Array<{ type?: string; path?: string; role?: string }>
           minimax_h3_references?: Array<{ type?: string; path?: string; role?: string }>
+          /** (правка 1178) ассеты (RefMod), реально подмешанные при генерации */
+          applied_refmods?: Array<{ id?: unknown; strength?: unknown }>
           generation_mode?: string
           first_frame?: string | null
           latent_available?: boolean // (правка 377)
@@ -202,6 +212,12 @@ export function RefineView() {
         if (cancelled) return
         setLatentOk(meta?.latent_available === true)
         setSrcLoop(meta?.loop === true)
+        // (правка 1178) Ассеты, которые реально держали внешность оригинала,
+        // подставляются в Refine так же, как промпт и картинки-референсы
+        // берутся с оригинала. Это обычный выбор: строки видны в полосе, силу
+        // можно покрутить, лишнее — убрать. Подставленные строки помечены в
+        // сторе, поэтому смена источника снимает именно их, а не всё подряд.
+        useRefModSelection.getState().applyInherited('refine', normalizeMetaMods(meta?.applied_refmods))
         // (правка 1169) Промпт оригинала — для предпросмотра и правки.
         setMetaPromptText(typeof meta?.prompt === 'string' ? meta!.prompt!.trim() : '')
         const list = Array.isArray(meta?.references) ? meta!.references!
@@ -412,6 +428,9 @@ export function RefineView() {
     setLastDone(null)
     setLastError(null)
 
+    // (правка 1175) Ассеты (RefMod) для снимка задачи: выбор живёт в общем
+    // сторе, в deps этот хук не нужен — задача снапшотится целиком.
+    const refModsSel = refModsForSubmit('refine')
     const task = {
       // (правка 1040) «Частями» — один непрерывный латентный проход с
       // официальными Context Windows ComfyUI. «Целиком» остаётся без окон.
@@ -432,6 +451,11 @@ export function RefineView() {
       // (правка 509) Референсы от пользователя (актуальны для источника
       // с диска; галерейный путь сервером игнорируется — там рефы из меты)
       ...(userRefs.length > 0 && { refImages: userRefs.map((r) => r.path) }),
+      // (правка 1175) Ассеты (RefMod): полоса под референсами. Читаем стор в
+      // момент снимка задачи — выбор не нужен в deps, снапшот и так заморожен.
+      ...(refModsSel ? { refMods: refModsSel } : {}),
+      // (правка 1176) общий флаг подсказки — снимается вместе с задачей
+      ...(refModsSel ? { refModHint: useRefModSelection.getState().hint } : {}),
       chunkSeconds: parseInt(chunkSec, 10),
       // (правка 1057) 3D-апскейлер для пластинки тайлового тракта — общая настройка
       latentUpscaler3D: useGenStore.getState().video.latentUpscaler3D,
@@ -908,6 +932,13 @@ export function RefineView() {
             </div>
           )}
 
+          {/* (правка 1175) Ассеты (RefMod): в Refine они держат внешность
+              исходника сильнее, чем картинка-референс, и едут по той же
+              родной ref-цепочке H3, что и мета-рефы из сайдкара. */}
+          <div className="space-y-2">
+            <RefModStrip mode="refine" />
+          </div>
+
           {/* (правка 276) Режим размера референсов — как во вкладке
               «Генерация» (referenceDetail), дефолт Match (правка 1117). */}
           <div className="space-y-2">
@@ -1038,7 +1069,7 @@ export function RefineView() {
             {mode === 'chunks' && (
               <div
                 className="space-y-1.5 pt-1"
-                title={t("Длинное видео обрабатывается кусками с небольшим нахлёстом, затем куски незаметно склеиваются. Звук перегенерируется вместе с видео — галочка «Оставить оригинальный звук» ниже подставит дорожку исходника.")}
+                title={t("Длинное видео обрабатывается кусками с перекрытием, затем куски незаметно склеиваются. Звук перегенерируется вместе с видео — галочка «Оставить оригинальный звук» ниже подставит дорожку исходника.")}
               >
                 <Select value={chunkSec} onValueChange={(v) => patchParams({ chunkSec: v as '2' | '3' | '5' | '8' })}>
                   <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">

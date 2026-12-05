@@ -26,7 +26,7 @@ const fsPromises = require('node:fs').promises
 const path = require('node:path')
 const util = require('node:util')
 // (правка 866) само-восстановление студийных custom_nodes (см. scripts/sync_custom_nodes.js)
-const { syncStudioNodes, syncCorePatches, syncVhsPatches, resolveComfyCore } = require('../scripts/sync_custom_nodes')
+const { syncStudioNodes, syncCorePatches, syncVhsPatches, pruneObsoleteFiles, resolveComfyCore } = require('../scripts/sync_custom_nodes')
 
 const APP_ROOT = path.resolve(__dirname, '..')
 const PORT = 3000
@@ -655,6 +655,40 @@ ipcMain.handle('h3:console-save', async (_e, text) => {
   }
 })
 
+/* (правка 1178) «Сохранить стоп-кадр» из видеоплеера. Рендерер снимает текущий
+ * кадр <video> в canvas и присылает его data: URL; мы показываем нативный
+ * диалог «Сохранить как» и пишем файл КУДА ПОПРОСИЛ пользователь, а не в
+ * папку студии (именно этого просили: «окно выбора куда сохранить на ПК»).
+ * Ограничители: только JPEG data-URL и вменяемый размер — обработчик вызывает
+ * сам рендерер, а он в студии свой, но защищаемся на всякий случай. */
+ipcMain.handle('h3:save-image', async (_e, payload) => {
+  const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
+  const PREFIX = 'data:image/jpeg;base64,'
+  if (!dataUrl.startsWith(PREFIX)) return { ok: false, error: 'нет данных кадра (JPEG)' }
+  // 24 МБ base64 ≈ 18 МБ JPEG'а — кадр 4K с запасом; всё больше считаем мусором.
+  if (dataUrl.length > 24 * 1024 * 1024) return { ok: false, error: 'кадр слишком большой' }
+  try {
+    // Имя по умолчанию: из исходника видео + позиция кадра. Сепараторы пути
+    // вырезаем — defaultPath не должен утащить диалог в чужую папку.
+    let name = String((payload && payload.name) || 'frame.jpg')
+      .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+      .slice(0, 180)
+    if (!/\.jpe?g$/i.test(name)) name += '.jpg'
+    const r = await dialog.showSaveDialog(win, {
+      title: 'Сохранить стоп-кадр',
+      defaultPath: name,
+      filters: [{ name: 'Изображение JPEG', extensions: ['jpg', 'jpeg'] }],
+    })
+    if (r.canceled || !r.filePath) return { ok: false, canceled: true }
+    const buf = Buffer.from(dataUrl.slice(PREFIX.length), 'base64')
+    await fsPromises.writeFile(r.filePath, buf)
+    console.log(`[desktop] стоп-кадр сохранён: ${r.filePath} (${buf.length} байт)`)
+    return { ok: true, path: r.filePath }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
+  }
+})
+
 /* (правка 950) «Перезапустить ComfyUI» из панели «Консоль». Единственное
  * лечение по-настоящему зависшего процесса: интеррапт и удаление из очереди
  * не помогают, если сэмплер встал внутри CUDA/C-вызова. Убиваем дерево
@@ -1200,6 +1234,19 @@ if (!app.requestSingleInstanceLock()) {
     // (правка 586) Оставляем только безопасную очистку слушателей портов 3000/8188.
     killPortListeners(PORT)
     killPortListeners(COMFY_PORT)
+
+    // (правка 1174) Чистим устаревшие файлы студии до старта сервера:
+    // install\apply_update.ps1 выполняет ТОТ апдейтер, что уже установлен,
+    // поэтому шаг 4c (снос старых роликов заставки tile_*.mp4) до пользователей
+    // 7.3.3/7.3.4 не доехал. Список OBSOLETE_FILES в scripts\sync_custom_nodes.js
+    // работает при каждом запуске, независимо от версии апдейтера.
+    try {
+      const pruned = pruneObsoleteFiles(APP_ROOT)
+      for (const rel of pruned) appendConsole(`[desktop] удалён устаревший файл: ${rel}\n`)
+      if (pruned.length) console.log(`[desktop] чистка устаревших файлов: ${pruned.join(', ')}`)
+    } catch (err) {
+      console.log(`[desktop] чистка устаревших файлов не удалась: ${err && err.message ? err.message : err}`)
+    }
 
     const server = (webServerChild = startWebServer())
     if (existsSync(COMFY_PY)) {

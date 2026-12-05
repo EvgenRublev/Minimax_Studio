@@ -21,7 +21,9 @@
 export const REF_LIMITS = { image: 9, video: 3, audio: 3, total: 15 } as const
 
 export type AssistantRefKind = 'image' | 'video' | 'audio'
-export type AssistantChatMode = 'generate' | 'extend' | 'controlnet'
+// (правка 1181) 'photo' — чат вкладки «Изображения». Тот же список режимов, что
+// в assistant-chats-store (там же ASSISTANT_CHAT_MODES — гарды персистов).
+export type AssistantChatMode = 'generate' | 'extend' | 'controlnet' | 'photo'
 
 /** Один референс во входных данных (снимок сторов). */
 export interface AssistantRefSource {
@@ -59,6 +61,15 @@ export interface AssistantRefInput {
     controlType: string
     source: AssistantControlNetSource | null
     refImages: AssistantRefSource[]
+  }
+  /**
+   * (правка 1181) Вкладка «Изображения»: свой режим и свои картинки-референсы.
+   * Правка готовой картинки идёт этим же списком (PNG результата копируется в
+   * input/ и становится референсом), поэтому отдельного «исходника» здесь нет.
+   */
+  photo: {
+    mode: 'ref' | 't2v'
+    refs: AssistantRefSource[]
   }
 }
 
@@ -154,6 +165,27 @@ export function buildReferenceSet(
     return out
   }
 
+  if (chatMode === 'photo') {
+    // (правка 1181) «Изображения»: только картинки-референсы, никаких видео/аудио
+    // (полоса референсов принимает изображения, граф картинки аудио не создаёт).
+    // Режим «Текст» — референсы в прогон не идут вовсе, значит и в контекст
+    // модели их класть нельзя: иначе ассистент поставил бы <Picture N>, которого
+    // нет (тот же класс бага, что правки 717/1062 закрывали для «Генерации»).
+    const out: AssistantRefEntry[] = []
+    if (input.photo.mode !== 'ref') return out
+    for (const r of input.photo.refs) {
+      if (countKind(out, 'image') >= REF_LIMITS.image) break
+      out.push({
+        path: r.path,
+        name: r.name,
+        trigger: `Picture ${countKind(out, 'image') + 1}`,
+        kind: 'image',
+        intent: r.imageIntent || 'identity',
+      })
+    }
+    return out
+  }
+
   // ── generate: ref / t2v / flf ──
   // (правка 150) В t2v/flf из рефов уходят ТОЛЬКО аудио (картинки/видео не используются нодой).
   const refs = input.mode === 'ref' ? input.refs : input.refs.filter((r) => r.kind === 'audio')
@@ -220,6 +252,82 @@ function countKind(entries: AssistantRefEntry[], kind: AssistantRefKind): number
   let n = 0
   for (const e of entries) if (e.kind === kind) n++
   return n
+}
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * (правка 1178) Ассеты (RefMod) в контексте ассистента.
+ *
+ * Референсы формы ассистент видит: они перечислены в системном промпте и
+ * прикреплены на провод (картинка/видео → digest). Ассеты были невидимы:
+ * полоса «Ассеты» есть, а модель о них не знала — и писала промпт так, будто
+ * персонажа/локации в прогоне нет.
+ *
+ * Ассет — НЕ картинка-референс: в DiT он приходит латентом, тегов у пака нет
+ * («RefMod currently has no <Name> trigger parser»). Поэтому у записи свой
+ * триггер `Asset N` (он НИКОГДА не попадает в промпт как метка) и отдельный
+ * лимит: `REFLIMITS.image` ассеты не съедают, иначе выбор ассета отнимал бы
+ * слот <Picture N> у настоящего референса.
+ * ────────────────────────────────────────────────────────────────────────── */
+
+/** Столько же, сколько в графе: загрузчик пака принимает 8 слотов. */
+export const ASSET_LIMIT = 8
+
+/** Один ассет во входных данных (снимок сторов выбора + библиотеки). */
+export interface AssistantAssetSource {
+  /** id = относительный путь в models/refmods без расширения. */
+  id: string
+  name: string
+  /** person | location | object */
+  assetKind: string
+  description?: string
+  /** 0..1 */
+  strength: number
+  /** Превью в ComfyUI input/ (пусто — показывать нечего). */
+  preview?: string
+  copies?: number
+}
+
+export interface AssistantAssetEntry {
+  id: string
+  /** Метка для системного промпта/сервера: «Asset 1». Тегом в промпт НЕ идёт. */
+  trigger: string
+  name: string
+  assetKind: string
+  description: string
+  strength: number
+  preview: string
+  copies: number
+}
+
+/**
+ * Собрать список ассетов для чата. Инварианты:
+ *  • нумерация компактная 1..k (по порядку выбора), дырок нет;
+ *  • не больше ASSET_LIMIT;
+ *  • ассеты с силой 0 (ползунок сброшен) в список не попадают — в граф они
+ *    тоже не идут, значит модель не имеет права на них ссылаться.
+ */
+export function buildAssetSet(sources: AssistantAssetSource[]): AssistantAssetEntry[] {
+  const out: AssistantAssetEntry[] = []
+  const seen = new Set<string>()
+  for (const a of sources) {
+    if (!a || typeof a.id !== 'string' || !a.id) continue
+    if (seen.has(a.id)) continue
+    seen.add(a.id)
+    const s = Number.isFinite(a.strength) ? Math.max(0, Math.min(1, a.strength)) : 1
+    if (s <= 0) continue
+    if (out.length >= ASSET_LIMIT) break
+    out.push({
+      id: a.id,
+      trigger: `Asset ${out.length + 1}`,
+      name: a.name || a.id.split('/').pop() || a.id,
+      assetKind: a.assetKind || 'person',
+      description: (a.description || '').trim().slice(0, 400),
+      strength: s,
+      preview: typeof a.preview === 'string' ? a.preview : '',
+      copies: Number.isFinite(a.copies as number) ? (a.copies as number) : 1,
+    })
+  }
+  return out
 }
 
 /* ──────────────────────────────────────────────────────────────────────────

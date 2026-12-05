@@ -18,6 +18,10 @@ import {
   ScissorsIcon, // (правка 720) вкладка «Монтаж»
   Wand2Icon,
   WaypointsIcon,
+  // (правка 1175) иконка вкладки «Ассеты»
+  BoxesIcon,
+  // (правка 1181) иконка вкладки «Изображения»
+  ImageIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -33,7 +37,7 @@ import {
 
 // (правка 442) Вкладки «Ассистент» больше нет: ассистент — правая панель
 // на вкладках «Генерация» и «Продление».
-export type TabType = 'generate' | 'extend' | 'refine' | 'upscale' | 'tile-upscale' | 'controlnet' | 'fps' | 'face-refine' | 'gallery' | 'montage' | 'learn'
+export type TabType = 'generate' | 'photo' | 'extend' | 'refine' | 'upscale' | 'tile-upscale' | 'controlnet' | 'fps' | 'face-refine' | 'assets' | 'gallery' | 'montage' | 'learn' // (правка 1181) 'photo'
 
 interface SidebarProps {
   activeTab: TabType
@@ -46,6 +50,9 @@ interface SidebarProps {
 // язык на моменте импорта, и переключение языка в настройках не подействовало бы.
 const navItems = (t: (key: string) => string) => [
   { id: 'generate' as TabType, label: t('Генерация'), icon: ClapperboardIcon, color: MODE_COLOR.generate },
+  // (правка 1181) «Изображения» — картинка той же цепочкой, что и «Генерация»
+  // (5 кадров, первый сохраняется PNG), поэтому стоит сразу за ней.
+  { id: 'photo' as TabType, label: t('Изображения'), icon: ImageIcon, color: MODE_COLOR.photo },
   { id: 'extend' as TabType, label: t('Продление'), icon: FilmIcon, color: MODE_COLOR.extend },
   { id: 'refine' as TabType, label: 'Refine', icon: Wand2Icon, color: MODE_COLOR.refine },
   { id: 'controlnet' as TabType, label: 'ControlNet', icon: WaypointsIcon, color: MODE_COLOR.controlnet },
@@ -53,6 +60,9 @@ const navItems = (t: (key: string) => string) => [
   { id: 'fps' as TabType, label: 'FPS', icon: GaugeIcon, color: MODE_COLOR.fps },
   { id: 'face-refine' as TabType, label: 'Face Refine', icon: ScanFaceIcon, color: MODE_COLOR['face-refine'] },
   { id: 'upscale' as TabType, label: 'DLSS', icon: SparklesIcon, color: MODE_COLOR.upscale },
+  // (правка 1175) «Ассеты» — библиотека закреплённых референсов (RefMod).
+  // Стоит перед «Галереей»: это вход в генерацию, а не результат.
+  { id: 'assets' as TabType, label: t('Ассеты'), icon: BoxesIcon, color: MODE_COLOR.assets },
   { id: 'gallery' as TabType, label: t('Галерея'), icon: FolderOpenIcon, color: MODE_COLOR.gallery },
   { id: 'montage' as TabType, label: t('Монтаж'), icon: ScissorsIcon, color: MODE_COLOR.montage }, // (правка 720)
   { id: 'learn' as TabType, label: t('Обучение'), icon: GraduationCapIcon, color: MODE_COLOR.learn },

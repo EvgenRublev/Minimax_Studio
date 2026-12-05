@@ -80,8 +80,8 @@ interface SetupStatus {
  * кликабельная ссылка на его страницу. url — полноценный адрес, а не ник:
  * тогда подписи авторов не зависят от соцсети (Telegram, YouTube, Civitai…).
  * Что именно показывать второй строкой, выводит labelOf() из адреса.
- * Порядок здесь = порядок показа, перемешивание не делается: работы выстроены
- * авторами.
+ * (правка 1177) Порядок здесь — справочный (нумерация работ в подписи); на
+ * экране каждый запуск программы они идут в случайном порядке — shuffledOrder().
  */
 interface SplashWork {
   src: string
@@ -96,6 +96,32 @@ const SPLASH_WORKS: SplashWork[] = [
 ]
 
 const SPLASH_CLIPS = SPLASH_WORKS.map((w) => w.src)
+
+/**
+ * (правка 1177) Случайный порядок показа на каждый запуск программы.
+ *
+ * Работы в SPLASH_WORKS выстроены авторами (это их справочный порядок и нумерация
+ * в подписи), но на экране они идут в перестановке: при каждом новом запуске
+ * первой выпадает другая работа, иначе заставка за месяц приедается до одной и
+ * той же первой картинки.
+ *
+ * Перестановка снимается ОДИН раз на монтировании страницы — не на каждый переход
+ * между клипами, иначе одна и та же работа могла бы выпасть дважды подряд, а
+ * очередь «по кругу» перестала бы быть круговой. Делается это на клиенте:
+ * серверная разметка /splash статическая, и случайный порядок в первом рендере
+ * разошёлся бы с hydration.
+ */
+function shuffledOrder(n: number): number[] {
+  const order = Array.from({ length: n }, (_, i) => i)
+  // Fisher-Yates, идёт с конца — равномерная перестановка без смещения.
+  for (let i = order.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1))
+    const t = order[i]
+    order[i] = order[j]
+    order[j] = t
+  }
+  return order
+}
 
 /** Человекочитаемая подпись ссылки: t.me/artalize → @artalize,
  *  example.com/user → example.com/user. Пустая строка — ссылки нет. */
@@ -135,10 +161,14 @@ export default function SplashPage() {
    * request»), `playing` не выстреливал бы, и срабатывала бы страховка — ролик
    * менялся каждые 4 с вместо своей длительности. `active` — только для подписи
    * автора: у <video> src в пропсах неизменный (первый клип), поэтому
-   * перерисовка его не трогает. Порядок всегда один и тот же: работы выстроены
-   * авторами, перемешивать их нельзя. */
+   * перерисовка его не трогает. (правка 1177) Порядок показа на этот запуск
+   * держит orderRef: индекс в очереди (indexRef) смотрит в него, а уже он — в
+   * массив клипов. SSR-значения канонические, перестановка проставляется на
+   * монтировании. */
   const [active, setActive] = useState(0)
+  /* Позиция в очереди показа (не номер работы!) — см. orderRef. */
   const indexRef = useRef(0)
+  const orderRef = useRef<number[]>(SPLASH_CLIPS.map((_, i) => i))
   const clipRef = useRef<HTMLVideoElement | null>(null)
   /* Ролик, который качаем впрок: свой элемент, чтобы не трогать показываемый. */
   const preloadRef = useRef<HTMLVideoElement | null>(null)
@@ -167,6 +197,20 @@ export default function SplashPage() {
     // (иначе TS не сужает ref через early return внутри функции-стрелки).
     const el: HTMLVideoElement = node
 
+    /* (правка 1177) Жребий порядка — ровно один раз на запуск. Первый клип уже
+     * стоит в серверной разметке, поэтому если выпал другой — ставим его src и
+     * load() до запуска воспроизведения: иначе первая показанная работа не
+     * совпала бы с подписью автора в углу. */
+    const order = shuffledOrder(SPLASH_CLIPS.length)
+    orderRef.current = order
+    indexRef.current = 0
+    const first = order[0]
+    setActive(first)
+    if (first !== 0) {
+      el.src = SPLASH_CLIPS[first]
+      el.load()
+    }
+
     const startWatch = () => {
       // Клип так и не пошёл (битый файл, заблокированный автоплей, вставший
       // буфер) — не держим пользователя на одном кадре, крутим очередь.
@@ -186,8 +230,10 @@ export default function SplashPage() {
       if (now - lastSwapMs.current < 500) return
       lastSwapMs.current = now
       clearGuard()
-      const next = (indexRef.current + 1) % SPLASH_CLIPS.length
-      indexRef.current = next
+      const pos = (indexRef.current + 1) % order.length
+      indexRef.current = pos
+      // (правка 1177) next — номер работы, pos — позиция в очереди этого запуска.
+      const next = order[pos]
       setActive(next)
       // 1) src, 2) load(), и только потом play(): наоборот делать нельзя —
       // play() до завершения load() даёт AbortError и тихую остановку очереди.
@@ -200,7 +246,7 @@ export default function SplashPage() {
       startWatch()
       const pre = preloadRef.current
       if (pre) {
-        pre.src = SPLASH_CLIPS[(next + 1) % SPLASH_CLIPS.length]
+        pre.src = SPLASH_CLIPS[order[(pos + 1) % order.length]]
         pre.load()
       }
     }
@@ -255,7 +301,8 @@ export default function SplashPage() {
     tryPlay()
     const pre = preloadRef.current
     if (pre) {
-      pre.src = SPLASH_CLIPS[1 % SPLASH_CLIPS.length]
+      // (правка 1177) впрок качаем второго по ОЧЕРЕДИ этого запуска.
+      pre.src = SPLASH_CLIPS[order[1 % order.length]]
       pre.load()
     }
 
@@ -420,7 +467,10 @@ export default function SplashPage() {
         <div key={`work-${active}`} className="splash-credit flex flex-col items-center">
           <div className="text-[10px] uppercase tracking-[0.18em] text-white/45 [text-shadow:0_1px_2px_rgba(0,0,0,.9),0_0_8px_rgba(0,0,0,.5)]">
             <span className="tabular-nums">
-              {String(active + 1).padStart(2, '0')} / {String(SPLASH_WORKS.length).padStart(2, '0')}
+              {/* (правка 1177) номер в ОЧЕРЕДИ этого запуска, а не номер работы:
+                  порядок случайный, поэтому «02 / 03» значит «вторая из трёх в
+                  этом показе». indexOf по orderRef дёшев (работы — 3 штуки). */}
+              {String(Math.max(0, orderRef.current.indexOf(active)) + 1).padStart(2, '0')} / {String(SPLASH_WORKS.length).padStart(2, '0')}
             </span>
             <span className="ml-2">{t("работа в программе")}</span>
           </div>

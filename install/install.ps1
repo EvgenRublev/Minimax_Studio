@@ -2773,7 +2773,11 @@ if (-not $SkipComfy) {
         'controlnet', 'embeddings', 'upscale_models', 'unet', 'style_models', 'audio_encoders',
         'gligen', 'hypernetworks', 'ipadapter', 'photomaker', 'sams', 'sam2', 'sam3',
         'insightface', 'facerestore_models', 'onnx', 'diffusers', 'model_patches',
-        'configs', 't5', 'pulid', 'instantid', 't2i_adapter'
+        'configs', 't5', 'pulid', 'instantid', 't2i_adapter',
+        # (fix 1175) RefMod («Ассеты»): папку регистрирует вендорный пак
+        # ComfyUI-MiniMaxH3Mod, но создаём её заранее — иначе на чистой
+        # установке_first_save_RefMod падает на mkdir.
+        'refmods'
     )
     $modelsRoot = Join-Path $comfyApp 'models'
     foreach ($d in $modelDirs) {

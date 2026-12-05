@@ -6,6 +6,8 @@
  */
 import { toast } from 'sonner'
 import { useGenStore, type VideoRefItem } from './gen-store'
+// (правка 1178) Возврат ассетов (RefMod) из сайдкара в выбор режимов.
+import { normalizeMetaMods, useRefModSelection } from './refmod-selection-store'
 import { FALLBACK_H3_PRESETS, collectResolutionValues } from '@/components/h3/video-shared'
 import { MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template'
 import { t } from '@/lib/i18n' // (правка 955) // (правка 890)
@@ -102,6 +104,11 @@ interface MetaJson {
   loop_views?: number
   references?: MetaReference[]
   minimax_h3_references?: MetaReference[]
+  /**
+   * (правка 1178) Ассеты (RefMod), реально подмешанные в прогон:
+   * `[{ id, strength, copies }]`. Пишет и генерация, и рефайн.
+   */
+  applied_refmods?: unknown
   job_id?: string
   created_at?: number
   generation_time?: number
@@ -493,6 +500,13 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     // ── Apply to store ──
     store.patchVideo(patch as Parameters<typeof store.patchVideo>[0])
 
+    // (правка 1178) Ассеты (RefMod), реально подмешанные в тот прогон. Их
+    // возвращаем в выбор «Генерации» — у RefMod нет тегов, так что без этих
+    // id «Повторить» посчитал бы ролик без персонажа/локации, которые держали
+    // оригинал. Строки становятся обычными: силу можно покрутить, лишнее убрать.
+    const metaMods = normalizeMetaMods(params.applied_refmods)
+    useRefModSelection.getState().applyInherited('generate', metaMods)
+
     // ── Switch to Generate tab ──
     window.dispatchEvent(new CustomEvent('h3:goto-generate'))
 
@@ -502,6 +516,8 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     const bits: string[] = ['Промпт', 'seed', `режим «${modeShort}»`]
     if (restoredFrames > 0) bits.push(`${restoredFrames} кадр(а)`)
     if (metaRefs.length > 0) bits.push(`${metaRefs.length} реф.`)
+    // (правка 1178) ассеты (RefMod) из сайдкара — их тоже восстановили
+    if (metaMods.length > 0) bits.push(`${metaMods.length} ассет(а)`)
     toast.success(t("Параметры генерации восстановлены"), {
       description: t("{{p1}} загружены в форму генерации.", { p1: bits.join(', ') }),
     })

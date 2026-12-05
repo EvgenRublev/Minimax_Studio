@@ -9,14 +9,20 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import { pushPrefs } from '@/lib/prefs-sync' // (правка 804)
+// (правка 1178) «Сохранить стоп-кадр»: кадр из <video> → JPEG наружу, через
+// нативный диалог выбора места (Electron) или File System Access (браузер).
+import { saveVideoFrame } from '@/lib/save-video-frame'
+import { toast } from 'sonner' // (правка 1178) отклик о сохранении/отмене
 // (правка 869) «Просмотр на весь экран (F)» — тот же механизм, что в «Монтаже»
 // (правка 868): CSS-оверлей + настоящий фулскрин окна (Electron/браузер).
 import { useFsFullscreen } from '@/lib/use-fs-fullscreen'
+import { pixelFitSize } from '@/lib/pixel-fit' // (правка 1191) общий расчёт с просмотрщиком картинок
 import {
   XIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
   DownloadIcon,
+  CameraIcon,
   Trash2Icon,
   PlayIcon,
   PauseIcon,
@@ -67,6 +73,10 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
    *  должен видеть актуальное значение без пересоздания. */
   const confirmOpenRef = useRef(false)
   confirmOpenRef.current = showDeleteConfirm
+  /** (правка 1178) Идёт ли сохранение кадра. Ref, а не state: открытое окно
+   *  «Сохранить как» блокирует главный поток, и повторный клик/клавиша не
+   *  должен открыть второй диалог. Обработчик клавиш тоже читает ref. */
+  const frameSavingRef = useRef(false)
   /** Bumped by "Повторить" — remounts the <video> with a fresh request. */
   const [retryCount, setRetryCount] = useState(0)
   /** Set when the video element fails to load (broken cache entry etc.). */
@@ -104,6 +114,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
         case 'm':
         case 'M':
           toggleMute()
+          break
+        // (правка 1178) S (и «ы» в русской раскладке) — сохранить стоп-кадр.
+        case 's':
+        case 'S':
+        case 'ы':
+        case 'Ы':
+          void saveFrame()
           break
         // (правка 869) F (и «а» в русской раскладке) — полный экран, как в «Монтаже».
         case 'f':
@@ -165,14 +182,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
     const vw = v.videoWidth
     const vh = v.videoHeight
     if (!vw || !vh) return
-    const dpr = window.devicePixelRatio || 1
     const aw = area.clientWidth
     const ah = area.clientHeight
     if (!aw || !ah) return
-    // 1/dpr — «100%» (пиксел в пиксел); aw/vw и ah/vh — вписать в окно.
-    const s = Math.min(1 / dpr, aw / vw, ah / vh)
-    const w = Math.max(1, Math.round(vw * s))
-    const h = Math.max(1, Math.round(vh * s))
+    // (правка 1191) расчёт вынесен в pixelFitSize(): 1/dpr — «пиксел в пиксел»
+    // с учётом масштаба UI, aw/vw и ah/vh — вписать в окно. Тот же закон теперь
+    // и у просмотрщика картинок/референсов (RefViewerDialog).
+    const { w, h } = pixelFitSize(vw, vh, aw, ah)
     setFit((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }))
   }, [])
 
@@ -287,6 +303,31 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
     else goTo(index < files.length - 1 ? index : index - 1)
   }
 
+  /**
+   * (правка 1178) «Сохранить стоп-кадр». Кадр снимается с декодера, а не с
+   * экрана: разрешение родное (1080p из маленького окна = полный FullHD jpg).
+   * Пауза не обязательна — берётся тот кадр, что сейчас показан.
+   */
+  const saveFrame = async () => {
+    const v = videoRef.current
+    if (!v || frameSavingRef.current) return
+    frameSavingRef.current = true
+    try {
+      const r = await saveVideoFrame(v, file.filename)
+      if (r.ok) {
+        // Путь возвращают Electron и FS Access; браузерный download (без
+        // диалога выбора) — пустой, поэтому второй вариант формулировки.
+        toast.success(r.path
+          ? t('Стоп-кадр сохранён: {{p1}}', { p1: r.path })
+          : t('Стоп-кадр сохранён в папку загрузок'))
+      } else if (!r.canceled) {
+        toast.error(r.error || t('Не удалось сохранить стоп-кадр'))
+      }
+    } finally {
+      frameSavingRef.current = false
+    }
+  }
+
   const content = (
     <motion.div
       initial={{ opacity: 0 }}
@@ -355,28 +396,64 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
           )}
         </AnimatePresence>
 
-        {/* Top bar */}
+        {/* Top bar. (правка 1178) `z-20` + явный `pointer-events-auto`: у полосы
+            не было своего слоя, а под ней — <video> на весь вьюпорт и блоки
+            фейдов; при части раскладок попадание в центр кнопки уходило в видео
+            (оно ставило паузу), а «край» кнопки ещё ловил клик. Теперь слой
+            полосы зафиксирован, и клики по её кнопкам никуда не утекают. */}
         <div
-          className={`absolute top-0 left-0 right-0 flex items-center justify-between px-4 py-3 transition-opacity duration-300 ${
-            showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-4 py-3 transition-opacity duration-300 ${
+            showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, transparent 100%)' }}
+          // (правка 1178) Пока курсор внутри полосы — авто-скрытие выключено.
+          // Гонка, которую это закрывает: полоса ещё ВИДНА (opacitytransition
+          // 300 мс), а `pointer-events-none` уже включён — клик проваливается в
+          // <video> и ставит/снимает паузу. Со стороны выглядит как «кнопка
+          // срабатывает только краем».
+          onPointerEnter={() => {
+            setShowControls(true)
+            clearTimeout(controlsTimer.current)
+          }}
         >
-          <div className="flex items-center gap-3">
-            <h3 className="text-sm text-white/90 font-medium truncate max-w-[60%]">{file.filename}</h3>
-            <span className="text-xs text-white/40 font-mono">
+          {/* (правка 1178) min-w-0 ОБЯЗАТЕЛЕН у группы заголовка: без него
+              длинное имя файла («00043-2356462541_Ветер в соснах.mp4») даёт
+              min-content ширину больше контейнера, и правая группа кнопок
+              уезжает за правый край — кликабельной остаётся только кромка.
+              truncate без min-w-0 не работает вообще. */}
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <h3 className="min-w-0 flex-1 truncate text-sm text-white/90 font-medium">{file.filename}</h3>
+            <span className="shrink-0 text-xs text-white/40 font-mono">
               {index + 1}/{files.length}
             </span>
           </div>
-          <div className="flex items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* (правка 1178) Стоп-кадр — рядом со «Скачать»: обе кнопки про
+                «забрать кадр/ролик к себе на диск», но стоп-кадр уходит именно
+                через диалог выбора места, а не в папку загрузок студии.
+                Классы: фиксированный квадрат 32×32 (`h-8 w-8`) вместо `p-2` и
+                `shrink-0`. Раньше размер кнопки складывался из padding'а и
+                контента, и в flex-строке с длинным именем файла кнопки сжимались
+                до размеров иконки — попадать в «центр» было некуда, кликабельной
+                оставалась только кромка. */}
+            <button
+              type="button"
+              onClick={(e) => { e.stopPropagation(); void saveFrame() }}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+              title={t('Сохранить стоп-кадр (S)')}
+            >
+              {/* pointer-events-none у иконки: сама svg перекрывала центр кнопки
+                  (курсор «на кнопке», а клика шло в <svg>) — добавляем явно. */}
+              <CameraIcon className="pointer-events-none w-4 h-4" />
+            </button>
             {/* Download */}
             <a
               href={file.url}
               download={file.filename}
-              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors"
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
               title={t("Скачать")}
             >
-              <DownloadIcon className="w-4 h-4" />
+              <DownloadIcon className="pointer-events-none w-4 h-4" />
             </a>
             {/* Delete */}
             {onDelete && (
@@ -398,7 +475,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
               ) : (
                 <button
                   onClick={openDeleteConfirm}
-                  className="p-2 rounded-lg bg-white/10 hover:bg-red-500/40 text-white transition-colors"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-red-500/40"
                   title={t("Удалить")}
                 >
                   <Trash2Icon className="w-4 h-4" />
@@ -408,7 +485,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
             {/* Close */}
             <button
               onClick={onClose}
-              className="p-2 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors ml-1"
+              className="ml-1 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
               title={t("Закрыть (Esc)")}
             >
               <XIcon className="w-4 h-4" />
@@ -416,12 +493,20 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
           </div>
         </div>
 
-        {/* Bottom controls */}
+        {/* Bottom controls. (правка 1178) Свой слой + явный pointer-events, как
+            у верхней полосы: кнопки плеера не должны ловить клики «в видео». */}
         <div
-          className={`absolute bottom-0 left-0 right-0 transition-opacity duration-300 ${
-            showControls ? 'opacity-100' : 'opacity-0 pointer-events-none'
+          className={`absolute bottom-0 left-0 right-0 z-20 transition-opacity duration-300 ${
+            showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           style={{ background: 'linear-gradient(to top, rgba(0,0,0,0.7) 0%, transparent 100%)' }}
+          // (правка 1178) Та же страховка, что у верхней полосы: курсор в полосе —
+          // авто-скрытие не срабатывает, кнопки не теряют клик на переходе
+          // opacity/pointer-events.
+          onPointerEnter={() => {
+            setShowControls(true)
+            clearTimeout(controlsTimer.current)
+          }}
         >
           {/* Progress bar */}
           <div
@@ -521,6 +606,8 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
         <div className="absolute bottom-[80px] left-1/2 -translate-x-1/2 flex items-center gap-4 text-[10px] text-white/30 pointer-events-none">
           <span>Space — Play/Pause</span>
           <span>M — Mute</span>
+          {/* (правка 1178) S — сохранить текущий кадр как JPEG (диалог выбора места). */}
+          <span>{t('S — Стоп-кадр')}</span>
           <span>{t("F — Полный экран")}</span>
           <span>{t("←→ — Навигация")}</span>
           <span>{t("Esc — Закрыть")}</span>

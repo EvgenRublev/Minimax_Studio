@@ -8,7 +8,7 @@
  * При каждом изменении стора — debounce-запись на сервер.
  * При старте — загрузка с сервера, если есть данные — перезапись стора.
  */
-import { useAssistantChats, type AssistantChat } from './assistant-chats-store'
+import { useAssistantChats, normalizeAssistantChatMode, type AssistantChat } from './assistant-chats-store'
 
 let initialized = false
 let saveTimer: ReturnType<typeof setTimeout> | null = null
@@ -180,10 +180,11 @@ async function loadFromServer() {
     merged.push(...localOnly)
     // (правка 427) Старые серверные чаты без mode — это чаты «Генерации»
     // (extend-режима не существовало); нормализуем, как merge-гард стора.
-    // (правка 502) Whitelist из трёх режимов (добавлен 'controlnet').
+    // (правка 502) Whitelist режимов; (правка 1181) добавлен 'photo' — общий
+    // список ASSISTANT_CHAT_MODES, чтобы гарды не разъезжались.
     const normalized = merged.map((c: AssistantChat) => ({
       ...c,
-      mode: (c.mode === 'extend' || c.mode === 'controlnet' ? c.mode : 'generate') as AssistantChat['mode'],
+      mode: normalizeAssistantChatMode(c.mode),
     }))
     const activeChatId =
       typeof data.activeChatId === 'string' && normalized.some((c) => c.id === data.activeChatId)

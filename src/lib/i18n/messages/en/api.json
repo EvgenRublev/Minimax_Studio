@@ -162,5 +162,20 @@
   "Upscale-сервис не отвечает (мост не запущен)": "The Upscale service is not responding (the bridge is not running)",
   "В этом видео нет звуковой дорожки": "This video has no audio track",
   "Не удалось отделить звук от видео": "Could not detach the audio from the video",
-  "Не удалось отделить звук: {{p1}}": "Could not detach the audio: {{p1}}"
+  "Не удалось отделить звук: {{p1}}": "Could not detach the audio: {{p1}}",
+  "Ассет не найден": "Asset not found",
+  "Ассетов нет в библиотеке": "Assets are not in the library",
+  "Ассету нужно имя": "The asset needs a name",
+  "Для ассета нужен хотя бы один референс: картинка или видео": "An asset needs at least one reference: an image or a video",
+  "Не передан идентификатор ассета": "The asset id was not provided",
+  "Не удалось удалить ассет": "Could not delete the asset",
+  "Несчитываемое тело запроса": "Unreadable request body",
+  "Нет этих файлов в папке входов ComfyUI": "These files are not in the ComfyUI input folder",
+  "Слишком много референсов: максимум 16 картинок и 8 видео": "Too many references: at most 16 images and 8 videos",
+  "Ноды RefMod недоступны в этом ядре ComfyUI — ассеты создать нельзя": "RefMod nodes are unavailable in this ComfyUI core — assets cannot be created",
+  "некорректное имя ассета": "Invalid asset name",
+  "Нет этого файла превью в папке входов ComfyUI": "This preview file is not in the ComfyUI input folder",  "Папки ComfyUI не настроены": "ComfyUI folders are not configured",
+  "Нужен путь к картинке": "An image path is required",
+  "Править можно только картинки из папки {{p1}}": "Only images from the {{p1}} folder can be edited",
+  "Это не картинка: {{p1}}": "Not an image: {{p1}}"
 }

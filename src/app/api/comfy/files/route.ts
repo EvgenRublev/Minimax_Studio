@@ -3,6 +3,7 @@ import { promises as fs } from 'fs'
 import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import { listGalleryFolders } from '@/lib/gallery-folders'
+import { PHOTO_OUTPUT_SUBFOLDER } from '@/lib/comfy/minimax-h3-template' // (правка 1181)
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -26,13 +27,89 @@ const VIDEO_EXTS = ['.mp4', '.webm', '.mov', '.avi', '.mkv', '.m4v']
 const IMAGE_EXTS = ['.png', '.jpg', '.jpeg', '.webp', '.bmp', '.gif']
 const HOT_SKIP_SECONDS = 4
 
+/** Запись листинга. Поля width/height — (правка 1189), см. readImageDims. */
+export interface GalleryFileEntry {
+  url: string
+  filename: string
+  subfolder: string
+  mtime: number
+  size: number
+  type: string
+  hasMeta: boolean
+  generationTime: number | null
+  pipeline: string | null
+  liked: boolean
+  /** пиксели; null — видео или заголовок не распознан */
+  width: number | null
+  height: number | null
+}
+
+/**
+ * (правка 1189) Размер картинки из заголовка файла, без декодирования.
+ * Нужен галерее «Изображений»: карточка обязана повторять ФОРМУ самой картинки
+ * (одинаковая ширина колонки, разная высота), а не обрезаться квадратом.
+ * Читается только шапка: PNG (то, что пишет SaveImage) — 33 байта до IHDR,
+ * JPEG — первые 64 КБ до маркера SOFn. Ошибки (битый/незнакомый формат) — null,
+ * клиент в этом случае берёт пропорцию из самого <img>.
+ */
+async function readImageDims(filePath: string, ext: string): Promise<{ width: number; height: number } | null> {
+  let fd: Awaited<ReturnType<typeof fs.open>> | null = null
+  try {
+    fd = await fs.open(filePath, 'r')
+    if (ext === '.png') {
+      const buf = Buffer.alloc(33)
+      const { bytesRead } = await fd.read(buf, 0, buf.length, 0)
+      if (bytesRead < 33) return null
+      if (buf.readUInt32BE(0) !== 0x89504e47) return null // \x89PNG
+      if (buf.toString('latin1', 12, 16) !== 'IHDR') return null
+      const width = buf.readUInt32BE(16)
+      const height = buf.readUInt32BE(20)
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+    if (ext === '.jpg' || ext === '.jpeg') {
+      const buf = Buffer.alloc(64 * 1024)
+      const { bytesRead } = await fd.read(buf, 0, buf.length, 0)
+      if (bytesRead < 4 || buf[0] !== 0xff || buf[1] !== 0xd8) return null
+      let off = 2
+      while (off + 9 < bytesRead) {
+        if (buf[off] !== 0xff) { off += 1; continue }
+        const marker = buf[off + 1]
+        if (marker === 0x01 || marker === 0xd8 || (marker >= 0xd0 && marker <= 0xd9)) { off += 2; continue }
+        const len = buf.readUInt16BE(off + 2)
+        // SOF0/1/2 (и варианты 9/11/13/14) содержат размеры; DHT(0xc4)/DAC(0xc8)/DNL(0xcc) — нет
+        const isSof = marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc
+        if (isSof) {
+          const height = buf.readUInt16BE(off + 5)
+          const width = buf.readUInt16BE(off + 7)
+          return width > 0 && height > 0 ? { width, height } : null
+        }
+        off += 2 + len
+      }
+      return null
+    }
+    if (ext === '.bmp') {
+      const buf = Buffer.alloc(30)
+      const { bytesRead } = await fd.read(buf, 0, buf.length, 0)
+      if (bytesRead < 30 || buf.toString('latin1', 0, 2) !== 'BM') return null
+      const width = buf.readInt32LE(18)
+      const height = Math.abs(buf.readInt32LE(22))
+      return width > 0 && height > 0 ? { width, height } : null
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    await fd?.close().catch(() => {})
+  }
+}
+
 async function listDir(
   dirAbs: string,
   subfolder: string,
   typeFilter: string,
   includeHot: boolean,
-): Promise<Array<{ url: string; filename: string; subfolder: string; mtime: number; size: number; type: string; hasMeta: boolean; generationTime: number | null; pipeline: string | null; liked: boolean }>> {
-  const files: Array<{ url: string; filename: string; subfolder: string; mtime: number; size: number; type: string; hasMeta: boolean; generationTime: number | null; pipeline: string | null; liked: boolean }> = []
+): Promise<GalleryFileEntry[]> {
+  const files: GalleryFileEntry[] = []
   const entries = await fs.readdir(dirAbs, { withFileTypes: true })
 
   // (правка 354) stat + чтение сайдкаров — ПАРАЛЛЕЛЬНО по файлам:
@@ -59,13 +136,17 @@ async function listDir(
     let pipeline: string | null = null
     // (правка 793) «Избранное» — флаг liked в сайдкаре (.meta.json → liked).
     let liked = false
+    // (правка 1189) пропорция картинки — для плиточной галереи «Изображений»
+    let dims: { width: number; height: number } | null = null
     try {
       const filePath = path.join(dirAbs, entry.name)
       const metaPath = filePath + '.meta.json'
-      const [stats, metaRaw] = await Promise.all([
+      const [stats, metaRaw, imageDims] = await Promise.all([
         fs.stat(filePath),
         fs.readFile(metaPath, 'utf-8').catch(() => null),
+        isImage ? readImageDims(filePath, ext) : Promise.resolve(null),
       ])
+      dims = imageDims
       mtime = Math.floor(stats.mtimeMs / 1000)
       size = stats.size
       hasMeta = metaRaw !== null
@@ -89,12 +170,12 @@ async function listDir(
       }
     } catch { /* ignore */ }
 
-    return { entry, mtime, size, hasMeta, generationTime, pipeline, liked, isVideo }
+    return { entry, mtime, size, hasMeta, generationTime, pipeline, liked, isVideo, dims }
   }))
 
   for (const item of probed) {
     if (!item) continue
-    const { entry, mtime, size, hasMeta, generationTime, pipeline, liked, isVideo } = item
+    const { entry, mtime, size, hasMeta, generationTime, pipeline, liked, isVideo, dims } = item
     // Still being written — skip until it goes "cold". include_hot=1 (used by
     // the post-completion extend discovery, where the task is already done and
     // all files are final) bypasses this filter.
@@ -111,6 +192,10 @@ async function listDir(
       generationTime,
       pipeline,
       liked,
+      // (правка 1189) размеры для изображений — галерея строит карточку в
+      // настоящей пропорции; для видео null (там свой аспект из постера/меты).
+      width: dims?.width ?? null,
+      height: dims?.height ?? null,
     })
   }
   return files
@@ -142,6 +227,11 @@ export async function GET(req: NextRequest) {
     // уже исключает dot-папки и служебные 'latents', сортирует).
     const folders = await listGalleryFolders()
 
+    // (правка 1181) 'photos' — служебная подпапка режима «Изображения». Её
+    // файлы листаются наравне с остальными (их выбирает сама вкладка), но в
+    // списке папок видеогалереи она лишняя: карточек mp4 там нет.
+    const uiFolders = folders.filter((f) => f !== PHOTO_OUTPUT_SUBFOLDER && !f.startsWith(PHOTO_OUTPUT_SUBFOLDER + '/'))
+
     // (правка 354) Папки проектов листаем параллельно.
     const nested = await Promise.all(
       folders.map((folder) => listDir(path.join(OUTPUT_DIR, ...folder.split('/')), folder, typeFilter, includeHot)
@@ -155,7 +245,7 @@ export async function GET(req: NextRequest) {
     // Sort by mtime descending (newest first)
     files.sort((a, b) => b.mtime - a.mtime)
 
-    return NextResponse.json({ files, folders }, { headers: NO_STORE })
+    return NextResponse.json({ files, folders: uiFolders }, { headers: NO_STORE })
   } catch (err) {
     // (правка 716) Ошибка больше не маскируется под «пустую галерею»:
     // раньше UI показывал пустую галерею, и пользователь не понимал, что

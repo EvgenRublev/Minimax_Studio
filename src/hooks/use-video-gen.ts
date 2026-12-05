@@ -11,11 +11,13 @@ import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { useGenDurations } from '@/lib/gen-duration-store'
 import { useGenStore } from '@/lib/gen-store'
 import { notifyGenerationDone } from '@/lib/sound'
-import { finalDimsFromMegapixels, framesForDuration, flfNominalDimensions, flfNominalFromMegapixels, clampLowResMP, computePass1Canvas, resolveGenerationFinalDims, MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template'
+import { finalDimsFromMegapixels, framesForDuration, flfNominalDimensions, flfNominalFromMegapixels, clampLowResMP, computePass1Canvas, resolveGenerationFinalDims, MIN_FIRST_PASS_STEPS, PHOTO_DURATION_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1181)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM — тот же, что у сервера.
 import { getFreeResolutionCapMp } from '@/hooks/use-gpu-vram'
 import { RESOLUTION_TO_ASPECT } from '@/lib/comfy/resolution-tiers'
 import { t as tt } from '@/lib/i18n' // (правка 955)
+// (правка 1175) выбранные ассеты (RefMod) — общий стор выбора для всех режимов
+import { refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
 
 /** (правка 158) flf: вычисляем номинал из пресета + размеров кадра —
  *  ТОЖЕ формула, что и на сервере (body.targetDimensions в route.ts).
@@ -214,7 +216,12 @@ export function useVideoGen() {
       // (правка 260) Сайдкар на КАЖДОМ видеовыходе джоба (клипы extend,
       // куски рефайна и т.п.), а не только на первом. Дедуп по имени.
       const vids = outputs.filter((o) => o.filename?.match(/\.(mp4|webm|mov)$/i))
-      const list = vids.length ? vids : [outputs[0]]
+      // (правка 1181) «Изображения»: видеовыходов нет, а сайдкар нужен на каждом
+      // PNG джоба (режим «все кадры» — на пяти). .latent главным не считаем.
+      const photoImgs = params.photo === true
+        ? outputs.filter((o) => /\.(png|jpe?g|webp)$/i.test(o.filename ?? ''))
+        : []
+      const list = photoImgs.length ? photoImgs : (vids.length ? vids : [outputs[0]])
       // (правка 375) Латент-пайплайн: путь сохранённого AV-латента (выход
       // ноды '46:49') уходит в сайдкар как latent_file — серверная финализация
       // (pending-meta) пишет то же поле, здесь симметрично для клиентского пути.
@@ -952,7 +959,14 @@ export function useVideoGen() {
    */
   const generate = useCallback(
     async (params: VideoGenerateParams) => {
-      const queueId = queue.enqueue('video', params.prompt?.slice(0, 50) || 'Видео')
+      const queueId = queue.enqueue(
+        'video',
+        // (правка 1181) картинка — тот же тракт и та же очередь, но подпись
+        // карточки должна говорить «Изображение», а не «Видео».
+        params.photoMode === true
+          ? `${tt('Изображение')}: ${params.prompt?.slice(0, 50) || ''}`
+          : params.prompt?.slice(0, 50) || tt('Видео'),
+      )
 
       // (правка 331) clientToken для inflight-восстановления: если страницу
       // перезагрузят, пока POST /generate в полёте, сервер всё равно поставит
@@ -1124,7 +1138,10 @@ export function useVideoGen() {
         const fps = 24
         // (правка 912) минимум 1 с (24 кадра при 24 fps); сетка 17n+5 поднимет
         // значение до ближайшего валидного числа кадров
-        const duration = Math.max(1, (params.videoLength ?? 60) / fps)
+        // (правка 1181) «Изображения» — служебная длительность: 22 кадра =
+        // 22/24 с (правка 1186), картинка = ПЕРВЫЙ кадр этого клипа.
+        const photoMode = params.photoMode === true
+        const duration = photoMode ? PHOTO_DURATION_SECONDS : Math.max(1, (params.videoLength ?? 60) / fps)
         // Actual frame count the server will produce (node 46:19) — for metadata.
         const videoLengthFrames = framesForDuration(duration, fps)
 
@@ -1160,7 +1177,16 @@ export function useVideoGen() {
           prompt: params.prompt,
           clientToken, // (правка 331) inflight-восстановление prompt_id
           mode: genMode, // (правка 146) ref | t2v | flf | extend
+          // (правка 1181) «Изображения»: картинка = ОДИН кадр 22-кадрового
+          // клипа, вывод — SaveImage в output/photos/ вместо mp4. Цепочка
+          // референсов, ассеты и разрешения — общие с «Генерацией».
+          ...(photoMode ? { photoMode: true } : {}),
           pipeline: genMode === 'extend' ? 'full' : (params.pipeline || 'full'), // draft | full
+          // (правка 1181) В «Изображениях» качество прохода — такой же выбор
+          // пользователя, как в «Генерации»: «Полное» идёт на firstSamplerSteps +
+          // sigmaVariant, «Драфт» — одним проходом на draftSteps. Поэтому
+          // draftSteps для фото тоже передаются (photo-view кладёт туда те же
+          // шаги, что и в поле «Шаги драфта»).
           draftSteps: genMode === 'extend' ? undefined : (params.draftSteps != null ? Math.max(MIN_FIRST_PASS_STEPS, params.draftSteps) : undefined),
           firstFrame: genMode === 'flf' ? params.firstFrame : undefined,
           lastFrame: genMode === 'flf' ? params.lastFrame : undefined,
@@ -1200,6 +1226,19 @@ export function useVideoGen() {
           pass1Sampler: params.pass1Sampler || 'euler', // (правка 70)
           pass1Scheduler: params.pass1Scheduler || 'simple', // (правка 70)
           refImageSize: params.referenceDetail || 'match', // (правка 58)
+          // (правка 1175) Ассеты (RefMod): своя полоса выбора в панели референсов.
+          // В «Продлении» не шлём — у Extender другой тракт и свои референсы,
+          // а сервер на неизвестном имени ответил бы отказом всему прогону.
+          // (правка 1181) «Изображения» выбирают ассеты отдельно ('photo').
+          // (правка 1190) в картинках режима «Текст» ассетов нет: полоса скрыта
+          // в UI, и в запрос они не уходят, даже если выбор в сторе остался.
+          refMods: genMode === 'extend' || (photoMode && genMode === 't2v')
+            ? undefined
+            : refModsForSubmit(photoMode ? 'photo' : 'generate'),
+          // (правка 1176) дописывать ли описания ассетов в промпт (общий флаг)
+          refModHint: genMode === 'extend' || (photoMode && genMode === 't2v')
+            ? undefined
+            : useRefModSelection.getState().hint,
           sparseAttention: params.sparseAttention === true, // (правка 387) Sol-Attn default OFF
           sparseTau: params.sparseTau, // (правка 466)
           sparseStartPercent: params.sparseStartPercent, // (правка 466)
@@ -1359,6 +1398,9 @@ export function useVideoGen() {
         genParamsMap.set(promptId, {
           prompt: params.prompt,
           generation_mode: genMode, // (правка 146) ref | t2v | flf
+          // (правка 1181) метка пиксельного джоба: сайдкар пишется на каждом
+          // PNG, а «Править»/«Повторить» возвращаются во вкладку «Изображения».
+          ...(photoMode ? { photo: true } : {}),
           ...(genMode === 'ref' && params.audioGuide === true && refAudios.length > 0 && {
             audio_guide: true,
             keep_original_audio: true,
