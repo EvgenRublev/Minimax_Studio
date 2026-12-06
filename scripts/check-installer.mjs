@@ -382,6 +382,19 @@ if (!nsi) {
     'install/installer.nsi: InstallDirRegKey подставит старый путь из реестра (часто с версией в имени) — путь читает .onInit')
   ok(/^Function NormalizeInstDir$/m.test(nsiText) && /Section "Программа" SecMain[\s\S]{0,600}?Call NormalizeInstDir/.test(nsiText),
     'install/installer.nsi: нет NormalizeInstDir/его вызова — путь задвоится или файлы вывалятся в корень диска')
+
+  // (правка 1216) Версия в скрипте установщика обязана идти вровень с
+  // package.json. Перед релизом 7.3.9 нашли именно этот рассинхрон: OutFile
+  // был назван 7.3.4, а APP_VERSION — 7.3.6, при версии приложения 7.3.9.
+  // Юзер видит DisplayVersion из реестра и имя файла setup.exe, автообновление
+  // (src/lib/app-update.ts) смотрит на package.json — при разных числах
+  // «установилась ли свежая версия» проверить нельзя.
+  const nsiVer = (/!define\s+APP_VERSION\s+"([\d.]+)"/.exec(nsiText) || [])[1]
+  const nsiVer4 = (/!define\s+APP_VERSION4\s+"([\d.]+)"/.exec(nsiText) || [])[1]
+  const nsiOut = (/^OutFile\s+"Minimax_H3_Studio_([\d.]+)_setup\.exe"$/m.exec(nsiText) || [])[1]
+  ok(nsiVer === pkg.version, `install/installer.nsi: APP_VERSION=${nsiVer} не равна версии из package.json (${pkg.version})`)
+  ok(nsiVer4 === `${pkg.version}.0`, `install/installer.nsi: APP_VERSION4=${nsiVer4} не равна ${pkg.version}.0`)
+  ok(nsiOut === pkg.version, `install/installer.nsi: файл OutFile назван версией ${nsiOut}, а приложение — ${pkg.version}`)
 }
 
 // ─── 6) переносы строк во всех .ps1 ────────────────────────────────────────
