@@ -65,7 +65,7 @@ import { PromptQuality } from './prompt-quality'
 import { VoiceInputButton } from './voice-input-button' // (правка 1181) диктовка в промпт — как у «Генерации»/ControlNet
 import { AssistantPanel } from './assistant/assistant-panel' // (правка 1181) чат вкладки «Изображения»
 import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правка 1181) «Исправить промпт» → photo-чат
-import { buildPresets, parseResolution, resolveResolution } from './video-shared'
+import { buildPresets, parseResolution, previewAspectFromResolution, resolveResolution } from './video-shared'
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useVideoGen } from '@/hooks/use-video-gen'
 import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
@@ -77,7 +77,7 @@ import { useGenStore } from '@/lib/gen-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { usePromptHistory } from '@/lib/prompt-history-store'
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
-import { MIN_FIRST_PASS_STEPS, PHOTO_FRAMES, FREE_WARN_MP, finalDimsFromMegapixels } from '@/lib/comfy/minimax-h3-template' // (правка 1189) finalDimsFromMegapixels — форма живой карточки
+import { MIN_FIRST_PASS_STEPS, PHOTO_FRAMES, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1202) форма живой карточки уехала в previewAspectFromResolution
 import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -442,6 +442,11 @@ export function PhotoView() {
         references: s.mode === 'ref'
           ? s.refs.map((r) => ({ kind: 'image' as const, path: r.path }))
           : [],
+        // (правка 1202) пропорция этой задачи — снимается здесь, в момент
+        // клика, и уходит вместе с задачей в очередь. Живая карточка превью
+        // держит именно её: смена соотношения сторон во время прогона не
+        // должна перекашивать карточку.
+        previewAspect: previewAspectFromResolution(s.resolution, s.freeResolution, s.finalResolution, presets),
         outputSubfolder: '',
       })
       // кадр уже лежит в output/photos/ — галерея подхватит по bump'у, но
@@ -450,7 +455,7 @@ export function PhotoView() {
     } catch {
       // ошибки показывает хук
     }
-  }, [generate, tt])
+  }, [generate, presets, tt])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -503,16 +508,14 @@ export function PhotoView() {
     : sigmaVariant === '7step' ? 0.95
     : 0.9035
 
-  /* ─── (правка 1189) пропорция цели: живая карточка превью обязана быть той же
-   * формы, что и будущий PNG (KJ отдаёт кадр канвы, т.е. той же пропорции).
-   * Сами хуки раскладки — ВЫШЕ раннего return гидратации: хуки после него =
-   * «Rendered fewer hooks than expected» (React #310), вкладка падала. */
-  const targetDims = freeResolution
-    ? finalDimsFromMegapixels(curAspect, finalMP)
-    : presetDims
-      ? { genW: Number(presetDims[1]) || 16, genH: Number(presetDims[2]) || 9 }
-      : { genW: 16, genH: 9 }
-  const targetAspect = targetDims.genW / targetDims.genH
+  /* ─── (правки 1189, 1202) пропорция цели: живая карточка превью обязана быть
+   * той же формы, что и будущий PNG (KJ отдаёт кадр канвы, т.е. той же
+   * пропорции). Без снимка в очереди (previewAspect) карточка следит за
+   * текущим выбором и перекашивается, когда соотношение сторон меняют уже
+   * во время генерации. Сами хуки раскладки — ВЫШЕ раннего return гидратации:
+   * хуки после него = «Rendered fewer hooks than expected» (React #310),
+   * вкладка падала. */
+  const targetAspect = previewAspectFromResolution(resolution, freeResolution, finalResolution, presets)
 
   return (
     <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.photo)}>

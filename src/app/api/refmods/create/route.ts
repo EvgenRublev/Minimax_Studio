@@ -4,9 +4,14 @@ import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import {
   ASSET_KINDS,
+  REFMOD_INPUT_MAX_IMAGES,
+  REFMOD_INPUT_MAX_VIDEOS,
   clampAssetCopies,
   clampAssetCrop,
   ensureRefmodsDir,
+  getAssetIndexEntry,
+  normalizeAssetRecipe,
+  refmodPathById,
   refmodsDir,
   removeAssetIndex,
   sanitizeAssetName,
@@ -69,21 +74,37 @@ export async function POST(req: NextRequest) {
   if (images.length === 0 && videos.length === 0) {
     return NextResponse.json({ error: st('Для ассета нужен хотя бы один референс: картинка или видео') }, { status: 400 })
   }
-  if (images.length > 16 || videos.length > 8) {
+  if (images.length > REFMOD_INPUT_MAX_IMAGES || videos.length > REFMOD_INPUT_MAX_VIDEOS) {
     return NextResponse.json(
       { error: st('Слишком много референсов: максимум 16 картинок и 8 видео') },
       { status: 400 },
     )
   }
 
+  // (правка 1204) Пересборка: тот же id — тот же файл. Имя ассета при этом может
+  // измениться (title отдельное поле индекса), а id обязан остаться, иначе
+  // ссылки на ассет в сайдкарах (`applied_refmods`), в выборе вкладок и в
+  // подсказках промпта укажут в никуда, а старый файл останется сиротой.
+  const rebuildId = typeof body.id === 'string' ? body.id.trim() : ''
+  let previous: ReturnType<typeof getAssetIndexEntry> = undefined
+  if (rebuildId) {
+    const abs = refmodPathById(rebuildId)
+    previous = getAssetIndexEntry(rebuildId)
+    if (!abs && !previous?.building) {
+      return NextResponse.json({ error: st('Ассет не найден — пересобрать нечего') }, { status: 404 })
+    }
+  }
+
   // Имя файла — как его увидит нода-загрузчик (без расширения, по-нашему):
   // без пробелов и запрещённых символов, иначе ComfyUI откажет в пути.
-  const base = sanitizeAssetName(title) || 'asset'
+  const base = sanitizeAssetName(rebuildId || title) || 'asset'
   ensureRefmodsDir()
-  let id = base
-  for (let n = 2; n < 100; n += 1) {
-    if (!fs.existsSync(path.join(refmodsDir(), `${id}.safetensors`))) break
-    id = `${base}_${n}`
+  let id = rebuildId || base
+  if (!rebuildId) {
+    for (let n = 2; n < 100; n += 1) {
+      if (!fs.existsSync(path.join(refmodsDir(), `${id}.safetensors`))) break
+      id = `${base}_${n}`
+    }
   }
 
   // Референсы обязаны лежать в input/ — иначе LoadImage/VHS_LoadVideo упадут
@@ -119,36 +140,40 @@ export async function POST(req: NextRequest) {
   const previewSource = sanitizeInputName(body.previewSource) || preview
   const previewCrop = clampAssetCrop(body.previewCrop)
 
-  const mode: 'compressed' | 'full' = body.mode === 'full' ? 'full' : 'compressed'
-  const num = (v: unknown, dflt: number, min: number, max: number) => {
-    const n = Number(v)
-    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : dflt
+  // (правка 1204) Рецепт = ровно то, что уйдёт в воркфлоу. Границы и чистку
+  // имён считает normalizeAssetRecipe (общие для роута, редактора и теста),
+  // поэтому пересборка соберёт файл ТЕМИ ЖЕ числами, а не «примерно теми».
+  const recipe = normalizeAssetRecipe({ ...body, images, videos })
+  if (!recipe) {
+    return NextResponse.json({ error: st('Для ассета нужен хотя бы один референс: картинка или видео') }, { status: 400 })
   }
 
   const workflow = buildRefModCreateWorkflow({
     name: id,
     description,
     conceptType: conceptTypeForKind(kind),
-    mode,
-    images,
-    videos,
-    refResolution: num(body.refResolution, 1024, 256, 2048),
-    pool: num(body.pool, 16, 2, 64),
-    refineSteps: num(body.refineSteps, 300, 0, 2000),
-    latentFrames: num(body.latentFrames, 16, 1, 128),
+    mode: recipe.mode,
+    images: recipe.images,
+    videos: recipe.videos,
+    refResolution: recipe.refResolution,
+    pool: recipe.pool,
+    refineSteps: recipe.refineSteps,
+    latentFrames: recipe.latentFrames,
     // (правка 1176) `multiplier` ноды (повтор референса В СОСТАВЕ файла) не
     // используем: повтор держим как свойство ассета в индексе и передаём через
     // `copies_i` загрузчика. Так его можно менять, не переизвлекая файл.
     multiplier: 1,
-    maxTokens: num(body.maxTokens, 5120, 0, 200000),
-    imageRefs: body.imageRefs === 'separate' ? 'separate' : 'stack',
+    maxTokens: recipe.maxTokens,
+    imageRefs: recipe.imageRefs,
     // (правка 1175) «Слить ракурсы»: одна общая сетка вместо стека кадров.
     // Нода игнорирует её в «Полном» режиме — передаём как есть, решение за нодой.
-    merge: body.merge === true,
+    merge: recipe.merge,
   })
 
   // Запись индекса появляется ДО джоба: карточка в галерее сразу видна как
   // «создаётся», а тип/подпись не теряются, если клиент закроет окно.
+  // (правка 1204) При пересборке файла это уже нет: старый .refmod на диске,
+  // значит карточка остаётся рабочей, а building-флаг ставил бы её «призраком».
   upsertAssetIndex(id, {
     id,
     title,
@@ -161,17 +186,26 @@ export async function POST(req: NextRequest) {
     preview,
     previewSource,
     previewCrop: previewCrop ?? undefined,
-    building: true,
-    createdAt: Date.now(),
+    // (правка 1204) состав и настройки сборки — чтобы ассет можно было
+    // отредактировать и пересобрать
+    recipe,
+    building: !rebuildId,
+    createdAt: previous?.createdAt ?? Date.now(),
   })
 
   try {
     // Единственный «сэмплер» здесь — нода извлечения: по ней и строится шкала
     // прогресса в общей карточке статуса.
     const res = await submitWorkflowJson(workflow, [['rm_extract']])
-    return NextResponse.json({ ok: true, id, promptId: res.prompt_id })
+    return NextResponse.json({ ok: true, id, promptId: res.prompt_id, rebuilt: Boolean(rebuildId) })
   } catch (err) {
-    removeAssetIndex(id)
+    // (правка 1204) Пересборка не имела права стоить старого ассета: возвращаем
+    // запись индекса такой, какой она была до запроса (файл на диске не тронут).
+    if (rebuildId) {
+      if (previous) upsertAssetIndex(id, previous)
+    } else {
+      removeAssetIndex(id)
+    }
     const msg = err instanceof Error ? err.message : String(err)
     return NextResponse.json({ error: msg }, { status: 502 })
   }

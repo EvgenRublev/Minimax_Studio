@@ -69,6 +69,7 @@ import { SettingSlider } from '@/components/h3/setting-slider' // (правка 
 // (правка 723) Пресет Pass 2 и показ фактической лестницы сигм: маленький модуль
 // без импортов — шаблон воркфлоу (95 КБ) в клиентский бандл не тянем.
 import {
+  REFINE_CHUNKS_SIGMA,
   REFINE_PASS2_SIGMA,
   REFINE_PASS2_STEPS,
   refineSigmaLadder,
@@ -1046,11 +1047,15 @@ export function RefineView() {
               value={mode}
               onChange={(m) => {
                 if (mode === m) return
-                // (правка 698, обновлено 1111) При переключении режима —
-                // пресет «Pass 2» (сигмы второго прохода генерации) для
-                // любого режима: раньше «Частями» ставил 80%, и это
-                // расходилось с эталонной лестницей.
-                patchParams({ mode: m, strength: REFINE_PASS2_SIGMA })
+                // (правка 698, обновлено 1111 и 1205) При переключении режима
+                // сила ставится под режим: «Целый» — пресет Pass 2 (σ 0.9035,
+                // точная лестница второго прохода), «Частями» — σ 0.70. Раньше
+                // для обоих режимов ставился один Pass 2, и окна при такой силе
+                // заметно расходятся на стыках.
+                patchParams({
+                  mode: m,
+                  strength: m === 'chunks' ? REFINE_CHUNKS_SIGMA : REFINE_PASS2_SIGMA,
+                })
               }}
               options={[
                 { value: 'whole', label: t("Целый"), title: t("Один джоб на всё видео") },
@@ -1444,6 +1449,24 @@ export function RefineView() {
                   .map((s) => s.trim())
                   .join(' → ')}
               </span>
+              {/* (правка 1205) В «Частями» — свой пресет силы, σ 0.70: окна при
+                  такой стартовой сигме заметно меньше расходятся на стыках.
+                  «Pass 2» рядом остаётся: если человек хочет жёстче, он может
+                  вернуться к эталонной лестнице одним кликом. */}
+              {mode === 'chunks' && (
+                <button
+                  type="button"
+                  onClick={() => patchParams({ strength: REFINE_CHUNKS_SIGMA })}
+                  title={t("Как по умолчанию в «Частями»: старт σ {{p}} — окна меньше расходятся на стыках.", { p: REFINE_CHUNKS_SIGMA })}
+                  className={
+                    Math.abs(strength - REFINE_CHUNKS_SIGMA) < 1e-6
+                      ? 'shrink-0 rounded-md border border-mode/50 bg-mode/10 px-1.5 py-0.5 font-mono text-[10px] text-mode'
+                      : 'shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-mode/40 hover:text-foreground'
+                  }
+                >
+                  70%
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() =>

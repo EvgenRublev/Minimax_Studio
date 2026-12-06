@@ -46,8 +46,8 @@ import {
   type RefModAssetView,
 } from '@/lib/refmods-store'
 import { AssetCreateDialog } from './asset-create-dialog'
-// (правка 1180) превью карточки с кропом — общий пикер для создания и правки
-import { AssetPreviewPicker, EMPTY_PREVIEW, type AssetPreviewValue } from './asset-preview-picker'
+// (правка 1204) пикер превью больше не нужен здесь: правка ассета живёт в
+// AssetCreateDialog, и превью с кропом настраивается там же
 import { useRefModSelection } from '@/lib/refmod-selection-store'
 
 type KindFilter = 'all' | AssetKind
@@ -97,7 +97,7 @@ function CreateCard({ onClick, disabled, hint }: { onClick: () => void; disabled
 
 /** Карточка ассета: превью, тип, токены, меню действий. */
 function AssetCard({
-  asset, onEdit, onDelete, onUse, menuId, openMenuId, setOpenMenuId,
+  asset, onEdit, onDelete, onUse, menuId, openMenuId, setOpenMenuId, rebuilding = false,
 }: {
   asset: RefModAssetView
   onEdit: () => void
@@ -106,6 +106,8 @@ function AssetCard({
   menuId: string
   openMenuId: string | null
   setOpenMenuId: (v: string | null) => void
+  /** (правка 1204) по этому ассету идёт пересборка (джоб в stоре библиотеки) */
+  rebuilding?: boolean
 }) {
   const { t } = useTranslation()
   const [mounted, setMounted] = useState(false)
@@ -177,6 +179,15 @@ function AssetCard({
               по всем участникам */}
           {asset.members > 1 ? ` · ${asset.members} ${t('реф.')}` : ''}
         </span>
+        {/* (правка 1204) пересборка НЕ прячет карточку: старый файл на диске и
+            работает, пока ComfyUI дописывает новый. Но что-то происходит — видно
+            вот по этой плашке. */}
+        {rebuilding && (
+          <span className="flex items-center gap-1 rounded border border-warning/30 bg-black/55 px-1.5 py-0.5 text-xs text-warning backdrop-blur-sm">
+            <RefreshCwIcon className="h-3 w-3 animate-spin" />
+            {t('Пересобирается…')}
+          </span>
+        )}
       </div>
 
       {/* нижняя плашка: имя + токены + кнопка «в генерацию» */}
@@ -231,7 +242,9 @@ function AssetCard({
             className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.5 text-xs text-foreground transition-colors hover:bg-[var(--surface-3)]"
           >
             <PencilIcon className="h-3.5 w-3.5 text-muted-foreground" />
-            {t('Имя, тип и повтор')}
+            {/* (правка 1204) Правка теперь показывает ВЕСЬ состав ассета и умеет
+                пересобрать файл, поэтому старая подпись «имя, тип и повтор» врёт. */}
+            {t('Изменить состав и пересобрать')}
           </button>
           <button
             type="button"
@@ -257,142 +270,12 @@ function AssetCard({
   )
 }
 
-/** Быстрая правка имени/типа/описания и повтора без пересоздания ассета. */
-function AssetEditDialog({ asset, onClose }: { asset: RefModAssetView | null; onClose: () => void }) {
-  const { t } = useTranslation()
-  const [title, setTitle] = useState('')
-  const [kind, setKind] = useState<AssetKind>('person')
-  const [description, setDescription] = useState('')
-  // (правка 1176) повтор ассета правится здесь — это его свойство, а не
-  // настройка конкретного прогона.
-  const [copies, setCopies] = useState(1)
-  // (правка 1180) превью карточки + кроп. Отдельная картинка галереи: в
-  // генерацию она не входит никогда, здесь правится то, что показывает сетка.
-  const [preview, setPreview] = useState<AssetPreviewValue>(EMPTY_PREVIEW)
-  // (правка 1182) редактор кропа превью — портал ВНЕ диалога; пока он открыт,
-  // клики по нему не должны закрывать саму правку ассета (см. guard'ы ниже)
-  const [cropEditorOpen, setCropEditorOpen] = useState(false)
-  useEffect(() => {
-    if (!asset) return
-    setTitle(asset.title)
-    setKind(asset.kind)
-    setDescription(asset.description || '')
-    setCopies(Math.min(3, Math.max(1, asset.copies || 1)))
-    setPreview({
-      preview: asset.preview || '',
-      previewSource: asset.previewSource || asset.preview || '',
-      previewCrop: asset.previewCrop ?? null,
-    })
-  }, [asset])
-
-  if (!asset) return null
-
-  return (
-    <Dialog open onOpenChange={(v) => { if (!v) onClose() }}>
-      <DialogContent
-        className="w-[560px] max-w-[94vw] sm:max-w-[560px]"
-        // (правка 1182) не закрывать правку, пока открыт редактор кропа превью
-        onInteractOutside={(e) => { if (cropEditorOpen) e.preventDefault() }}
-        onEscapeKeyDown={(e) => { if (cropEditorOpen) e.preventDefault() }}
-      >
-        <DialogHeader>
-          <DialogTitle className="text-base">{t('Правка ассета')}</DialogTitle>
-        </DialogHeader>
-        <div className="space-y-3">
-          <Input value={title} onChange={(e) => setTitle(e.target.value)} className="h-10 text-sm" maxLength={80} />
-          <div className="flex gap-2">
-            {(['person', 'location', 'object'] as AssetKind[]).map((k) => (
-              <button
-                key={k}
-                type="button"
-                onClick={() => setKind(k)}
-                className={cn(
-                  'flex-1 rounded-lg border px-2 py-2 text-sm transition-colors',
-                  kind === k
-                    ? 'border-mode/60 bg-mode/15 text-mode'
-                    : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
-                )}
-              >
-                {assetKindLabel(k)}
-              </button>
-            ))}
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="shrink-0 text-[13px] text-muted-foreground">{t('Повтор ассета')}</span>
-            <div className="flex gap-1.5">
-              {[1, 2, 3].map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  onClick={() => setCopies(n)}
-                  title={t('Копии референса (сильнее, но дороже по VRAM)')}
-                  className={cn(
-                    'h-9 w-12 rounded-lg border text-sm tabular-nums transition-colors',
-                    copies === n
-                      ? 'border-mode/60 bg-mode/15 text-mode'
-                      : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
-                  )}
-                >
-                  ×{n}
-                </button>
-              ))}
-            </div>
-            <span className="ml-auto shrink-0 text-xs tabular-nums text-muted-foreground/70">
-              {(asset.tokens || 0).toLocaleString('ru-RU')} {t('токенов')}
-            </span>
-          </div>
-          {/* (правка 1180) Превью карточки: отдельная картинка с кропом.
-              В генерацию она не входит — это только облик ассета в галерее. */}
-          <div className="rounded-lg border border-border bg-[var(--surface-2)]/40 p-2.5">
-            <div className="mb-2 text-[13px] font-semibold text-muted-foreground">
-              {t('Превью в галерее')}
-            </div>
-            <AssetPreviewPicker value={preview} onChange={setPreview} onCropEditorChange={setCropEditorOpen} />
-          </div>
-          <textarea
-            value={description}
-            onChange={(e) => setDescription(e.target.value)}
-            className="min-h-[92px] w-full rounded-md border border-border bg-[var(--surface-1)] px-3 py-2.5 text-sm leading-snug text-foreground outline-none focus:ring-1 focus:ring-mode/40"
-            placeholder={t('Описание')}
-            maxLength={500}
-          />
-        </div>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>{t('Отмена')}</Button>
-          <Button
-            type="button"
-            disabled={!title.trim()}
-            onClick={async () => {
-              // Превью отправляем, только если человек его реально трогал:
-              // сервер проверяет, что файл есть в input/, а исходники ассета
-              // имеют свойство переживать чистку входа — зря получить 400 из-за
-              // «неизменного» превью, которого уже нет на диске, нельзя.
-              const previewTouched =
-                preview.preview !== (asset.preview || '')
-                || preview.previewSource !== (asset.previewSource || asset.preview || '')
-                || JSON.stringify(preview.previewCrop) !== JSON.stringify(asset.previewCrop ?? null)
-              await useRefModLibrary.getState().patchAsset(asset.id, {
-                title: title.trim(),
-                kind,
-                description: description.trim(),
-                copies,
-                ...(previewTouched
-                  ? { preview: preview.preview, previewSource: preview.previewSource, previewCrop: preview.previewCrop }
-                  : {}),
-              })
-              const err = useRefModLibrary.getState().error
-              if (err) toast.error(t('Не сохранилось'), { description: err })
-              else toast.success(t('Ассет обновлён'))
-              onClose()
-            }}
-          >
-            {t('Сохранить')}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  )
-}
+/**
+ * (правка 1204) Быстрой «правки имени/типа/повтора» больше нет: открывать
+ * ассет значит показывать его состав целиком, а это тот же диалог, что и при
+ * создании (AssetCreateDialog в режиме editAsset) — иначе два редактора на один
+ * объект разъезжаются по полям и подписям.
+ */
 
 export function AssetsView() {
   const { t } = useTranslation()
@@ -405,6 +288,17 @@ export function AssetsView() {
   const nodesAvailable = useRefModLibrary((s) => s.nodesAvailable)
   const dir = useRefModLibrary((s) => s.dir)
   const jobCount = useRefModLibrary((s) => s.jobs.length)
+  // (правка 1204) Пересборка идёт поверх существующего файла, поэтому `building`
+  // у карточки остаётся false (старый ассет рабочий). Прогресс показываем
+  // отдельной плашкой по id джоба — иначе человек жмёт «Пересобрать» и не видит
+  // ничего, кроме тоста.
+  const jobs = useRefModLibrary((s) => s.jobs)
+  const rebuildingIds = useMemo(
+    () => new Set(
+      jobs.filter((j) => j.rebuild && (j.state === 'queued' || j.state === 'running')).map((j) => j.id),
+    ),
+    [jobs],
+  )
   const [query, setQuery] = useState('')
   const [kind, setKind] = useState<KindFilter>('all')
   const [sort, setSort] = useState<SortKey>('new')
@@ -557,7 +451,7 @@ export function AssetsView() {
         )}
         <div className="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-3">
           <CreateCard
-            onClick={() => setCreateOpen(true)}
+            onClick={() => { setEditing(null); setCreateOpen(true) }}
             disabled={!nodesAvailable}
             hint={nodesAvailable ? t('Создать ассет') : t('Ноды RefMod недоступны в этом ядре ComfyUI')}
           />
@@ -572,6 +466,7 @@ export function AssetsView() {
                 onEdit={() => setEditing(a)}
                 onUse={() => void useInGeneration(a)}
                 onDelete={() => setConfirmDelete(a)}
+                rebuilding={rebuildingIds.has(a.id)}
               />
             ))}
           </AnimatePresence>
@@ -595,8 +490,18 @@ export function AssetsView() {
         )}
       </div>
 
-      <AssetCreateDialog open={createOpen} onOpenChange={setCreateOpen} />
-      <AssetEditDialog asset={editing} onClose={() => setEditing(null)} />
+      {/* (правка 1204) Диалог один: он же создание, он же правка. Для правки
+          передаётся `editAsset` — форма открывается на том, что уже собрано, а
+          кнопка запуска пересобирает файл по тому же id. */}
+      <AssetCreateDialog
+        open={createOpen || editing !== null}
+        onOpenChange={(v) => {
+          if (v) return
+          setCreateOpen(false)
+          setEditing(null)
+        }}
+        editAsset={editing}
+      />
 
       {/* Удаление — с подтверждением (как в галерее видео) */}
       <Dialog open={Boolean(confirmDelete)} onOpenChange={(v) => { if (!v) setConfirmDelete(null) }}>

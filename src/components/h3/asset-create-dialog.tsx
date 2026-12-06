@@ -32,7 +32,10 @@ import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
-import { assetKindLabel, useRefModLibrary, type AssetKind } from '@/lib/refmods-store'
+import { assetKindLabel, useRefModLibrary, type AssetKind, type RefModAssetView } from '@/lib/refmods-store'
+// (правка 1204) исходники ассета живут в ComfyUI input/ — их показывает общий
+// резолвер файлов входа (тот же, что у картинок-референсов).
+import { comfyInputUrl } from '@/lib/crop'
 // (правка 1180) Отдельное превью для галереи (с кропом) — в ассет НЕ входит.
 import { AssetPreviewPicker, EMPTY_PREVIEW, type AssetPreviewValue } from './asset-preview-picker'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files' // (правка 1175) вставка из буфера — как в Refine
@@ -45,7 +48,27 @@ interface PendingFile {
   isVideo: boolean
 }
 
-export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) {
+/**
+ * (правка 1204) Исходник, который УЖЕ лежит в ComfyUI input/ — он попал в
+ * рецепт предыдущей сборки. Его не надо грузить заново: достаточно показать
+ * картинку и дать человеку решить, оставлять ли его в составе.
+ */
+interface ExistingSource {
+  name: string
+  isVideo: boolean
+}
+
+/**
+ * (правка 1204) Диалог один на два режима: создание ассета и его правка.
+ * `editAsset` — собираемый ранее ассет: тогда форма показывает ВСЁ, из чего он
+ * был собран (исходники из рецепта + настройки извлечения), а кнопка запуска
+ * пишет новый файл поверх старого id, чтобы ссылки на ассет не рвались.
+ */
+export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
+  open: boolean
+  onOpenChange: (v: boolean) => void
+  editAsset?: RefModAssetView | null
+}) {
   const { t } = useTranslation()
   const nodesAvailable = useRefModLibrary((st) => st.nodesAvailable)
   const [files, setFiles] = useState<PendingFile[]>([])
@@ -85,6 +108,79 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
     setBusy(false)
   }, [open])
 
+  // (правка 1204) Правка ассета: форма ОБЯЗАНО открыться тем, чем его собирали.
+  // Состав берём из рецепта (`asset.recipe`), который сервер пишет в свой индекс
+  // при сборке; настроек в заголовке .safetensors нет, поэтому у ассетов,
+  // собранных до этой правки, рецепта нет — тогда показываем предупреждение и
+  // просим принести исходники заново.
+  //
+  // Диалог один на создание и правку, поэтому состояние меняется ПРИ СМЕНЕ
+  // режима (новый ассет ↔ конкретный ассет), а не при каждом открытии: закрыть
+  // окно и через секунду открыть его заново — не повод терять выбранные файлы
+  // (прежнее поведение правки 1175 сохранено).
+  const [existing, setExisting] = useState<ExistingSource[]>([])
+  const formKeyRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!open) return
+    const key = editAsset ? `edit:${editAsset.id}` : 'new'
+    if (formKeyRef.current === key) return
+    formKeyRef.current = key
+    // состав ЧУЖОГО ассета (и будущего) в этой форме не живёт
+    setFiles((prev) => {
+      for (const p of prev) { try { URL.revokeObjectURL(p.url) } catch { /* ignore */ } }
+      return []
+    })
+    setExisting([])
+    setPreview(EMPTY_PREVIEW)
+    setAdvanced(false)
+    if (!editAsset) {
+      setTitle('')
+      setKind('person')
+      setDescription('')
+      setMode('compressed')
+      setResolution(1024)
+      setPool(16)
+      setSteps(300)
+      setLatentFrames(16)
+      setMaxTokens(5120)
+      setCopies(1)
+      setImageRefs('separate')
+      setMerge(false)
+      return
+    }
+    setTitle(editAsset.title || '')
+    setKind(editAsset.kind)
+    setDescription(editAsset.description || '')
+    setCopies(Math.max(1, Math.min(3, editAsset.copies || 1)))
+    setPreview({
+      preview: editAsset.preview || '',
+      previewSource: editAsset.previewSource || editAsset.preview || '',
+      previewCrop: editAsset.previewCrop ?? null,
+    })
+    const r = editAsset.recipe
+    if (!r) {
+      // рецепт не сохранён (ассет собран до правки) или все его исходники
+      // пропали из input/ — режим всё-таки читается из заголовка файла,
+      // иначе подписи в UI врали бы о том, как собран файл
+      setMode(/full/i.test(editAsset.mode) ? 'full' : 'compressed')
+      return
+    }
+    setExisting([
+      ...r.images.map((name) => ({ name, isVideo: false })),
+      ...r.videos.map((name) => ({ name, isVideo: true })),
+    ])
+    setMode(r.mode)
+    setResolution(r.refResolution)
+    setPool(r.pool)
+    setSteps(r.refineSteps)
+    setLatentFrames(r.latentFrames)
+    setMaxTokens(r.maxTokens)
+    setImageRefs(r.imageRefs)
+    setMerge(r.merge)
+  }, [open, editAsset])
+
+  const removeExisting = (idx: number) => setExisting((prev) => prev.filter((_, i) => i !== idx))
+
   const addFiles = useCallback((list: FileList | File[]) => {
     const accepted: PendingFile[] = []
     for (const f of Array.from(list)) {
@@ -103,8 +199,10 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
     }
     setFiles((prev) => {
       const next = [...prev]
-      let img = next.filter((p) => !p.isVideo).length
-      let vid = next.filter((p) => p.isVideo).length
+      // (правка 1204) потолок считается ПО ВСЕМУ СОСТАВУ: и по новым файлам, и
+      // по тем, что уже лежит в input/ из прошлой сборки.
+      let img = next.filter((p) => !p.isVideo).length + existing.filter((s) => !s.isVideo).length
+      let vid = next.filter((p) => p.isVideo).length + existing.filter((s) => s.isVideo).length
       for (const a of accepted) {
         if (a.isVideo) {
           if (vid >= 8) continue
@@ -121,7 +219,7 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
       const first = accepted[0]?.file.name.replace(/\.[^.]+$/, '') || ''
       if (first) setTitle(first.replace(/[_-]+/g, ' ').slice(0, 60))
     }
-  }, [t, title])
+  }, [t, title, existing])
 
   usePasteImageFiles((pasted) => addFiles(pasted), open)
 
@@ -131,15 +229,50 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
     return prev.filter((_, i) => i !== idx)
   })
 
-  const imageCount = files.filter((f) => !f.isVideo).length
-  const videoCount = files.filter((f) => f.isVideo).length
+  const imageCount = files.filter((f) => !f.isVideo).length + existing.filter((s) => !s.isVideo).length
+  const videoCount = files.filter((f) => f.isVideo).length + existing.filter((s) => s.isVideo).length
+  // (правка 1204) в правке исходников может быть достаточно того, что УЖЕ
+  // лежит в input/, поэтому `files.length > 0` больше не обязательное условие.
   const canCreate = useMemo(
-    () => title.trim().length > 0 && files.length > 0 && !busy && nodesAvailable,
-    [title, files, busy, nodesAvailable],
+    () => title.trim().length > 0 && (files.length > 0 || existing.length > 0) && !busy && nodesAvailable,
+    [title, files, existing, busy, nodesAvailable],
   )
+  const rebuilding = Boolean(editAsset)
 
   const close = () => {
     onOpenChange(false)
+  }
+
+  /**
+   * (правка 1204) Мета галереи (имя, тип, описание, повтор, превью с кропом)
+   * правится БЕЗ переизвлечения файла — ровно тот же PATCH, что делала быстрая
+   * правка карточки. Отдельная кнопка нужна, чтобы «Сохранить» не пугал человека
+   * пересборкой, а «Пересобрать» не делался молча.
+   */
+  const [metaBusy, setMetaBusy] = useState(false)
+  const saveMeta = async () => {
+    if (!editAsset || !title.trim()) return
+    setMetaBusy(true)
+    // Превью отправляем, только если его реально трогали: сервер проверяет
+    // наличие файла в input/, а исходники имеют свойство переживать чистку
+    // входа — получить 400 из-за «неизменного» превью нельзя.
+    const previewTouched =
+      preview.preview !== (editAsset.preview || '')
+      || preview.previewSource !== (editAsset.previewSource || editAsset.preview || '')
+      || JSON.stringify(preview.previewCrop) !== JSON.stringify(editAsset.previewCrop ?? null)
+    await useRefModLibrary.getState().patchAsset(editAsset.id, {
+      title: title.trim(),
+      kind,
+      description: description.trim(),
+      copies,
+      ...(previewTouched
+        ? { preview: preview.preview, previewSource: preview.previewSource, previewCrop: preview.previewCrop }
+        : {}),
+    })
+    setMetaBusy(false)
+    const err = useRefModLibrary.getState().error
+    if (err) toast.error(t('Не сохранилось'), { description: err })
+    else toast.success(t('Ассет обновлён'))
   }
 
   const submit = async () => {
@@ -147,11 +280,16 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
     setBusy(true)
     const res = await useRefModLibrary.getState().createAsset(
       {
+        // (правка 1204) id существующего ассета = пересборка: файл пишется по
+        // тому же пути, ссылки на ассет (выбор вкладок, меты генераций) остаются.
+        ...(editAsset ? { id: editAsset.id } : {}),
         title: title.trim(),
         kind,
         description: description.trim(),
-        images: [],
-        videos: [],
+        // Состав отдаётся ЦЕЛИКОМ: то, что уже лежит в ComfyUI input/ с прошлой
+        // сборки, плюс то, что дослали сейчас (это долетит через `files`).
+        images: existing.filter((s) => !s.isVideo).map((s) => s.name),
+        videos: existing.filter((s) => s.isVideo).map((s) => s.name),
         mode,
         refResolution: resolution,
         pool,
@@ -170,10 +308,10 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
     )
     setBusy(false)
     if (!res.ok) {
-      toast.error(t('Ассет не создан'), { description: res.error })
+      toast.error(rebuilding ? t('Ассет не пересобран') : t('Ассет не создан'), { description: res.error })
       return
     }
-    toast.success(t('Ассет создаётся'), {
+    toast.success(rebuilding ? t('Ассет пересобирается') : t('Ассет создаётся'), {
       description: t('Работает только VAE, DiT не загружается — обычно секунды.'),
     })
     close()
@@ -193,7 +331,19 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base">
             <SparklesIcon className="h-5 w-5 text-warning" />
-            {t('Новый ассет')}
+            {/* (правка 1204) Тот же диалог для двух режимов: создание и правка
+                собранного ассета. Подпись обязана говорить, ЧТО произойдёт с
+                файлом, — «Создать» в правке читалось бы как новый ассет. */}
+            {rebuilding ? t('Правка ассета') : t('Новый ассет')}
+            {editAsset && (
+              <span className="ml-1 text-[11px] font-normal normal-case tracking-wide text-muted-foreground">
+                {editAsset.id}.safetensors
+                {' · '}
+                {(editAsset.tokens || 0).toLocaleString('ru-RU')} {t('токенов')}
+                {' · '}
+                {editAsset.members === 1 ? t('референс') : `${editAsset.members || 1} ${t('референсов')}`}
+              </span>
+            )}
           </DialogTitle>
         </DialogHeader>
 
@@ -215,9 +365,15 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
             >
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="text-sm font-medium text-foreground">{t('Картинки и видео одного и того же')}</div>
+                  <div className="text-sm font-medium text-foreground">
+                    {rebuilding ? t('Состав ассета') : t('Картинки и видео одного и того же')}
+                  </div>
                   <div className="mt-1 text-xs leading-snug text-muted-foreground/80">
-                    {t('Несколько ракурсов, выражений или коротких клипов собираются в один ассет. Звук не используется: RefMod не клонирует голос.')}
+                    {/* (правка 1204) в правке смысл другой: список уже неполный, а
+                        полный — то, что останется после правок. */}
+                    {rebuilding
+                      ? t('Уберите лишнее или добавьте новое — пересборка соберёт файл из того, что осталось в списке.')
+                      : t('Несколько ракурсов, выражений или коротких клипов собираются в один ассет. Звук не используется: RefMod не клонирует голос.')}
                   </div>
                 </div>
                 <Button
@@ -243,6 +399,39 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                   e.target.value = ''
                 }}
               />
+
+              {existing.length > 0 && (
+                /* (правка 1204) То, из чего ассет собран прошлый раз: картинки и
+                   видео из ComfyUI input/. Их можно убрать из состава или оставить,
+                   добавив новые. Показываем так же, как новые файлы, — состав должен
+                   читаться целиком, а не «половина спрятана». */
+                <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">
+                  {existing.map((s, i) => (
+                    <div
+                      key={s.name}
+                      className="group relative aspect-square overflow-hidden rounded-lg border border-border bg-black/40"
+                    >
+                      {s.isVideo ? (
+                        <video src={comfyInputUrl(s.name)} muted playsInline className="h-full w-full object-cover" />
+                      ) : (
+                        <img src={comfyInputUrl(s.name, 320)} alt="" className="h-full w-full object-cover" loading="lazy" />
+                      )}
+                      <span className="absolute bottom-1 left-1 right-1 flex items-center gap-1 truncate rounded bg-black/60 px-1.5 py-0.5 text-[11px] text-white/80 backdrop-blur-sm">
+                        {s.isVideo ? <FilmIcon className="h-3 w-3 shrink-0" /> : <ImageIcon className="h-3 w-3 shrink-0" />}
+                        <span className="truncate">{s.name}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeExisting(i)}
+                        className="absolute right-1 top-1 rounded bg-black/60 p-1.5 text-white/70 transition-opacity hover:text-destructive"
+                        title={t('Убрать из состава')}
+                      >
+                        <XIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {files.length > 0 && (
                 <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(104px,1fr))] gap-2">
@@ -280,6 +469,25 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 <span>{t('Видео')}: {videoCount}/8</span>
                 <span className="ml-auto">{t('Ctrl+V — вставить картинку из буфера')}</span>
               </div>
+
+              {/* (правка 1204) часть исходников могла исчезнуть из input/ (папку
+                  входа чистят и мимо программы). Пересборка соберёт файл без них —
+                  это надо сказать до запуска, а не после. */}
+              {editAsset && (editAsset.recipeMissing?.length ?? 0) > 0 && (
+                <p className="mt-3 rounded-lg border border-warning/25 bg-warning/5 p-2.5 text-xs leading-snug text-warning/90">
+                  {t('Этих исходников уже нет в папке входов ComfyUI — пересборка соберёт файл без них:')}{' '}
+                  {editAsset.recipeMissing?.join(', ')}
+                </p>
+              )}
+
+              {/* (правка 1204) Ассеты, собранные до сохранения рецепта, и файлы,
+                  подкинутые в models/refmods извне: программа их состав не видела.
+                  Честнее сказать это прямо, чем показать пустую сетку «вот состав». */}
+              {editAsset && !editAsset.recipe && !(editAsset.recipeMissing?.length ?? 0) && (
+                <p className="mt-3 rounded-lg border border-warning/25 bg-warning/5 p-2.5 text-xs leading-snug text-warning/90">
+                  {t('Состав этого ассета программа не запоминала — покажите исходники заново, тогда пересборка соберёт файл из них.')}
+                </p>
+              )}
             </div>
 
             {/* ── Превью карточки (правка 1180) ──
@@ -500,8 +708,31 @@ export function AssetCreateDialog({ open, onOpenChange }: { open: boolean; onOpe
                 className="h-11 w-full gap-2 bg-[var(--warning)] text-base text-black hover:brightness-95 disabled:opacity-40"
               >
                 <SparklesIcon className="h-5 w-5" />
-                {busy ? t('Создаётся…') : t('Создать ассет')}
+                {busy
+                  ? (rebuilding ? t('Пересобирается…') : t('Создаётся…'))
+                  : (rebuilding ? t('Пересобрать ассет') : t('Создать ассет'))}
               </Button>
+
+              {/* (правка 1204) Имя, тип, описание, повтор и превью — метаданные
+                  галереи: они правятся БЕЗ переизвлечения файла. Кнопки раздельные
+                  именно поэтому: «Пересобрать» пишет .safetensors, «Сохранить» —
+                  нет, и человек должен выбирать сам. */}
+              {editAsset && (
+                <>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={saveMeta}
+                    disabled={metaBusy || !title.trim()}
+                    className="h-10 w-full text-sm"
+                  >
+                    {metaBusy ? t('Сохраняю…') : t('Сохранить без пересборки')}
+                  </Button>
+                  <p className="text-xs leading-snug text-muted-foreground/70">
+                    {t('Пересборка перезапишет файл {{p1}}; пока она не закончилась, ассет работает по-старому.', { p1: `${editAsset.id}.safetensors` })}
+                  </p>
+                </>
+              )}
             </div>
           </div>
         </div>

@@ -266,6 +266,12 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
   if (!current) return null
   const pct = current.progressMax > 0 ? Math.min(100, Math.round((current.progressValue / current.progressMax) * 100)) : 0
   const isVideo = preview?.mime.startsWith('video/')
+  // (правка 1202) Форма карточки — из самой задачи: `previewAspect` пишется в
+  // очередь вместе с ней, в момент нажатия «Генерировать», поэтому карточка
+  // держит пропорцию СВОЕГО прогона, а не текущий выбор в панели параметров.
+  // Иначе смена соотношения сторон посреди генерации перекашивала карточку
+  // «Изображений». Вызов без пропорции (видеогалерея) — прежнее поведение, 16:9.
+  const shownAspect = aspectRatio === undefined ? undefined : (current.previewAspect ?? aspectRatio)
 
   return (
     <motion.div
@@ -275,9 +281,10 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
       className="group relative aspect-video overflow-hidden rounded-lg border border-mode/40 bg-[var(--surface-2)]"
       // (правка 1189) в сетке картинок карточка превью обязана быть той же
       // формы, что будущий PNG: inline-пропорция перекрывает класс aspect-video.
+      // (правка 1202) пропорция берётся из задачи, а не из панели параметров.
       style={
-        aspectRatio && Number.isFinite(aspectRatio) && aspectRatio > 0
-          ? { aspectRatio }
+        shownAspect && Number.isFinite(shownAspect) && shownAspect > 0
+          ? { aspectRatio: shownAspect }
           : undefined
       }
     >

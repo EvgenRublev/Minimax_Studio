@@ -79,6 +79,20 @@ export interface RefModAsset {
    * держать крепко»), а не конкретного прогона.
    */
   copies: number
+  /**
+   * (правка 1204) Рецепт сборки: исходники (имена в ComfyUI input/) и настройки
+   * извлечения, которыми файл был собран. Нужен, чтобы редактор ассета показал
+   * «что внутри» и пересобрал файл тем же способом. В заголовке .safetensors
+   * этого нет — держим в своём индексе. undefined для ассетов, созданных до
+   * правки, и для чужих файлов: их исходники программа не видела.
+   */
+  recipe?: AssetRecipe
+  /**
+   * (правка 1204) имена исходников из рецепта, которых УЖЕ нет в ComfyUI
+   * input/ (папку входа чистят и мимо программы). В `recipe` их нет: пересобирать
+   * будем из живых, но редактор обязан честно показать, что пропало.
+   */
+  recipeMissing?: string[]
 }
 
 /** Запись индекса (то, что храним мы, а не пак). */
@@ -95,6 +109,8 @@ interface IndexEntry {
   /** Помечено при старте джоба создания; снимается, когда файл появился. */
   building?: boolean
   copies?: number
+  /** (правка 1204) рецепт сборки — см. AssetRecipe */
+  recipe?: AssetRecipe
 }
 
 /**
@@ -122,15 +138,24 @@ export function clampAssetCrop(v: unknown): AssetCrop | null {
   return { x, y, w: Math.min(w, 1 - x), h: Math.min(h, 1 - y) }
 }
 
-/**
- * (правка 1180) Имя файла превью в ComfyUI input/: только basename. Превью
- * уходит в <img src=/api/comfy/file?filename=…>, и путь с «../» сюда означал бы
- * чтение произвольного файла чужим полем запроса.
- */
-export function sanitizeInputName(name: unknown): string {
-  const s = String(name ?? '').split(/[\\/]/).pop() ?? ''
-  if (s === '.' || s === '..') return ''
-  return s.replace(/\u0000/g, '').slice(0, 300)
+// (правка 1204) sanitizeInputName и рецепт сборки переехали в чистый модуль
+// `refmod-recipe.ts` (без fs/path): его импортируют сервер, клиент и
+// регресс-тест. Здесь — реэкспорт, чтобы существующие импорты не ломались.
+import {
+  REFMOD_INPUT_MAX_IMAGES,
+  REFMOD_INPUT_MAX_VIDEOS,
+  REFMOD_SETTING_LIMITS,
+  normalizeAssetRecipe,
+  sanitizeInputName,
+  type AssetRecipe,
+} from './refmod-recipe'
+export {
+  REFMOD_INPUT_MAX_IMAGES,
+  REFMOD_INPUT_MAX_VIDEOS,
+  REFMOD_SETTING_LIMITS,
+  normalizeAssetRecipe,
+  sanitizeInputName,
+  type AssetRecipe,
 }
 
 /** Диапазон повторов: 1 = обычно, 2-3 = держать крепче, больше — медленный прогон. */
@@ -139,6 +164,10 @@ export function clampAssetCopies(v: unknown): number {
   const n = Number(v)
   return Number.isFinite(n) ? Math.max(1, Math.min(REFMOD_COPIES_MAX, Math.round(n))) : 1
 }
+
+/* (правка 1204) Типы, потолки и normalizeAssetRecipe — в чистом модуле
+ * src/lib/refmod-recipe.ts (его импортируют сервер, клиент и регресс-тест);
+ * реэкспорт — в начале файла. */
 
 function indexFile(): string {
   return path.join(process.cwd(), 'data', 'refmods.json')
@@ -369,6 +398,24 @@ export function listRefMods(): RefModAsset[] {
   const index = new Map(readIndex().map((e) => [e.id, e]))
   const out: RefModAsset[] = []
 
+  // (правка 1204) рецепт показывает исходники в ComfyUI input/, а папку входа
+  // чистят и мимо программы. Мёртвые имена обязаны быть отделены от живых:
+  // редактор покажет и то, и другое, но пересобирать будет из живых.
+  const splitRecipe = (raw: unknown): { recipe?: AssetRecipe; missing: string[] } => {
+    const r = normalizeAssetRecipe(raw)
+    if (!r) return { missing: [] }
+    const missing: string[] = []
+    const keep = (list: string[]): string[] => list.filter((name) => {
+      if (liveInputFile(name)) return true
+      missing.push(name)
+      return false
+    })
+    const images = keep(r.images)
+    const videos = keep(r.videos)
+    if (images.length === 0 && videos.length === 0) return { missing }
+    return { recipe: { ...r, images, videos }, missing }
+  }
+
   for (const relPath of files) {
     const id = relPath.replace(/\.safetensors$/i, '')
     const abs = path.join(dir, relPath)
@@ -382,6 +429,8 @@ export function listRefMods(): RefModAsset[] {
     const shownFile = liveInputFile(entry?.preview)
     const sourceFile = liveInputFile(entry?.previewSource)
     const previewFile = shownFile || sourceFile
+    // (правка 1204) живые/мёртвые исходники рецепта считаем один раз на ассет
+    const recipeSplit = splitRecipe(entry?.recipe)
     out.push({
       id,
       title: entry?.title || meta.name || path.basename(id),
@@ -400,6 +449,9 @@ export function listRefMods(): RefModAsset[] {
       createdAt: entry?.createdAt ?? Math.round(st.birthtimeMs || st.mtimeMs),
       ok: meta.ok,
       copies: clampAssetCopies(entry?.copies ?? 1),
+      // (правка 1204) состав и настройки, из которых файл собран, — для редактора
+      recipe: recipeSplit.recipe,
+      recipeMissing: recipeSplit.missing,
     })
   }
 
@@ -407,6 +459,7 @@ export function listRefMods(): RefModAsset[] {
   for (const entry of index.values()) {
     if (out.some((a) => a.id === entry.id)) continue
     if (!entry.building) continue // осиротевшая запись без файла — чистим ниже
+    const buildingRecipeSplit = splitRecipe(entry.recipe)
     out.push({
       id: entry.id,
       title: entry.title || path.basename(entry.id),
@@ -429,6 +482,10 @@ export function listRefMods(): RefModAsset[] {
       createdAt: entry.createdAt ?? Date.now(),
       ok: false,
       copies: clampAssetCopies(entry.copies ?? 1),
+      // (правка 1204) «создаётся» тоже обязан нести состав: если джоб умрёт,
+      // карточка остаётся, и правка должна показать то, что человек задавал
+      recipe: buildingRecipeSplit.recipe,
+      recipeMissing: buildingRecipeSplit.missing,
     })
   }
 

@@ -797,6 +797,93 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'ref-card: чип типа референса и метка кропа на месте')
     expect(tags.length > 0, 'src/lib/ref-tags.ts существует')
 
+    // (правка 1201) Задача в очереди обязана нести ПАРАМЕТРЫ КЛИКА. И «Генерация»,
+    // и «Изображения» ставят прогоны в общий FIFO (acquireComfyTurn), и раньше
+    // выбор ассетов (RefMod) читался из стора уже ПОСЛЕ получения хода: ассет,
+    // снятый во время первой генерации, молча исчезал из прогонов №2 и №3.
+    const genHook = read('src/hooks/use-video-gen.ts')
+    const bodyStart = genHook.indexOf('const generate = useCallback')
+    const grabAt = genHook.indexOf('acquireComfyTurn(queueId)', bodyStart)
+    const modsAt = genHook.indexOf('refModsForSubmit(', bodyStart)
+    expect(grabAt > 0 && modsAt > 0 && modsAt < grabAt,
+      'use-video-gen: выбор ассетов снимается ДО ожидания своей очереди')
+    expect(/refMods: refModsSnapshot/.test(genHook) && /refModHint: refModHintSnapshot/.test(genHook)
+      && !/refModsForSubmit\(photoMode \? 'photo' : 'generate'\)/.test(genHook.slice(genHook.indexOf('const body = {'))),
+      'use-video-gen: в воркфлоу уходят снимки refMods/refModHint, а не live-стор')
+    // (правка 1203) заставка: подпись автора — в верхнем центре, счётчика
+    // очереди («NN / MM · название режима») больше нет вовсе. Комментарии
+    // вырезаны, чтобы негативные проверки не спотыкались о собственные
+    // объяснения в коде.
+    const splashView = read('src/app/splash/page.tsx')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^'":])\/\/[^\n]*/g, '$1')
+    expect(/absolute left-1\/2 top-\[18px\] z-20 -translate-x-1\/2/.test(splashView) && /\{w\.author\}/.test(splashView),
+      'splash: имя автора и ссылка на него — в верхнем центре')
+    expect(!/работа в программе/.test(splashView) && !/work-\$\{active\}/.test(splashView) && !/orderRef/.test(splashView),
+      'splash: счётчик позиции в очереди с заставки убран совсем')
+    expect(!/absolute bottom-6 right-8/.test(splashView),
+      'splash: подписи автора в правом нижнем углу больше нет')
+    // (правка 1202) живая карточка превью держит форму СВОЕГО прогона: пропорция
+    // канвы пишется в элемент очереди в момент нажатия и берётся оттуда, иначе
+    // смена соотношения сторон во время генерации перекашивала карточку.
+    const qStore = read('src/lib/gen-queue-store.ts')
+    const liveCard = read('src/components/h3/video-gallery-grid.tsx')
+    expect(/previewAspect\?: number/.test(qStore) && /enqueue: \(type, label, previewAspect\)/.test(qStore),
+      'gen-queue-store: задача хранит свою пропорцию канвы (previewAspect)')
+    expect(/params\.previewAspect,/.test(genHook) && /previewAspect: previewAspectFromResolution\(/.test(photo)
+      && /export function previewAspectFromResolution\(/.test(read('src/components/h3/video-shared.tsx')),
+      '«Изображения»: пропорция канвы снимается в момент клика и уходит в очередь')
+    expect(/current\.previewAspect \?\? aspectRatio/.test(liveCard),
+      'живая карточка превью: форма берётся из задачи, а не из панели параметров')
+    // (правка 1202) поведенческая проверка той же функции: тело берётся из
+    // исходника и исполняется — пресет даёт пропорцию своих WxH, свободный
+    // режим — пропорцию расчёта канвы, мусор → 16:9, а не NaN (иначе карточка
+    // превью схлопнулась бы в линию).
+    const vsSrc = read('src/components/h3/video-shared.tsx')
+    const sigAt = vsSrc.indexOf('previewAspectFromResolution(')
+    const braceAt = sigAt > 0 ? vsSrc.indexOf('{', sigAt) : -1
+    const fnBody = braceAt > 0 ? vsSrc.slice(braceAt + 1, vsSrc.indexOf('\n}', braceAt)) : ''
+    let aspectPreset = 0, aspectFree = 0, aspectJunk = 0
+    try {
+      const calc = new Function('resolution', 'freeResolution', 'finalResolution', 'presets',
+        'parseResolution', 'finalDimsFromMegapixels', fnBody)
+      const stubParse = () => ({ quality: '720p', aspect: '9:16' })
+      const stubDims = () => ({ genW: 384, genH: 688 })
+      aspectPreset = calc('1280x768', false, undefined, {}, stubParse, stubDims)
+      aspectFree = calc('1280x720', true, 0.7, {}, stubParse, stubDims)
+      aspectJunk = calc('не-разрешение', false, undefined, {}, stubParse, stubDims)
+    } catch { /* функция переписана — провалим проверку ниже */ }
+    expect(
+      fnBody.length > 0
+        && Math.abs(aspectPreset - 1280 / 768) < 1e-9
+        && Math.abs(aspectFree - 384 / 688) < 1e-9
+        && Math.abs(aspectJunk - 16 / 9) < 1e-9,
+      `previewAspectFromResolution: пресет ${aspectPreset.toFixed(3)}, свободный ${aspectFree.toFixed(3)}, мусор ${aspectJunk.toFixed(3)}`,
+    )
+
+    // (правка 1205) Refine «Частями» стартует с σ 0.70, а не с Pass 2: окна
+    // пересобираются независимо, и на 0.9035 они заметно расходятся на стыках.
+    // «Целый» обязан остаться на эталонном пресете Pass 2.
+    const refineView = read('src/components/h3/refine-view.tsx')
+    const refineStore1205 = read('src/lib/refine-target-store.ts')
+    expect(/strength: m === 'chunks' \? REFINE_CHUNKS_SIGMA : REFINE_PASS2_SIGMA/.test(refineView),
+      'Refine: сила при смене режима ставится под режим — «Частями» σ 0.70, «Целый» Pass 2')
+    expect(/onClick=\{\(\) => patchParams\(\{ strength: REFINE_CHUNKS_SIGMA \}\)\}/.test(refineView),
+      'Refine: в «Частями» рядом с лестницей есть пресет 70%')
+    expect(/strength: REFINE_PASS2_SIGMA,/.test(refineStore1205),
+      'Refine: дефолт вкладки («Целый») остался на пресете Pass 2')
+    try {
+      const sg = await import('../src/lib/comfy/refine-sigmas.ts')
+      expect(sg.REFINE_CHUNKS_SIGMA === 0.7 && sg.REFINE_PASS2_SIGMA === 0.9035,
+        `refine-sigmas: REFINE_CHUNKS_SIGMA = ${sg.REFINE_CHUNKS_SIGMA}, REFINE_PASS2_SIGMA = ${sg.REFINE_PASS2_SIGMA}`)
+      const soft = sg.refineSigmaLadder(3, sg.REFINE_CHUNKS_SIGMA)
+      const pass2 = sg.refineSigmaLadder(3, sg.REFINE_PASS2_SIGMA)
+      expect(soft.startsWith('0.7000') && soft !== pass2,
+        `refine-sigmas: лестница «Частями» начинается с 0.7 и не равна Pass 2 (${soft})`)
+    } catch {
+      expect(false, 'refine-sigmas.ts: модуль не импортируется (сила «Частями» не проверена)')
+    }
+
     const quick = read('src/components/h3/learn/learn-quickstart.tsx')
     expect(/MODE_COLOR\[t\.tab/.test(quick),
       'learn-quickstart: подсвеченные вкладки берут цвет из той же кодировки, что сайдбар')
@@ -1535,8 +1622,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'splash: предзагрузка второго клипа учитывает порядок этого запуска')
   expect(/if \(first !== 0\) \{\s*el\.src = SPLASH_CLIPS\[first\]/.test(splash),
     'splash: первый клип переставляется до play() — подпись автора не разъедется')
-  expect(/orderRef\.current\.indexOf\(active\)/.test(splash),
-    'splash: счётчик показывает позицию в очереди, а не номер работы')
+  // (правка 1203) Что счётчика очереди («NN / MM · название режима») на заставке
+  // больше нет, а подпись автора — в верхнем центре, проверяется выше, там же,
+  // где и остальные проверки каркаса UI (срезанными комментариями).
   expect(!/const next = \(indexRef\.current \+ 1\) % SPLASH_CLIPS\.length/.test(splash),
     'splash: старый проход по индексам работ не вернулся')
   // поведенческая часть: тело shuffledOrder вытаскивается из страницы и
@@ -1853,9 +1941,78 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(!/setCopies\(/.test(stripSrc) && !/copies/.test(stripSrc),
     'refmod: в панели референсов больше нет ручки повтора')
   const assetsViewSrc = read('src/components/h3/assets-view.tsx')
-  expect(/patchAsset\(asset\.id,.*copies/s.test(assetsViewSrc),
-    'refmod: повтор правится в диалоге правки ассета')
   const createDlgSrc = read('src/components/h3/asset-create-dialog.tsx')
+  expect(/patchAsset\(editAsset\.id, \{[\s\S]{0,200}copies,/.test(createDlgSrc),
+    'refmod: повтор правится в редакторе ассета (общий диалог создания/правки)')
+  expect(/<AssetCreateDialog[\s\S]{0,300}editAsset=\{editing\}/.test(assetsViewSrc)
+    && !/function AssetEditDialog/.test(assetsViewSrc),
+    'refmod: у ассета ОДИН редактор — диалог создания в режиме editAsset, а не вторая форма')
+
+  // ── (правка 1204) рецепт сборки: редактор обязан показать и пересобрать ──
+  // Без сохранённого рецепта «из чего собран ассет» не знает никто: пак пишет в
+  // заголовок .safetensors только name/kind/concept_type/description/mode.
+  // Значит состав и настройки обязано хранить приложение — и честно говорить,
+  // когда их нет (ассеты, собранные до правки, и чужие файлы).
+  const recipeSrc = read('src/lib/refmod-recipe.ts')
+  expect(/export function normalizeAssetRecipe\(/.test(recipeSrc)
+    && /export const REFMOD_INPUT_MAX_IMAGES = 16/.test(recipeSrc)
+    && /export const REFMOD_INPUT_MAX_VIDEOS = 8/.test(recipeSrc),
+    'refmod: рецепт и его потолки вынесены в чистый src/lib/refmod-recipe.ts')
+  const cfgRecipe = read('src/lib/refmod-config.ts')
+  expect(/normalizeAssetRecipe,/.test(cfgRecipe) && /recipe\?: AssetRecipe/.test(cfgRecipe)
+    && /recipeSplit = splitRecipe\(entry\?\.recipe\)/.test(cfgRecipe)
+    && /recipe: recipeSplit\.recipe,\n\s*recipeMissing: recipeSplit\.missing,/.test(cfgRecipe),
+    'refmod: индекс хранит рецепт, а listRefMods отдаёт живые исходники отдельно от пропавших')
+  const createRouteNow = read('src/app/api/refmods/create/route.ts')
+  expect(/recipe,\n\s*building: !rebuildId,/.test(createRouteNow)
+    && /refmodPathById\(rebuildId\)/.test(createRouteNow)
+    && /upsertAssetIndex\(id, previous\)/.test(createRouteNow),
+    'refmod: роут пишет рецепт, принимает id для пересборки и возвращает индекс при отказе ComfyUI')
+  const libStoreSrc = read('src/lib/refmods-store.ts')
+  expect(/recipe\?: RefModRecipeView/.test(libStoreSrc) && /id\?: string/.test(libStoreSrc),
+    'refmod: клиентский тип видит рецепт и id пересборки')
+  expect(/uniq\(req\.images \?\? \[\]\)/.test(libStoreSrc) && /rebuild: Boolean\(req\.id\)/.test(libStoreSrc),
+    'refmod: стор смешивает уже загруженные исходники с новыми и различает сборку/пересборку')
+  expect(/editAsset\.recipe/.test(createDlgSrc) && /id: editAsset\.id/.test(createDlgSrc)
+    && /images: existing\.filter\(\(s\) => !s\.isVideo\)\.map\(\(s\) => s\.name\)/.test(createDlgSrc),
+    'refmod: редактор подставляет состав из рецепта и шлёт его вместе с id')
+  expect(/recipeMissing\?\.join/.test(createDlgSrc) && /программа не запоминала/.test(createDlgSrc),
+    'refmod: редактор честно говорит и про отсутствующий рецепт, и про пропавшие из input/ исходники')
+  expect(/recipeMissing\?: string\[\]/.test(libStoreSrc) && /recipeMissing\?: string\[\]/.test(cfgRecipe),
+    'refmod: пропавшие исходники доезжают до клиента отдельным полем, а не молча исчезают')
+  // Поведенческая проверка нормализации: границы и чистка имён исполняются, а не
+  // ищутся текстом — ровно те же числа уходят и в воркфлоу нody, и в индекс.
+  try {
+    const rm = await import('../src/lib/refmod-recipe.ts')
+    const long = 'б'.repeat(400) + '.png'
+    const rec = rm.normalizeAssetRecipe({
+      images: ['a.png', '../evil.png', '', long],
+      videos: ['v.mp4'],
+      mode: 'full',
+      refResolution: 99999, pool: 999, refineSteps: 99999, latentFrames: 9999, maxTokens: 9999999,
+      imageRefs: 'stack', merge: true,
+    })
+    expect(rec && rec.images.length === 3 && rec.images[0] === 'a.png' && rec.images[1] === 'evil.png'
+      && rec.images[2].length <= 300
+      && rec.refResolution === 2048 && rec.pool === 64 && rec.refineSteps === 2000
+      && rec.latentFrames === 128 && rec.maxTokens === 200000
+      && rec.mode === 'full' && rec.imageRefs === 'stack' && rec.merge === true,
+      `refmod: normalizeAssetRecipe чистит имена и клампит настройки (${JSON.stringify(rec)})`)
+    const many = rm.normalizeAssetRecipe({ images: Array.from({ length: 40 }, (_, i) => `i${i}.png`) })
+    expect(many.images.length === rm.REFMOD_INPUT_MAX_IMAGES,
+      `refmod: картинок в рецепт берётся не больше ${rm.REFMOD_INPUT_MAX_IMAGES} (получено ${many.images.length})`)
+    expect(rm.normalizeAssetRecipe({ images: ['x.png'] })
+      .videos.length === 0
+      && rm.normalizeAssetRecipe({ images: [], videos: [] }) === null
+      && rm.normalizeAssetRecipe(null) === null
+      && rm.normalizeAssetRecipe('мусор') === null,
+      'refmod: пустой состав и мусор дают null — пересобирать нечего')
+    const round = rm.normalizeAssetRecipe(rec)
+    expect(JSON.stringify(round) === JSON.stringify(rec),
+      'refmod: рецепт из индекса проходит нормализацию без изменений (пересборка == та же сборка)')
+  } catch (e) {
+    expect(false, `refmod: refmod-recipe.ts не импортируется — ${e instanceof Error ? e.message : e}`)
+  }
   expect(/\bcopies,\n/.test(createDlgSrc) && /setCopies\(n\)/.test(createDlgSrc),
     'refmod: повтор задаётся при создании ассета')
   const selectSrc = read('src/lib/refmod-select.ts')
@@ -2010,7 +2167,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/previewSource: string/.test(cfgSrc2) && /previewCrop: AssetCrop \| null/.test(cfgSrc2),
     'превью: индекс хранит оригинал до кропа и рамку (повторный кроп идёт с оригинала)')
   const createRouteSrc = read('src/app/api/refmods/create/route.ts')
-  expect(/buildRefModCreateWorkflow\(\{[\s\S]*?images,\n\s*videos,/.test(createRouteSrc),
+  expect(/buildRefModCreateWorkflow\(\{[\s\S]*?images:[^,\n]+,\n\s*videos:[^,\n]+,/.test(createRouteSrc),
     'превью: в воркфлоу извлечения идут images/videos, а не превью')
   const wfCall = (createRouteSrc.match(/buildRefModCreateWorkflow\(\{[\s\S]*?\n {2}\}\)/) || [''])[0]
   expect(wfCall.length > 0 && !wfCall.includes('preview'),
@@ -2029,15 +2186,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'превью: кроп переиспользует общий оверлей и загрузку кропа, а не свою реализацию')
   expect(/uploadInputFile\(file\)/.test(pickerSrc), 'превью: выбранная картинка грузится в ComfyUI input/')
   const createDlg = read('src/components/h3/asset-create-dialog.tsx')
-  const editView = read('src/components/h3/assets-view.tsx')
+  // (правка 1204) Правка ассета переехала в тот же диалог, что и создание:
+  // отдельной формы с пикером превью в assets-view больше нет, поэтому пикер,
+  // guard’ы портала и отправка рамки кропа проверяются в одном месте.
   expect(/<AssetPreviewPicker value=\{preview\} onChange=\{setPreview\}/.test(createDlg)
-    && /<AssetPreviewPicker value=\{preview\} onChange=\{setPreview\}/.test(editView)
     && /onCropEditorChange=\{setCropEditorOpen\}/.test(createDlg)
-    && /onCropEditorChange=\{setCropEditorOpen\}/.test(editView)
-    && /onInteractOutside=/.test(createDlg) && /onInteractOutside=/.test(editView),
-    'превью: пикер есть и в создании ассета, и в его правке')
-  expect(/previewCrop: preview\.previewCrop/.test(createDlg) && /previewCrop: preview\.previewCrop/.test(editView),
-    'превью: рамка кропа уезжает на сервер из обоих диалогов')
+    && /onInteractOutside=/.test(createDlg),
+    'превью: пикер живёт в общем диалоге создания/правки ассета')
+  expect(/previewCrop: preview\.previewCrop/.test(createDlg),
+    'превью: рамка кропа уезжает на сервер из общего диалога')
   // (правка 1182) Просмотрщик — портал в body, а Radix-модалка выключает
   // pointer-events у body: без явного auto оверлей был виден, но не кликабелен.
   const viewerSrc = read('src/components/h3/ref-viewer-dialog.tsx')
@@ -2045,7 +2202,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'viewer: оверлей просмотрщика возвращает себе pointer-events (кроп в модалке кликабелен)')
 
   // Поведенчески: sanitizeInputName и clampAssetCrop — чисто, без fs.
-  const sanSrc = (cfgSrc2.match(/export function sanitizeInputName\(name: unknown\): string \{([\s\S]*?)\n\}/) || [, ''])[1]
+  // (правка 1204) sanitizeInputName переехал в refmod-recipe.ts; читаем оба
+  // источника, чтобы проверка не упала, если функция снова сменит прописку.
+  const sanSrc = ((read('src/lib/refmod-recipe.ts') + cfgSrc2)
+    .match(/export function sanitizeInputName\(name: unknown\): string \{([\s\S]*?)\n\}/) || [, ''])[1]
   expect(sanSrc.length > 0, 'превью: sanitizeInputName найден')
   const san = new Function('name', sanSrc)
   for (const bad of ['../../etc/passwd', 'a\\..\\b.png', '/abs/path.png', '.', '..', 'C:\\x.png']) {

@@ -13,8 +13,19 @@
 import { create } from 'zustand'
 import { uploadInputFile } from './upload'
 import { t } from '@/lib/i18n'
+// (правка 1204) тип рецепта общий с сервером: refmod-recipe.ts — чистый модуль
+import type { AssetRecipe } from './refmod-recipe'
 
 export type AssetKind = 'person' | 'location' | 'object'
+
+/**
+ * (правка 1204) Рецепт сборки ассета: из каких файлов и какими настройками он
+ * собран. Сервер хранит его в своём индексе (data/refmods.json): заголовок
+ * .safetensors имён входных файлов не содержит, поэтому без рецепта редактор
+ * ассета не может ни показать исходники, ни пересобрать файл. Тип — общий с
+ * серверным, из src/lib/refmod-recipe.ts (импорт в начале файла).
+ */
+export type RefModRecipeView = AssetRecipe
 
 export interface RefModAssetView {
   id: string
@@ -41,9 +52,26 @@ export interface RefModAssetView {
   ok: boolean
   /** (правка 1176) сколько раз повторять референс при подмешивании (1..3). */
   copies: number
+  /**
+   * (правка 1204) рецепт сборки — см. RefModRecipeView. undefined у ассетов,
+   * созданных до правки, и у файлов, brought-in извне: их состав программа не
+   * видела, поэтому пересобрать их можно только с новыми исходниками.
+   */
+  recipe?: RefModRecipeView
+  /**
+   * (правка 1204) исходники из рецепта, которых уже нет в ComfyUI input/:
+   * пересборка соберёт файл без них, и редактор обязан это показать.
+   */
+  recipeMissing?: string[]
 }
 
 export interface RefModCreateRequest {
+  /**
+   * (правка 1204) id существующего ассета = ПЕРЕСБОРКА: файл пишется по тому же
+   * пути, поэтому ссылки на ассет (выбор вкладок, `applied_refmods` в сайдкарах,
+   * «Повторить») не рвутся. Пусто — создаём новый.
+   */
+  id?: string
   title: string
   kind: AssetKind
   description: string
@@ -77,7 +105,7 @@ export interface RefModCreateRequest {
   previewCrop?: { x: number; y: number; w: number; h: number } | null
 }
 
-/** Прогресс одного процесса создания. */
+/** Прогресс одного процесса сборки (создания или пересборки) ассета. */
 export interface RefModJob {
   id: string
   title: string
@@ -86,6 +114,11 @@ export interface RefModJob {
   progress: number | null
   state: 'queued' | 'running' | 'done' | 'error'
   error?: string
+  /**
+   * (правка 1204) это пересборка существующего ассета (тот же id, файл
+   * перезаписывается), а не создание нового — от этого зависят подписи в UI.
+   */
+  rebuild?: boolean
 }
 
 interface RefModLibraryState {
@@ -148,11 +181,15 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
   },
 
   async createAsset(req, files) {
-    if (!files.length) return { ok: false, error: t('Для ассета нужен хотя бы один файл: картинка или видео') }
+    // (правка 1204) Исходники могут УЖЕ лежать в input/ — редактор ассета
+    // показывает те, что остались с прошлой сборки, и при пересборке новых
+    // файлов может быть ноль. Прежний барьер «без файлов не пускать» ломал
+    // именно пересборку, поэтому проверяем суммарный список.
+    const uniq = (list: string[]): string[] => Array.from(new Set(list.filter((x) => typeof x === 'string' && !!x)))
+    const images = uniq(req.images ?? [])
+    const videos = uniq(req.videos ?? [])
 
-    // 1. Грузим исходники в ComfyUI input/ (тот же путь, что у референсов).
-    const images: string[] = []
-    const videos: string[] = []
+    // 1. Грузим новые исходники в ComfyUI input/ (тот же путь, что у референсов).
     for (const f of files) {
       try {
         const up = await uploadInputFile(f)
@@ -163,19 +200,32 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
         return { ok: false, error: `${f.name}: ${e instanceof Error ? e.message : String(e)}` }
       }
     }
+    if (images.length === 0 && videos.length === 0) {
+      return { ok: false, error: t('Для ассета нужен хотя бы один файл: картинка или видео') }
+    }
 
     // 2. Запускаем извлечение.
     try {
       const res = await fetch('/api/refmods/create', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...req, images: req.images.length ? req.images : images, videos: req.videos.length ? req.videos : videos }),
+        body: JSON.stringify({ ...req, images, videos }),
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.promptId) {
         return { ok: false, error: data?.error || t('ComfyUI не принял создание ассета') }
       }
-      set((s) => ({ jobs: [...s.jobs, { id: data.id, title: req.title, promptId: data.promptId, progress: null, state: 'queued' }] }))
+      set((s) => ({
+        jobs: [...s.jobs, {
+          id: data.id,
+          title: req.title,
+          promptId: data.promptId,
+          progress: null,
+          state: 'queued',
+          // (правка 1204) пересборка живёт в том же id — подписи в UI разные
+          rebuild: Boolean(req.id),
+        }],
+      }))
       // Карточка «создаётся…» появляется в списке сразу.
       void get().load(true)
       return { ok: true }
@@ -242,7 +292,11 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
           ...job,
           progress: pct,
           state: state === 'done' ? 'done' : state === 'error' ? 'error' : state === 'running' ? 'running' : job.state,
-          error: state === 'error' ? (stat?.error || t('Создание ассета прервалось')) : job.error,
+          // (правка 1204) у пересборки своя подпись: «создание» пугает людей,
+          // которые просто правили состав
+          error: state === 'error'
+            ? (stat?.error || (job.rebuild ? t('Пересборка ассета прервалась') : t('Создание ассета прервалось')))
+            : job.error,
         }
         if (cur.state === 'done' || cur.state === 'error') finished = true
       } catch {

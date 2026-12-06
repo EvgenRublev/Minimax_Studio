@@ -53,6 +53,11 @@ export interface QueueItem {
    *  шлёт в POST /generate; сервер журналирует token → prompt_id. После
    *  перезагрузки во время POST фронт по токену находит prompt_id. */
   clientToken?: string | null
+  /** (правка 1202) Пропорция канвы (w/h) этой задачи, записанная в момент
+   *  нажатия «Генерировать». Живая карточка превью обязана держать форму
+   *  СВОЕГО прогона: без снимка она начинала менять геометрию, если
+   *  соотношение сторон меняли уже во время генерации. */
+  previewAspect?: number
 }
 
 /* ──────────────────── Accent colors ──────────────────── */
@@ -138,8 +143,10 @@ function genId(): string {
 interface GenQueueState {
   items: QueueItem[]
 
-  /** Add a new item to the queue, returns the queue item ID. */
-  enqueue: (type: QueueItemType, label: string) => string
+  /** Add a new item to the queue, returns the queue item ID.
+   *  (правка 1202) `previewAspect` — пропорция канвы задачи, снимаемая в момент
+   *  постановки в очередь; нужна живой карточке превью. */
+  enqueue: (type: QueueItemType, label: string, previewAspect?: number) => string
 
   /** Set the ComfyUI prompt_id for a queue item. */
   setPromptId: (id: string, promptId: string) => void
@@ -168,7 +175,7 @@ export const useGenQueue = create<GenQueueState>()(
     (set) => ({
       items: [],
 
-      enqueue: (type, label) => {
+      enqueue: (type, label, previewAspect) => {
         const id = genId()
         const item: QueueItem = {
           id,
@@ -184,6 +191,10 @@ export const useGenQueue = create<GenQueueState>()(
           startedAt: null,
           completedAt: null,
           clientToken: null,
+          // (правка 1202) пропорция фиксируется здесь, а не в момент отрисовки
+          ...(previewAspect && Number.isFinite(previewAspect) && previewAspect > 0
+            ? { previewAspect }
+            : {}),
         }
         set((s) => ({ items: [...s.items, item] }))
         return id

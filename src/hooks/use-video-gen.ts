@@ -966,6 +966,10 @@ export function useVideoGen() {
         params.photoMode === true
           ? `${tt('Изображение')}: ${params.prompt?.slice(0, 50) || ''}`
           : params.prompt?.slice(0, 50) || tt('Видео'),
+        // (правка 1202) пропорция канвы этой задачи — из снимка параметров
+        // клика, поэтому живая карточка не поедет, если соотношение сторон
+        // поменяют уже во время генерации.
+        params.previewAspect,
       )
 
       // (правка 331) clientToken для inflight-восстановления: если страницу
@@ -977,6 +981,30 @@ export function useVideoGen() {
           ? crypto.randomUUID()
           : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`
       queue.setClientToken(queueId, clientToken)
+
+      // (правка 1201) СНИМОК выбора ассетов на момент нажатия «Генерировать».
+      // generate() ждёт свой ход в общей очереди (acquireComfyTurn), а
+      // refMods/refModHint читались из стора УЖЕ после получения хода. Итог:
+      // ассет, снятый во время первой генерации, молча исчезал из прогонов
+      // №2 и №3, стоящих в очереди. Всё остальное уже зафиксировано в params
+      // (вкладки собирают его из getState() в момент клика) — здесь только то,
+      // что хук дотягивал сам.
+      const genMode = params.mode ?? 'ref'
+      const photoMode = params.photoMode === true
+      const modsSkipped = genMode === 'extend' || (photoMode && genMode === 't2v')
+      const selectedMods = modsSkipped ? undefined : refModsForSubmit(photoMode ? 'photo' : 'generate')
+      const refModsSnapshot = selectedMods
+        ? selectedMods.map((m) => ({ id: m.id, strength: m.strength }))
+        : undefined
+      const refModHintSnapshot = modsSkipped
+        ? undefined
+        : useRefModSelection.getState().hint
+      // (правка 1201) extend: имя исходника для авто-склейки — тоже снимок.
+      // Фолбэк читался из стора уже после получения хода и мог подставить то
+      // видео, которое выбрали, пока задача стояла в очереди.
+      const extendSourceFallback = genMode === 'extend'
+        ? useGenStore.getState().video.extendSourceVideoPath
+        : ''
 
       // (единая очередь) Ждём свой ход ДО отправки в ComfyUI. Пока ждём,
       // элемент висит «В очереди»; после хода шлюз сам ставит 'submitting'.
@@ -1000,7 +1028,7 @@ export function useVideoGen() {
         // Extract ref image filenames (ComfyUI input/ filenames)
         // (правка 146) режим генерации: в t2v/flf картинки/видео-рефы не идут
         // (кадры — отдельными полями firstFrame/lastFrame)
-        const genMode = params.mode ?? 'ref'
+        // (правка 1201) genMode и photoMode сняты выше — до ожидания очереди.
         const refImages: string[] = []
         const refVideos: Array<{ path: string; includeAudio: boolean; compress?: boolean }> = []
         const refAudios: string[] = []
@@ -1140,7 +1168,7 @@ export function useVideoGen() {
         // значение до ближайшего валидного числа кадров
         // (правка 1181) «Изображения» — служебная длительность: 22 кадра =
         // 22/24 с (правка 1186), картинка = ПЕРВЫЙ кадр этого клипа.
-        const photoMode = params.photoMode === true
+        // (правка 1201) photoMode снят выше — до ожидания очереди.
         const duration = photoMode ? PHOTO_DURATION_SECONDS : Math.max(1, (params.videoLength ?? 60) / fps)
         // Actual frame count the server will produce (node 46:19) — for metadata.
         const videoLengthFrames = framesForDuration(duration, fps)
@@ -1232,13 +1260,12 @@ export function useVideoGen() {
           // (правка 1181) «Изображения» выбирают ассеты отдельно ('photo').
           // (правка 1190) в картинках режима «Текст» ассетов нет: полоса скрыта
           // в UI, и в запрос они не уходят, даже если выбор в сторе остался.
-          refMods: genMode === 'extend' || (photoMode && genMode === 't2v')
-            ? undefined
-            : refModsForSubmit(photoMode ? 'photo' : 'generate'),
+          // (правка 1201) значения берутся из СНИМКА, сделанного до ожидания
+          // своей очереди, — иначе снятый позже ассет пропадал у всех прогонов,
+          // которые ещё стояли в очереди.
+          refMods: refModsSnapshot,
           // (правка 1176) дописывать ли описания ассетов в промпт (общий флаг)
-          refModHint: genMode === 'extend' || (photoMode && genMode === 't2v')
-            ? undefined
-            : useRefModSelection.getState().hint,
+          refModHint: refModHintSnapshot,
           sparseAttention: params.sparseAttention === true, // (правка 387) Sol-Attn default OFF
           sparseTau: params.sparseTau, // (правка 466)
           sparseStartPercent: params.sparseStartPercent, // (правка 466)
@@ -1522,9 +1549,9 @@ export function useVideoGen() {
           extend_source_video: (() => {
             if (genMode !== 'extend') return null
             if (params.extendSourceVideo) return params.extendSourceVideo
-            const storePath = useGenStore.getState().video.extendSourceVideoPath
-            if (storePath) {
-              return storePath
+            // (правка 1201) фолбэк берётся из снимка клика, а не из live-стора
+            if (extendSourceFallback) {
+              return extendSourceFallback
             }
             return null
           })(),

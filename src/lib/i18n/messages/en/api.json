@@ -166,6 +166,7 @@
   "Ассет не найден": "Asset not found",
   "Ассетов нет в библиотеке": "Assets are not in the library",
   "Ассету нужно имя": "The asset needs a name",
+  "Ассет не найден — пересобрать нечего": "Asset not found — nothing to rebuild",
   "Для ассета нужен хотя бы один референс: картинка или видео": "An asset needs at least one reference: an image or a video",
   "Не передан идентификатор ассета": "The asset id was not provided",
   "Не удалось удалить ассет": "Could not delete the asset",

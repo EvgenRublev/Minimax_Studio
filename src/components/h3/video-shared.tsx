@@ -15,7 +15,7 @@ import { cn } from '@/lib/utils'
 import { useGenStore } from '@/lib/gen-store'
 import type { ModelOptions } from '@/hooks/use-model-options'
 import { uploadInputFile } from '@/lib/upload'
-import { framesForDuration } from '@/lib/comfy/minimax-h3-template'
+import { finalDimsFromMegapixels, framesForDuration } from '@/lib/comfy/minimax-h3-template'
 import { H3_RESOLUTION_PRESETS } from '@/lib/comfy/resolution-tiers' // (правка 1164)
 import { useTranslation } from 'react-i18next' // (правка 955)
 import { HintIcon } from '@/components/h3/settings-ui' // (правка 969)
@@ -61,6 +61,33 @@ export function resolveResolution(quality: string, aspect: string, presets: Reco
     if (aspects['auto']) return aspects['auto']
   }
   return '1280x720'
+}
+
+/**
+ * (правка 1202) Пропорция канвы этого разрешения: w/h. Тот же выбор чисел, что
+ * считает форма живой карточки превью в «Изображениях»: пресет — WxH из строки
+ * разрешения, свободный режим — MP × аспект через finalDimsFromMegapixels.
+ *
+ * Вынесено сюда, чтобы ОДНА функция считала пропорцию и в момент клика
+ * (снимок в очередь), и при отрисовке сетки. Иначе карточка превью следит за
+ * текущим выбором в панели и меняет геометрию прямо посреди прогона.
+ */
+export function previewAspectFromResolution(
+  resolution: string,
+  freeResolution: boolean,
+  finalResolution: number | undefined,
+  presets: Record<string, Record<string, string>>,
+): number {
+  const dims = resolution.match(/(\d+)\s*x\s*(\d+)/i)
+  if (!freeResolution) {
+    const w = dims ? Number(dims[1]) : 0
+    const h = dims ? Number(dims[2]) : 0
+    return w > 0 && h > 0 ? w / h : 16 / 9
+  }
+  const { aspect } = parseResolution(resolution, presets)
+  const mp = finalResolution && finalResolution > 0 ? finalResolution : 0.7
+  const d = finalDimsFromMegapixels(aspect, mp)
+  return d.genW > 0 && d.genH > 0 ? d.genW / d.genH : 16 / 9
 }
 
 /** Extract resolution presets from model-options (with H3 fallback). */
