@@ -636,10 +636,36 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(Math.abs(masonry.aspectFromSize(2048, 1152) - 1152 / 2048) < 1e-9
       && masonry.aspectFromSize(null, null) === 1,
       'masonry: пропорция карточки берётся из пикселей файла')
+    // (правка 1220) та же раскладка, но устойчивая к появлению новой карточки:
+    // выбор колонки для уже показанных карточек не меняется, когда сверху
+    // добавляется самая свежая. Иначе после каждого прогона переставляются все
+    // колонки, и галерея выглядит перемешанной.
+    const stableCols = (list) => masonry.distributeIntoColumnsStable(list, 3, (x) => x.h)
+    const before = stableCols(items)
+    const colOfBefore = new Map(before.flatMap((c, ci) => c.map((x) => [x.name, ci])))
+    const withNewer = [{ name: 'g', h: 1 }, ...items]
+    const after = stableCols(withNewer)
+    const moved = after.flatMap((c, ci) => c.filter((x) => x.name !== 'g' && colOfBefore.get(x.name) !== ci).map((x) => x.name))
+    expect(moved.length === 0,
+      `masonry(stable): новые карточки не переставляют уже стоящие (переехали: ${moved.join(',') || 'никто'})`)
+    const flatStable = after.flat()
+    const pos = (name) => withNewer.findIndex((x) => x.name === name)
+    expect(flatStable.length === withNewer.length
+      && new Set(flatStable.map((x) => x.name)).size === withNewer.length
+      && after.every((c) => c.every((x, i) => i === 0 || pos(x.name) > pos(c[i - 1].name))),
+      'masonry(stable): карточки не теряются, внутри колонки — порядок по дате (свежие первыми)')
+    const stH = after.map((c) => c.reduce((s, x) => s + x.h, 0))
+    expect(Math.max(...stH) - Math.min(...stH) <= Math.max(...withNewer.map((x) => x.h)) * 1.5,
+      `masonry(stable): колонки сбалансированы (разброс ${(Math.max(...stH) - Math.min(...stH)).toFixed(2)})`)
     const photoView = read('src/components/h3/photo-view.tsx')
-    expect(/distributeIntoColumns\(/.test(photoView) && !/columns-2/.test(photoView)
+    expect(/distributeIntoColumns(Stable)?\(/.test(photoView) && !/columns-2/.test(photoView)
       && !/break-inside-avoid/.test(photoView),
       'photo: CSS-мультиколонки (заполнение сверху-вниз) из галереи убраны')
+    // (правка 1220) живая карточка прогона — участник раскладки, а не вставка
+    // поверх первой колонки: иначе она сдвигает вниз всю первую колонку.
+    expect(/distributeIntoColumnsStable\(/.test(photoView)
+      && !/ci === 0 && busy && <LiveGenerationCard/.test(photoView),
+      'photo: живая карточка участвует в раскладке галереи картинок')
     const pStore = read('src/lib/photo-store.ts')
     expect(/b\.mtime - a\.mtime/.test(pStore) && /localeCompare/.test(pStore),
       'photo-store: сортировка по дате генерации + стабильный вторичный ключ')

@@ -86,7 +86,7 @@ import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
 import { Pill, ViewHeader } from '@/components/h3/kit/view'
-import { aspectFromSize, distributeIntoColumns, MASONRY_CAPTION_UNITS } from '@/lib/photo-masonry' // (правка 1192) порядок карточек по дате
+import { aspectFromSize, distributeIntoColumnsStable, MASONRY_CAPTION_UNITS } from '@/lib/photo-masonry' // (правки 1192, 1220) порядок карточек по дате
 // (правка 1193) режимы размера превью — те же три ступени и тот же ключ
 // хранилища, что у видеогалереи (правка 981): переключатель один на все вкладки.
 import { PREVIEW_MIN_WIDTH_PX, type PreviewSize, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
@@ -110,10 +110,23 @@ function newRefId(): string {
  * Карточка повторяет ФОРМУ самой картинки: ширина колонки фиксирована, высота
  * берётся из пропорции файла (PNG/JPEG читаются в /api/comfy/files), поэтому
  * галерея не обрезает всё подряд в квадрат и не делает все карточки 16:9.
- * Колонки считает distributeIntoColumns (правка 1192) — сортировка по дате
+ * Колонки считает masonry-раскладка (правка 1192; с правки 1220 — её
+ * устойчивый вариант `distributeIntoColumnsStable`) — сортировка по дате
  * читается строками слева направо. Число колонок зависит от режима превью
  * (правка 1193): те же три ступени, что у видеогалереи (правка 981). */
 const PHOTO_COLUMN_MAX = 6
+
+/**
+ * (правка 1220) Ячейка раскладки: готовая картинка или живая карточка прогона.
+ * Живая карточка стоит в списке как самая свежая — так она занимает ровно тот
+ * слот, который достанется её PNG, когда прогон закончится.
+ */
+type PhotoCell = { live: true } | { f: PhotoFile; i: number }
+
+/** Узкий тип для ветки «готовая картинка» (живая карточка — вторая ветка). */
+function isPhotoShotCell(c: PhotoCell): c is Extract<PhotoCell, { f: PhotoFile }> {
+  return 'f' in c
+}
 
 /**
  * (правка 1193) Ширина серверной миниатюры по режиму превью: крупные карточки
@@ -392,6 +405,16 @@ export function PhotoView() {
   // (acquireComfyTurn) сам ждёт своего хода перед POST /generate.
   const canGenerate = prompt.trim().length > 0
 
+  /* ─── (правки 1189, 1202) пропорция цели: живая карточка превью обязана быть
+   * той же формы, что и будущий PNG (KJ отдаёт кадр канвы, т.е. той же
+   * пропорции). Без снимка в очереди (previewAspect) карточка следит за
+   * текущим выбором и перекашивается, когда соотношение сторон меняют уже
+   * во время генерации. (правка 1220) снимок стоит ВЫШЕ раскладки: живая
+   * карточка теперь участвует в ней как самая свежая карточка. Сами хуки
+   * раскладки — ВЫШЕ раннего return гидратации: хуки после него =
+   * «Rendered fewer hooks than expected» (React #310), вкладка падала. */
+  const targetAspect = previewAspectFromResolution(resolution, freeResolution, finalResolution, presets)
+
   /* ─── (правка 1189) раскладка галереи картинок ───
    * Хуки обязаны стоять ДО раннего return гидратации: иначе «Rendered fewer
    * hooks than expected» (React #310) и вкладка «Изображения» падает. */
@@ -423,19 +446,29 @@ export function PhotoView() {
     // сетка появляется/исчезает вместе с картинками и живой карточкой — иначе
     // ref.current в момент измерений равен null
   }, [photos.length, busy, previewSize])
-  // (правка 1192) порядок обязано видеть глазом: карточки отсортированы по
-  // дате (mtime убыв.), поэтому колонки собирает distributeIntoColumns — «в
-  // самую короткую колонку»: внутри колонки порядок по дате сохранён, а самые
-  // свежие расходятся по разным колонкам, то есть читаются строкой слева
-  // направо, а не колонкой сверху-вниз, как при CSS `columns`.
-  const photoColumns = useMemo(
-    () => distributeIntoColumns(
-      visiblePhotos.map((f, i) => ({ f, i })),
+  // (правки 1192, 1220) порядок обязано видеть глазом: карточки отсортированы по
+  // дате (mtime убыв.), поэтому колонки считает distributeIntoColumnsStable —
+  // «в самую короткую колонку», но расставляя карточки от старых к новым.
+  // Живая карточка прогона — тоже участник раскладки (самая свежая ячейка), а
+  // не карточка, вставленная поверх первой колонки: раньше она сдвигала вниз
+  // всё, что уже стояло в колонке 0, и сама колонка становилась выше остальных.
+  // Устойчивость раскладки важна и для готовых карточек: при вставке нового
+  // файла в начало списка жадная раскладка «с нуля» переезжала всеми колонками,
+  // и галерея каждый прогон выглядела перемешанной.
+  const photoColumns = useMemo(() => {
+    const cells: PhotoCell[] = [
+      ...(busy ? [{ live: true } as const] : []),
+      ...visiblePhotos.map((f, i) => ({ f, i }) as PhotoCell),
+    ]
+    return distributeIntoColumnsStable(
+      cells,
       columnCount,
-      (e) => aspectFromSize(e.f.width, e.f.height) + MASONRY_CAPTION_UNITS,
-    ),
-    [visiblePhotos, columnCount],
-  )
+      (c) => ('live' in c
+        // у живой карточки подписи нет, поэтому учитывается только форма кадра
+        ? (targetAspect > 0 ? 1 / targetAspect : 9 / 16)
+        : aspectFromSize(c.f.width, c.f.height) + MASONRY_CAPTION_UNITS),
+    )
+  }, [visiblePhotos, busy, columnCount, targetAspect])
 
   const submit = useCallback(async () => {
     const s = store.getState()
@@ -532,15 +565,6 @@ export function PhotoView() {
     : sigmaVariant === '6step' ? 0.9412
     : sigmaVariant === '7step' ? 0.95
     : 0.9035
-
-  /* ─── (правки 1189, 1202) пропорция цели: живая карточка превью обязана быть
-   * той же формы, что и будущий PNG (KJ отдаёт кадр канвы, т.е. той же
-   * пропорции). Без снимка в очереди (previewAspect) карточка следит за
-   * текущим выбором и перекашивается, когда соотношение сторон меняют уже
-   * во время генерации. Сами хуки раскладки — ВЫШЕ раннего return гидратации:
-   * хуки после него = «Rendered fewer hooks than expected» (React #310),
-   * вкладка падала. */
-  const targetAspect = previewAspectFromResolution(resolution, freeResolution, finalResolution, presets)
 
   return (
     <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.photo)}>
@@ -1022,18 +1046,24 @@ export function PhotoView() {
               className="grid gap-3"
               style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
             >
-              {/* (правка 1192) колонки считает distributeIntoColumns, а не CSS
+              {/* (правка 1192) колонки считает masonry-раскладка, а не CSS
                   `columns`: мультиколонки заполняются сверху-вниз, из-за чего
                   карточки, отсортированные по дате генерации, визуально
                   «перемешивались». Здесь порядок сохраняется: свежие идут
                   строками слева направо, а баланс высоты даёт раскладка
-                  «в самую короткую колонку». */}
+                  «в самую короткую колонку». (правка 1220) раскладка ещё и
+                  устойчива: новый файл не переставляет уже стоящие карточки. */}
               {photoColumns.map((column, ci) => (
                 <div key={ci} className="flex min-w-0 flex-col gap-3">
-                  {/* живая карточка превью — первой колонкой, чтобы оставалась
-                      первой и по порядку, и визуально (правка 1189) */}
-                  {ci === 0 && busy && <LiveGenerationCard aspectRatio={targetAspect} />}
-                  {column.map(({ f, i }) => (
+                  {/* (правка 1220) живая карточка превью стоит в той колонке,
+                      которую ей выбрала раскладка: она участвует в ней как
+                      самая свежая ячейка, поэтому не сдвигает вниз чужие
+                      карточки и не делает свою колонку выше остальных, как
+                      это было, когда её вставляли поверх колонки 0 (1189) */}
+                  {column.some((c) => 'live' in c) && (
+                    <LiveGenerationCard aspectRatio={targetAspect} />
+                  )}
+                  {column.filter(isPhotoShotCell).map(({ f, i }) => (
                     <figure
                       key={`${f.subfolder}/${f.filename}`}
                       className="group relative overflow-hidden rounded-lg border border-border bg-black/40"
