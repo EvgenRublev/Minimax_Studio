@@ -47,6 +47,31 @@ type ChatMessages = Array<{ role: string; content: string | unknown[]; images?: 
  * заставляли модель отвечать на них вместо короткого ответа типа «1»).
  * (правка 1178) Общий для REFERENCE DIGESTS и блока ассетов (RefMod).
  */
+/**
+ * (правка 1218) Напоминание о формате ответа в КОНЦЕ последнего сообщения
+ * пользователя. Системный промпт длинный, и Qwen3.5 9B на нём периодически
+ * теряет контракт вывода: дублирует промпт до fence, забывает закрыть fence
+ * или переводит имена полей H3 на русский (проверено живыми прогонами
+ * scratchpad/assistant-live-eval.mjs: дублирование 2/3, отсутствие fence 1/3).
+ * Напоминание рядом с запросом возвращает adherence без роста системного
+ * промпта и без влияния на Q&A (формулировка условная: «если промпт есть»).
+ */
+const FORMAT_REMINDER =
+  '\n\n[Напоминание по формату: готовый промпт (если он есть в ответе) — только внутри ```text … ```; не дублируй его до fence; имена полей — только английские. Если промпт не нужен — не добавляй fence.]'
+
+function appendFormatReminder(messages: ChatMessages): void {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role !== 'user') continue
+    const content = messages[i].content
+    if (typeof content === 'string') {
+      messages[i].content = content + FORMAT_REMINDER
+    } else if (Array.isArray(content)) {
+      messages[i].content = [...content, { type: 'text', text: FORMAT_REMINDER }]
+    }
+    return
+  }
+}
+
 function appendSystemBlock(messages: ChatMessages, block: string): void {
   const sys = messages[0]
   if (sys && sys.role === 'system') {
@@ -842,6 +867,10 @@ export async function POST(req: NextRequest) {
       // (раньше Math.max(256, …) пробивал ручной лимит снизу). Минимум 64:
       // при критически малом room контекст честно дотримится до бюджета 64.
       const ctxSize = actualLlmContextSize()
+      // (правка 1218) Держим контракт вывода рядом с самим запросом: см.
+      // FORMAT_REMINDER. Делается ДО trimToContext, чтобы напоминание вошло
+      // в бюджет токенов и не вытеснило хвост диалога.
+      appendFormatReminder(messages)
       const preTrimmed = trimToContext(messages, ctxSize, cfg.llmMaxOutputTokens)
       const inputTokens = preTrimmed.reduce((sum, m) => sum + messageTokens(m), 0)
       const room = ctxSize - inputTokens - 128

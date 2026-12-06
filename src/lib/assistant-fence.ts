@@ -68,6 +68,64 @@ export function hasCompleteFence(content: string): boolean {
 }
 
 /**
+ * (правка 1218) Нормализация контракта fence в готовом ответе.
+ *
+ * Живые прогоны Qwen3.5 9B (scratchpad/assistant-live-eval.mjs) показали три
+ * регулярных отступления от системного промпта, которые ломают UI:
+ *   • промпт полями H3 БЕЗ fence (ControlNet/Изображения — до 3/4 ответов);
+ *   • fence открыт, но не закрыт;
+ *   • промпт продублирован обычным текстом ПЕРЕД fence.
+ * Промпт-инструкции это снижают, но не устраняют, поэтому готовый ответ
+ * нормализуется детерминированно: поля H3 всегда попадают в закрытый fence,
+ * дубль перед fence отбрасывается. Стриминг не трогаем — нормализация
+ * выполняется при коммите реплики в чат.
+ */
+const H3_FIELD_LINE_RE = /^[ \t]*(subject_definitions|integrated_multimodal_description|summary|retention_analysis|detailed_description|overall_soundscape|non_diegetic_music)\s*:/im
+
+/** Русские названия полей, которые модель иногда подставляет (правка 1218). */
+const RU_FIELD_NAMES: Array<[RegExp, string]> = [
+  [/^\s*интегрированное\s+мультимодальное\s+описание\s*:/gim, 'integrated_multimodal_description:'],
+  [/^\s*общая\s+звуковая\s+сцена\s*:/gim, 'overall_soundscape:'],
+  [/^\s*немедийная\s+музыка\s*:/gim, 'non_diegetic_music:'],
+]
+
+export function normalizeAssistantFence(raw: string): string {
+  if (!raw) return raw
+  let body = raw
+  for (const [re, en] of RU_FIELD_NAMES) body = body.replace(re, en)
+
+  const { body: cleaned, marker } = stripTrailingStatusMarker(body)
+  if (!H3_FIELD_LINE_RE.test(cleaned)) return raw
+
+  // Продление: ответ без fence, но с маркерами `clip: N` — это штатный
+  // формат (parsePlainClipSections). Один общий fence склеил бы клипы в одну
+  // карточку, поэтому такие ответы не трогаем.
+  if (!/```/.test(cleaned) && /(?:^|\n)\s*clip\s*:\s*\d+/i.test(cleaned)) return raw
+
+  const fenceCount = (cleaned.match(/```/g) || []).length
+  let out = cleaned
+
+  if (fenceCount > 0) {
+    const firstFence = cleaned.indexOf('```')
+    const preamble = cleaned.slice(0, firstFence)
+    // Дубль промпта до fence: оставляем только fence-часть.
+    if (H3_FIELD_LINE_RE.test(preamble)) out = cleaned.slice(firstFence).trimStart()
+    // Открытый fence без закрывающего — закрываем.
+    const count = (out.match(/```/g) || []).length
+    if (count % 2 === 1) out = `${out.trimEnd()}\n\`\`\``
+  } else {
+    // Полей H3 нет внутри fence — оборачиваем от первой строки поля.
+    const start = cleaned.search(H3_FIELD_LINE_RE)
+    if (start < 0) return raw
+    const preamble = cleaned.slice(0, start).trimEnd()
+    const prompt = cleaned.slice(start).trimEnd()
+    out = `${preamble ? `${preamble}\n\n` : ''}\`\`\`text\n${prompt}\n\`\`\``
+  }
+
+  return marker ? `${out}\n\n${marker}` : out
+}
+
+/**
  * Разобрать ответ ассистента на preamble / fence-промпт / trailing.
  * Возвращает null, если fence нет вообще.
  *

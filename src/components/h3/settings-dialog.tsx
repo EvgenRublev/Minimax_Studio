@@ -445,7 +445,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         })
         .catch(() => {
           setReserveVram(1); setDynamicVram(true); setVramHeadroom(1); setLlmDevice('auto')
-          setLlmCtxSize(25600); setLlmMaxOut(4096); setLlmVideoVision(false)
+          setLlmCtxSize(25600); setLlmMaxOut(4096); setLlmVideoVision(true)
           setLlmKvCache('q4_0')
         })
     }

@@ -73,8 +73,8 @@ export interface AppConfig {
    *  пишутся в ComfyUI/extra_model_paths.yaml + сканируются списками студии.
    *  Категория — имя папки ComfyUI (diffusion_models, loras, vae, ...). */
   modelExtraPaths: Array<{ path: string; category: string }>
-  /** (правка 53) Ассистент смотрит кадры видео-референсов. Выкл по умолчанию:
-   *  модель знает только о НАЛИЧИИ видео (экономия контекста). */
+  /** (правка 53) Ассистент смотрит кадры видео-референсов. Вкл по умолчанию:
+   *  модель получает сжатый digest (кэш по содержимому файла); явный 0 — выкл. */
   llmVideoVision: boolean
   /** (правка 109) Квантизация KV-кэша LLM: 'off' (fp16) | 'q8_0' | 'q5_1' | 'q4_0'.
    *  Уменьшает потребление VRAM/RAM ценой небольшого падения качества. */
@@ -298,7 +298,9 @@ export function getAppConfig(): AppConfig {
     // (правка 53) по умолчанию ВКЛ: видео-рефы идут в ассистент сжатым
     // digest-описанием (кэшируется по содержимому), а не сырыми кадрами.
     // Старые config.ini без ключа тоже получают новый дефолт; явный 0 — выкл.
-    llmVideoVision: ini['llm.video_vision'] === '1', // (правка 1119) дефолт 0, как в V6
+    // (правка 1219) Дефолт ВКЛ: старый config.ini без ключа тоже получает
+    // зрение; выключается только явным video_vision=0.
+    llmVideoVision: (ini['llm.video_vision'] ?? '1') !== '0',
     // (правка 109) квантизация KV-кэша; (правка 119) по умолчанию q4_0 — экономия памяти
     llmKvCache: (['off', 'q8_0', 'q5_1', 'q4_0'].includes(ini['llm.kv_cache'] ?? '')
       ? ini['llm.kv_cache']
@@ -466,7 +468,7 @@ top_p=0.95
 temperature=0.7
 sampling_override=0
 kv_cache=q4_0
-video_vision=0
+video_vision=1
 model=Qwen3.5-9B-Q4_K_M.gguf
 max_output_tokens=4096
 context_size=25600

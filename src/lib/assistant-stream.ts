@@ -45,6 +45,8 @@ import {
 // (правка 824) Разбор SSE-потока вынесен в чистый модуль (уровень B плана
 // отладки) — cycle читается и тестируется без сторов/React.
 import { consumeSse, type SseState } from './assistant-sse'
+// (правка 1218) Детерминированная нормализация fence в готовой реплике.
+import { normalizeAssistantFence } from './assistant-fence'
 
 export interface LlmStatusResp {
   running: boolean
@@ -253,6 +255,15 @@ async function buildSystemMessage(
         : 'Каждое прикреплённое изображение обязано попасть в промпт своей меткой <Picture N>: создай <Subject N> в subject_definitions, привяжи к <Picture N> и упомяни в описании кадра.')
     }
     lines.push('<Video N> упоминай там, где берёшь движение/сцену/ритм из видео-референса; <Audio N> — где голос/звучание из аудио-референса (реплики персонажа — через него). Неупомянутый референс не работает: он просто не привязан к кадру.')
+    // (правка 1218) Живые прогоны: при 1 видео модель в 2/3 ответов брала
+    // движение из ролика, но НЕ ставила <Video 1> — референс не привязывался.
+    // Общее «упоминай там, где берёшь» читается как опция; для видео делаем
+    // привязку обязательной (как в ControlNet).
+    if (videos.length) {
+      lines.push(videos.length === 1
+        ? '⚠️ ОБЯЗАТЕЛЬНО: <Video 1> прикреплено. В detailed_description ОБЯЗАНА быть одна фраза, привязывающая движение/тайминг/камеру к <Video 1> (например: «The camera movement, timing and gestures follow <Video 1>»), и <Video 1> должен быть указан в retention_analysis. Без метки видео-референс не привязан и не влияет на генерацию.'
+        : `⚠️ ОБЯЗАТЕЛЬНО: прикреплены видео <Video 1>…<Video ${videos.length}>. КАЖДЫЙ из них должен встретиться в detailed_description (движение/тайминг/камера — «…follow <Video N>») и быть указан в retention_analysis. Без метки видео-референс не привязан к генерации.`)
+    }
     lines.push('')
     // (правка 1106) Шапка со счётчиками: протокол ссылается на этот блок по
     // имени, а числа вслух слабее всего «подгоняет» — модель реже додумывает
@@ -625,7 +636,7 @@ ${lines.join('\n')}
 ${rulesBlock}
 ${honestyBlock}
 
-Промпт клипа — ТОЛЬКО в fence, первая строка — \`clip: N\`. Несколько клипов = несколько fence подряд. Короткая русская заметка до fence — ОК.
+Промпт клипа — ТОЛЬКО в fence, первая строка — \`clip: N\`. Несколько клипов = несколько fence подряд. Короткая русская заметка до fence — ОК; не пиши в ней таймкоды/секунды и не дроби клип — просто «Клип 1», «Клип 2».
 Перед КАЖДЫМ промптом перечитывай ТЕКУЩИЕ списки клипов и референсов выше (look at attached images).`
 }
 
@@ -754,6 +765,7 @@ ${lines.join('\n')}
 ${rulesBlock}
 
 Промпт — ОДИН \`\`\`text fence (FORMAT B), на английском. Русская заметка до fence — ОК.
+⚠️ В detailed_description запрещены описания камеры и движения («camera locked/tracking/dolly», «hip/arm movements», «locked off» и т.п.). Единственное допустимое упоминание движения — обязательная фраза «The camera and subject motion follow <Video 1>». Описывай только внешность, одежду, локацию, свет, атмосферу и звук.
 ${direct ? 'Главная связка: новый вид — из запроса и <Picture N>; анимация, тайминг и камера — из <Video 1>.' : 'Перед промптом перечитывай ТЕКУЩИЙ список референсов выше.'}`
 }
 /**
@@ -846,7 +858,8 @@ function buildPhotoSystemMessage(
 ${lines.join('\n')}
 ${assetsBlock}${rulesBlock}${sheetOn ? `\n\n${PHOTO_CHARACTER_SHEET}` : ''}
 
-Промпт — ОДИН \`\`\`text fence, на английском. Русская заметка до fence — ОК.
+Промпт — ОДИН \`\`\`text fence, на английском. Русская заметка до fence — ОК, но сам промпт до fence НЕ дублируй.
+Имена полей — ТОЛЬКО английские, дословно: integrated_multimodal_description / overall_soundscape / non_diegetic_music${images.length > 0 ? ' (FORMAT B: subject_definitions / summary / retention_analysis / detailed_description)' : ''}. Не переводи названия полей на русский.
 ${sheetOn
     ? 'Главное: это ЛИСТ ПЕРСОНАЖА — один кадр из четырёх колонок; шаблон рецепта не переписывай, подставь в него только свои анкоры из digest.'
     : 'Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай.'}
@@ -1415,7 +1428,10 @@ export function runAssistantCompletion(
               : ''
         useAssistantChats.getState().appendMessage(chatId, {
           role: 'assistant',
-          content: sse.text + marker,
+          // (правка 1218) Даже если модель не закрыла fence / продублировала
+          // промпт до него / назвала поля по-русски — в чат попадает
+          // нормализованный ответ, пригодный для кнопки «В промпт».
+          content: normalizeAssistantFence(sse.text) + marker,
         })
       } else if (errorMessage) {
         // (правка 717) Ответа не было вовсе — оставляем в чате явную
