@@ -51,11 +51,17 @@ async function loadTs(...rels) {
     }).outputText
     mod._compile(out, filename)
   }
+  // (правка 1211) Спека ассистента импортирует prompt-guide.md — в тестах он
+  // нужен просто строкой, как его собирает Next.
+  reqTs.extensions['.md'] = function (mod, filename) {
+    mod._compile(`module.exports = ${JSON.stringify(readFileSync(filename, 'utf-8'))}`, filename)
+  }
   try {
     return rels.map((r) => reqTs(join(ROOT, r)))
   } finally {
     Module._resolveFilename = origResolve
     delete reqTs.extensions['.ts']
+    delete reqTs.extensions['.md']
   }
 }
 
@@ -1200,6 +1206,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'photo: на карточке есть ссылка «Скачать»')
   expect(/stepPhoto\(-1\)/.test(photoView) && /stepPhoto\(1\)/.test(photoView),
     'photo: просмотр листается по галерее (←/→ и кнопки)')
+  // (правка 1210) Подпись карточки картинки — порядковый номер, как в сетке
+  // видео, а не имя файла. Имя остаётся только в подсказке и в ссылке «Скачать».
+  expect(/String\(visiblePhotos\.length - i\)\.padStart\(3, '0'\)/.test(photoView)
+    && !/<span[^>]*>\s*\{f\.filename\}\s*<\/span>/.test(photoView)
+    && /String\(shownFiles\.length - index\)\.padStart\(3, '0'\)/.test(read('src/components/h3/video-gallery-grid.tsx')),
+    'photo: карточка картинки показывает порядковый номер (тот же формат, что у видео)')
   expect(/case 'ArrowLeft'|e\.key === 'ArrowLeft'/.test(read('src/components/h3/ref-viewer-dialog.tsx'))
     && /nav\?: RefViewerNav/.test(read('src/components/h3/ref-viewer-dialog.tsx')),
     'viewer: просмотрщик умеет nav и стрелки клавиатуры')
@@ -1259,6 +1271,95 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       read('src/hooks/use-improve-prompt.ts').indexOf("mode === 'photo'"),
       read('src/hooks/use-improve-prompt.ts').indexOf("mode === 'photo'") + 900,
     )), 'assistant: «Исправить промпт» картинок говорит о картинке, а не о клипе')
+  }
+  // (правка 1211) «Карточка персонажа» по референсу: ассистент картинок обязан
+  // выдавать фиксированный turnaround-шаблон с 3–5 идентификационными анкорами
+  // из digest — и только когда запрос похож на ЛИСТ, а не на обычную сцену.
+  {
+    const [spec] = await loadTs('src/lib/h3-prompt-spec.ts')
+    const yes = [
+      'сделай карточку персонажа по этому рефу',
+      'нужен лист персонажа: фас, профиль, полный рост и вид сзади',
+      'сделай turnaround sheet',
+      'покажи этого героя со всех сторон',
+      'Карточка персонажа — 4 вида в ряд',
+      'персонаж в 4 ракурса',
+      'хочу справочный лист по герою',
+    ]
+    const no = [
+      'нарисуй персонажа в полный рост на закате',
+      'поменяй фон у картинки с персонажем',
+      'сделай портрет героини крупно',
+      'персонаж держит лист бумаги',
+      'убери фон с картинки персонажа',
+      '',
+    ]
+    for (const t of yes) {
+      expect(spec.wantsCharacterSheet(t) === true, `photo: «${t}» узнаётся как карточка персонажа`)
+    }
+    for (const t of no) {
+      expect(spec.wantsCharacterSheet(t) === false, `photo: «${t}» НЕ считается карточкой персонажа`)
+    }
+    const sheet = String(spec.PHOTO_CHARACTER_SHEET || '')
+    expect(sheet.includes('Ultra-realistic character turnaround reference sheet')
+      && sheet.includes('Four clean isolated views arranged in a single horizontal row of four equal-width columns')
+      && sheet.includes('IDENTITY ANCHORS')
+      && sheet.includes('neutral medium gray studio backdrop')
+      && sheet.includes('85mm lens'),
+      'photo: есть фиксированный шаблон листа персонажа (4 колонки, серый фон, анкоры)')
+    const specSrc = read('src/lib/h3-prompt-spec.ts')
+    const aStart = specSrc.indexOf('export const H3_SPEC_PHOTO_A')
+    const bStart = specSrc.indexOf('export const H3_SPEC_PHOTO_B')
+    const offStart = specSrc.indexOf('export const H3_OFFICIAL_PROMPT_SPEC')
+    expect(aStart > 0 && bStart > aStart && offStart > bStart
+      && !/PHOTO_CHARACTER_SHEET|Ultra-realistic character turnaround/.test(specSrc.slice(aStart, offStart)),
+      'photo: шаблон листа НЕ вшит в спеку A/B — он подкладывается только под запрос')
+    const photoFn = streamSrc.slice(
+      streamSrc.indexOf('function buildPhotoSystemMessage('),
+      streamSrc.indexOf('/** Ensure roles alternate'),
+    )
+    expect(/wantsCharacterSheet\(lastUserText\)/.test(photoFn)
+      && /images\.length > 0 && wantsCharacterSheet/.test(photoFn)
+      && /\$\{sheetOn \? `\\n\\n\$\{PHOTO_CHARACTER_SHEET\}` : ''\}/.test(photoFn)
+      && /buildSystemMessage\(videoVisionOn, chatMode, ac\.signal, refs, assets, lastUserText\)/.test(streamSrc),
+      'photo: рецепт листа подкладывается в системный промпт по запросу и только с приложенным референсом')
+  }
+  // (правка 1212) Отмена генерации картинки/видео не должна превращаться в
+  // красную «ошибку» или в висящую кнопку «Остановить». ComfyUI за прерванный
+  // прогон пишет status_str='error' + execution_interrupted
+  // (ComfyUI/comfy_execution/jobs.py: error + was_interrupted = CANCELLED), а
+  // элемент очереди при отмене удаляется → отметка об отмене обязана жить вне
+  // элемента и вне вкладки (abortFlagsRef у хука умирает вместе с unmount).
+  {
+    const genHook = read('src/hooks/use-video-gen.ts')
+    expect(/export function markGenCancelRequested/.test(genHook)
+      && /export function wasGenCancelRequested/.test(genHook)
+      && /const cancelRequestedPrompts = new Map/.test(genHook),
+      'gen: отменённые prompt_id помечаются на уровне модуля — переживают смену вкладки')
+    expect(/markGenCancelRequested\(current\.promptId\)/.test(genHook)
+      && /markGenCancelRequested\(promptId\)/.test(genHook),
+      'gen: и «Остановить», и отмена POST-в-полёте помечают задачу отменённой до /api/comfy/cancel')
+    const interruptFn = genHook.slice(
+      genHook.indexOf('const interrupt = useCallback'),
+      genHook.indexOf('const reset = useCallback'),
+    )
+    expect(/if \(!current\) \{[\s\S]{0,500}resetVideoGen\(\)/.test(interruptFn),
+      'gen: если активной задачи нет, а карточка занята — «Остановить» чистит карточку (кнопка не виснет)')
+    const removeIdx = interruptFn.indexOf('useGenQueue.getState().remove(current.id)')
+    const cancelIdx = interruptFn.indexOf("await fetch('/api/comfy/cancel'")
+    expect(removeIdx > 0 && cancelIdx > removeIdx,
+      'gen: карточка и очередь гасятся ДО /api/comfy/cancel — ComfyUI может думать секунды')
+    const poll = genHook.slice(
+      genHook.indexOf('const pollUntilDone = useCallback'),
+      genHook.indexOf('const generate = useCallback'),
+    )
+    expect(/s\.status === 'error'[\s\S]{0,400}wasGenCancelRequested\(promptId\)/.test(poll)
+      && /wasGenCancelRequested\(promptId\)\)\s*\{?\s*\n?\s*finishCancellation\(promptId, queueId\)/.test(poll)
+      && /if \(wasGenCancelRequested\(it\.promptId\)\) continue/.test(genHook),
+      'gen: прерывание своей задачи → чистая отмена, и поллинг не подхватывает её заново')
+    expect(/markGenCancelRequested/.test(read('src/components/queue-indicator.tsx'))
+      && /wasGenCancelRequested\(promptId\)/.test(read('src/components/h3/use-video-gallery.ts')),
+      'gen: отмена из списка очереди и поллер галереи читают ту же отметку отмены')
   }
 }
 
@@ -2212,7 +2313,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'ассистент: ассеты названы именами, без «Asset 1 =» (не провоцируем метку)')
   expect(/картинок-референсов в этом прогоне НЕТ/.test(streamSrc),
     'ассистент: при нуле картинок-рефов в блоке есть прямой запрет <Picture N>')
-  expect(/buildSystemMessage\(videoVisionOn, chatMode, ac\.signal, refs, assets\)/.test(streamSrc)
+  expect(/buildSystemMessage\(videoVisionOn, chatMode, ac\.signal, refs, assets(, lastUserText)?\)/.test(streamSrc)
     && /\.\.\.\(assets\.length > 0 \? \{ refModAssets: assets \} : \{\}\)/.test(streamSrc),
     'ассистент: один и тот же список ассетов идёт в system-промпт и в payload')
   expect(/\$\{assetsBlock\}/.test(streamSrc) && /ПРИКРЕПЛЁННЫЕ АССЕТЫ/.test(streamSrc),

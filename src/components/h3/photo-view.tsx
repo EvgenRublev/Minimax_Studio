@@ -1111,8 +1111,16 @@ export function PhotoView() {
                     <StarIcon className={cn('h-4 w-4', f.liked && 'fill-[var(--warning)] text-warning')} />
                   </button>
                   <figcaption className="flex items-center justify-between gap-1 px-2 py-1.5">
-                    <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={f.filename}>
-                      {f.filename}
+                    {/* (правка 1210) карточка картинки показывает порядковый номер,
+                        как карточка видео (video-gallery-grid): имя файла в сетке
+                        только мешало — оно всегда `Minimax_Studio_NNNNN.png`, а
+                        различает прогоны именно счётчик. Номер считается от конца
+                        списка к началу (свежая картинка — самый большой номер), по
+                        тому же списку, что и грид, поэтому фильтр «Избранное» и
+                        сортировка по дате не разъезжаются с нумерацией. Имя файла
+                        осталось в подсказке и в кнопке «Скачать». */}
+                    <span className="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground" title={f.filename}>
+                      {String(visiblePhotos.length - i).padStart(3, '0')}
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
                       {/* (правка 1206) «Метаданные» и «Повторить» — те же пункты,

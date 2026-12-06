@@ -70,6 +70,35 @@ const genParamsMap = new Map<string, Record<string, unknown>>()
  * POST и сам отменяет вернувшийся prompt_id. */
 let interruptEpoch = 0
 
+/* (правка 1212) prompt_id'ы, которые отменил пользователь.
+ * ComfyUI записи такого джоба в history ставит status_str='error' с сообщением
+ * execution_interrupted (comfy_execution/jobs.py: 'error' + was_interrupted →
+ * CANCELLED), поэтому поллеры рисовали красную «Ошибку генерации» ровно там,
+ * где человек нажал «Остановить». Отметка держится на уровне модуля, а не в
+ * abortFlagsRef хука: тот живёт до unmount вкладки, а после перехода
+ * «Генерация → Изображения → обратно» rehydrate-эффект цеплял поллинг к
+ * отменённой задаче заново — уже с ошибкой. Отметка живёт по TTL, а не
+ * «до первого чтения»: её читают несколько поллеров (вкладки, очереди, галереи). */
+const cancelRequestedPrompts = new Map<string, number>()
+const CANCEL_MARK_TTL_MS = 5 * 60_000
+
+/** Пометить задачу как отменённую пользователем (до /api/comfy/cancel). */
+export function markGenCancelRequested(promptId: string | null | undefined): void {
+  if (!promptId) return
+  const now = Date.now()
+  for (const [pid, ts] of cancelRequestedPrompts) {
+    if (now - ts > CANCEL_MARK_TTL_MS) cancelRequestedPrompts.delete(pid)
+  }
+  cancelRequestedPrompts.set(promptId, now)
+}
+
+/** Эта задача отменена нами, а не упала? */
+export function wasGenCancelRequested(promptId: string | null | undefined): boolean {
+  if (!promptId) return false
+  const ts = cancelRequestedPrompts.get(promptId)
+  return ts !== undefined && Date.now() - ts < CANCEL_MARK_TTL_MS
+}
+
 /* (правка 328) Межвкладочный lock пост-обработки. Две вкладки браузера
  * держат одну persisted-очередь (localStorage h3-gen-queue) и ОБЕ re-attach'ат
  * поллинг одного prompt_id → обе видят done и обе выполняют doSave(): двойной
@@ -307,6 +336,34 @@ export function useVideoGen() {
     } catch { /* non-critical */ }
   }, [])
 
+  /**
+   * (правка 1212) Сброс живой карточки, если она следила за этой задачей.
+   * Без этого «Остановить» оставляло карточку в 'running' (кнопка висела), а
+   * следующий поллер превращал прерывание в красную «Ошибку генерации».
+   */
+  const resetCardIfTracking = useCallback((pid: string | null | undefined) => {
+    if (!pid) return
+    const card = useGenProgress.getState().video
+    if (card.promptId === pid && ['submitting', 'queued', 'running'].includes(card.phase)) {
+      useGenProgress.getState().resetVideoGen()
+    }
+  }, [])
+
+  /**
+   * (правка 1212) Чистый финал ОТМЕНЁННОЙ задачи: элемент очереди → 'cancelled',
+   * карточка → idle, поллинг снят. ComfyUI за прерванный прогон пишет в history
+   * status_str='error' с сообщением execution_interrupted, и без этой развилки
+   * вкладка показывала красную «Ошибку генерации» там, где пользователь сам
+   * нажал «Остановить».
+   */
+  const finishCancellation = useCallback((pid: string, qid: string) => {
+    clearTimer(pid)
+    const qi = useGenQueue.getState().items.find((i) => i.id === qid)
+    if (qi && !['done', 'error'].includes(qi.status)) useGenQueue.getState().setStatus(qid, 'cancelled')
+    resetCardIfTracking(pid)
+    void cleanupExtendClips(pid)
+  }, [clearTimer, cleanupExtendClips, resetCardIfTracking])
+
   // (фикс M4) pollUntilDone ОБЯЗАН быть стабильным (стабильные deps): его
   // идентичность стоит в deps эффекта реанимации ниже. Раньше в deps был
   // `queue` — объект состояния из useGenQueue(), который меняется при КАЖДОМ
@@ -345,7 +402,12 @@ export function useVideoGen() {
 
       async function tick() {
         const aborted = abortFlagsRef.current.get(promptId)
-        if (aborted) {
+        if (aborted || wasGenCancelRequested(promptId)) {
+          // (правка 1212) abortFlagsRef живёт до unmount вкладки, поэтому
+          // отмену держит ещё и модульная отметка cancelRequestedPrompts:
+          // иначе после «Генерация → Изображения → обратно» поллер цеплялся к
+          // отменённой задаче и рисовал красную ошибку прерывания.
+          resetCardIfTracking(promptId)
           clearTimer(promptId)
           return
         }
@@ -361,6 +423,12 @@ export function useVideoGen() {
           // (правка 336) Отмена пришла извне (QueueIndicator): extclip-мусор
           // extend-задачи тоже чистим — успешного concat уже не будет.
           if (qItem?.status === 'cancelled') void cleanupExtendClips(promptId)
+          // (правка 1212) Элемент отменён (или удалён вместе с отменой) — карточка,
+          // которая за ним следила, уходит в idle. Иначе «Остановить» висит, а
+          // ComfyUI-ответ «execution_interrupted» показывается как ошибка.
+          if (qItem?.status === 'cancelled' || (!qItem && wasGenCancelRequested(promptId))) {
+            resetCardIfTracking(promptId)
+          }
           clearTimer(promptId)
           return
         }
@@ -387,12 +455,16 @@ export function useVideoGen() {
           // Re-check after await: user may have cancelled while request was in-flight.
           // Without this, a 'error' status from ComfyUI (which reports cancelled
           // prompts as errors) would overwrite the clean post-cancel state.
-          if (abortFlagsRef.current.get(promptId)) {
+          // (правка 1212) Тот же ре-check читает и модульную отметку отмены:
+          // abortFlagsRef вкладки живёт только до её unmount.
+          if (abortFlagsRef.current.get(promptId) || wasGenCancelRequested(promptId)) {
+            resetCardIfTracking(promptId)
             clearTimer(promptId)
             return
           }
           const qItem2 = useGenQueue.getState().items.find((i) => i.promptId === promptId)
           if (!qItem2 || qItem2.status === 'cancelled') {
+            if (qItem2?.status === 'cancelled' || wasGenCancelRequested(promptId)) resetCardIfTracking(promptId)
             clearTimer(promptId)
             return
           }
@@ -401,6 +473,13 @@ export function useVideoGen() {
           // после N подряд неответов честно падаем в ошибку, иначе карточка
           // крутилась бы «В очереди…» весь часовой таймаут.
           if (s.status === 'unknown') {
+            // (правка 1212) Задачу отменили → её нет ни в history, ни в очереди:
+            // это ожидаемый финал, а не сбой. Ждать 20 тиков и показывать
+            // «Задача не найдена в ComfyUI» — тот же ложный красный баннер.
+            if (wasGenCancelRequested(promptId)) {
+              finishCancellation(promptId, queueId)
+              return
+            }
             unknownCount++
             // (фикс) Порог 20 вместо 10: во время активной генерации
             // ComfyUI event-loop заблокирован GPU-операциями, и отдельные
@@ -516,6 +595,13 @@ export function useVideoGen() {
               }
             }
           } else if (s.status === 'error') {
+            // (правка 1212) Прерванный /interrupt прогон ComfyUI описывает как
+            // error (status_str='error' + execution_interrupted). Если задачу
+            // отменили мы — это чистая отмена, а не красный баннер.
+            if (wasGenCancelRequested(promptId)) {
+              finishCancellation(promptId, queueId)
+              return
+            }
             clearTimer(promptId)
             const label = s.detail || 'Ошибка генерации'
             useGenQueue.getState().setStatus(queueId, 'error', label)
@@ -855,7 +941,7 @@ export function useVideoGen() {
 
       timersRef.current.set(promptId, timer)
     },
-    [clearTimer, saveMetadata, cleanupExtendClips]
+    [clearTimer, saveMetadata, cleanupExtendClips, resetCardIfTracking, finishCancellation]
   )
 
   // Re-hydrate on mount: re-attach polling for every ACTIVE queue item that
@@ -934,18 +1020,28 @@ export function useVideoGen() {
       if (it.type !== 'video') continue
       if (!['submitting', 'queued', 'running'].includes(it.status)) continue
       if (timersRef.current.has(it.promptId)) continue
+      // (правка 1212) Отменённую задачу заново НЕ подхватываем: ComfyUI ещё
+      // несколько секунд отдаёт по ней execution_interrupted, и новый поллер
+      // нарисовал бы «Ошибку» вместо отмены — ровно тот случай, когда ошибка
+      // появлялась после перехода на другую вкладку и обратно.
+      if (wasGenCancelRequested(it.promptId)) continue
       abortFlagsRef.current.set(it.promptId, false)
       pollUntilDone(it.promptId, it.id, it.createdAt)
     }
     const cur = useGenProgress.getState().video
+    // (правка 1212) Карточка следит за отменённой задачей — чистим её сразу,
+    // иначе вкладка навсегда остаётся «идёт генерация» с висящей «Остановить».
+    if (cur.phase !== 'idle' && wasGenCancelRequested(cur.promptId)) {
+      useGenProgress.getState().resetVideoGen()
+    }
     if (cur.phase === 'idle' || !cur.promptId) {
       // (правка 1023) Только ВИДЕО-задачи. Раньше сюда попадала любая
       // активная задача (Refine/ControlNet/…), и вкладки «Генерация»/
       // «Продление» считали чужую генерацию своей: показывали «Остановить»
       // и путали состояние очереди. Чужие задачи идут через свои job-сторы.
       const next =
-        items.find((i) => i.type === 'video' && i.status === 'running' && i.promptId) ??
-        items.find((i) => i.type === 'video' && ['submitting', 'queued'].includes(i.status) && i.promptId)
+        items.find((i) => i.type === 'video' && i.status === 'running' && i.promptId && !wasGenCancelRequested(i.promptId)) ??
+        items.find((i) => i.type === 'video' && ['submitting', 'queued'].includes(i.status) && i.promptId && !wasGenCancelRequested(i.promptId))
       if (next?.promptId) {
         useGenProgress.getState().startVideoGen(next.promptId)
       }
@@ -1350,6 +1446,9 @@ export function useVideoGen() {
         if (interruptEpoch !== myEpoch || !isComfyTurnActive(queueId)) {
           // Остановить уже принятую ComfyUI-задачу. Не оставляем её
           // «сиротой», если очередь отменили, пока POST был в полёте.
+          // (правка 1212) Помечаем prompt_id отменённым ДО cancel — иначе
+          // поллер/галерея увидят execution_interrupted как ошибку.
+          markGenCancelRequested(promptId)
           await fetch('/api/comfy/cancel', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -1624,6 +1723,9 @@ export function useVideoGen() {
    * Остальные элементы очереди остаются: шлюз comfy-turn освобождает ход и
    * следующая задача стартует автоматически. Раньше здесь отменялись ВСЕ
    * видео-элементы (submitting/queued/running) — один клик убивал всю очередь.
+   * (правка 1212) Отмена становится видимой СРАЗУ: ComfyUI- cancel уезжает в
+   * фон, а карточка и элемент очереди гасятся до него; прерванный прогон
+   * помечается как отменённый, чтобы execution_interrupted не показался ошибкой.
    */
   const interrupt = useCallback(async () => {
     const card = useGenProgress.getState().video
@@ -1638,7 +1740,17 @@ export function useVideoGen() {
       (card.promptId ? activeVideo.find((i) => i.promptId === card.promptId) : undefined) ??
       activeVideo.find((i) => i.status === 'running') ??
       activeVideo.find((i) => i.status === 'submitting')
-    if (!current) return
+    if (!current) {
+      // (правка 1212) Задачи в очереди уже нет, а карточка всё ещё «идёт
+      // генерация» — это и есть висящая «Остановить»: элемент удалён, а карточку
+      // никто не сбросил. Молчать нельзя: чистим карточку.
+      if (['submitting', 'queued', 'running'].includes(card.phase)) {
+        markGenCancelRequested(card.promptId)
+        useGenProgress.getState().resetVideoGen()
+        toast.info(tt("Генерация отменена"))
+      }
+      return
+    }
 
     // (fix H2) Ломаем эпоху: если у ТЕКУЩЕЙ задачи POST /generate ещё в
     // полёте, её продолжение увидит смену и отменит уже принятую задачу.
@@ -1650,24 +1762,18 @@ export function useVideoGen() {
     // overwriting the clean state with a spurious 'error'.
     if (current.promptId) {
       abortFlagsRef.current.set(current.promptId, true)
+      // (правка 1212) Та же отметка на уровне модуля: её переживут unmount
+      // вкладки и второй поллер, поэтому «Генерация → Изображения → обратно»
+      // больше не превращает отмену в красный баннер.
+      markGenCancelRequested(current.promptId)
     }
     useGenQueue.getState().setStatus(current.id, 'cancelled')
 
-    try {
-      if (current.promptId) {
-        await fetch('/api/comfy/cancel', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ prompt_id: current.promptId }),
-        })
-        // (правка 336) extclip-мусор при cancel — до удаления params из Map.
-        await cleanupExtendClips(current.promptId)
-        genParamsMap.delete(current.promptId)
-        persistGenParams()
-        clearTimer(current.promptId)
-      }
-    } catch { /* ignore */ }
-
+    // (правка 1212) UI гасим ДО отмены в ComfyUI. /api/comfy/cancel — это
+    // /queue, /interrupt и перепроверка (таймауты по 5 с), а во время GPU-шага
+    // ComfyUI отвечает медленно: пока ждали этот POST, кнопка «Остановить»
+    // выглядела мёртвой.
+    if (current.promptId) clearTimer(current.promptId)
     // Сбрасываем карточку, только если она следила за отменённой задачей —
     // иначе следующая генерация «подхватит» карточку как обычно.
     if (card.promptId === current.promptId || (!current.promptId && card.phase === 'submitting')) {
@@ -1677,6 +1783,26 @@ export function useVideoGen() {
     useGenQueue.getState().remove(current.id)
 
     toast.info(tt("Генерация отменена"))
+
+    if (current.promptId) {
+      const pid = current.promptId
+      try {
+        await fetch('/api/comfy/cancel', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prompt_id: pid }),
+        })
+      } catch (e) {
+        // (правка 1212) Баннера нет — карточка уже чистая. В консоль пишем:
+        // если ComfyUI отмену не взял, задача продолжит рендериться, и это
+        // должно быть видно в логе.
+        console.warn('[gen] /api/comfy/cancel не прошёл:', e)
+      }
+      // (правка 336) extclip-мусор при cancel — до удаления params из Map.
+      await cleanupExtendClips(pid)
+      genParamsMap.delete(pid)
+      persistGenParams()
+    }
   }, [cleanupExtendClips, clearTimer])
 
   const reset = useCallback(() => {

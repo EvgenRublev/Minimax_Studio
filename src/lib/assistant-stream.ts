@@ -31,7 +31,7 @@ import { usePhotoStore } from './photo-store' // (правка 1181) чат вк
 // обязан видеть их так же, как референсы — список + digest по превью ассета.
 import { useRefModSelection, type RefModMode } from './refmod-selection-store'
 import { useRefModLibrary } from './refmods-store'
-import { H3_SPEC_A, H3_SPEC_B, H3_SPEC_EXTEND, H3_SPEC_PHOTO_A, H3_SPEC_PHOTO_B } from './h3-prompt-spec' // (правка 1208)
+import { H3_SPEC_A, H3_SPEC_B, H3_SPEC_EXTEND, H3_SPEC_PHOTO_A, H3_SPEC_PHOTO_B, PHOTO_CHARACTER_SHEET, wantsCharacterSheet } from './h3-prompt-spec' // (правка 1208, 1211)
 import {
   buildAssetSet,
   buildReferenceSet,
@@ -138,6 +138,9 @@ async function buildSystemMessage(
   // (правка 1178) Тот же принцип для ассетов (RefMod): список собирает
   // вызывающий код, и ОДИН он же уходит в промпт и в payload `refModAssets`.
   assets: AssistantAssetEntry[] = [],
+  // (правка 1211) Текст последнего сообщения пользователя — нужен, чтобы
+  // подложить рецепт «карточки персонажа» ровно под такой запрос.
+  lastUserText = '',
 ): Promise<string> {
   // (правка 427) extend-чат — свой контекст (клипы, extend-рефы, мета исходника).
   if (chatMode === 'extend') return buildExtendSystemMessage(videoVisionOn, signal, refs)
@@ -148,7 +151,7 @@ async function buildSystemMessage(
   // обязана это понимать, иначе она пишет движение/тайминг/звук, которые в PNG
   // не попадают, и просит метки <Video N>/<Audio N>, которых в режиме нет.
   // `videoVisionOn` сюда не передаётся: видео-референсов в режиме картинок нет.
-  if (chatMode === 'photo') return buildPhotoSystemMessage(refs, assets)
+  if (chatMode === 'photo') return buildPhotoSystemMessage(refs, assets, lastUserText)
   const v = useGenStore.getState().video
   const mode = v.mode // (правка 150) 'ref' | 't2v' | 'flf' | 'extend'
   // (правка 912) минимум 1 с (24 кадра при 24 fps): короче — не генерируем
@@ -764,6 +767,10 @@ ${direct ? 'Главная связка: новый вид — из запрос
 function buildPhotoSystemMessage(
   refs: AssistantRefEntry[] = [],
   assets: AssistantAssetEntry[] = [],
+  // (правка 1211) Просьбу «сделай карточку персонажа» узнаём по тексту последних
+  // ходов пользователя: без него рецепт turnaround (3.8k знаков) не уезжает в
+  // каждый ход чата, иначе он оплачивается префиллом на каждом запросе.
+  lastUserText = '',
 ): string {
   const p = usePhotoStore.getState()
   const images = refs.filter((e) => e.kind === 'image' && e.trigger.startsWith('Picture'))
@@ -817,6 +824,11 @@ function buildPhotoSystemMessage(
 
   const assetsBlock = buildAssetsBlock(assets, images.length === 0)
 
+  // (правка 1211) «Сделай карточку персонажа» + приложенный референс → фиксированный
+  // turnaround-шаблон с идентификационными анкорами из digest. Без референса блок
+  // не подкладывается: держивать идентичность четырёх колонок нечем.
+  const sheetOn = images.length > 0 && wantsCharacterSheet(lastUserText)
+
   const rulesBlock =
     '\n=== ПРАВИЛА РЕЖИМА «ИЗОБРАЖЕНИЕ» ===\n' +
     `1) ОДИН кадр: [Shot 1], без склеек, без таймкодов, без «then/cuts to». Формат — ${images.length ? 'FORMAT B (Ref2VA), первое поле subject_definitions' : 'FORMAT A (три поля)'}.\n` +
@@ -832,10 +844,13 @@ function buildPhotoSystemMessage(
 
 === SESSION CONTEXT (ИЗОБРАЖЕНИЕ) ===
 ${lines.join('\n')}
-${assetsBlock}${rulesBlock}
+${assetsBlock}${rulesBlock}${sheetOn ? `\n\n${PHOTO_CHARACTER_SHEET}` : ''}
 
 Промпт — ОДИН \`\`\`text fence, на английском. Русская заметка до fence — ОК.
-Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай.`
+${sheetOn
+    ? 'Главное: это ЛИСТ ПЕРСОНАЖА — один кадр из четырёх колонок; шаблон рецепта не переписывай, подставь в него только свои анкоры из digest.'
+    : 'Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай.'}
+`
 }
 
 /** Ensure roles alternate: merge consecutive same-role, and ensure first is user.
@@ -1236,7 +1251,19 @@ export function runAssistantCompletion(
       // (правка 906) Системный промпт строится из ТОГО ЖЕ снимка рефов, что
       // уходит в payload (`refs`), и в него добавляется блок «референсы
       // изменились», если набор разошёлся с прошлым ходом этого чата.
-      const systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs, assets)
+      // (правка 1211) Текст последних ходов пользователя: по нему photo-чат
+      // узнаёт просьбу «карточка персонажа» и подкладывает turnaround-рецепт.
+      // Берутся ДВА последних user-сообщения, чтобы рецепт не исчез, когда
+      // ассистент уточняет детали («какое соотношение?» → «21:9»).
+      let lastUserText = ''
+      for (let i = history.length - 1, seen = 0; i >= 0 && seen < 2; i--) {
+        const m = history[i]
+        if (m && m.role === 'user' && typeof m.content === 'string') {
+          lastUserText = `${m.content}\n${lastUserText}`
+          seen++
+        }
+      }
+      const systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs, assets, lastUserText)
       const systemWithRefs = refsChangeNote ? `${systemContent}\n\n${refsChangeNote}` : systemContent
       const res = await fetch('/api/llm/chat', {
         method: 'POST',

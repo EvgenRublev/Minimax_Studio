@@ -299,6 +299,13 @@ async function cancelQueueItem(item: { id: string; promptId: string | null; type
     const { markFaceRefineCancelRequested } = await import('@/lib/face-refine-job-store')
     markFaceRefineCancelRequested(item.promptId)
   }
+  // (правка 1212) Видео/картинка: та же отметка. ComfyUI докладывает
+  // /interrupt как error (execution_interrupted) — без неё поллер вкладки или
+  // галереи рисовал красную «Ошибку генерации» вместо чистой отмены.
+  if (item.type === 'video' && item.promptId) {
+    const { markGenCancelRequested } = await import('@/hooks/use-video-gen')
+    markGenCancelRequested(item.promptId)
+  }
   if (!item.promptId) {
     // No job yet — just remove from queue
     remove(item.id)

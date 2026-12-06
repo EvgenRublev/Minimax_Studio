@@ -16,6 +16,10 @@ import { toast } from 'sonner'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
+// (правка 1212) Отметка «эту задачу отменил пользователь»: element очереди
+// после отмены удаляется, поэтому смотреть только на его статус нельзя —
+// поллер галереи показывал красную «Ошибку» вместо отмены.
+import { wasGenCancelRequested } from '@/hooks/use-video-gen'
 import type { VideoGalleryFile } from './video-gallery-grid'
 import { t } from '@/lib/i18n' // (правка 955)
 
@@ -238,11 +242,15 @@ export function useVideoGallery(opts?: {
           // ComfyUI отвечает «error» на ПРЕРВАННЫЙ промпт: если задача
           // отменена осознанно (кнопка/очередь) — не показываем красную
           // «Ошибку», оставляем чистое состояние отмены.
+          // (правка 1212) Элемент очереди при отмене УДАЛЯЮТ, поэтому ищем ещё
+          // и модульную отметку отмены — иначе этот поллер и рисовал ошибку
+          // после «отменил, но вкладка сменилась».
           const qItem = useGenQueue.getState().items.find((i) => i.promptId === promptId)
-          if (qItem?.status === 'cancelled') return
+          if (qItem?.status === 'cancelled' || wasGenCancelRequested(promptId)) return
           useGenProgress.getState().setVideoPhase('error')
           if (s.detail) useGenProgress.getState().setVideoError(s.detail)
         } else if (s.status === 'unknown') {
+          if (wasGenCancelRequested(promptId)) return // (правка 1212) своя отмена — не сбой
           unknownStreak++
           if (unknownStreak >= 8) {
             const qItem = useGenQueue.getState().items.find((i) => i.promptId === promptId)

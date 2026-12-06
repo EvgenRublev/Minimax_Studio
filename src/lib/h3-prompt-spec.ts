@@ -174,6 +174,80 @@ const PHOTO_REFERENCE_CREATIVITY = `
 Запрещено только приписывать референсу то, чего на нём нет, и утверждать, что видишь содержимое, которое тебе не показывали. Если просят именно описать содержимое такого референса — честно скажи «не вижу / не знаю».
 НЕ РАСПИСЫВАЙ референсы в промпте. Короткая роль и 2–3 слова, которые точно видны (или есть в описании референса), — достаточно; длинное описание внешности, одежды и фона пиши ТОЛЬКО если пользователь прямо попросил описать референс. Если не уверен, что деталь реально на референсе, — не пиши её: оставь метку <Picture N>/<Subject N> и роль. MiniMax H3 чувствителен к промпту: одна придуманная деталь меняет кадр сильнее, чем её отсутствие.`
 
+/**
+ * (правка 1211) «Карточка персонажа» — эталонный лист (turnaround / reference
+ * sheet): НЕ сцена, а одна картинка, где четыре вида ОДНОГО персонажа в ряд.
+ * Общее правило «НЕ РАСПИСЫВАЙ референс» (PHOTO_REFERENCE_CREATIVITY) этой
+ * задаче противоречит: идентичность четырёх колонок держат именно названные
+ * словами признаки, поэтому тут расписывать надо. Отсюда фиксированный рецепт
+ * с готовым шаблоном и своим правилом про анкоры.
+ *
+ * В H3_SPEC_PHOTO_A/B он НЕ вшит: ~2.7k знаков висели бы в каждом ходе чата
+ * картинок и замедляли префилл (студия считается на локальные/CPU модели).
+ * Блок подкладывает buildPhotoSystemMessage — только когда просьба похожа на
+ * карточку персонажа (wantsCharacterSheet) и к картинке приложен референс.
+ */
+export const PHOTO_CHARACTER_SHEET = `
+=== РЕЦЕПТ: КАРТОЧКА ПЕРСОНАЖА (turnaround / reference sheet) ===
+Просят карточку/лист персонажа по прикреплённому референсу. Результат — ОДНА
+статичная картинка, референсный лист: четыре неподвижных вида одного персонажа
+в ряд. Это НЕ монтаж и НЕ движение: правило «один кадр, статичная камера»
+сохраняется, просто в кадре четыре колонки.
+
+Ответ — FORMAT B, где detailed_description = шаблон ниже. Шаблон пиши ДОСЛОВНО,
+меняя ровно два места:
+1) [IDENTITY ANCHORS] → свои 3–5 идентификационных признаков на английском, каждая
+   фраза 2–6 слов, через запятую. Бери их СТРОГО из digest приложенного референса
+   (разделы «ЛЮДИ/ЛИЦА» и «ОДЕЖДА/ДЕТАЛИ»): причёска и цвет волос, черты и возраст
+   лица, приметы (форма ушей, шрамы, тату), одежда с материалом и цветом,
+   снаряжение. Форма примера: silver-blond shoulder-length hair with two temple
+   braids, long pointed ears, leaf-green leather armor with vine engraving,
+   silver-gray cloak. Сами скобки и пример из них в промпте не остаются.
+   Признаки не выдумывай: digestа нет — честно скажи по-русски, что без
+   референса лист идентичность не держит, и попроси пользователя назвать 3–5
+   признаков словами.
+2) «the attached reference image» → «the attached reference image <Picture 1>», и
+   там, где шаблон говорит о персонаже, поставь метку <Subject 1>:
+   subject_definitions → «<Subject 1> is the character in <Picture 1> — …» (одна строка).
+Остальные поля: retention_analysis → «<Subject 1> ([Shot 1]): fully_preserved»;
+overall_soundscape → ambient; non_diegetic_music → N/A. Сюжет, фон, эмоции и всё
+прочее в шаблон не добавляй, фраз шаблона не удаляй.
+
+Если кадр по пропорции уже, чем 16:9 (1:1, 4:3, 3:4, вертикальный) — одной строкой
+по-русски ДО fence скажи, что лист из четырёх колонок просит широкий кадр: лучше
+21:9, годится 16:9. Сам промпт от этого не меняется.
+
+Шаблон detailed_description (первая строка после «[Shot 1]»):
+Ultra-realistic character turnaround reference sheet reproducing exactly the same character as in the attached reference image, with identical face, hairstyle, body proportions, costume design, colors and materials: [IDENTITY ANCHORS — 3–5 ключевых признака, считанных с входной картинки]. Four clean isolated views arranged in a single horizontal row of four equal-width columns from left to right on a plain seamless neutral medium gray studio backdrop with generous empty space between and around each view: first column on the far left — extreme close-up frontal face portrait cropped at the shoulders, second column — extreme close-up strict side profile face portrait cropped at the shoulders, third column — full-body front view standing in a neutral relaxed A-pose, fourth column on the far right — full-body rear view showing the back of the costume, hair and any strapped gear. Both full-body views share identical scale and a common ground line. Consistent identical character identity, face, hair, costume and color palette across all four views, matching the reference image exactly. Hyper-detailed material realism: visible skin pores and subsurface scattering, individual hair strands with flyaways, fabric weave with natural drape folds, leather grain with creases, metal micro-scratches and wear on edges, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where surfaces meet, neutral 5500K white balance, consistent flat exposure across all four views. Photorealistic medium-format studio capture quality, physical material properties, subtle fine film grain, low dynamic range. Straight-on eye-level angles, 85mm lens for the face close-ups and 50mm lens for the full-body views, deep depth of field, sharp focus throughout all four views, clean character reference masterpiece.`
+
+/** (правка 1211) Слова самого листа-раскладки. */
+/**
+ * (правка 1211) «Лист/карточка» СЛОВОМ рядом с персонажем: рядом, а не где
+ * попало в предложении — иначе «персонаж держит лист бумаги» считалось бы
+ * просьбой сделать карточку.
+ */
+const SHEET_NEAR_RE = /(?:(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|раскладк[а-яё]*|таблиц[а-яё]*|справочн[а-яё]*|эталонн[а-яё]*|sheet)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:персонаж[а-яё]*|персонов[а-яё]*|геро[а-яё]*|character)|(?:персонаж[а-яё]*|геро[а-яё]*|character)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|sheet))/
+/** (правка 1211) Слово про того, кого рисуют. */
+const SHEET_CHARACTER_RE = /(персонаж[а-яё]*|геро[а-яё]*|hero|character)/
+/** (правка 1211) Просьба показать с нескольких сторон (без слова «лист»). */
+const SHEET_VIEWS_RE = /(со\s+всех\s+сторон|с\s+(?:разных|всех|обеих|нескольких|\d+)[\s\-]*(?:сторон|ракурс[а-яё]*|вид[а-яё]*)|все\s+(?:стороны|ракурсы)|спереди\s+и\s+сзади|сзади\s+и\s+спереди|(?:ан|)фас\s*(?:и|\/|\+|,)\s*профиль|профиль\s*(?:и|\/|\+|,)\s*(?:ан|)фас|front\s*(?:and|\/)\s*(?:side|back)|side\s*(?:\/|and)\s*(?:front|back)|(?:three|four|two)\s+views?|[2345]\s*(?:вида|видов|ракурс[а-яё]*|сторон)|(?:три|четыре|два)\s*(?:вида|видов|ракурс[а-яё]*|сторон))/
+/** (правка 1211) Термин сам по себе — персонажа можно не называть. */
+const SHEET_STRONG_RE = /(turn\s*around|reference\s+sheet|ref\s+sheet|character\s+sheet|concept\s+sheet|model\s+sheet|концепт[-\s]?лист)/
+
+/**
+ * (правка 1211) Похожа ли реплика на просьбу «сделай карточку персонажа»?
+ * Дешёвая клиентская проверка по тексту последних ходов пользователя: рецепт
+ * подкладывается только под такой запрос. Да — «карточка/лист персонажа»,
+ * «покажи персонажа с 4 сторон», «turnaround sheet»; нет — «персонаж в полный
+ * рост» (одна поза, не лист) и «персонаж держит лист бумаги».
+ */
+export function wantsCharacterSheet(text?: string | null): boolean {
+  const t = (text ?? '').toLowerCase().replace(/ё/g, 'е')
+  if (!t.trim()) return false
+  if (SHEET_STRONG_RE.test(t)) return true
+  return SHEET_CHARACTER_RE.test(t) && (SHEET_NEAR_RE.test(t) || SHEET_VIEWS_RE.test(t))
+}
+
 /** Спека «Изображения» без референсов (FORMAT A). */
 export const H3_SPEC_PHOTO_A = `${PHOTO_ROLE}
 ${PHOTO_FORMAT_A}
