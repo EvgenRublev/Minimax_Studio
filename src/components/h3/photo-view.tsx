@@ -27,21 +27,16 @@ import {
   ChevronDownIcon,
   DicesIcon,
   DownloadIcon,
-  Grid3x3Icon,
   ImageIcon,
   InfoIcon,
-  LayoutGridIcon,
-  Maximize2Icon,
   PencilIcon,
-  RefreshCwIcon,
   RotateCcwIcon,
   SparklesIcon,
   StarIcon,
   Trash2Icon,
   UploadIcon,
-} from 'lucide-react'
+} from 'lucide-react' // (правка 1213) иконки масштаба превью и «Обновить» уехали в preview-size-segment
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -53,6 +48,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { GenerationStatus } from './generation-status'
+import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment' // (правка 1213)
 import { LiveGenerationCard } from './video-gallery-grid'
 import { RefModStrip } from './refmod-strip'
 // (правка 1198) карточка референса и теги — общие, как у «Генерации»
@@ -1005,40 +1001,12 @@ export function PhotoView() {
                   {tt('Только избранные')} ({likedCount})
                 </button>
               )}
-              {/* (правка 1193) Режим размера превью — те же три ступени, иконки
-                  и общая настройка, что в видеогалерее (правка 981). */}
-              <div
-                className="flex items-center gap-0.5 rounded-lg border border-border p-0.5"
-                role="group"
-                aria-label={tt('Размер превью')}
-              >
-                {([
-                  ['large', Maximize2Icon, 'Крупные превью'],
-                  ['medium', LayoutGridIcon, 'Средние превью'],
-                  ['small', Grid3x3Icon, 'Мелкие превью'],
-                ] as const).map(([size, Icon, label]) => (
-                  <button
-                    key={size}
-                    type="button"
-                    onClick={() => changePreviewSize(size)}
-                    className={cn(
-                      'p-1 rounded-md transition-colors',
-                      previewSize === size
-                        ? 'bg-mode/20 text-mode'
-                        : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
-                    )}
-                    title={tt(label)}
-                    aria-label={tt(label)}
-                    aria-pressed={previewSize === size}
-                  >
-                    <Icon className="w-3.5 h-3.5" />
-                  </button>
-                ))}
-              </div>
-              <Button size="sm" variant="ghost" className="h-7 text-[12px]" onClick={() => void loadPhotos()}>
-                <RefreshCwIcon className="h-3.5 w-3.5" />
-                {tt('Обновить')}
-              </Button>
+              {/* (правки 1193, 1213) Масштаб превью и «Обновить» — те же
+                  компоненты, что в видеогалерее (preview-size-segment.tsx):
+                  раньше здесь был свой набор классов, и контроль в двух вкладках
+                  выглядел по-разному. */}
+              <PreviewSizeSegment value={previewSize} onChange={changePreviewSize} />
+              <GalleryRefreshButton onClick={() => void loadPhotos()} />
             </div>
           </div>
 

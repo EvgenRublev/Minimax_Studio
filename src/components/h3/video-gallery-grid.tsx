@@ -10,7 +10,6 @@ import { createPortal } from 'react-dom' // (правка 692) портал ме
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   DownloadIcon,
-  RefreshCcwIcon,
   VideoIcon,
   Trash2Icon,
   InfoIcon,
@@ -20,7 +19,6 @@ import {
   FilmIcon,
   Wand2Icon,
   Grid3x3Icon,
-  LayoutGridIcon,
   Loader2Icon,
   MoreVerticalIcon,
   ScissorsIcon,
@@ -58,6 +56,8 @@ import { restoreFromMeta } from '@/lib/restore-from-meta'
 import { useUpscaleTarget } from '@/lib/upscale-target-store'
 // (правка 1193) режимы размера превью — общий модуль с галереей картинок
 import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
+// (правка 1213) сам переключатель и «Обновить» — общий компонент с «Изображениями»
+import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
 import { useRefineTarget } from '@/lib/refine-target-store'
 import { useTileUpscaleTarget } from '@/lib/tile-upscale-target-store'
 import { useControlNetTarget } from '@/lib/controlnet-target-store' // (правка 497)
@@ -615,37 +615,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
               {' '}{tt("Только избранные")}{typeof likedCount === 'number' ? ` (${likedCount})` : ''}
             </button>
           )}
-          {/* (правка 981) Размер превью: крупные / средние / мелкие.
-              (правка 1197) оформлен общим классом `.ui-icon-seg` — активная
-              кнопка берёт акцент темы, а не зашитую бирюзу. */}
-          <div className="ui-icon-seg" role="group" aria-label={tt("Размер превью")}>
-            {([
-              ['large', Maximize2Icon, 'Крупные превью'],
-              ['medium', LayoutGridIcon, 'Средние превью'],
-              ['small', Grid3x3Icon, 'Мелкие превью'],
-            ] as const).map(([size, Icon, label]) => (
-              <button
-                key={size}
-                type="button"
-                onClick={() => changePreviewSize(size)}
-                className="ui-icon-seg__item"
-                title={tt(label)}
-                aria-label={tt(label)}
-                aria-pressed={previewSize === size}
-              >
-                <Icon className="w-3.5 h-3.5" />
-              </button>
-            ))}
-          </div>
-          {onRefresh && (
-            <button
-              onClick={() => onRefresh()}
-              className="p-1.5 rounded-lg hover:bg-[var(--surface-3)] text-muted-foreground transition-colors"
-              title={tt("Обновить")}
-            >
-              <RefreshCcwIcon className="w-3.5 h-3.5" />
-            </button>
-          )}
+          {/* (правки 981, 1197, 1213) Размер превью и «Обновить» — общие
+              компоненты с галереей «Изображения» (preview-size-segment.tsx):
+              активная ступень берёт акцент темы через `.ui-icon-seg`. */}
+          <PreviewSizeSegment value={previewSize} onChange={changePreviewSize} />
+          {onRefresh && <GalleryRefreshButton onClick={() => onRefresh()} />}
         </div>
       </div>
 

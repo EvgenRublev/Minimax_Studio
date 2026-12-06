@@ -658,7 +658,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(!/minimax\.gallery\.preview-size/.test(grid) && !/minimax\.gallery\.preview-size/.test(pView),
       'галереи: ключ хранилища не продублирован в компонентах')
     expect(/PREVIEW_MIN_WIDTH_PX\[previewSize\]/.test(pView)
-      && /aria-label=\{tt\('Размер превью'\)\}/.test(pView),
+      // (правка 1213) сам сегмент уехал в общий компонент — вкладка обязана его рендерить
+      && /<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(pView),
       'photo: переключатель «Крупные/Средние/Мелкие» в шапке галереи картинок')
     expect(/PHOTO_THUMB_WIDTH\[previewSize\]/.test(pView),
       'photo: ширина серверной миниатюры следует за режимом превью')
@@ -1360,6 +1361,75 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/markGenCancelRequested/.test(read('src/components/queue-indicator.tsx'))
       && /wasGenCancelRequested\(promptId\)/.test(read('src/components/h3/use-video-gallery.ts')),
       'gen: отмена из списка очереди и поллер галереи читают ту же отметку отмены')
+  }
+  // (правка 1213) Масштаб превью в двух галереях — один и тот же элемент.
+  // Разъезд был такой: «Генерация» рендерит системный `.ui-icon-seg` (правка
+  // 1197), а «Изображения» — свой tailwind-набор с зашитовой подсветкой
+  // `bg-mode/20 text-mode`; рядом «Обновить» в одной вкладке со значком и
+  // подписью, в другой только значок.
+  {
+    const seg = read('src/components/h3/preview-size-segment.tsx')
+    const photo = read('src/components/h3/photo-view.tsx')
+    const vids = read('src/components/h3/video-gallery-grid.tsx')
+    expect(/className="ui-icon-seg"/.test(seg) && /className="ui-icon-seg__item"/.test(seg)
+      && /export function PreviewSizeSegment/.test(seg) && /export function GalleryRefreshButton/.test(seg),
+      'gallery: переключатель масштаба и «Обновить» вынесены в общий компонент на системных классах')
+    expect(/<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(photo)
+      && /<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(vids),
+      'gallery: обе вкладки рисуют один и тот же сегмент масштаба')
+    expect(/<GalleryRefreshButton onClick=/.test(photo) && /<GalleryRefreshButton onClick=/.test(vids),
+      'gallery: кнопка «Обновить» общая у двух вкладок')
+    expect(!/bg-mode\/20 text-mode/.test(photo) && !/className="ui-icon-seg/.test(photo)
+      && !/className="ui-icon-seg/.test(vids),
+      'gallery: ни одна вкладка не держит свою разметку сегмента')
+  }
+  // (правка 1214) При создании/правке ассета картинку можно взять не только с
+  // диска, но и из галереи программы (output/photos/). Копия в input/ делается
+  // маршрутом photo-to-ref — тем же, что «Править эту картинку», с проверкой
+  // пути и дедупом по размеру.
+  {
+    const copy = read('src/lib/photo-to-input.ts')
+    const dialog = read('src/components/h3/asset-create-dialog.tsx')
+    const prev = read('src/components/h3/asset-preview-picker.tsx')
+    const picker = read('src/components/h3/photo-gallery-picker.tsx')
+    expect(/api\/comfy\/photo-to-ref/.test(copy) && /export async function copyPhotoToInput/.test(copy)
+      && /data\?\.name/.test(copy),
+      'photo-to-input: копия картинки галереи в input/ идёт через общий маршрут и отдаёт имя файла')
+    expect(/<PhotoGalleryPicker/.test(dialog) && /addFromGallery/.test(dialog)
+      && /setExisting\(\(prev\) => \(prev\.some\(\(s\) => s\.name === name\)/.test(dialog),
+      'assets: диалог ассета берёт картинку из галереи и кладёт её в состав одним файлом input/')
+    expect(/if \(imageCount >= 16\)/.test(dialog),
+      'assets: галерея не ломает потолок в 16 картинок ассета')
+    expect(/<PhotoGalleryPicker/.test(prev) && /pickFromGallery/.test(prev),
+      'assets: превью тоже можно взять из галереи (это только подпись карточки)')
+    expect(/usePhotoGallery/.test(picker)
+      && /\/api\/comfy\/file\?filename=\$\{encodeURIComponent\(f\.filename\)\}&subfolder=\$\{encodeURIComponent\(f\.subfolder\)\}&type=output/.test(picker),
+      'picker: панель рисует те же серверные миниатюры, что и галерея картинок')
+  }
+  // (правка 1215) «Обучение» обязано описывать текущий интерфейс: тринадцать
+  // вкладок, шаги тура для «Изображений» и «Ассетов», ассистент на четырёх
+  // вкладках и пять сценариев. Это тот же класс рассинхрона, что правка 866:
+  // UI уехал, а текст остался прежним и вводит новичка в заблуждение.
+  {
+    const steps = read('src/components/h3/learn/learn-steps.tsx')
+    const quick = read('src/components/h3/learn/learn-quickstart.tsx')
+    const recipes = read('src/components/h3/learn/learn-recipes.tsx')
+    const guide = read('src/components/h3/learn/prompt-guide.tsx')
+    const sidebar = read('src/components/h3/sidebar.tsx')
+    const tabs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as TabType/g)].map((m) => m[1])
+    expect(tabs.length === 13,
+      `learn: сайдбар отдаёт 13 вкладок (сейчас ${tabs.length}) — по этому числу пишутся тексты обучения`)
+    expect(/^    id: 'photo',$/m.test(steps) && /^    id: 'assets',$/m.test(steps),
+      'learn: в туре есть отдельные шаги для «Изображений» и «Ассетов»')
+    expect(/Тринадцать вкладок/.test(steps) && /Тринадцать вкладок/.test(quick)
+      && !/Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
+      'learn: тексты говорят про тринадцать вкладок, а не про прежние одиннадцать')
+    expect(/«Генерация», «Изображения», «Продление» и «ControlNet»/.test(guide)
+      && /«Генерация», «Изображения», «Продление» и «ControlNet»/.test(steps),
+      'learn: ассистент описан как правая панель на четырёх вкладках')
+    const scenarioCount = [...recipes.matchAll(/title: 'Сценарий \d\./g)].length
+    expect(scenarioCount === 5,
+      `learn: сценариев пять (сейчас ${scenarioCount}) — «Картинка → ассет» и «Править картинку» добавлены в 1215`)
   }
 }
 

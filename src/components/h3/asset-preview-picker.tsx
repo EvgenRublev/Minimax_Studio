@@ -19,9 +19,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { CropIcon, ImageIcon, RotateCcwIcon, UploadIcon } from 'lucide-react'
+import { CropIcon, ImagePlusIcon, ImageIcon, RotateCcwIcon, UploadIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
+// (правка 1214) превью можно взять из галереи картинок, а не только с диска
+import { PhotoGalleryPicker } from './photo-gallery-picker'
+import { copyPhotoToInput } from '@/lib/photo-to-input'
+import type { PhotoFile } from '@/lib/photo-store'
 import { applyRefCrop, comfyInputUrl, FULL_CROP, type CropRect } from '@/lib/crop'
 import { uploadInputFile } from '@/lib/upload'
 import { cn } from '@/lib/utils'
@@ -79,6 +83,24 @@ export function AssetPreviewPicker({
       onChange({ preview: path, previewSource: path, previewCrop: null })
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t('Не удалось загрузить превью'))
+    } finally {
+      setBusy(false)
+    }
+  }, [onChange, t])
+
+  // (правка 1214) та же возможность для картинки галереи: копия в input/ —
+  // и она становится превью. Здесь выбор одиночный: панелей «несколько превью»
+  // не бывает, поэтому после выбора панель закрываем.
+  const [galleryOpen, setGalleryOpen] = useState(false)
+
+  const pickFromGallery = useCallback(async (f: PhotoFile) => {
+    setBusy(true)
+    try {
+      const path = await copyPhotoToInput(f)
+      onChange({ preview: path, previewSource: path, previewCrop: null })
+      setGalleryOpen(false)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : t('Не удалось взять картинку из галереи'))
     } finally {
       setBusy(false)
     }
@@ -154,6 +176,20 @@ export function AssetPreviewPicker({
               <UploadIcon className="h-4 w-4" />
               {busy ? t('Загрузка…') : t('Выбрать картинку')}
             </button>
+            {/* (правка 1214) картинку галереи программы можно взять и здесь */}
+            <button
+              type="button"
+              onClick={() => setGalleryOpen((v) => !v)}
+              disabled={busy}
+              aria-pressed={galleryOpen}
+              className={cn(
+                'flex items-center gap-1.5 rounded-lg border border-border bg-[var(--surface-2)]/60 px-2.5 py-1.5 text-[13px] text-foreground transition-colors hover:bg-[var(--surface-3)]/60',
+                busy && 'opacity-60',
+              )}
+            >
+              <ImagePlusIcon className="h-4 w-4" />
+              {t('Из галереи')}
+            </button>
             <button
               type="button"
               onClick={startCrop}
@@ -188,6 +224,14 @@ export function AssetPreviewPicker({
           e.target.value = ''
         }}
       />
+
+      {galleryOpen && (
+        <PhotoGalleryPicker
+          pickHint={t('Это только подпись карточки: картинка галереи не входит в состав ассета.')}
+          onPick={(f) => void pickFromGallery(f)}
+          onClose={() => setGalleryOpen(false)}
+        />
+      )}
 
       {/* Рамку кропа даёт общий просмотрщик: та же механика, что у рефов. */}
       <RefViewerDialog

@@ -26,7 +26,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { motion } from 'framer-motion'
-import { FilmIcon, ImageIcon, UploadIcon, XIcon, SparklesIcon } from 'lucide-react'
+import { FilmIcon, ImageIcon, ImagePlusIcon, UploadIcon, XIcon, SparklesIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
@@ -38,6 +38,10 @@ import { assetKindLabel, useRefModLibrary, type AssetKind, type RefModAssetView 
 import { comfyInputUrl } from '@/lib/crop'
 // (правка 1180) Отдельное превью для галереи (с кропом) — в ассет НЕ входит.
 import { AssetPreviewPicker, EMPTY_PREVIEW, type AssetPreviewValue } from './asset-preview-picker'
+// (правка 1214) Исходник можно взять из галереи картинок, а не только с диска.
+import { PhotoGalleryPicker } from './photo-gallery-picker'
+import { copyPhotoToInput } from '@/lib/photo-to-input'
+import type { PhotoFile } from '@/lib/photo-store'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files' // (правка 1175) вставка из буфера — как в Refine
 
 const KINDS: AssetKind[] = ['person', 'location', 'object']
@@ -100,6 +104,8 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
   const [cropEditorOpen, setCropEditorOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const [dragOver, setDragOver] = useState(false)
+  // (правка 1214) открыта ли панель «взять картинку из галереи картинок»
+  const [galleryOpen, setGalleryOpen] = useState(false)
 
   // Закрытие окна не должно ронять state в мусор: при следующем открытии
   // исходники должны быть те же, что и до отмены (пользователь мог передумать).
@@ -133,6 +139,7 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
     setExisting([])
     setPreview(EMPTY_PREVIEW)
     setAdvanced(false)
+    setGalleryOpen(false)
     if (!editAsset) {
       setTitle('')
       setKind('person')
@@ -231,6 +238,34 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
 
   const imageCount = files.filter((f) => !f.isVideo).length + existing.filter((s) => !s.isVideo).length
   const videoCount = files.filter((f) => f.isVideo).length + existing.filter((s) => s.isVideo).length
+
+  /**
+   * (правка 1214) Картинка из галереи программы как исходник ассета. Копия
+   * уходит в `input/` ComfyUI (тот же маршрут, что «Править эту картинку»),
+   * а в состав попадает уже как обычный существующий источник: его видно в
+   * списке, можно убрать и пересобрать без повторной загрузки.
+   */
+  const addFromGallery = useCallback(async (f: PhotoFile) => {
+    if (imageCount >= 16) {
+      toast.error(t('Больше 16 картинок в ассет не входит'))
+      return
+    }
+    try {
+      const name = await copyPhotoToInput(f)
+      setExisting((prev) => (prev.some((s) => s.name === name) ? prev : [...prev, { name, isVideo: false }]))
+    } catch (e) {
+      toast.error(t('Картинка из галереи не добавлена'), {
+        description: e instanceof Error ? e.message : undefined,
+      })
+    }
+  }, [imageCount, t])
+
+  // Галочка «уже взято» в панели: взятые картинки — это те же имена в input/,
+  // что лежат в составе ассета (панель сверяет и имя, и ключ галереи).
+  const takenPhotoKeys = useMemo(
+    () => existing.filter((s) => !s.isVideo).map((s) => s.name),
+    [existing],
+  )
   // (правка 1204) в правке исходников может быть достаточно того, что УЖЕ
   // лежит в input/, поэтому `files.length > 0` больше не обязательное условие.
   const canCreate = useMemo(
@@ -376,16 +411,31 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
                       : t('Несколько ракурсов, выражений или коротких клипов собираются в один ассет. Звук не используется: RefMod не клонирует голос.')}
                   </div>
                 </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  className="h-9 shrink-0 gap-2 text-sm"
-                  onClick={() => inputRef.current?.click()}
-                >
-                  <UploadIcon className="h-4 w-4" />
-                  {t('Выбрать файлы')}
-                </Button>
+                <div className="flex shrink-0 items-center gap-2">
+                  {/* (правка 1214) картинку можно взять прямо из галереи
+                      программы — раньше подходил только файл с диска */}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-9 gap-2 text-sm"
+                    aria-pressed={galleryOpen}
+                    onClick={() => setGalleryOpen((v) => !v)}
+                  >
+                    <ImagePlusIcon className="h-4 w-4" />
+                    {t('Из галереи')}
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-9 gap-2 text-sm"
+                    onClick={() => inputRef.current?.click()}
+                  >
+                    <UploadIcon className="h-4 w-4" />
+                    {t('Выбрать файлы')}
+                  </Button>
+                </div>
               </div>
 
               <input
@@ -399,6 +449,15 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
                   e.target.value = ''
                 }}
               />
+
+              {galleryOpen && (
+                <PhotoGalleryPicker
+                  takenKeys={takenPhotoKeys}
+                  pickHint={t('Клик берёт картинку в состав: её копия кладётся в input/ ComfyUI и участвует в сборке ассета как обычная картинка.')}
+                  onPick={(f) => void addFromGallery(f)}
+                  onClose={() => setGalleryOpen(false)}
+                />
+              )}
 
               {existing.length > 0 && (
                 /* (правка 1204) То, из чего ассет собран прошлый раз: картинки и

@@ -78,7 +78,7 @@ export function MockBar({ pct, className }: { pct: number; className?: string })
 
 /* ──────────────────── Sidebar replica ──────────────────── */
 
-export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'upscale' | 'gallery' | 'learn' }) {
+export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'photo' | 'assets' | 'upscale' | 'gallery' | 'learn' }) {
   const { t: tt } = useTranslation() // (правка 955)
 
   const item = (label: string, color: string, isActive: boolean) => (
@@ -103,6 +103,7 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'up
       </div>
       <div className="flex-1 px-1.5 py-2 space-y-1">
         {item('Генерация', MODE_COLOR.generate, active === 'generate')}
+        {item('Изображения', MODE_COLOR.photo, active === 'photo')}
         {item('Продление', MODE_COLOR.extend, false)}
         {item('Refine', MODE_COLOR.refine, false)}
         {item('ControlNet', MODE_COLOR.controlnet, false)}
@@ -110,7 +111,7 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'up
         {item('FPS', MODE_COLOR.fps, false)}
         {item('Face Refine', MODE_COLOR['face-refine'], false)}
         {item('DLSS', MODE_COLOR.upscale, active === 'upscale')}
-        {item('Ассеты', MODE_COLOR.assets, false)}
+        {item('Ассеты', MODE_COLOR.assets, active === 'assets')}
         {item('Галерея', MODE_COLOR.gallery, active === 'gallery')}
         {item('Монтаж', MODE_COLOR.montage, false)}
         {item('Обучение', MODE_COLOR.learn, active === 'learn')}
