@@ -1480,9 +1480,9 @@ export function useVideoGen() {
           resolution: `${metaOutW}x${metaOutH}`,
           aspect_ratio: aspectRatio,
           final_resolution_mp: finalResolution,
-          // (правка 810) Фактическая канва pass 1 (а не слайдер): в пресетном
-          // режиме она подбирается по пропорции, при обходе 3D-апскейлера
-          // ограничена 1.5×. Extend пишет слайдер, как и раньше.
+          // (правка 810) Фактическая канва pass 1 (а не слайдер): floor — ½ Мп
+          // и 1/2.25 финальной площади, сверху — ползунок (правка 1209).
+          // Extend пишет слайдер, как и раньше.
           low_res_mp: (() => {
             if (genMode === 'extend') return params.lowResMP ?? 0.2
             const p1 = computePass1Canvas(

@@ -25,7 +25,7 @@ import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists } from '@/lib/model-downloader'
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, PHOTO_DURATION_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181)
+import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
@@ -557,6 +557,18 @@ export async function POST(req: NextRequest) {
     if (!refModsSkipped && body.refModHint !== false && resolvedMods.hint) {
       body.prompt = appendRefModHint(body.prompt, resolvedMods.hint)
       console.log(`[refmod] подсказка в промпте: ${resolvedMods.hint.slice(0, 120)}`)
+    }
+
+    // (правка 1208) «Изображения»: в конец промпта, который реально уходит в
+    // воркфлоу, всегда дописывается «стоп-кадр». Делается ПОСЛЕ capture
+    // promptForMeta (и после триггеров/подсказки ассетов): в сайдкар
+    // .meta.json, историю промптов и поле ввода суффикс не попадает, поэтому
+    // «Повторить»/«Править» не наращивают его с каждым прогоном.
+    if (body.photoMode === true) {
+      const base = body.prompt.trimEnd()
+      if (!base.endsWith(PHOTO_PROMPT_SUFFIX)) {
+        body.prompt = `${base}\n\n${PHOTO_PROMPT_SUFFIX}`
+      }
     }
 
     // Diffusion model: inject from config if set (правка 45).

@@ -95,6 +95,14 @@ interface PhotoState extends PhotoSettings {
 export const PHOTO_DEFAULT_FIRST_STEPS = 6
 export const PHOTO_MAX_REFS = 9
 export const PHOTO_SIGMA_VARIANTS = ['3step', '4step', '5step', '6step', '7step'] as const
+/**
+ * (правка 1209) Заводской размер канвы pass 1. Было 0.2 Мп: на картинках он не
+ * работал (ползунок был «потолком» и канву выбирал поиск по пропорции), но и
+ * тот выбор упирался в стретч ×2, где 3D-апскейлер уже даёт «чешую» на мелкой
+ * фактуре. 0.6 Мп — минимум, на котором фактура (борода, ткань, шерсть)
+ * рисуется в первом проходе, а второй её только доводит.
+ */
+export const PHOTO_DEFAULT_LOW_RES_MP = 0.6
 
 export const usePhotoStore = create<PhotoState>()(
   persist(
@@ -106,7 +114,7 @@ export const usePhotoStore = create<PhotoState>()(
       finalResolution: 0,
       firstSteps: PHOTO_DEFAULT_FIRST_STEPS,
       sigmaVariant: '3step',
-      lowResMP: 0.2,
+      lowResMP: PHOTO_DEFAULT_LOW_RES_MP,
       refinerDetail: 0,
       seed: -1,
       refs: [],
@@ -153,7 +161,9 @@ export const usePhotoStore = create<PhotoState>()(
       // sigmaVariant + lowResMP + refinerDetail, как в «Генерации · Полное».
       // v4 (правка 1190): однопроходного («Драфт») режима в картинках больше
       // нет — поле pipeline удалено из стора и из персиста.
-      version: 4,
+      // v5 (правка 1209): заводская канва pass 1 поднята 0.2 → 0.6 Мп, старые
+      // персисты с 0.2 поднимаются до нормы (ниже неё — «чешуя» апскейлера).
+      version: 5,
       partialize: (s) => ({
         prompt: s.prompt,
         mode: s.mode,
@@ -167,7 +177,7 @@ export const usePhotoStore = create<PhotoState>()(
         seed: s.seed,
         refs: s.refs,
       }),
-      migrate: (persisted) => {
+      migrate: (persisted, version) => {
         const raw = (persisted ?? {}) as Record<string, unknown>
         // (правка 1181) «Все 5 кадров» убрано из режима: картинка всегда один
         // кадр, поэтому старый персистный флаг просто выбрасываем.
@@ -188,7 +198,11 @@ export const usePhotoStore = create<PhotoState>()(
             && (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(raw.sigmaVariant)
             ? raw.sigmaVariant
             : '3step',
-          lowResMP: num(raw.lowResMP, 0.2, 0.1, 2),
+          // (правка 1209) v4 и ниже держали 0.2 — поднимаем к заводским 0.6.
+          lowResMP: Math.max(
+            version < 5 ? PHOTO_DEFAULT_LOW_RES_MP : 0.1,
+            num(raw.lowResMP, PHOTO_DEFAULT_LOW_RES_MP, 0.1, 2),
+          ),
           refinerDetail: num(raw.refinerDetail, 0, 0, 2),
         }
       },

@@ -848,7 +848,7 @@
   "Открыть; листать стрелками ← и →": "Open; use ← and → to page through the gallery",
   "Предыдущая (←)": "Previous (←)",
   "Следующая (→)": "Next (→)",
-  "Размер чернового прохода: чем меньше, тем быстрее. В конце ролик всё равно доводится до полного разрешения. Ползунок — ПОТОЛОК: шаблон не опускает канву pass 1 ниже четверти финальной (иначе 3D-апскейлер растягивает латент в 5–10 раз и по финалу идёт сетка латентных патчей), и может уменьшить её, чтобы сохранить пропорцию сторон.": "Size of the draft pass: smaller is faster. The final video is still refined to the full resolution. The slider is a CEILING: the template never drops the pass-1 canvas below a quarter of the final one (otherwise the 3D latent upscaler stretches the latent 5–10x and the finished video shows the latent-patch grid); it may shrink it further to keep the aspect ratio.",
+  "Размер чернового прохода: чем меньше, тем быстрее. В конце ролик всё равно доводится до полного разрешения. Шаблон не опускает канву pass 1 ниже ½ MP и ниже 1/1.5 финальной (иначе 3D-апскейлер растягивает латент в разы и по финалу идёт сетка латентных патчей) и не поднимает выше финального разрешения.": "Size of the draft pass: smaller is faster. The final video is still refined to the full resolution. The template never drops the pass-1 canvas below ½ MP or below 1/1.5 of the final one (otherwise the 3D latent upscaler stretches the latent many times over and the finished video shows the latent-patch grid) and never raises it above the final resolution.",
   "Картинка добавлена в референсы": "Image added to references",
   "Картинка не найдена в галерее": "Image not found in the gallery",
   "Не удалось прочитать перетащенную картинку": "Could not read the dragged image",

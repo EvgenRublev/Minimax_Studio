@@ -474,8 +474,8 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     // (правка 424) extend: дополнительный кап по МП исходника — канва pass 1
     // не должна превышать final ни по одной оси (апскейлер только upscale).
     // (правка 810) Для остальных режимов пишем ФАКТИЧЕСКУЮ канву pass 1
-    // (computePass1Canvas): в пресетном режиме она подбирается не по слайдеру,
-    // а по пропорции, а при обходе 3D-апскейлера ещё и ограничена 1.5×.
+    // (computePass1Canvas): она не меньше floor'а (½ Мп и 1/2.25 финальной
+    // площади, правка 1209) и не меньше ползунка.
     low_res_mp: (() => {
       const clamped = clampLowResMP(body.lowResMP ?? 0.2, finalResolution)
       if (genMode0 === 'extend') {

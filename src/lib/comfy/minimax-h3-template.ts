@@ -137,6 +137,14 @@ export const PHOTO_OUTPUT_SUBFOLDER = 'photos'
  */
 export const PHOTO_FRAME_INDEX = 0
 /**
+ * (правка 1208) Хвост, который сервер приписывает к промпту ТОЛЬКО на проводе
+ * (в поле формы, истории промптов и сайдкаре `.meta.json` его нет — иначе
+ * «Повторить» наращивал бы хвост по кругу). H3 — видеомодель: без явного
+ * «стоп-кадр» она склонна дорисовывать начало движения в первом кадре, а нам
+ * нужна застывшая картинка.
+ */
+export const PHOTO_PROMPT_SUFFIX = 'still frame, frozen moment, no motion, a single static image'
+/**
  * (правка 1188) Превью в «Изображениях» — ОДИН кадр, а не мини-анимация.
  * KJ ModelPreviewOverrideKJ при preview_frames=1 декодирует и отправляет
  * одиночный JPEG (`animate_video = preview_frames > 1`), поэтому живая карточка
@@ -966,18 +974,33 @@ export function h3PreviewParams(
  * 4K доступно всем.
  */
 export const FREE_MAX_MP = FREE_MAX_MP_4K
-/** (правка 1092) Выше этой цели pass 1 обязательно поднимаем до ¼ канвы. */
+/** (правка 1092) Выше этой цели pass 1 обязательно поднимается до минимума. */
 export const FREE_WARN_MP = 2
+/**
+ * (правка 1209) Максимальный линейный стретч между канвой pass 1 и финалом.
+ * Было ×2 (¼ площади канвы), и на 1080p это ровно упиралось в предел: 960×544 →
+ * 1920×1088. MinimaxH3LatentUpscaler3D растягивал латент вдвое, а pass 2 со
+ * стартовым sigma 0.9035 обязан был дорисовать мелкую фактуру (борода, ткань) —
+ * на живой картинке это дало цветную «чешую» из латентных клеток. ×1.5 —
+ * тот же предел, что уже проверен в двухпроходном продлении (BYPASS_MAX_UPSCALE):
+ * выше него апскейлер домысливает, ниже — только мылит.
+ */
+export const PASS1_MAX_STRETCH = 1.5
+/** (правка 1209) Абсолютный минимум канвы pass 1: четвёрть канвы мелких
+ *  пресетов (480p, 720p) меньше половины мегапикселя, и стретч там не главная
+ *  беда — на такой канве мелкая фактура физически не рисуется. */
+export const PASS1_MIN_MP = 0.5
 
 /**
  * (правка 810) Канва pass 1 (низкое разрешение) — ЕДИНЫЙ источник истины
  * для workflow и метаданных (pending-meta, use-video-gen).
  *
- * (правка 525 REVISED) В пресетном режиме подбираем lowResMP так, чтобы
- * пропорция pass 1 совпадала с final (апскейл равномерный), при этом pass 1
- * не больше final ни по одной оси. В singleCanvas (flf/draft) pass 1 = final
- * (апскейлер early-return). В free-MP (правка 1092) — min(ползунок, final),
- * но не меньше четверти канвы по площади.
+ * (правка 525 REVISED) Пропорция pass 1 совпадает с final (апскейл
+ * равномерный), при этом pass 1 не больше final ни по одной оси. В
+ * singleCanvas (flf/draft) pass 1 = final (апскейлер early-return).
+ * (правка 1209) В 'full' канва = selectResolution(aspect, max(floor, ползунок)),
+ * floor — не меньше ½ Мп и не меньше 1/2.25 финальной площади (линейный
+ * стретч ≤ ×1.5).
  */
 export function computePass1Canvas(
   aspect: string,
@@ -996,56 +1019,24 @@ export function computePass1Canvas(
           h: Math.max(32, Math.ceil(targetDimensions.height / 32) * 32),
         }
       : { w: final.genW, h: final.genH }
-  } else if (targetDimensions) {
-    // 'full' с пресетом: ищем lowResMP с минимальным |x_factor - y_factor|,
-    // lowRes ≤ final по обеим осям и апскейл не «пустой» (< 1.25×).
-    // (правка 1185) Тот же потолок стретча, что уже введён для свободного
-    // разрешения правкой 1092: канва pass 1 не меньше четверти финальной по
-    // площади. Раньше поиск оптимизировал ТОЛЬКО равность множителей по осям и
-    // потому на 1440p выбирал 512×288 (стретч ×5), а на 1:1 2160p — вообще
-    // 224×224 (×9.7): 3D-апскейлер растягивал латент в 10 раз, а pass 2 с
-    // стартовым sigma 0.9035 (≈10% шума) обязан был «дорисовать» детали — отсюда
-    // сетка латентных патчей и мыло на разрешениях выше 1080p. Теперь нижняя
-    // граница поиска — четверть канвы, верхняя — четверть, увеличенная минимум
-    // до 0.5 Мп или до значения ползунка (если пользователь просит больше).
-    const finalMP = (final.genW * final.genH) / (1024 * 1024)
-    const quarterMP = finalMP / 4
-    const userMP = lowResMP
-    const searchHi = Math.min(finalMP, Math.max(userMP, 0.5, quarterMP))
-    const searchLo = Math.min(searchHi, Math.max(0.05, quarterMP))
-    let bestMP = -1
-    let bestDistortion = Infinity
-    let bestResult = selectResolution(aspect, searchLo)
-    const numSteps = 60
-    for (let i = 0; i <= numSteps; i++) {
-      const mp = searchLo + (searchHi - searchLo) * (i / numSteps)
-      const r = selectResolution(aspect, mp)
-      if (r.w > final.genW || r.h > final.genH) continue
-      const xFactor = final.genW / r.w
-      const yFactor = final.genH / r.h
-      const distortion = Math.abs(xFactor - yFactor)
-      const isTrivial = xFactor < 1.25 && yFactor < 1.25
-      if (isTrivial) continue
-      // при равной пропорции берём бо́льшую канву: иначе минимальная по MP
-      // точка диапазона выигрывает «всухую» (тот же баг, что давал 224×224)
-      const nearTie = Math.abs(distortion - bestDistortion) <= 0.02
-      if (distortion < bestDistortion - 0.02 || (nearTie && mp > bestMP)) {
-        bestDistortion = distortion
-        bestMP = mp
-        bestResult = r
-      }
-    }
-    // (правка 439 аналог) Ничего не нашли — pass 1 = final (early-return).
-    lowRes = bestMP < 0 ? { w: final.genW, h: final.genH } : bestResult
   } else {
-    // 'full' без targetDimensions (свободное разрешение).
-    // (правка 1092) Раньше канва pass 1 = selectResolution(aspect, lowResMP),
-    // т.е. ползунок 0.2 Мп, а цель могла быть 2-16 Мп: MinimaxH3LatentUpscaler3D
-    // растягивал латент в ×3.2…×9, и pass 2 дорисовывал кадр из «мыла».
-    // Ползунок по-прежнему потолок, но pass 1 не может стать меньше четверти
-    // канвы по площади — линейный стретч зажат ×2, как в пресетной ветке.
+    // 'full' — и пресет, и свободное разрешение: канва = selectResolution от
+    // целевого MP, но не меньше floor'а — иначе 3D-апскейлер растягивает латент
+    // и pass 2 дорисовывает кадр из «мыла».
+    //
+    // (правка 1209) Раньше в пресетной ветке работал поиск по равномерности
+    // стретча в диапазоне [¼ канвы, max(ползунок, 0.5, ¼)]: он всегда выбирал
+    // МИНИМАЛЬНУЮ канву диапазона, так что ползунок «Low-res разрешение» ни на
+    // что не влиял (0.2 и 2 Мп давали одинаковый результат), а стретч упирался
+    // в ×2 — ровно та граница, где у 3D-апскейлера появляется «чешуя».
+    // Теперь ползунок — нижняя граница запроса: pass 1 не меньше max(floor,
+    // ползунок), floor = ½ Мп и не менее 1/2.25 финальной площади (линейно ×1.5).
     const finalMP = (final.genW * final.genH) / (1024 * 1024)
-    const wantMP = Math.max(finalMP / 4, Math.min(lowResMP, finalMP))
+    const minPass1MP = Math.min(
+      finalMP,
+      Math.max(PASS1_MIN_MP, finalMP / (PASS1_MAX_STRETCH ** 2)),
+    )
+    const wantMP = Math.min(finalMP, Math.max(minPass1MP, lowResMP))
     lowRes = selectResolution(aspect, wantMP)
     let guard = 0
     while ((lowRes.w > final.genW || lowRes.h > final.genH) && guard++ < 20) {
@@ -1387,9 +1378,9 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   //
   // В singleCanvas (flf/draft) lowRes = ceil32(targetDimensions) или
   // selectResolution(aspect, finalRes) — апскейлер early-return.
-   // В free-MP (без targetDimensions) пропорция та же, что у final, но
-   // масштаб раньше равнялся ползунку: 0.2 MP при цели 8 MP = стретч x6.3.
-   // С правки 1092 pass 1 не меньше четверти канвы по площади (линейно x2).
+   // Пропорция pass 1 та же, что у final, но масштаб раньше равнялся ползунку:
+   // 0.2 MP при цели 8 MP = стретч x6.3. С правки 1092 у pass 1 есть нижняя
+   // граница, с 1209 — линейно x1.5.
   // (правка 810) Канва pass 1 — общий расчёт (workflow/метаданные), включая
   // ограничение масштаба при обходе 3D-апскейлера.
   const lowRes = computePass1Canvas(

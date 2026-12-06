@@ -524,8 +524,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /pipeline: 'full'/.test(photoView),
       'photo: переключателя «Драфт/Полное» нет, запрос всегда двухпроходный')
     expect(!/pipeline: s\.pipeline/.test(pStore) && !/setPipeline/.test(pStore)
-      && /version: 4/.test(pStore) && /delete raw\.pipeline/.test(pStore),
-      'photo-store: поле pipeline удалено из стора, персист v4 его выбрасывает')
+      && /version: 5/.test(pStore) && /delete raw\.pipeline/.test(pStore),
+      'photo-store: поле pipeline удалено из стора, персист (v4 → v5) его выбрасывает')
     expect(/body\.pipeline = 'full'/.test(route)
       && /body\.mode !== 'ref'/.test(route) && /body\.refImages = \[\]/.test(route)
       && /body\.refMods = undefined/.test(route),
@@ -1123,16 +1123,44 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         }
       }
     }
-    expect(worst <= 2.5, `разрешения: худший стретч pass 1 ×${worst.toFixed(2)} в пределах ×2.5 (${worstLabel})`)
+    // (правка 1209) Предел стретча снижен ×2 → ×1.5: на ×2 у 3D-апскейлера
+    // появляется «чешуя» латентных клеток на мелкой фактуре. Допуск 0.06 —
+    // округление канвы до кратного 32.
+    const cap = tpl.PASS1_MAX_STRETCH + 0.06
+    expect(worst <= cap, `разрешения: худший стретч pass 1 ×${worst.toFixed(2)} в пределах ×${tpl.PASS1_MAX_STRETCH} (${worstLabel})`)
     expect(below === 0, `разрешения: pass 1 нигде не больше финальной канвы (нарушений ${below})`)
-    // свободное разрешение (MP-путь) — тот же потолок
+    // свободное разрешение (MP-путь) — тот же предел
     let worstFree = 0
     for (const mp of [0.7, 2, 4, 8.3]) {
       const final = tpl.finalDimsFromMegapixels('16:9 (Widescreen)', mp)
       const p1 = tpl.computePass1Canvas('16:9 (Widescreen)', final, 0.2, undefined, false)
       worstFree = Math.max(worstFree, Math.max(final.genW / p1.w, final.genH / p1.h))
     }
-    expect(worstFree <= 2.5, `разрешения: MP-путь, худший стретч ×${worstFree.toFixed(2)}`)
+    expect(worstFree <= cap, `разрешения: MP-путь, худший стретч ×${worstFree.toFixed(2)} в пределах ×${tpl.PASS1_MAX_STRETCH}`)
+    // (правка 1209) Ползунок «Low-res разрешение» — нижняя граница, а не мёртвый
+    // «потолок»: раньше 0.2 и 2 Мп давали одну и ту же канву (поиск выбирал
+    // минимальную по MP точку диапазона), поэтому поднять детализацию первого
+    // прохода было нельзя. И заводской минимум ½ Мп действует даже на мелких
+    // пресетах.
+    {
+      const f = tpl.computeFinalDimensions(1920, 1080)
+      const low = tpl.computePass1Canvas('16:9 (Widescreen)', f, 0.2, { width: 1920, height: 1080 }, false)
+      const high = tpl.computePass1Canvas('16:9 (Widescreen)', f, 2, { width: 1920, height: 1080 }, false)
+      expect(high.w > low.w && high.h > low.h,
+        `разрешения: ползунок поднимает канву pass 1 (0.2 → ${low.w}×${low.h}, 2 → ${high.w}×${high.h})`)
+      const mid = tpl.computeFinalDimensions(1280, 720)
+      const p1 = tpl.computePass1Canvas('16:9 (Widescreen)', mid, 0.2, { width: 1280, height: 720 }, false)
+      expect((p1.w * p1.h) / (1024 * 1024) >= tpl.PASS1_MIN_MP - 0.01,
+        `разрешения: pass 1 не меньше ½ Мп на 720p с ползунком 0.2 (${p1.w}×${p1.h})`)
+    }
+    // (правка 1209) Заводская канва картинки 0.6 Мп: ниже неё мелкая фактура
+    // (борода, шерсть, ткань) не рисуется в первом проходе, а второй её
+    // «дорисовывает» сеткой. Старые персисты v4 и ниже поднимаются в migrate.
+    expect(/export const PHOTO_DEFAULT_LOW_RES_MP = 0\.6/.test(read('src/lib/photo-store.ts'))
+      && /lowResMP: PHOTO_DEFAULT_LOW_RES_MP,/.test(read('src/lib/photo-store.ts'))
+      && /version: 5,/.test(read('src/lib/photo-store.ts'))
+      && /version < 5 \? PHOTO_DEFAULT_LOW_RES_MP/.test(read('src/lib/photo-store.ts')),
+      'photo: заводская канва pass 1 = 0.6 Мп, старый персист 0.2 поднимается в migrate')
     // (правка 1186) Клип картинки: 22 кадра — легальная ступень сетки 17n+5, и
     // служебная длительность обязана давать РОВНО столько кадров и в TS, и в
     // ноде '46:19' (иначе молча вырастет до 39 или упадёт до 5).
@@ -1195,6 +1223,43 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/<AssistantPanel mode="photo" \/>/.test(read('src/components/h3/photo-view.tsx')),
     'photo: панель ассистента примонтирована на вкладке')
   expect(/h3:goto-photo/.test(page), 'page: вставка из photo-чата ведёт на вкладку')
+  // (правка 1208) «Стоп-кадр» дописывается только к промпту, который реально
+  // уходит в воркфлоу: поле ввода, история промптов и .meta.json остаются
+  // чистыми, иначе «Повторить» наращивал бы хвост с каждым прогоном.
+  expect(/export const PHOTO_PROMPT_SUFFIX = '[^']*still frame/.test(tpl),
+    'photo: есть суффикс «стоп-кадр» для промпта генерации')
+  {
+    const routeSrc = read('src/app/api/comfy/generate/route.ts')
+    const metaIdx = routeSrc.indexOf('const promptForMeta = body.prompt')
+    const suffixIdx = routeSrc.lastIndexOf('PHOTO_PROMPT_SUFFIX')
+    expect(metaIdx >= 0 && suffixIdx > metaIdx
+      && /if \(body\.photoMode === true\) \{[\s\S]{0,300}?PHOTO_PROMPT_SUFFIX/.test(routeSrc),
+      'photo: суффикс «стоп-кадр» дописывается после capture promptForMeta и только при photoMode (в мету не попадает)')
+  }
+  // (правка 1208) Ассистент photo-чата не должен знать, что картинка получается
+  // из клипа: своя роль/спека без «клип», «22 кадра», видео-гайда. Иначе он
+  // тащит в промпт таймкоды, второй шот, движение камеры и звук.
+  {
+    const specSrc = read('src/lib/h3-prompt-spec.ts')
+    const photoStart = specSrc.indexOf('const PHOTO_ROLE =')
+    const photoBlock = photoStart >= 0 ? specSrc.slice(photoStart) : ''
+    expect(photoBlock.length > 0
+      && /export const H3_SPEC_PHOTO_A =/.test(photoBlock)
+      && /export const H3_SPEC_PHOTO_B =/.test(photoBlock)
+      && !/клип|22 кадр|17n\+5/.test(photoBlock),
+      'assistant: у photo-чата своя спека — без роли видео-модели и слов про клип/кадры')
+    const photoFn = streamSrc.slice(
+      streamSrc.indexOf('function buildPhotoSystemMessage('),
+      streamSrc.indexOf('/** Ensure roles alternate'),
+    )
+    expect(/H3_SPEC_PHOTO_B : H3_SPEC_PHOTO_A/.test(streamSrc)
+      && !/PHOTO_FRAMES|PHOTO_DURATION_SECONDS/.test(photoFn),
+      'assistant: системный промпт картинок не рассказывает про кадры клипа')
+    expect(!/клип/.test(read('src/hooks/use-improve-prompt.ts').slice(
+      read('src/hooks/use-improve-prompt.ts').indexOf("mode === 'photo'"),
+      read('src/hooks/use-improve-prompt.ts').indexOf("mode === 'photo'") + 900,
+    )), 'assistant: «Исправить промпт» картинок говорит о картинке, а не о клипе')
+  }
 }
 
 // 13. (правка 1055) Нода-сброс VRAM обязана доезжать до ComfyUI
