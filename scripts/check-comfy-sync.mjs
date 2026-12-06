@@ -947,6 +947,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(false, 'src/lib/meta-refmods.ts: модуль не импортируется (поля ассетов не проверены)')
     }
 
+    // (правка 1207) Вкладка «Ассеты»: обёртка вкладок в page.tsx — flex-РЯД, и
+    // корень вьюхи без flex-1 сжимается до собственной ширики. На широком окне
+    // это ломало сетку: колонки считались по узкому контейнеру, карточки уезжали
+    // на вторую строку, а справа оставалась пустая чёрная область.
+    const assetsLayoutSrc = read('src/components/h3/assets-view.tsx')
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^'":])\/\/[^\n]*/g, '$1')
+    expect(/className="flex h-full flex-1 min-w-0 flex-col"/.test(assetsLayoutSrc),
+      '«Ассеты»: корень вкладки тянется на всю ширину (иначе сетка сжимается до пол-экрана)')
+    expect((assetsLayoutSrc.match(/grid grid-cols-\[repeat\(auto-fill,minmax\(300px,1fr\)\)\] gap-3/g) || []).length >= 2,
+      '«Ассеты»: карточки и заглушки загрузки живут в растягивающейся сетке auto-fill')
+    expect(!/папка/.test(assetsLayoutSrc) && !/useRefModLibrary\(\(s\) => s\.dir\)/.test(assetsLayoutSrc),
+      '«Ассеты»: путь к models/refmods убран из шапки (он уже в подписи заголовка)')
+
     const quick = read('src/components/h3/learn/learn-quickstart.tsx')
     expect(/MODE_COLOR\[t\.tab/.test(quick),
       'learn-quickstart: подсвеченные вкладки берут цвет из той же кодировки, что сайдбар')

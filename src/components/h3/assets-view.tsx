@@ -286,7 +286,6 @@ export function AssetsView() {
   const loading = useRefModLibrary((s) => s.loading)
   const error = useRefModLibrary((s) => s.error)
   const nodesAvailable = useRefModLibrary((s) => s.nodesAvailable)
-  const dir = useRefModLibrary((s) => s.dir)
   const jobCount = useRefModLibrary((s) => s.jobs.length)
   // (правка 1204) Пересборка идёт поверх существующего файла, поэтому `building`
   // у карточки остаётся false (старый ассет рабочий). Прогресс показываем
@@ -350,7 +349,12 @@ export function AssetsView() {
   }
 
   return (
-    <div className="flex h-full flex-col" style={colorVar(MODE_COLOR.assets)}>
+    // (правка 1207) Корень вкладки обязан тянуться на всю ширину. Обёртка вкладок
+    // в page.tsx — flex-РЯД (`h-full flex`), а блок без flex-1 сжимается до
+    // собственной широковатой, но НЕ полной ширины: на широком окне сетка
+    // ассетов считала колонки по узкому контейнеру, карточки уезжали на вторую
+    // строку, а справа оставалась пустая чёрная область.
+    <div className="flex h-full flex-1 min-w-0 flex-col" style={colorVar(MODE_COLOR.assets)}>
       {/* ── Шапка (правка 1197) ── общий вид: метка в цветовом коде вкладки,
           заголовок 15 px, одна строка пояснения; без размытых цветных пятен
           и без подписи, залитой градиентом */}
@@ -430,9 +434,8 @@ export function AssetsView() {
               </button>
             )
           })}
-          <span className="ml-auto text-xs text-muted-foreground/70">
-            {dir ? `${t('папка')}: ${dir}` : ''}
-          </span>
+          {/* (правка 1207) путь к models/refmods убран из шапки: он уже написан
+              в подписи заголовка, а здесь только шумел и ломал ряд фильтров */}
         </div>
 
         {!nodesAvailable && !loading && (

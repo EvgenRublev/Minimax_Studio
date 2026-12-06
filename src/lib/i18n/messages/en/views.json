@@ -763,7 +763,6 @@
   "Ядро ComfyUI без нод RefMod — создать ассет нельзя. Обновите ядро ComfyUI в настройках программы.": "ComfyUI core without RefMod nodes — an asset cannot be created. Update the ComfyUI core in the program settings.",
   "Ядро ComfyUI без нод RefMod: ассеты в этот прогон не добавляются. Поможет обновление ядра ComfyUI в настройках программы.": "ComfyUI core without RefMod nodes: assets are not added to this run. Updating the ComfyUI core in the program settings will help.",
   "Ядро ComfyUI сейчас без нод RefMod: смотреть библиотеку можно, создавать и применять ассеты — нет. Проверьте обновление ядра ComfyUI в настройках программы.": "The ComfyUI core currently has no RefMod nodes: browsing the library works, creating and applying assets does not. Check the ComfyUI core update in the program settings.",
-  "папка": "folder",
   "референсы из библиотеки": "references from the library",
   "токенов": "tokens",
   "Как складывать картинки": "How to stack images",
