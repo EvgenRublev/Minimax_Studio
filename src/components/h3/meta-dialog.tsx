@@ -14,6 +14,8 @@ import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useGenStore } from '@/lib/gen-store'
+// (правка 1206) «В редактор» для картинки несёт промпт в стор «Изображений»
+import { usePhotoStore } from '@/lib/photo-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
 import { RefViewerDialog, RefViewerData } from './ref-viewer-dialog'
 import { useTranslation } from 'react-i18next' // (правка 955)
@@ -224,7 +226,14 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
   const generationMode = typeof params?.generation_mode === 'string'
     ? params.generation_mode.trim().toLowerCase()
     : ''
-  const modeLabel = MODE_LABELS[generationMode] ?? (generationMode ? generationMode : null)
+  // (правка 1206) Прогон вкладки «Изображения»: тот же тракт и тот же сайдкар,
+  // но результат — один PNG. Диалог обязан сказать это в строке «Режим» и не
+  // врать про длительность/кадры.
+  const isPhoto = params?.photo === true || params?.photo === 'true'
+  const baseModeLabel = MODE_LABELS[generationMode] ?? (generationMode ? generationMode : null)
+  const modeLabel = isPhoto && baseModeLabel
+    ? `${t("Изображение")} · ${baseModeLabel}`
+    : isPhoto ? t("Изображение") : baseModeLabel
   // (правка 147) FL2VA: первый/последний кадр — отдельные файлы в input/.
   const firstFrame = typeof params?.first_frame === 'string' && params.first_frame ? params.first_frame : null
   const lastFrame = typeof params?.last_frame === 'string' && params.last_frame ? params.last_frame : null
@@ -238,6 +247,19 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
         ? (params.minimax_h3_references as RefEntry[])
         : []
   ).filter((r) => r?.path !== firstFrame && r?.path !== lastFrame)
+  // (правка 1206) Ассеты (RefMod), реально подмешанные в прогон. Пишут их теперь
+  // все писатели меты (генерация, картинки, рефайн), старые сайдкары Refine
+  // уже содержали это поле.
+  const appliedMods: Array<{ id: string; strength: number; copies?: number }> = (
+    Array.isArray(params?.applied_refmods) ? (params.applied_refmods as unknown[]) : []
+  )
+    .filter((m): m is Record<string, unknown> => !!m && typeof m === 'object')
+    .map((m) => ({
+      id: String(m.id ?? '').trim(),
+      strength: Number.isFinite(Number(m.strength)) ? Number(m.strength) : 1,
+      ...(Number.isFinite(Number(m.copies)) && Number(m.copies) > 1 ? { copies: Number(m.copies) } : {}),
+    }))
+    .filter((m) => m.id)
   const videoLength = typeof params?.video_length === 'number' ? params.video_length : null
   // (правка 1110) Основная модель и LoRA: показываем и структуру `loras`
   // (сила + триггер), и старую строку `lora` у прежних сайдкаров.
@@ -329,6 +351,12 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
       delete p.diffusionModel
       delete p.references
       delete p.minimax_h3_references
+      // (правка 1206) показаны блоком «Ассеты» и строкой «Режим» — в «Ещё» они
+      // только дублировались бы
+      delete p.applied_refmods
+      delete p.applied_refmods_tokens
+      delete p.refmods_skipped
+      delete p.photo
       delete p.minimax_h3_reference_detail
       delete p.minimax_h3_text_encoder
       delete p.pass2_sampler // (правка 69) — показан явно выше
@@ -469,6 +497,22 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                         type="button"
                         onClick={() => {
                           // Quick: prompt + seed only
+                          // (правка 1206) у картинки свой стор и своя вкладка:
+                          // «В редактор» обязан нести промпт в «Изображения»,
+                          // а не в форму «Генерации».
+                          if (isPhoto) {
+                            const photo = usePhotoStore.getState()
+                            photo.setPrompt(prompt)
+                            if (typeof params?.seed === 'number' && params.seed >= 0) {
+                              photo.setSeed(params.seed)
+                            }
+                            window.dispatchEvent(new CustomEvent('h3:goto-photo'))
+                            toast.success(t("Промпт загружен в редактор"), {
+                              description: t("Только промпт и seed. Для полного восстановления используйте «Повторить»."),
+                            })
+                            onClose()
+                            return
+                          }
                           const store = useGenStore.getState()
                           store.setVideoPrompt(prompt)
                           if (typeof params?.seed === 'number' && params.seed >= 0) {
@@ -562,13 +606,21 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                   <span className="font-mono">{typeof params?.seed === 'number' ? params.seed : '—'}</span>
                 </ParamCell>
                 <ParamCell label={t("Разрешение")}>{params?.resolution != null ? String(params.resolution) : '—'}</ParamCell>
-                <ParamCell label={t("Длительность")}>
-                  {durationSeconds != null
-                    ? `${durationSeconds.toFixed(1)} c${videoLength != null ? ` · ${videoLength} кадр.` : ''}`
-                    : videoLength != null && fps != null
-                      ? t("{{p1}} c · {{p2}} кадр.", { p1: (videoLength / fps).toFixed(1), p2: videoLength })
-                      : '—'}
-                </ParamCell>
+                {/* (правка 1206) У картинки «длительность» — технический кадр
+                    клипа (22 кадра, из которых берут один), показывать её как у
+                    видео значит соврать в метаданных. Формат — одной подписью,
+                    без «(22 кадр.)»: это внутренняя деталь цепочки. */}
+                {isPhoto ? (
+                  <ParamCell label={t("Формат")}>{t("Изображение")}</ParamCell>
+                ) : (
+                  <ParamCell label={t("Длительность")}>
+                    {durationSeconds != null
+                      ? `${durationSeconds.toFixed(1)} c${videoLength != null ? ` · ${videoLength} кадр.` : ''}`
+                      : videoLength != null && fps != null
+                        ? t("{{p1}} c · {{p2}} кадр.", { p1: (videoLength / fps).toFixed(1), p2: videoLength })
+                        : '—'}
+                  </ParamCell>
+                )}
                 <ParamCell label={pass2Ran ? t("Шаги (pass1 + pass2)") : t("Шаги")}>
                   {stepsLabel ?? '—'}
                 </ParamCell>
@@ -657,6 +709,43 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                       {t("Детализация:")}{' '}
                       {DETAIL_LABELS[String(params.minimax_h3_reference_detail)] ??
                         String(params.minimax_h3_reference_detail)}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* (правка 1206) Ассеты: их не видно среди референсов (они не
+                  файлы-картинки, а веса), а внешность оригинала часто держат
+                  именно они — без этой строки метаданные не объясняли бы,
+                  почему ролик/картинка похожи на персонажа. */}
+              {(appliedMods.length > 0 || params?.refmods_skipped === true) && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-medium text-muted-foreground">
+                    {t("Ассеты (")}{appliedMods.length})
+                  </p>
+                  <div className="space-y-1">
+                    {appliedMods.map((m, i) => (
+                      <div
+                        key={`${m.id}-${i}`}
+                        className="flex items-center gap-2 rounded-md border border-border bg-[var(--surface-2)] px-2 py-1.5"
+                        title={m.id}
+                      >
+                        <span className="min-w-0 flex-1 truncate text-xs text-foreground/90">{m.id}</span>
+                        <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                          {Math.round(m.strength * 100)}%
+                          {m.copies ? ` ×${m.copies}` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                  {typeof params?.applied_refmods_tokens === 'number' && params.applied_refmods_tokens > 0 && (
+                    <p className="text-[10px] text-muted-foreground">
+                      {t("Токенов от ассетов:")} {params.applied_refmods_tokens.toLocaleString('ru-RU')}
+                    </p>
+                  )}
+                  {params?.refmods_skipped === true && (
+                    <p className="text-[10px] text-warning">
+                      {t("Ассеты были выбраны, но в граф не легли: ядро ComfyUI без пака RefMod (откатное 0.33).")}
                     </p>
                   )}
                 </div>

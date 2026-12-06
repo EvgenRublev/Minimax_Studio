@@ -18,6 +18,9 @@ import { RESOLUTION_TO_ASPECT } from '@/lib/comfy/resolution-tiers'
 import { t as tt } from '@/lib/i18n' // (правка 955)
 // (правка 1175) выбранные ассеты (RefMod) — общий стор выбора для всех режимов
 import { refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
+// (правка 1206) поля ассетов в сайдкаре собирает одна функция — её же зовёт
+// серверный писатель меты (pending-meta), иначе наборы полей расходилились
+import { metaAppliedRefMods } from '@/lib/meta-refmods'
 
 /** (правка 158) flf: вычисляем номинал из пресета + размеров кадра —
  *  ТОЖЕ формула, что и на сервере (body.targetDimensions в route.ts).
@@ -1456,6 +1459,13 @@ export function useVideoGen() {
           ...(Number(data.applied_refiner_detail) > 0
             ? { refiner_detail: Number(data.applied_refiner_detail) }
             : {}),
+          // (правка 1206) Ассеты (RefMod), которые реально сели в граф. Пишутся
+          // той же функцией, что и в серверной мете: у сайдкара merge по job_id,
+          // и расходящиеся наборы полей означали бы, что «кто записал последним»
+          // решает, есть ли в метаданных ассеты. Значения берём из ОТВЕТА сервера
+          // (разрешённый набор), а не из выбора в UI — к моменту записи их могли
+          // и снять.
+          ...metaAppliedRefMods(data.applied_refmods, data.refmods_tokens, data.refmods_skipped),
           // (правка 829) «Зациклено»: в mp4 ровно один цикл — на 5 кадров
           // меньше запроса. В сайдкар пишем фактическую длину файла (как для
           // refine/extend): «Повторить» подаст это число, а узел 46:19 снова

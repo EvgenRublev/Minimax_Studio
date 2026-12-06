@@ -884,6 +884,69 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(false, 'refine-sigmas.ts: модуль не импортируется (сила «Частями» не проверена)')
     }
 
+    // (правка 1206) Метаданные картинки должны быть такими же, как у видео:
+    // тот же сайдкар .meta.json, тот же диалог и «Повторить». Раньше картинка
+    // получала сайдкар, но открыть его было нечем, а «Повторить» уводил
+    // пиксельный прогон в форму «Генерации». Цепочка проверяется целиком:
+    // поля ассетов записаны → прочитаны → применены в своём стору.
+    const pendingMetaSrc = read('src/lib/pending-meta.ts')
+    const genRouteSrc = read('src/app/api/comfy/generate/route.ts')
+    const metaRefmodsSrc = read('src/lib/meta-refmods.ts')
+    const restorePhotoSrc = read('src/lib/restore-from-meta.ts')
+    const photoViewSrc = read('src/components/h3/photo-view.tsx')
+    const photoStoreSrc = read('src/lib/photo-store.ts')
+    const metaDlgSrc = read('src/components/h3/meta-dialog.tsx')
+    expect(/export function metaAppliedRefMods\(/.test(metaRefmodsSrc),
+      'мета: сбор полей applied_refmods вынесен в чистый src/lib/meta-refmods.ts')
+    expect(/\.\.\.metaAppliedRefMods\(\s*body\.refMods,/.test(pendingMetaSrc)
+      && /extra\?: Record<string, unknown>/.test(pendingMetaSrc),
+      'pending-meta: серверный сайдкар генерации несёт ассеты (роут дописывает их цену)')
+    expect(/appliedRefModTokens: refModsSkipped \? 0 : resolvedMods\.tokens/.test(genRouteSrc),
+      'generate: роут передаёт разрешённую стоимость ассетов в запись меты')
+    expect(/\.\.\.metaAppliedRefMods\(data\.applied_refmods,/.test(genHook),
+      'use-video-gen: клиентский писатель меты использует ту же функцию, что и сервер')
+    expect(/if \(params\.photo === true \|\| params\.photo === 'true'\)/.test(restorePhotoSrc)
+      && /async function restorePhotoFromMeta\(params: MetaJson\)/.test(restorePhotoSrc)
+      && /window\.dispatchEvent\(new CustomEvent\('h3:goto-photo'\)\)/.test(restorePhotoSrc),
+      'restore-from-meta: photo-сайдкар распознаётся ДО видео-ветки и уходит в «Изображения»')
+    expect(/usePhotoStore/.test(restorePhotoSrc)
+      && /applyInherited\('photo', mods\)/.test(restorePhotoSrc)
+      && /photo\.clearRefs\(\)/.test(restorePhotoSrc)
+      && /photo\.addRef\(\{ id: genId\(\), name, path: name \}\)/.test(restorePhotoSrc),
+      'restore-from-meta: картинка восстанавливается в свой стор — референсы списком, ассеты в photo-выбор')
+    expect(/<MetaDialog/.test(photoViewSrc) && /restoreFromMeta\(photoPath\(f\)\)/.test(photoViewSrc),
+      'галерея картинок: «Метаданные» и «Повторить» на карточке')
+    expect(/togglePhotoLike/.test(photoViewSrc) && /toggleLike: async \(f\)/.test(photoStoreSrc)
+      && /fetch\('\/api\/comfy\/like'/.test(photoStoreSrc),
+      'галерея картинок: звёздочка избранного пишется в тот же сайдкар, что и у видео')
+    expect(/const isPhoto = params\?\.photo === true/.test(metaDlgSrc)
+      && /usePhotoStore\.getState\(\)/.test(metaDlgSrc),
+      'meta-dialog: картинка не врёт про длительность, «В редактор» ведёт в «Изображения»')
+    expect(/\(appliedMods\.length > 0 \|\| params\?\.refmods_skipped === true\)/.test(metaDlgSrc)
+      && /delete p\.applied_refmods/.test(metaDlgSrc),
+      'meta-dialog: ассеты показаны блоком (и не дублируются в «Ещё»)')
+    // Поведенческая проверка: те же поля реально собираются (и не пишут
+    // пустой applied_refmods, который «Повторить» прочитал бы как «ассетов не
+    // было» и снял бы выбор пользователя).
+    try {
+      const mr = await import('../src/lib/meta-refmods.ts')
+      const one = mr.metaAppliedRefMods([{ id: 'Леший', strength: 0.5, copies: 2 }, null, { id: '  ' }], 1024)
+      expect(one.applied_refmods?.length === 1
+        && one.applied_refmods[0].id === 'Леший'
+        && one.applied_refmods[0].strength === 0.5
+        && one.applied_refmods[0].copies === 2
+        && one.applied_refmods_tokens === 1024,
+        `metaAppliedRefMods: список чистится и цена пишется (${JSON.stringify(one)})`)
+      expect(Object.keys(mr.metaAppliedRefMods(undefined)).length === 0
+        && Object.keys(mr.metaAppliedRefMods([])).length === 0,
+        'metaAppliedRefMods: без ассетов в мете нет ни applied_refmods, ни tokens')
+      expect(mr.metaAppliedRefMods([], 0, true).refmods_skipped === true
+        && mr.metaAppliedRefMods([{ id: 'a' }]).applied_refmods[0].strength === 1,
+        'metaAppliedRefMods: снятые ядром ассеты помечены, strength без числа = 1')
+    } catch {
+      expect(false, 'src/lib/meta-refmods.ts: модуль не импортируется (поля ассетов не проверены)')
+    }
+
     const quick = read('src/components/h3/learn/learn-quickstart.tsx')
     expect(/MODE_COLOR\[t\.tab/.test(quick),
       'learn-quickstart: подсвеченные вкладки берут цвет из той же кодировки, что сайдбар')

@@ -15,6 +15,9 @@
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+// (правка 1206) «Избранное» картинки — тост об ошибке, как в видеогалерее
+import { toast } from 'sonner'
+import { t } from '@/lib/i18n'
 import type { CropRect } from './crop' // (правка 1181) тот же тип кропа, что у референсов
 
 export interface PhotoRef {
@@ -224,6 +227,8 @@ interface PhotoGalleryState {
   error: string | null
   load: () => Promise<void>
   remove: (f: PhotoFile) => Promise<void>
+  /** (правка 1206) «Избранное» — тот же флаг `liked` в сайдкаре, что у видео. */
+  toggleLike: (f: PhotoFile) => Promise<void>
 }
 
 export const usePhotoGallery = create<PhotoGalleryState>()((set, get) => ({
@@ -286,6 +291,31 @@ export const usePhotoGallery = create<PhotoGalleryState>()((set, get) => ({
     } catch (e) {
       // удаление — из UI; ошибку покажет вызывающий компонент
       throw e
+    }
+  },
+
+  // (правка 1206) «Избранное» картинки — ровно тот же механизм, что у видео:
+  // флаг `liked` в сайдкаре .meta.json рядом с файлом (/api/comfy/like).
+  // Сначала оптимистично меняем флаг в списке, при ошибке откатываем ровно то
+  // значение, которое было до клика.
+  toggleLike: async (f) => {
+    const key = `${f.subfolder}/${f.filename}`
+    const prevLiked = f.liked === true
+    const nextLiked = !prevLiked
+    const patchLiked = (liked: boolean) => set((s) => ({
+      photos: s.photos.map((x) => (`${x.subfolder}/${x.filename}` === key ? { ...x, liked } : x)),
+    }))
+    patchLiked(nextLiked)
+    try {
+      const res = await fetch('/api/comfy/like', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: f.filename, subfolder: f.subfolder, liked: nextLiked }),
+      })
+      if (!res.ok) throw new Error(String(res.status))
+    } catch {
+      patchLiked(prevLiked)
+      toast.error(t("Не удалось сохранить отметку «избранное»"))
     }
   },
 }))

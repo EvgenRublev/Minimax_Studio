@@ -711,6 +711,11 @@ export async function POST(req: NextRequest) {
         ...body,
         prompt: promptForMeta,
         ...(extendClipsForMeta ? { extendClips: extendClipsForMeta } : {}),
+      }, {
+        // (правка 1206) цена ассетов и факт, что их сняло откатное ядро, —
+        // поля только для меты, в воркфлоу они не уходят
+        appliedRefModTokens: refModsSkipped ? 0 : resolvedMods.tokens,
+        refmodsSkipped: refModsSkipped,
       })
       // (правка 331) Журнал inflight: фронт прислал clientToken в теле POST —
       // после перезагрузки страницы во время этого запроса он найдёт здесь

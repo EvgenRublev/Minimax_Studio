@@ -29,11 +29,14 @@ import {
   DownloadIcon,
   Grid3x3Icon,
   ImageIcon,
+  InfoIcon,
   LayoutGridIcon,
   Maximize2Icon,
   PencilIcon,
   RefreshCwIcon,
+  RotateCcwIcon,
   SparklesIcon,
+  StarIcon,
   Trash2Icon,
   UploadIcon,
 } from 'lucide-react'
@@ -68,7 +71,11 @@ import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правк
 import { buildPresets, parseResolution, previewAspectFromResolution, resolveResolution } from './video-shared'
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useVideoGen } from '@/hooks/use-video-gen'
-import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
+import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, photoPath, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
+// (правка 1206) «Метаданные» и «Повторить» для картинки — тот же диалог и та же
+// точка восстановления, что у видео: restoreFromMeta сам узнаёт photo-сайдкар
+import { MetaDialog } from './meta-dialog'
+import { restoreFromMeta } from '@/lib/restore-from-meta'
 // (правка 1198) кроп референсов теперь делает общий <RefCard> → src/lib/crop
 // здесь нужен только адрес превью из input/
 import { comfyInputUrl } from '@/lib/crop'
@@ -142,6 +149,9 @@ export function PhotoView() {
   const loadingPhotos = usePhotoGallery((s) => s.loading)
   const loadPhotos = usePhotoGallery((s) => s.load)
   const removePhoto = usePhotoGallery((s) => s.remove)
+  // (правка 1206) «Избранное» картинки — флаг liked в её сайдкаре, тот же
+  // механизм, что в видеогалерее (правка 793)
+  const togglePhotoLike = usePhotoGallery((s) => s.toggleLike)
   const refreshVersion = useGalleryRefresh((s) => s.version)
 
   const { options } = useModelOptions('minimax_h3_ref2va')
@@ -158,6 +168,11 @@ export function PhotoView() {
   // photoIndex — позиция в галерее: по ней работают ←/→ и счётчик «3/12».
   const [viewer, setViewer] = useState<{ data: RefViewerData; photoIndex?: number } | null>(null)
   const [promptEditorOpen, setPromptEditorOpen] = useState(false)
+  // (правка 1206) картинка из галереи: тот же диалог метаданных, но «Повторить»
+  // и «В редактор» обязаны вернуться в свою вкладку, а не в «Генерацию»
+  const [metaPhoto, setMetaPhoto] = useState<PhotoFile | null>(null)
+  // (правка 1206) фильтр «только избранные» — как в видеогалерее (правка 793)
+  const [onlyLiked, setOnlyLiked] = useState(false)
   // (правка 1181) «Исправить промпт» — задание уходит в photo-чат ассистента
   const [fixOpen, setFixOpen] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
@@ -332,6 +347,20 @@ export function PhotoView() {
     }
   }, [removePhoto, tt])
 
+  // (правка 1206) «Только избранные»: счёт избранного и список, из которого
+  // строятся колонки. Индекс карточки (= позиция в этом списке) задаёт листание
+  // ←/→ в просмотрщике, поэтому viewer ходит по тому же списку, что и грид.
+  const likedCount = useMemo(() => photos.reduce((n, f) => n + (f.liked ? 1 : 0), 0), [photos])
+  useEffect(() => {
+    // избранное кончилось (сняли последнюю звёздочку / удалили файл) — фильтр
+    // гасим сами, иначе грид покажет пустоту, а фильтр не выключить
+    if (onlyLiked && likedCount === 0) setOnlyLiked(false)
+  }, [onlyLiked, likedCount])
+  const visiblePhotos = useMemo(
+    () => (onlyLiked ? photos.filter((f) => f.liked) : photos),
+    [photos, onlyLiked],
+  )
+
   /** Данные просмотрщика для картинки галереи: полноразмерный адрес + адрес для
    *  скачивания (правка 1181). */
   const photoViewerData = useCallback((f: PhotoFile): RefViewerData => ({
@@ -343,20 +372,20 @@ export function PhotoView() {
   }), [])
 
   const openPhoto = useCallback((i: number) => {
-    const f = photos[i]
+    const f = visiblePhotos[i]
     if (!f) return
     setViewer({ data: photoViewerData(f), photoIndex: i })
-  }, [photos, photoViewerData])
+  }, [visiblePhotos, photoViewerData])
 
   /** ←/→ по галерее: цикл по обоим краям, как в видеолайтбоксе. */
   const stepPhoto = useCallback((delta: number) => {
     setViewer((v) => {
-      if (v?.photoIndex == null || photos.length < 2) return v
-      const n = photos.length
+      if (v?.photoIndex == null || visiblePhotos.length < 2) return v
+      const n = visiblePhotos.length
       const i = (((v.photoIndex + delta) % n) + n) % n
-      return { ...v, photoIndex: i, data: photoViewerData(photos[i]) }
+      return { ...v, photoIndex: i, data: photoViewerData(visiblePhotos[i]) }
     })
-  }, [photos, photoViewerData])
+  }, [visiblePhotos, photoViewerData])
 
   const busy = ['submitting', 'queued', 'running'].includes(phase)
   const progressPercent = progressMax > 0 ? Math.round((progressValue / progressMax) * 100) : 0
@@ -405,11 +434,11 @@ export function PhotoView() {
   // направо, а не колонкой сверху-вниз, как при CSS `columns`.
   const photoColumns = useMemo(
     () => distributeIntoColumns(
-      photos.map((f, i) => ({ f, i })),
+      visiblePhotos.map((f, i) => ({ f, i })),
       columnCount,
       (e) => aspectFromSize(e.f.width, e.f.height) + MASONRY_CAPTION_UNITS,
     ),
-    [photos, columnCount],
+    [visiblePhotos, columnCount],
   )
 
   const submit = useCallback(async () => {
@@ -953,10 +982,29 @@ export function PhotoView() {
         <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0">
           <div className="flex items-center justify-between gap-2 py-2">
             <div className="text-xs text-muted-foreground">
-              {tt('Картинки')}: {photos.length}
+              {tt('Картинки')}: {onlyLiked ? `${visiblePhotos.length}/${photos.length}` : photos.length}
               {loadingPhotos && <span className="ml-2 text-muted-foreground/60">…</span>}
             </div>
             <div className="flex items-center gap-2">
+              {/* (правка 1206) фильтр «только избранные» — тот же чип, что у
+                  видеогалереи (правка 793): счёт идёт по флагу liked в сайдкарах */}
+              {likedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyLiked((v) => !v)}
+                  aria-pressed={onlyLiked}
+                  title={tt('Только избранные')}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors',
+                    onlyLiked
+                      ? 'border-warning/50 bg-warning/10 text-warning'
+                      : 'border-border text-muted-foreground hover:border-warning/40 hover:text-foreground',
+                  )}
+                >
+                  <StarIcon className={cn('h-3.5 w-3.5', onlyLiked && 'fill-[var(--warning)] text-[var(--warning)]')} />
+                  {tt('Только избранные')} ({likedCount})
+                </button>
+              )}
               {/* (правка 1193) Режим размера превью — те же три ступени, иконки
                   и общая настройка, что в видеогалерее (правка 981). */}
               <div
@@ -994,7 +1042,7 @@ export function PhotoView() {
             </div>
           </div>
 
-          {photos.length === 0 && !busy ? (
+          {visiblePhotos.length === 0 && !busy ? (
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
               <ImageIcon className="h-8 w-8 opacity-40" />
               <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
@@ -1051,11 +1099,41 @@ export function PhotoView() {
                       {f.generationTime}{tt('с')}
                     </span>
                   )}
+                  {/* (правка 1206) «Избранное» картинки — та же звёздочка и тот
+                      же флаг liked в сайдкаре, что у видео (правка 793). */}
+                  <button
+                    type="button"
+                    onClick={() => void togglePhotoLike(f)}
+                    title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
+                    aria-pressed={f.liked}
+                    className="absolute left-1 top-1 rounded bg-black/60 p-1 text-muted-foreground backdrop-blur-sm transition-colors hover:text-warning"
+                  >
+                    <StarIcon className={cn('h-4 w-4', f.liked && 'fill-[var(--warning)] text-warning')} />
+                  </button>
                   <figcaption className="flex items-center justify-between gap-1 px-2 py-1.5">
                     <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground" title={f.filename}>
                       {f.filename}
                     </span>
                     <span className="flex shrink-0 items-center gap-1">
+                      {/* (правка 1206) «Метаданные» и «Повторить» — те же пункты,
+                          что в меню карточки видеогалереи: у картинки ровно тот
+                          же сайдкар. */}
+                      <button
+                        type="button"
+                        title={tt('Метаданные')}
+                        onClick={() => setMetaPhoto(f)}
+                        className="rounded p-1 text-muted-foreground hover:text-mode"
+                      >
+                        <InfoIcon className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        title={tt('Повторить генерацию')}
+                        onClick={() => void restoreFromMeta(photoPath(f))}
+                        className="rounded p-1 text-muted-foreground hover:text-mode"
+                      >
+                        <RotateCcwIcon className="h-3.5 w-3.5" />
+                      </button>
                       {/* (правка 1181) «Скачать» — файла в галерее раньше нельзя
                           было получить вообще: оставался только экран просмотра. */}
                       <a
@@ -1111,12 +1189,23 @@ export function PhotoView() {
         nav={viewer && viewer.photoIndex != null
           ? {
               index: viewer.photoIndex,
-              total: photos.length,
+              total: visiblePhotos.length,
               onPrev: () => stepPhoto(-1),
               onNext: () => stepPhoto(1),
             }
           : undefined}
       />
+
+      {/* (правка 1206) «Метаданные» картинки — общий диалог с видеогалереей:
+          сайдкар у неё тот же, а «Повторить» внутри него сам узнаёт photo-прогон
+          и возвращает параметры во вкладку «Изображения». */}
+      {metaPhoto && (
+        <MetaDialog
+          filePath={photoPath(metaPhoto)}
+          filename={metaPhoto.filename}
+          onClose={() => setMetaPhoto(null)}
+        />
+      )}
 
       <PromptEditorDialog
         open={promptEditorOpen}

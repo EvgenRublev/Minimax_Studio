@@ -25,6 +25,9 @@ import { resolveGenerationFinalDims, framesForDuration, clampLowResMP, computePa
 import { replaceVideoAudio, resolveOriginalAudioReplacement } from '@/lib/replace-video-audio' // (правка 699)
 import { loadLoras } from '@/lib/loras-config' // (правка 1110) триггеры/силы LoRA в сайдкар
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1161)
+// (правка 1206) поля ассетов в сайдкаре собирает одна функция — её же зовёт
+// клиентский писатель меты (use-video-gen), иначе наборы полей расходились
+import { metaAppliedRefMods } from './meta-refmods'
 
 /* ──────────────────── shared helpers ──────────────────── */
 
@@ -589,6 +592,18 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     // (Refine и Tile Upscale уже пишут `refiner_detail`).
     ...(refinerStrength > 0 ? { refiner_detail: refinerStrength } : {}),
     references,
+    // (правка 1206) Какие ассеты (RefMod) реально сели в граф. Поля те же, что
+    // пишет Refine, — их читают «Править» и «Повторить», а до этой правки
+    // сайдкар генерации про ассеты молчал. Сюда попадает УЖЕ разрешённый набор:
+    // generate/route.ts подменяет body.refMods на resolvedMods.mods до записи
+    // меты, т.е. это фактический состав прогона, а не выбор в UI. Собраны одной
+    // функцией с клиентским писателем меты — иначе «кто записал последним»
+    // решал, есть ли в сайдкаре ассеты.
+    ...metaAppliedRefMods(
+      body.refMods,
+      bodyRec.appliedRefModTokens,
+      bodyRec.refmodsSkipped,
+    ),
     // (правка 161) extend-режим: клипы + рефы
     ...(genMode === 'extend' && {
       extend_clips: body.extendClips || [],
@@ -614,15 +629,26 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
 }
 
 /** /api/comfy/generate: persist job params right after submission. */
-export function recordPendingMeta(promptId: string, body: MiniMaxH3Params) {
+export function recordPendingMeta(
+  promptId: string,
+  body: MiniMaxH3Params,
+  /**
+   * (правка 1206) То, что известно только роуту и чего нет в параметрах
+   * воркфлоу: сколько токенов стоят разрешённые ассеты и были ли они вовсе
+   * сняты (откатное ядро без пака RefMod). Попадают в bodyToMetaParams как
+   * appliedRefModTokens / refmodsSkipped.
+   */
+  extra?: Record<string, unknown>,
+) {
   try {
     const map = loadPending()
     const startedAt = Date.now()
+    const merged = extra ? ({ ...body, ...extra } as MiniMaxH3Params) : body
     // (правка 715) started_at кладём ВНУТРЬ params — иначе финализация
     // (finalizePendingMeta) собирает params из entry.params и метка времени
     // терялась → защита от удаления чужих сиблингов не работала.
     map[promptId] = {
-      params: { ...bodyToMetaParams(body), job_id: promptId, started_at: startedAt },
+      params: { ...bodyToMetaParams(merged), job_id: promptId, started_at: startedAt },
       started_at: startedAt,
     }
     savePending(map)

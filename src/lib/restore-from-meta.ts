@@ -2,10 +2,16 @@
  * restoreFromMeta — восстанавливает ВСЕ параметры генерации из .meta.json
  * в useGenStore и переключает на вкладку «Генерация».
  *
+ * (правка 1206) Для картинки из «Изображений» (сайдкар с photo: true) тем же
+ * вызовом восстанавливается стор usePhotoStore и открывается своя вкладка:
+ * набор параметров у пиксельного режима другой.
+ *
  * Используется кнопкой «Повторить» на карточках галереи и в диалоге метаданных.
  */
 import { toast } from 'sonner'
 import { useGenStore, type VideoRefItem } from './gen-store'
+// (правка 1206) «Повторить» для картинки — в стор вкладки «Изображения»
+import { usePhotoStore, PHOTO_SIGMA_VARIANTS, type PhotoSettings } from './photo-store'
 // (правка 1178) Возврат ассетов (RefMod) из сайдкара в выбор режимов.
 import { normalizeMetaMods, useRefModSelection } from './refmod-selection-store'
 import { FALLBACK_H3_PRESETS, collectResolutionValues } from '@/components/h3/video-shared'
@@ -109,6 +115,18 @@ interface MetaJson {
    * `[{ id, strength, copies }]`. Пишет и генерация, и рефайн.
    */
   applied_refmods?: unknown
+  /** (правка 1206) цена ассетов в токенах и факт, что их сняло ядро без пака. */
+  applied_refmods_tokens?: number
+  refmods_skipped?: boolean
+  /**
+   * (правка 1206) Пиксельный прогон вкладки «Изображения» (правка 1181): тот же
+   * сайдкар, но «Повторить» обязан вернуть параметры в свою вкладку и свой стор.
+   * Тип с `string`: поле писали разные версии, и старый сайдкар с 'true'
+   * не должен теряться.
+   */
+  photo?: boolean | string
+  /** (правка 1161) сила refiner-LoRA, если она реально легла в граф. */
+  refiner_detail?: number
   job_id?: string
   created_at?: number
   generation_time?: number
@@ -122,6 +140,23 @@ function basename(p: string): string {
 let refIdCounter = 0
 function genId(): string {
   return `restore-${Date.now()}-${++refIdCounter}`
+}
+
+/**
+ * (правка 1206) Жив ли файл в ComfyUI input/ — HEAD на /api/comfy/file.
+ * Отбрасываем только точный 404: 502 (ComfyUI не отвечает) или сетевая ошибка
+ * не значит, что файла нет на диске, молча потерять референс хуже.
+ */
+async function inputFileExists(filename: string): Promise<boolean> {
+  try {
+    const res = await fetch(`/api/comfy/file?type=input&filename=${encodeURIComponent(filename)}`, {
+      method: 'HEAD',
+      signal: AbortSignal.timeout(5000),
+    })
+    return res.status !== 404
+  } catch {
+    return true
+  }
 }
 
 /** Map meta references → store VideoRefItem[]. */
@@ -154,6 +189,94 @@ function mapRefs(metaRefs: MetaReference[]): VideoRefItem[] {
  *
  * @param filePath  Relative path: `subfolder/filename`
  */
+/**
+ * (правка 1206) «Повторить» для картинки из вкладки «Изображения».
+ *
+ * Сайдкар у картинки пишет тот же тракт, что и у видео (photo: true), но
+ * набор настроек у режима «Изображений» свой: нет длины, цикла и аудио, зато
+ * есть своя канва первого прохода и свой потолок шагов. Поэтому восстановление
+ * идёт в стор «Изображений» и переключает на свою вкладку — в форме
+ * «Генерации» картинка воспроизвелась бы видео.
+ */
+async function restorePhotoFromMeta(params: MetaJson): Promise<boolean> {
+  const photo = usePhotoStore.getState()
+  const patch: Partial<PhotoSettings> = {}
+
+  if (typeof params.prompt === 'string' && params.prompt) patch.prompt = params.prompt
+  if (typeof params.seed === 'number' && params.seed >= 0) patch.seed = params.seed
+  // Режим цепочки: картинка бывает «Референсы» или «Текст» (правка 1181).
+  patch.mode = params.generation_mode === 't2v' ? 't2v' : 'ref'
+
+  // Те же границы, что у сеттеров стора: сайдкар мог быть написан старой
+  // версией, а патч проходит мимо валидации сеттеров.
+  const clamp = (v: unknown, def: number, min: number, max: number) => {
+    const n = Number(v)
+    return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def
+  }
+  if (typeof params.pass1_steps === 'number') patch.firstSteps = clamp(params.pass1_steps, 6, 4, 30)
+  if (typeof params.sigma_variant === 'string'
+    && (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(params.sigma_variant)) {
+    patch.sigmaVariant = params.sigma_variant
+  }
+  if (typeof params.low_res_mp === 'number') patch.lowResMP = clamp(params.low_res_mp, 0.2, 0.1, 2)
+  // (правка 1161) поля нет — значит refiner-LoRA в граф не легла.
+  patch.refinerDetail = clamp(params.refiner_detail, 0, 0, 2)
+
+  // Разрешение — та же логика, что у видео (правка 124): известный номинал
+  // возвращаем пресетом (повтор даёт ТОЧНЫЕ размеры), иначе — свободные MP.
+  const metaRes = typeof params.resolution === 'string' ? params.resolution.trim() : ''
+  if (metaRes && PRESET_RESOLUTIONS.has(metaRes)) {
+    patch.resolution = metaRes
+    patch.freeResolution = false
+    patch.finalResolution = 0
+  } else if (typeof params.final_resolution_mp === 'number' && params.final_resolution_mp > 0) {
+    patch.finalResolution = params.final_resolution_mp
+    patch.freeResolution = true
+  }
+
+  // Референсы: у картинки внешность держится на них, поэтому проверяем, что
+  // файл жив в input/ (папку чистят мимо программы) — иначе прогон упадёт на
+  // FileNotFoundError посреди очереди.
+  const allRefs: MetaReference[] = Array.isArray(params.references)
+    ? params.references
+    : Array.isArray(params.minimax_h3_references)
+      ? params.minimax_h3_references
+      : []
+  const imgRefs = allRefs.filter((r) => r?.path && (r.type || 'image') === 'image')
+  const exists = await Promise.all(imgRefs.map((r) => inputFileExists(r.path!)))
+  const present = imgRefs.filter((_, i) => exists[i])
+  const missing = imgRefs.length - present.length
+
+  // Полный список заменяем: «Повторить» обязан дать ровно ту композицию,
+  // которая была у оригинала, а не домешивать к ней текущие картинки.
+  photo.clearRefs()
+  for (const r of present) {
+    const name = basename(r.path!)
+    photo.addRef({ id: genId(), name, path: name })
+  }
+
+  // (правка 1206) ассеты (RefMod), которые реально держали внешность оригинала.
+  const mods = normalizeMetaMods(params.applied_refmods)
+  useRefModSelection.getState().applyInherited('photo', mods)
+
+  photo.patch(patch)
+
+  window.dispatchEvent(new CustomEvent('h3:goto-photo'))
+
+  if (missing > 0) {
+    toast.warning(t("{{p1}} реф. не найдены в ComfyUI", { p1: missing }), {
+      description: t("Файлы были удалены из input/. Остальные параметры восстановлены."),
+    })
+  }
+  const bits: string[] = ['Промпт', 'seed', `режим «${patch.mode === 't2v' ? 'Текст' : 'Референсы'}»`]
+  if (present.length > 0) bits.push(`${present.length} реф.`)
+  if (mods.length > 0) bits.push(`${mods.length} ассет(а)`)
+  toast.success(t("Параметры картинки восстановлены"), {
+    description: t("{{p1}} загружены во вкладку «Изображения».", { p1: bits.join(', ') }),
+  })
+  return true
+}
+
 export async function restoreFromMeta(filePath: string): Promise<boolean> {
   try {
     const res = await fetch(`/api/comfy/meta?path=${encodeURIComponent(filePath)}`)
@@ -172,6 +295,15 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     const params = (meta.params && typeof meta.params === 'object' && !Array.isArray(meta.params))
       ? { ...meta, ...(meta.params as object) }
       : meta
+
+    // (правка 1206) Картинка из «Изображений»: сайдкар тот же самый, но у неё
+    // свой набор параметров и свой стор. Проверка стоит ДО видео-ветки, иначе
+    // «Повторить» молча восстановил бы пиксельный прогон в форме «Генерации»
+    // (у photo-джоба generation_mode = ref/t2v, отличий по нему не видно).
+    // Строковое 'true' тоже принимается: поле писали разные версии писателя.
+    if (params.photo === true || params.photo === 'true') {
+      return await restorePhotoFromMeta(params as MetaJson)
+    }
 
     const store = useGenStore.getState()
 
