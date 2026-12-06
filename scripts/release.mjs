@@ -121,7 +121,11 @@ const powershell = process.env.SystemRoot
   ? join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
   : 'powershell.exe';
 for (const t of ['scripts/installer-integrity-test.ps1', 'scripts/installer-heartbeat-test.ps1',
-  'scripts/installer-core-pins-test.ps1', 'scripts/installer-staging-tamper-test.ps1']) {
+  'scripts/installer-core-pins-test.ps1', 'scripts/installer-staging-tamper-test.ps1',
+  // (правка 1217) пробы пакетов/зависимостей в install.ps1 и apply_update.ps1 не
+  // должны ронять установщик: PS 5.1 превращает stderr нативной команды в
+  // терминирующую ошибку при ErrorActionPreference='Stop'.
+  'scripts/installer-node-probe-test.ps1']) {
   if (!existsSync(join(ROOT, t))) {
     console.error(`[release] нет ${t} — нечего проверять`);
     process.exit(1);

@@ -239,13 +239,34 @@ if (Test-Path -LiteralPath $probeNode) {
             $namesJson = '["' + ($names -join '","') + '"]'
             $probe = 'var n=' + $namesJson + ';var m=[];for(var i=0;i<n.length;i++){try{require.resolve(n[i])}catch(e){m.push(n[i])}}process.stdout.write(m.join(","))'
             Push-Location $Root
-            try { $missing = (& $probeNode -e $probe 2>$null) -join '' } finally { Pop-Location }
-            if (-not $missing) {
-                if ($deps) { Log 'all staged dependencies resolve - dependency installer skipped' }
-                $deps = $false
-            } else {
-                $deps = $true
-                Log ('missing staged dependencies: ' + $missing)
+            # (fix 1217) PowerShell 5.1 turns a native command's stderr into a
+            # TERMINATING error when $ErrorActionPreference is 'Stop' and stderr
+            # is redirected (2>$null). node may print warnings on stderr even when
+            # the probe itself is fine, and that used to abort the updater in step
+            # 3 - before any file was copied, but with the app already closed.
+            # The probe therefore runs with a lowered preference, and a failed
+            # probe keeps the package-lock verdict instead of pretending that
+            # every dependency resolves.
+            $probeOk = $false
+            $prevEa = $ErrorActionPreference
+            try {
+                $ErrorActionPreference = 'Continue'
+                $missing = (& $probeNode -e $probe 2>$null) -join ''
+                $probeOk = $true
+            } catch {
+                Log ('dependency probe errored: ' + $_.Exception.Message)
+            } finally {
+                $ErrorActionPreference = $prevEa
+                Pop-Location
+            }
+            if ($probeOk) {
+                if (-not $missing) {
+                    if ($deps) { Log 'all staged dependencies resolve - dependency installer skipped' }
+                    $deps = $false
+                } else {
+                    $deps = $true
+                    Log ('missing staged dependencies: ' + $missing)
+                }
             }
         }
     } catch { Log ('dependency probe failed: ' + $_.Exception.Message) }

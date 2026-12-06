@@ -965,6 +965,40 @@ function Get-DownloadMany {
 }
 
 
+# (правка 1217) Windows PowerShell 5.1 при $ErrorActionPreference='Stop' и
+# перенаправлении stderr нативной команды (`native.exe ... 2>$null`) превращает
+# ЛЮБУЮ строку stderr в терминирующую ошибку (NativeCommandError). Это ломало
+# ремонт установки: проба «node_modules на месте?» заведомо проваливается
+# (пакеты не читаются), и вместо ветки «переустанавливаю» установщик падал на
+# [3/9] с «НЕПРЕДВЗЯТАЯ ОШИБКА: node:internal/modules/cjs/loader:1386». Тот же
+# риск у curl-проб: 404 и обрыв соединения тоже пишут в stderr.
+# Хелперы ниже опускают планку только на время вызова: ошибка нативной команды
+# остаётся ошибкой нативной команды (смотрим $LASTEXITCODE), а не падением.
+function Invoke-QuietNative {
+    param([string]$Exe, [string[]]$CmdArgs)
+    $prev = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        & $Exe @CmdArgs 2>$null | Out-Null
+        return $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
+# То же, но нужен stdout команды (HTML индекса, заголовки curl): строки
+# возвращаются массивом, stderr глушится, терминальной ошибки нет.
+function Get-QuietNativeOutput {
+    param([string]$Exe, [string[]]$CmdArgs)
+    $prev = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        return , @(& $Exe @CmdArgs 2>$null)
+    } finally {
+        $ErrorActionPreference = $prev
+    }
+}
+
 # (правка 744) Проверка доступности хоста: сначала curl.exe, потом
 # Invoke-WebRequest. На части машин IWR падает на TLS (ложное «нет интернета»),
 # хотя pip и GitHub работают — из-за этого установка обрывалась на шаге 1.
@@ -972,7 +1006,7 @@ function Test-Host {
     param([string]$Url)
     $curl = Join-Path $env:SystemRoot 'System32\curl.exe'
     if (Test-Path $curl) {
-        & $curl -s -I -L --fail --max-time 25 $Url 2>$null | Out-Null
+        [void](Invoke-QuietNative $curl @('-s', '-I', '-L', '--fail', '--max-time', '25', $Url))
         if ($LASTEXITCODE -eq 0) { return $true }
     }
     try {
@@ -1187,7 +1221,7 @@ function Get-WheelMeta {
     param([string]$IndexUrl, [string]$Package, [string]$Version)
     if (-not $script:Curl) { return $null }
     $page = $IndexUrl.TrimEnd('/') + '/' + $Package + '/'
-    $html = @(& $script:Curl -sL --fail --max-time 60 $page 2>$null) -join "`n"
+    $html = (Get-QuietNativeOutput $script:Curl @('-sL', '--fail', '--max-time', '60', $page)) -join "`n"
     if (-not $html) { return $null }
     $want = $Package + '-' + $Version + '+cu130-cp312-cp312-win_amd64.whl'
     foreach ($m in [regex]::Matches($html, 'href="([^"]+\.whl[^"]*)"')) {
@@ -1982,8 +2016,11 @@ if (-not $SkipApp) {
         if (Test-Path 'node_modules') {
             Push-Location $Root
             try {
-                & $nodeExe -e "for (const p of ['next', 'electron', '@electron/get']) require.resolve(p)" 2>$null
-                if ($LASTEXITCODE -eq 0) { $nmOk = $true }
+                # (правка 1217) Проба заведомо может провалиться — stderr глушим
+                # так, чтобы PS 5.1 не превратил его в падение установщика.
+                $probeRc = Invoke-QuietNative $nodeExe @(
+                    '-e', "for (const p of ['next', 'electron', '@electron/get']) require.resolve(p)")
+                if ($probeRc -eq 0) { $nmOk = $true }
             } finally { Pop-Location }
             if ($nmOk) {
                 Ok 'node_modules уже на месте'
@@ -2002,8 +2039,11 @@ if (-not $SkipApp) {
             }
             Push-Location $Root
             try {
-                & $nodeExe -e "for (const p of ['next', 'electron', '@electron/get']) require.resolve(p)" 2>$null
-                $nmVerified = ($LASTEXITCODE -eq 0)
+                # (правка 1217) та же проба после npm: провал ожидаем (тогда
+                # сработает понятная подсказка ниже), падать установщик не должен.
+                $verifyRc = Invoke-QuietNative $nodeExe @(
+                    '-e', "for (const p of ['next', 'electron', '@electron/get']) require.resolve(p)")
+                $nmVerified = ($verifyRc -eq 0)
             } finally { Pop-Location }
             if (-not $nmVerified) {
                 throw 'npm отработал, но ключевые пакеты (next/electron) так и не читаются. Закройте все окна с install.bat, отключите антивирус на время установки и запустите install.bat ещё раз.'
