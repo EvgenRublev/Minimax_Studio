@@ -1801,11 +1801,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /opacity: 0;\s*pointer-events: none;/.test(read('src/app/globals.css')),
       'board: контролы скрыты (opacity 0 + pointer-events none), пока карточка не выбрана')
 
-    /* карточка видео — чётко по видео: медиа заполняет карточку целиком, а
-       подпись лежит сверху кадра, а не отъедает высоту полосы */
+    /* (правка 1223) медиа заполняет карточку целиком, чёрных полос нет.
+       (правка 1232) подписи с именем файла над кадром больше нет вовсе: слой у
+       нижней кромки налазил на контролы видеоплеера */
     expect(/\.board-card__media \{\s*position: absolute;\s*inset: 0;/.test(read('src/app/globals.css'))
-      && /\.board-card__label \{\s*position: absolute;/.test(read('src/app/globals.css')),
-      'board: медиа и подпись — слои карточки, чёрных полос от подписи нет')
+      && !/board-card__label/.test(read('src/app/globals.css'))
+      && !/board-card__label/.test(itemSrc),
+      'board: у картинок и видео нет подписи-имени поверх кадра (не закрывает контролы)')
+    expect(/\.board-card__broken \{/.test(read('src/app/globals.css'))
+      && /Файл недоступен/.test(itemSrc),
+      'board: если файл пропал, карточка честно показывает место вместо кадра')
     expect(/new window\.Image\(\)/.test(itemSrc) && /probe\.src = thumb/.test(itemSrc),
       'board-item: пропорция видео берётся из постера раньше, чем дойдут метаданные потока')
     expect(/useBoardStore\.getState\(\)\.uiScale \|\| 1/.test(itemSrc),

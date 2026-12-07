@@ -501,14 +501,9 @@ function MediaBody({
           onBroken={() => setBroken(true)}
         />
       )}
-      <div className="board-card__label">
-        {item.type === 'video' ? (
-          <VideoIcon className="h-3 w-3 shrink-0 opacity-70" />
-        ) : (
-          <ImageIcon className="h-3 w-3 shrink-0 opacity-70" />
-        )}
-        <span className="truncate">{item.label || item.media.filename}</span>
-      </div>
+      {/* (правка 1232) подписи с именем файла над кадром больше нет: слой лежал
+          у нижней кромки и налазил на контролы видеоплеера. Имя видно в
+          строке состояния и в подсказке рейки, а в карточке — сам кадр */}
     </div>
   )
 }

@@ -986,11 +986,10 @@ input[type="checkbox"]:disabled {
   outline-offset: calc(2px * var(--fx, 1));
 }
 
-/* карточка медиа: НИКАКОЙ подписи-полосы снизу. Подпись — наложение у нижней
-   кромки, иначе она съедала высоту карточки, видео не влезало в оставшуюся
-   область и по краям появлялись чёрные полосы (правка 1223 — «карточка видео
-   должна быть чётко по видео»). Медиа заполняет карточку целиком, а пропорция
-   карточки подгоняется под настоящий размер файла. */
+/* карточка медиа: НИКАКОЙ подписи-полосы снизу. (правка 1232) подпись с именем
+   файла убрана совсем: она лежала у нижней кромки кадра и налазила на
+   контролы видеоплеера. Медиа заполняет карточку целиком, а пропорция карточки
+   подгоняется под настоящий размер файла. */
 .board-card {
   position: absolute;
   inset: 0;
@@ -1007,26 +1006,9 @@ input[type="checkbox"]:disabled {
   object-fit: contain;
   background: var(--surface-0);
 }
-.board-card__label {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 2;
-  display: none;
-  align-items: center;
-  gap: 4px;
-  padding: 12px 8px 5px;
-  background: linear-gradient(to top, color-mix(in srgb, var(--surface-0) 92%, transparent), transparent);
-  font-size: 10px;
-  color: var(--muted-foreground);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-.board-item:hover .board-card__label,
-.board-item--selected .board-card__label { display: flex; }
+/* (правка 1232) подпись с именем файла над нижней кромкой кадра удалена: она
+   налазила на контролы видеоплеера, а пользы не несла — имя видно в рейке
+   источников и в строке состояния */
 .board-card__broken {
   position: absolute;
   inset: 0;
