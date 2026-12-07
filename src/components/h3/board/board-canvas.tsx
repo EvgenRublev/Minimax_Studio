@@ -9,7 +9,8 @@
  *  • culling: за пределами вьюпорта DOM-узлов элементов нет — только так доска
  *    тянет сотни карточек (`visibleWorldRect` + `intersects`);
  *  • рамка выделения (marquee), рисование фигуры протяжкой, дорисовка стрелки;
- *  • клавиши: Delete/Backspace, Ctrl+D, Ctrl+A, стрелки, Escape, +/−/0/F, N/T/R/O/A;
+ *  • клавиши: Delete/Backspace, Ctrl+C/X/V, Ctrl+D, Ctrl+A, стрелки, Escape,
+ *    +/−/0/F, N/T/R/O/A (правка 1237 — буфер копирования объектов доски);
  *  • drop: картинки и видео из галерей студии (те же MIME, что у зон референсов)
  *    и файлы из Проводника.
  *
@@ -326,6 +327,30 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
         st.duplicate(st.selected)
         return
       }
+      /* (правка 1237) Ctrl+C / Ctrl+X / Ctrl+V — копирование объектов доски.
+         Буфер внутренний (стор), вставкой ведёт он сам: так работает и вставка
+         после вырезания, и несколько вставок подряд с каскадом. Раскладка —
+         любая: ловим и латиницу, и кириллицу на тех же клавишах. */
+      if (mod && (key === 'c' || key === 'C' || key === 'с' || key === 'С')) {
+        if (!st.selected.length) return
+        e.preventDefault()
+        st.copyItems(st.selected)
+        return
+      }
+      if (mod && (key === 'x' || key === 'X' || key === 'ч' || key === 'Ч')) {
+        if (!st.selected.length) return
+        e.preventDefault()
+        st.cutItems(st.selected)
+        return
+      }
+      if (mod && (key === 'v' || key === 'V' || key === 'м' || key === 'М')) {
+        // буфер пуст — клавишу НЕ едим: тогда работает системная вставка
+        // картинки/файла на доску (слушатель `paste` ниже)
+        if (!st.clipboard.length) return
+        e.preventDefault()
+        st.pasteItems(screenToWorld(center, st.viewport))
+        return
+      }
       if (key === 'Delete' || key === 'Backspace') {
         if (!st.selected.length) return
         e.preventDefault()
@@ -381,6 +406,26 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [box])
+
+  /* (правка 1237) Ctrl+V, когда буфер доски ПУСТ: если в системном буфере
+     лежит картинка/файл (скриншот, копия из Проводника), он приходит сюда
+     ClipboardEvent'ом и заводится на доску тем же путём, что и drop из
+     Проводника — onDropFiles. Внутридосочную вставку обрабатывает keydown
+     выше, поэтому здесь буфер доски пропускаем. */
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      if (isTypingTarget(e.target)) return
+      const st = useBoardStore.getState()
+      if (st.clipboard.length) return
+      const files = e.clipboardData?.files
+      if (!files || files.length === 0) return
+      e.preventDefault()
+      const at = screenToWorld({ x: box.w / 2, y: box.h / 2 }, st.viewport)
+      onDropFiles(Array.from(files), at)
+    }
+    window.addEventListener('paste', onPaste)
+    return () => window.removeEventListener('paste', onPaste)
+  }, [box, onDropFiles])
 
   const onPointerDown = (e: React.PointerEvent) => {
     const el = rootRef.current

@@ -209,6 +209,24 @@ interface BoardState {
   removeItems: (ids: string[]) => void
   moveBy: (ids: string[], dx: number, dy: number) => void
   duplicate: (ids: string[]) => string[]
+  /**
+   * (правка 1237) внутренний буфер доски для Ctrl+C / Ctrl+X / Ctrl+V.
+   * `clipboard` — снимки скопированных элементов (НЕ сериализуется: ссылка на
+   * конкретную доску, а карточка с чужой машины всё равно не имеет смысла);
+   * `pasteCounter` — на сколько каскада уезжает каждая следующая вставка,
+   * сбрасывается при новом копировании.
+   */
+  clipboard: BoardItem[]
+  pasteCounter: number
+  copyItems: (ids: string[]) => void
+  cutItems: (ids: string[]) => void
+  /**
+   * Вставка. `at` — мировая точка, в центр которой ставят габарит вставки
+   * (канвас передаёт центр вьюпорта — так вставка гарантированно на экране);
+   * без `at` — обычный каскад от исходных координат. Стрелки внутри набора
+   * связываются с ВСТАВЛЕННЫМИ элементами, концы на чужие — отвязываются.
+   */
+  pasteItems: (at?: BoardPoint) => string[]
   raise: (ids: string[]) => void
   lower: (ids: string[]) => void
 
@@ -243,12 +261,18 @@ function newId(): string {
 
 const DEFAULT_VIEWPORT: BoardViewport = { x: 0, y: 0, zoom: 1 }
 
+/** (правка 1237) на сколько world-px уезжает каждая повторная вставка из буфера */
+const PASTE_CASCADE = 28
+
 export const useBoardStore = create<BoardState>()(
   persist(
     (set, get) => ({
       items: {},
       maxZ: 1,
       selected: [],
+      // (правка 1237) внутренний буфер Ctrl+C/X/V; в persist не попадает
+      clipboard: [],
+      pasteCounter: 0,
       viewport: DEFAULT_VIEWPORT,
       targetViewport: DEFAULT_VIEWPORT,
       arrowFromId: null,
@@ -376,6 +400,68 @@ export const useBoardStore = create<BoardState>()(
             items[id] = { ...it, fromId, toId }
           }
           return { items, maxZ, selected: created }
+        })
+        return created
+      },
+
+      /* ── (правка 1237) буфер обмена доски: Ctrl+C / Ctrl+X / Ctrl+V ── */
+
+      copyItems: (ids) =>
+        set((s) => {
+          const picked = ids
+            .map((id) => s.items[id])
+            .filter((it): it is BoardItem => !!it)
+          if (!picked.length) return s
+          // ГЛУБОКИЙ снимок (данные элементов — чистый JSON: media-ссылки,
+          // текст, тон): иначе последующий перенос оригинала сдвинет и то,
+          // что лежит в буфере.
+          return { clipboard: JSON.parse(JSON.stringify(picked)) as BoardItem[], pasteCounter: 0 }
+        }),
+
+      cutItems: (ids) => {
+        get().copyItems(ids)
+        get().removeItems(ids)
+      },
+
+      pasteItems: (at) => {
+        const created: string[] = []
+        set((s) => {
+          if (!s.clipboard.length) return s
+          const items = { ...s.items }
+          let maxZ = s.maxZ
+          // куда ставим габарит вставки: в мировую точку `at` (центр вида) с
+          // каскадом за каждую повторную вставку, либо от исходных координат
+          const b = unionBounds(s.clipboard.map(itemBounds))
+          const step = PASTE_CASCADE * (s.pasteCounter + 1)
+          const dx = at && b ? Math.round(at.x - (b.x + b.w / 2)) + step : step
+          const dy = at && b ? Math.round(at.y - (b.y + b.h / 2)) + step : step
+          const byOld = new Map<string, string>()
+          for (const src of s.clipboard) {
+            const nid = newId()
+            created.push(nid)
+            maxZ += 1
+            if (isBoxed(src)) {
+              items[nid] = { ...src, id: nid, z: maxZ, createdAt: Date.now(), x: src.x + dx, y: src.y + dy }
+            } else {
+              items[nid] = {
+                ...src, id: nid, z: maxZ, createdAt: Date.now(),
+                x1: src.x1 + dx, y1: src.y1 + dy, x2: src.x2 + dx, y2: src.y2 + dy,
+              }
+            }
+            byOld.set(src.id, nid)
+          }
+          // стрелки связываем только с ВСТАВЛЕННЫМИ элементами: концы на чужие
+          // объекты при вставке с новым центром повисли бы через полдоски
+          for (const id of byOld.values()) {
+            const it = items[id]
+            if (it?.type !== 'arrow') continue
+            items[id] = {
+              ...it,
+              fromId: it.fromId ? byOld.get(it.fromId) ?? null : it.fromId,
+              toId: it.toId ? byOld.get(it.toId) ?? null : it.toId,
+            }
+          }
+          return { items, maxZ, selected: created, pasteCounter: s.pasteCounter + 1 }
         })
         return created
       },

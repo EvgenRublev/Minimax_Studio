@@ -939,7 +939,7 @@
   "Толщина линии": "Line thickness",
   "Тоньше": "Thinner",
   "Толще": "Thicker",
-  "колесо — зум к курсору · Shift + колесо — пан по горизонтали · средняя кнопка, Alt или пробел — пан, где бы курсор ни был · двойной клик по пустому месту — заметка · двойной клик по надписи или заметке — правка текста · Delete — убрать выделенное · G — точки фона": "wheel zooms to the cursor · Shift + wheel pans horizontally · middle button, Alt or Space pans wherever the cursor is · double-click empty space adds a note · double-click a caption or note edits its text · Delete removes the selection · G toggles the background dots",
+  "колесо — зум к курсору · Shift + колесо — пан по горизонтали · средняя кнопка, Alt или пробел — пан, где бы курсор ни был · двойной клик по пустому месту — заметка · двойной клик по надписи или заметке — правка текста · Delete — убрать выделенное · Ctrl+C/X/V — копировать/вырезать/вставить · G — точки фона": "wheel zooms to the cursor · Shift + wheel pans horizontally · middle button, Alt or Space pans wherever the cursor is · double-click empty space adds a note · double-click a caption or note edits its text · Delete removes the selection · Ctrl+C/X/V copy/cut/paste · G toggles the background dots",
   "На таймлайне есть киношный шум: он накладывается уже на кадр нужного размера и только по яркости — как в превью. Файл с зерном весит заметно больше — так и должно быть; видеокарта держит зерно чуть хуже процессора.": "The timeline has film grain: it is applied to the already-resized frame and to the luma plane only — just like the preview. A file with grain is noticeably larger — that is expected; the GPU preserves grain slightly worse than the CPU.",
   "Перегенерировать": "Regenerate",
   "Перегенерация": "Regenerating",

@@ -2046,6 +2046,47 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         expect(false, `board-regen.ts не импортируется — ${e instanceof Error ? e.message : e}`)
       }
     }
+
+    /* ── правка 1237: Ctrl+C / Ctrl+X / Ctrl+V на Доске ──
+       Буфер живёт в сторе и не должен попадать в persist; вставка перевязывает
+       стрелки только внутри вставляемого набора и ставит набор в центр вида. */
+    {
+      const store = read('src/lib/board-store.ts')
+      expect(/copyItems: \(ids\)/.test(store) && /cutItems: \(ids\)/.test(store)
+        && /pasteItems: \(at\)/.test(store) && /clipboard: \[\]/.test(store),
+        'board-store: экшены копирования/вырезания/вставки и буфер в сторе')
+      const partialize = (store.match(/partialize: \(s\) => \(\{[\s\S]*?\}\)/) || [''])[0]
+      expect(partialize && !/clipboard/.test(partialize),
+        'board-store: буфер НЕ сохраняется между сессиями (partialize без clipboard)')
+      expect(/JSON\.parse\(JSON\.stringify\(picked\)\)/.test(store),
+        'board-store: в буфер кладётся ГЛУБОКИЙ снимок — перенос оригинала не двигает копию')
+      expect(/cutItems[\s\S]{0,160}copyItems\(ids\)[\s\S]{0,160}removeItems\(ids\)/.test(store),
+        'board-store: вырезание = снимок в буфер ДО удаления (иначе буфер пустой)')
+      expect(/fromId: it\.fromId \? byOld\.get\(it\.fromId\) \?\? null : it\.fromId/.test(store)
+        && /toId: it\.toId \? byOld\.get\(it\.toId\) \?\? null : it\.toId/.test(store),
+        'board-store: у вставленных стрелки связи только с вставленными же концами')
+      expect(/PASTE_CASCADE \* \(s\.pasteCounter \+ 1\)/.test(store)
+        && /pasteCounter: 0 \}/.test(store),
+        'board-store: повторные вставки каскадом, счётчик сбрасывается новым копированием')
+
+      const canvas = read('src/components/h3/board/board-canvas.tsx')
+      for (const [key, Cyrillic] of [['c', 'с'], ['x', 'ч'], ['v', 'м']]) {
+        expect(new RegExp(`mod && \\(key === '${key}'[\\s\\S]{0,120}'${Cyrillic}'`).test(canvas),
+          `board-canvas: Ctrl+${key.toUpperCase()} работает и в русской раскладке`)
+      }
+      expect(/if \(!st\.selected\.length\) return[\s\S]{0,140}st\.copyItems\(st\.selected\)/.test(canvas),
+        'board-canvas: Ctrl+C без выделения не перехватывает системное копирование')
+      expect(/if \(!st\.clipboard\.length\) return[\s\S]{0,200}st\.pasteItems\(screenToWorld\(center, st\.viewport\)\)/.test(canvas),
+        'board-canvas: вставка ставит набор в центр вьюпорта; пустой буфер отдаётся системной вставке')
+      expect(/window\.addEventListener\('paste', onPaste\)/.test(canvas)
+        && /e\.clipboardData\?\.files/.test(canvas)
+        && /onDropFiles\(Array\.from\(files\), at\)/.test(canvas),
+        'board-canvas: картинка/файл из системного буфера заводятся на доску тем же путём, что drop')
+
+      const viewSrc = strip(read('src/components/h3/board-view.tsx'))
+      expect(/Ctrl\+C\/X\/V — копировать\/вырезать\/вставить/.test(viewSrc),
+        'board-view: подсказка внизу доски перечисляет новые клавиши')
+    }
   }
   // (правка 1224) во вкладке «О программе» настройках сначала сама программа,
   // потом блок обновлений (просьба пользователя)
