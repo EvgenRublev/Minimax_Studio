@@ -49,6 +49,8 @@ import {
   useBoardStore,
 } from '@/lib/board-store'
 import { boardUiFx, clampLineWidth } from '@/lib/board-geometry'
+// (правка 1249) привязка при переносе: чистая геометрия + тип направляющей
+import { computeSnap, SNAP_PX, type SnapGuide, type SnapRect } from '@/lib/board-snap'
 import {
   BOARD_TONE_KEYS,
   BOARD_TONE_LABELS,
@@ -81,6 +83,15 @@ interface DragState {
   /** накопленный сдвиг указателя в world-px: двигаем НА разницу, а не ОТ старта */
   lastDx: number
   lastDy: number
+  /** (правка 1249) сырой сдвиг указателя БЕЗ поправки привязки: по нему
+      узнаём, что курсор вообще сдвинулся, а lastDx/lastDy держат то, что
+      реально применено к элементу — иначе поправка накоплялась бы каждый кадр */
+  rawDx: number
+  rawDy: number
+  /** (правка 1249) снимок геометрии переносимого НА начало переноса и чужие
+      объекты как цели привязки: привязка считает позицию от снимка */
+  base?: { id: string; rect: SnapRect }[]
+  snapTargets?: SnapRect[]
   ids: string[]
   /** пропорция h/w на начало ресайза (для медиа) */
   ratio?: number
@@ -100,6 +111,8 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   const uiScale = useBoardStore((s) => s.uiScale)
 
   const moveBy = useBoardStore((s) => s.moveBy)
+  // (правка 1249) направляющие привязки переноса
+  const setSnapGuides = useBoardStore((s) => s.setSnapGuides)
   const patchItem = useBoardStore((s) => s.patchItem)
   const setSize = useBoardStore((s) => s.setSize)
   const setSelection = useBoardStore((s) => s.setSelection)
@@ -228,12 +241,30 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       setSelection([id])
       ids = [id]
     }
+    /* (правка 1249) снимок того, что переносится, и чужих объектов как целей
+       привязки. Считаем один раз на старте: во время переноса чужие элементы
+       стоят, а переносимые ездят — позицию привязки надо мерить от снимка,
+       иначе поправка магнита накапливалась бы каждый кадр. */
+    const dragged = new Set(ids)
+    const base: { id: string; rect: SnapRect }[] = []
+    const snapTargets: SnapRect[] = []
+    for (const it of Object.values(st.items)) {
+      const b = itemBounds(it)
+      if (!(b.w > 0) || !(b.h > 0)) continue
+      const rect = { x: b.x, y: b.y, w: b.w, h: b.h }
+      if (dragged.has(it.id)) base.push({ id: it.id, rect })
+      else snapTargets.push(rect)
+    }
     dragRef.current = {
       mode: 'move',
       startClientX: e.clientX,
       startClientY: e.clientY,
       lastDx: 0,
       lastDy: 0,
+      rawDx: 0,
+      rawDy: 0,
+      base,
+      snapTargets,
       ids,
     }
     capture(e.currentTarget, e.pointerId)
@@ -250,6 +281,8 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       startClientY: e.clientY,
       lastDx: 0,
       lastDy: 0,
+      rawDx: 0,
+      rawDy: 0,
       ids: [id],
       ratio: item.width > 0 ? item.height / item.width : 1,
       orig: { x: item.x, y: item.y, width: item.width, height: item.height },
@@ -266,10 +299,32 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     const dx = (e.clientX - drag.startClientX) / (zoom * ux)
     const dy = (e.clientY - drag.startClientY) / (zoom * ux)
     if (drag.mode === 'move') {
-      if (dx === drag.lastDx && dy === drag.lastDy) return
-      moveBy(drag.ids, dx - drag.lastDx, dy - drag.lastDy)
-      drag.lastDx = dx
-      drag.lastDy = dy
+      if (dx === drag.rawDx && dy === drag.rawDy) return
+      /* (правка 1249) зажатый Ctrl (или ⌘) включает привязку к соседям: край в
+         край, центр в центр и равные отступы между двумя соседями. Порог
+         задаётся в ЭКРАННЫХ px и пересчитывается в world-px делением на зум и
+         на масштаб интерфейса, иначе на 20 % магнит был бы в пять раз жирнее,
+         а на 200 % — незаметен. */
+      let snapDx = 0
+      let snapDy = 0
+      let guides: SnapGuide[] = []
+      if ((e.ctrlKey || e.metaKey) && drag.base?.length && drag.snapTargets?.length) {
+        const moving = drag.base.map((b) => ({ x: b.rect.x + dx, y: b.rect.y + dy, w: b.rect.w, h: b.rect.h }))
+        const res = computeSnap(moving, drag.snapTargets, SNAP_PX / (zoom * ux))
+        snapDx = res.dx
+        snapDy = res.dy
+        guides = res.guides
+      }
+      const totalX = dx + snapDx
+      const totalY = dy + snapDy
+      if (totalX !== drag.lastDx || totalY !== drag.lastDy) {
+        moveBy(drag.ids, totalX - drag.lastDx, totalY - drag.lastDy)
+        drag.lastDx = totalX
+        drag.lastDy = totalY
+      }
+      drag.rawDx = dx
+      drag.rawDy = dy
+      setSnapGuides(guides)
       return
     }
     const src = drag.orig
@@ -300,6 +355,8 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   const endDrag = (e: React.PointerEvent) => {
     if (!dragRef.current) return
     dragRef.current = null
+    // (правка 1249) направляющие живут только пока идёт перенос
+    setSnapGuides([])
     const el = e.currentTarget as HTMLElement
     if (typeof el.releasePointerCapture === 'function') {
       try {
@@ -481,8 +538,15 @@ function MediaBody({
      по done мост BoardRegenBridge подменит media на новый файл.
      Ветка стоит ПОСЛЕ всех хуков — ранний return выше уронил бы React (#310). */
   if (item.regen) {
+    /* (правка 1248) размер подписей «шаг/процент», плашки «Перегенерация»,
+       колёсика и полосы прогресса привязан к РАЗМЕРУ КАРТОЧКИ, а не к
+       фиксированным пикселям: карточка на доске рисуется от ~200 до 1200+ px,
+       и 13 px текста на карточке в 700 px выглядели микроскопически.
+       Козэффициент живёт в CSS-переменной --regen-k, им масштабируются все
+       элементы оверлея (см. globals.css). */
+    const uiScale = Math.max(0.75, Math.min(2.6, item.width / 380))
     return (
-      <div className="board-card">
+      <div className="board-card" style={{ '--regen-k': uiScale.toFixed(3) } as React.CSSProperties}>
         {/* (правка 1241) onNatural — карточка подстраивается под пропорцию
             кадра прогона, пустых полей по бокам оставаться не должно */}
         <BoardRegenOverlay token={item.regen.token} onNatural={onNatural} />

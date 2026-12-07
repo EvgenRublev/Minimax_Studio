@@ -1572,6 +1572,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'sidebar: VideoSubType держит восемь видеорежимов')
     expect(/export function VideoSubTabs/.test(sidebar) && /export const videoSubItems/.test(sidebar),
       'sidebar: полоса подвкладок экспортируется — её рисует верхняя панель')
+    /* ── правка 1244: чем помечена активная подвкладка ──
+       Полоска bottom-0 под текстом ложилась на надпись (по жалобе со
+       скриншота) и спорила с нижней кромкой шапки: теперь это пилюля с
+       тонким контуром цвета режима, линия под подписью запрещена. */
+    expect(!/inset-x-2 bottom-0 h-\[3px\]/.test(sidebar)
+      && /boxShadow: `inset 0 0 0 1px color-mix\(in srgb, \$\{item\.color\} 40%, transparent\)`/.test(sidebar)
+      && /layoutId="video-sub-active"/.test(sidebar),
+      'sidebar: активная подвкладка — контур пилюли цветом режима, линии под текстом нет')
     expect(/MODE_COLOR\.generate/.test(sidebar) && /MODE_COLOR\.controlnet/.test(sidebar)
       && /MODE_COLOR\['face-refine'\]/.test(sidebar),
       'sidebar: подвкладки красятся теми же цветами режимов, что и раньше (правка 1197)')
@@ -1579,8 +1587,27 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // верхняя панель: центр — подвкладки, прогресс уехал в низ
     expect(/<VideoSubTabs active=\{videoSub\} onChange=\{onVideoSub\}/.test(topbar),
       'app-top-bar: в центре верхней панели — подвкладки «Видео»')
+    // (правка 1246) полоса по центру свободного участка, а не у блока бренда
+    expect(/<div className="flex min-w-0 flex-1 items-center justify-center">/.test(topbar),
+      'app-top-bar: контейнер подвкладок центрирован по ширине шапки')
     expect(/export function AppBottomBar/.test(topbar) && /<GenerationInfo \/>/.test(topbar),
       'app-top-bar: сводка генерации живёт в AppBottomBar')
+    // (правка 1245) снизу нижнего бара — 16 px: полоса прогресса не должна
+    // упираться в нижнюю кромку окна (по жалобе со скриншота)
+    expect(/shrink-0 items-center border-t border-border bg-\[var\(--surface-1\)\] px-4 pt-2\.5 pb-4/.test(topbar),
+      'app-top-bar: под полосой прогресса есть нижний отступ (pb-4), а не py-2')
+    /* ── правка 1247: панель прогресса постоянна и не заходит под сайдбар ──
+       Раньше она появлялась только с задачей, и окно каждый раз подпрыгивало
+       на свою высоту; плюс она лежала по всей ширине — под левыми вкладками. */
+    expect(!/if \(!any\) return null/.test(topbar),
+      'app-top-bar: нижняя панель не прячется, когда задачи нет — высота окна постоянна')
+    expect(/if \(!current\) \{[\s\S]{0,900}state="idle"/.test(topbar),
+      'app-top-bar: в простое панель рисует спокойную подпись и пустой трек тем же каркасом')
+    const mainOpen = page.indexOf('<main className=')
+    const mainClose = page.indexOf('</main>')
+    const bottomAt = page.indexOf('<AppBottomBar />')
+    expect(mainOpen >= 0 && bottomAt > mainOpen && bottomAt < mainClose,
+      'page: AppBottomBar внутри main — панель начинается правее сайдбара, а не под ним')
     const headerBody = topbar.slice(topbar.indexOf('export function AppTopBar'), topbar.indexOf('export function AppBottomBar'))
     expect(!/<GenerationInfo \/>/.test(headerBody),
       'app-top-bar: в шапке больше нет GenerationInfo — иначе прогресс займёт место подвкладок')
@@ -1996,6 +2023,57 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'use-video-gallery: видеосписок рейки следит за фазой генерации и bump сам')
     expect(/useGalleryRefresh\.getState\(\)\.bump\(\)/.test(read('src/hooks/use-video-gen.ts')),
       'gen: завершение джоба шлёт сигнал обновления галереям — на нём и живёт рейка доски')
+
+    /* ── правка 1249: привязка при переносе (Ctrl) — края, центры, равные отступы ──
+       Модуль чистый, поэтому проверяется поведением, а не текстом: ровно те же
+       числа, что считает браузер во время перетаскивания. */
+    const snap = await import('../src/lib/board-snap.ts')
+    expect(snap.SNAP_PX === 9, 'board-snap: порог захвата объявлен в экранных px')
+    {
+      // карточка 200×100 с левым краем в 305 примагничивает к правому краю соседа (300)
+      const r = snap.computeSnap([{ x: 305, y: 500, w: 200, h: 100 }], [{ x: 0, y: 480, w: 300, h: 200 }], 9)
+      expect(Math.abs(r.dx + 5) < 1e-9 && r.guides.some((g) => g.axis === 'x' && Math.abs(g.pos - 300) < 1e-9),
+        'board-snap: край ведёт край — карточка встаёт вплотную к правому краю соседа')
+    }
+    {
+      // центр в центр по вертикали: своя середина 50, чужая 70 → поправка +20
+      const r = snap.computeSnap([{ x: 0, y: 0, w: 100, h: 100 }], [{ x: 500, y: 40, w: 100, h: 60 }], 25)
+      expect(Math.abs(r.dy - 20) < 1e-9, 'board-snap: центры выравниваются по вертикали')
+    }
+    {
+      // равные отступы: канал 100..200, ширина группы 40 → центр канала 120..160
+      const r = snap.computeSnap([{ x: 124, y: 0, w: 40, h: 40 }],
+        [{ x: 0, y: 0, w: 100, h: 40 }, { x: 200, y: 0, w: 100, h: 40 }], 9)
+      expect(Math.abs(r.dx - 6) < 1e-9 && r.guides.filter((g) => g.kind === 'gap').length === 2,
+        'board-snap: группа встаёт посередине канала — отступы слева и справа равны')
+    }
+    {
+      const r = snap.computeSnap([{ x: 900, y: 900, w: 100, h: 100 }], [{ x: 0, y: 0, w: 100, h: 100 }], 9)
+      expect(r.dx === 0 && r.dy === 0 && r.guides.length === 0,
+        'board-snap: далеко от соседей магнит молчит (позиция не дёргается)')
+    }
+    {
+      // группа из двух карточек привязывается общим контуром, а не каждой отдельно
+      const r = snap.computeSnap([{ x: 306, y: 0, w: 100, h: 100 }, { x: 306, y: 200, w: 200, h: 100 }],
+        [{ x: 0, y: 0, w: 300, h: 1200 }], 9)
+      expect(Math.abs(r.dx + 6) < 1e-9, 'board-snap: группа ведёт себя как один контур')
+    }
+    expect(/\(e\.ctrlKey \|\| e\.metaKey\) && drag\.base/.test(read('src/components/h3/board/board-item.tsx'))
+      && /computeSnap\(moving, drag\.snapTargets, SNAP_PX \/ \(zoom \* ux\)\)/.test(read('src/components/h3/board/board-item.tsx')),
+      'board-item: привязка включается Ctrl/⌘ во время переноса, порог пересчитан из экранных px в world')
+    expect(/setSnapGuides\(\[\]\)/.test(read('src/components/h3/board/board-item.tsx')),
+      'board-item: направляющие снимаются, как только перенос закончился')
+    const store1249 = read('src/lib/board-store.ts')
+    expect(/snapGuides: \[\]/.test(store1249) && /setSnapGuides: \(lines\)/.test(store1249)
+      && !/snapGuides: s\.snapGuides/.test(store1249),
+      'board-store: направляющие — транзиент, в persist доски они не попадают')
+    const canvas1249 = read('src/components/h3/board/board-canvas.tsx')
+    expect(/<SnapGuides \/>/.test(canvas1249) && /worldToScreen\(a, viewport\)/.test(canvas1249),
+      'board-canvas: направляющие рисуются в экранном оверлее — 1 px при любом зуме')
+    expect(/\.board-guide \{[\s\S]{0,200}stroke: var\(--mode\)/.test(read('src/app/globals.css')),
+      'board: у направляющих цвет вкладки и тонкий штрих')
+    expect(/Ctrl при переносе — привязка по краям, центрам и равным отступам/.test(read('src/components/h3/board-view.tsx')),
+      'board: подсказка внизу учит привязке, иначе о ней никто не узнает')
     const boardView = read('src/components/h3/board-view.tsx')
     expect(/uploadInputFile/.test(boardView),
       'board: файлы с ПК уходят в существующий /api/comfy/upload (ComfyUI input/)')
@@ -2068,8 +2146,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/\.board-card__regen \{[\s\S]{0,400}background: var\(--surface-2\)/.test(regenCss)
         && /\.board-card__regen \{[\s\S]{0,400}box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--mode\) 45%/.test(regenCss),
         'board-regen: у оверлея фон светлее доски и видимый контур цветом вкладки')
-      expect(/board-card__regen-spin h-14 w-14/.test(overlay)
-        && /\.board-card__regen-spin \{[\s\S]{0,120}color: var\(--mode\)/.test(regenCss),
+      expect(/className="board-card__regen-spin"/.test(overlay)
+        && /\.board-card__regen-spin \{[\s\S]{0,200}color: var\(--mode\)/.test(regenCss)
+        && /width: calc\(56px \* var\(--regen-k, 1\)\)/.test(regenCss),
         'board-regen: индикатор процесса крупный (56 px) и окрашен кодом вкладки')
       // (правка 1241) карточка подстраивается под кадр прогона, а не обременяется
       // пустыми полями; прогресс и подписи — крупные
@@ -2077,9 +2156,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /onLoad=\{\(e\) => \{/.test(overlay) && /onLoadedMetadata=/.test(overlay)
         && /naturalWidth > 0 && el\.naturalHeight > 0\) onNatural/.test(overlay),
         'board-regen: кадр прогона гонит карточку к своей пропорции через applyNatural')
-      expect(/\.board-card__regen-foot \{[\s\S]{0,400}font-size: 13px/.test(regenCss)
-        && /\.board-card__regen-bar \{[\s\S]{0,160}height: 5px/.test(regenCss),
-        'board-regen: шаги/проценты 13 px и прогресс-полоса 5 px — читаемые')
+      expect(/\.board-card__regen-foot \{[\s\S]{0,600}font-size: calc\(16px \* var\(--regen-k, 1\)\)/.test(regenCss)
+        && /\.board-card__regen-bar \{[\s\S]{0,200}height: calc\(7px \* var\(--regen-k, 1\)\)/.test(regenCss),
+        'board-regen: шаги/проценты и полоса крупные и растут вместе с карточкой')
+      /* ── правка 1248: интерфейс прогона масштабируется от ширины карточки ──
+         Фиксированные 13 px подписи на карточке 600–900 px выглядели
+         микроскопически: коэффициент ставит board-item, им пользуются все
+         элементы оверлея. */
+      expect(/'--regen-k': uiScale\.toFixed\(3\)/.test(itemSrc)
+        && /Math\.max\(0\.75, Math\.min\(2\.6, item\.width \/ 380\)\)/.test(itemSrc),
+        'board-item: карточка задаёт коэффициент интерфейса прогона от своей ширины')
+      expect((regenCss.match(/var\(--regen-k, 1\)/g) || []).length >= 12,
+        'board-regen: плашка, подписи, спиннер и полоса считаются одним коэффициентом')
       const hook = strip(read('src/hooks/use-video-gen.ts'))
       expect(/params\.clientToken/.test(hook) && /return queueId/.test(hook),
         'use-video-gen: generate() принимает чужой clientToken и возвращает queueId')

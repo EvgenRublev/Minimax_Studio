@@ -34,6 +34,8 @@ import {
   unionBounds,
   zoomAt,
 } from './board-geometry'
+// (правка 1249) тип направляющей привязки — из чистой геометрии board-snap
+import type { SnapGuide } from './board-snap'
 
 /** Ключ палитры: `'accent'` = цвет вкладки, `'a'..'e'` = токены `--board-*`. */
 export type BoardTone = 'accent' | 'a' | 'b' | 'c' | 'd' | 'e' | 'gray' | 'white'
@@ -200,6 +202,12 @@ interface BoardState {
   railOpen: boolean
   setRailOpen: (on: boolean) => void
   /**
+   * (правка 1249) направляющие привязки во время переноса с зажатым Ctrl.
+   * Транзиент: их нет в persist — это подсказка курсора, а не содержимое доски.
+   */
+  snapGuides: SnapGuide[]
+  setSnapGuides: (lines: SnapGuide[]) => void
+  /**
    * (правка 1229) тон и толщина НОВЫХ фигур и стрелок. Тулбар выбранного
    * элемента правит и сам объект, и эту настройку: следующая фигура выходит
    * такой же толщины, как только что подогнанная, — и её прев видно ещё во
@@ -300,6 +308,9 @@ export const useBoardStore = create<BoardState>()(
          настройка человека, персистится вместе с остальными */
       railOpen: false,
       setRailOpen: (on) => set((s) => (s.railOpen === on ? s : { railOpen: on })),
+      /* (правка 1249) направляющие привязки: живут только пока идёт перенос */
+      snapGuides: [],
+      setSnapGuides: (lines) => set((s) => (s.snapGuides === lines ? s : { snapGuides: lines })),
       shapeTone: 'a',
       setShapeTone: (tone) => set((s) => (s.shapeTone === tone ? s : { shapeTone: tone })),
       lineWidth: 2,

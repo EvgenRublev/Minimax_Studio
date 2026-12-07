@@ -61,7 +61,8 @@ export function BoardRegenOverlay({
     // элемент очереди ещё не появился (или уже удалён до финала) — ждём молча
     return (
       <div className="board-card__regen">
-        <Loader2Icon className="board-card__regen-spin h-14 w-14" />
+        {/* (правка 1248) размеры оверлея — в CSS и через --regen-k карточки */}
+        <Loader2Icon className="board-card__regen-spin" />
       </div>
     )
   }
@@ -100,16 +101,17 @@ export function BoardRegenOverlay({
       ) : (
         <div className="board-card__regen-wait">
           {/* (правка 1238) колёсико процесса было 28 px — на большой карточке
-              оно терялось. Крутящийся индикатор крупный, статус под ним читаем */}
-          <Loader2Icon className="board-card__regen-spin h-14 w-14" />
-          <span className="text-[13px] font-medium text-foreground/85">
+              оно терялось. (правка 1248) размер колёсика, статуса и полосы
+              теперь считается от размера карточки (--regen-k) */}
+          <Loader2Icon className="board-card__regen-spin" />
+          <span className="board-card__regen-status">
             {q.status === 'submitting' ? tt('Отправка…') : q.status === 'queued' ? tt('В очереди') : tt('Генерация…')}
           </span>
         </div>
       )}
 
       <div className="board-card__regen-badge">
-        <Loader2Icon className="h-2.5 w-2.5 animate-spin" />
+        <Loader2Icon className="board-card__regen-badge-spin" />
         {tt('Перегенерация')}
       </div>
       <div className="board-card__regen-foot">

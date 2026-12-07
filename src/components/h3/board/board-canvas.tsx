@@ -656,6 +656,8 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
           <div className="board-marquee" style={{ left: marquee.x, top: marquee.y, width: marquee.w, height: marquee.h }} />
         ) : null}
         {arrowFrom && cursorWorld ? <ArrowPreview fromId={arrowFrom.id} to={cursorWorld} /> : null}
+        {/* (правка 1249) направляющие привязки при переносе с Ctrl */}
+        <SnapGuides />
       </div>
 
       {empty ? (
@@ -693,6 +695,44 @@ function ArrowPreview({ fromId, to }: { fromId: string; to: BoardPoint }) {
         strokeDasharray="6 4"
         opacity={0.8}
       />
+    </svg>
+  )
+}
+
+/**
+ * (правка 1249) Направляющие привязки. Рисуются в ЭКРАННОМ оверлее и переводом
+ * world→screen: так линия остаётся толщиной в 1 px и с той же штриховкой при
+ * любом зуме доски (в world-слое она то превращалась бы в кашу на 200 %, то
+ * исчезала на 20 %).
+ */
+function SnapGuides() {
+  const guides = useBoardStore((s) => s.snapGuides)
+  const viewport = useBoardStore((s) => s.viewport)
+  if (!guides.length) return null
+  return (
+    <svg
+      className="board-preview"
+      width="100%"
+      height="100%"
+      style={{ position: 'absolute', inset: 0, overflow: 'visible' }}
+      aria-hidden
+    >
+      {guides.map((g, i) => {
+        const a = g.axis === 'x' ? { x: g.pos, y: g.from } : { x: g.from, y: g.pos }
+        const b = g.axis === 'x' ? { x: g.pos, y: g.to } : { x: g.to, y: g.pos }
+        const p0 = worldToScreen(a, viewport)
+        const p1 = worldToScreen(b, viewport)
+        return (
+          <line
+            key={`${g.axis}:${g.pos}:${i}`}
+            x1={p0.x}
+            y1={p0.y}
+            x2={p1.x}
+            y2={p1.y}
+            className={cn('board-guide', g.kind === 'gap' && 'board-guide--gap')}
+          />
+        )
+      })}
     </svg>
   )
 }
