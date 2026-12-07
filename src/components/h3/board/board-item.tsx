@@ -43,12 +43,13 @@ import { cn } from '@/lib/utils'
 import {
   type BoardArrowItem,
   type BoardItem,
+  type BoardMediaRef,
   type BoardTone,
   isBoxed,
   itemBounds,
   useBoardStore,
 } from '@/lib/board-store'
-import { boardUiFx, clampLineWidth } from '@/lib/board-geometry'
+import { boardUiFx, boardUiPx, clampLineWidth } from '@/lib/board-geometry'
 // (правка 1249) привязка при переносе: чистая геометрия + тип направляющей
 import { computeSnap, SNAP_PX, type SnapGuide, type SnapRect } from '@/lib/board-snap'
 import {
@@ -98,6 +99,51 @@ interface DragState {
   /** снимок геометрии НА начало ресайза: патчим от него, а не от текущего
       значения — иначе ресайз «накапливает» смещение каждый кадр */
   orig?: { x: number; y: number; width: number; height: number }
+}
+
+/* ─────────── (правка 1256) можно ли повторить эту работу ───────────
+   Кнопка «Перегенерировать» имеет смысл только у работ студии: параметры
+   повтора берутся из сайдкара `.meta.json`, который лежит рядом с файлом.
+   Видео, попавшие в output не из студии (сохранённые из монтажки без
+   сайдкара, чужие ролики), и загруженные с ПК файлы метаданных не имеют —
+   кнопка была декоративной: нажатие давало тост «Перегенерация невозможна».
+   Теперь её просто нет. Ответ кэшируется по файлу, чтобы не дёргать API при
+   каждом выделении карточки; ключ держит mtime — после перегенерации файл
+   новый, и его сайдкар проверяется заново. */
+const sidecarCache = new Map<string, boolean>()
+
+function useOutputSidecar(media: BoardMediaRef | null): boolean {
+  const key = media ? `${media.subfolder}|${media.filename}|${media.mtime ?? 0}` : ''
+  const [has, setHas] = useState<boolean>(() => (key ? sidecarCache.get(key) === true : false))
+  useEffect(() => {
+    if (!key || !media) {
+      setHas(false)
+      return
+    }
+    const cached = sidecarCache.get(key)
+    if (cached !== undefined) {
+      setHas(cached)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      const path = `${media.subfolder ? media.subfolder + '/' : ''}${media.filename}`
+      let ok = false
+      try {
+        const res = await fetch(`/api/comfy/meta?path=${encodeURIComponent(path)}`, { cache: 'no-store' })
+        ok = res.ok
+      } catch {
+        ok = false // бэкенда нет — кнопку не показываем
+      }
+      sidecarCache.set(key, ok)
+      if (!cancelled) setHas(ok)
+    })()
+    return () => {
+      cancelled = true
+    }
+    // `media` каждый рендер новый объект из стора — значим только ключ файла
+  }, [key])
+  return has
 }
 
 export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: string; zoom: number }) {
@@ -166,6 +212,15 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     if (Math.abs(h - item.height) > 1) setSize(id, item.width, h)
   }, [item, id, setSize])
 
+  /* (правка 1256) ХУК ВЫЗЫВАЕТСЯ ДО раннего return — иначе React ругается на
+     меняющееся число хуков. Проверяет сайдкар только у ВЫДЕЛЕННОЙ карточки:
+     иначе доска из 60 работ обстреливала бы /api/comfy/meta при каждом рендере. */
+  const regenProbe = selected && item && (item.type === 'image' || item.type === 'video')
+    && item.media.source === 'output' && !item.regen
+    ? item.media
+    : null
+  const hasSidecar = useOutputSidecar(regenProbe)
+
   if (!item) return null
 
   const bounds = itemBounds(item)
@@ -174,11 +229,14 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   const tone: BoardTone = 'tone' in item ? item.tone : 'accent'
   const showBar = selected && selectedCount === 1
   /* (правка 1236) «Перегенерация» есть только у карточек, ссылающихся на работы
-     студии (source 'output' — рядом с файром лежит сайдкар .meta.json). Пока
+     студии (source 'output' — рядом с файлом лежит сайдкар .meta.json). Пока
      прогон идёт, кнопку не показываем: карточка уже рисует прогресс, а отмена —
-     в виджете очереди. */
+     в виджете очереди.
+     (правка 1256) дополнительно кнопка скрыта, если сайдкара у файла нет:
+     видео, сохранённые в output не из студии (экспорт монтажки, чужие ролики),
+     повторить нельзя в принципе, и прежний «отказ» тостом только мешал. */
   const mediaItem = item.type === 'image' || item.type === 'video' ? item : null
-  const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen
+  const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen && hasSidecar
   // (правка 1227) обратный множитель для системной графики элемента: без uiScale
   // (правка 1225) в веб-превью рамка при отдалении всё равно оставалась ~0.5
   // экранного пикселя — Chromium снапает толщину к кванту CSS-zoom (1/0.8 px)
@@ -391,6 +449,11 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
         // поэтому одного 1/zoom не хватало — при отдалении рамка становилась
         // волосной (~0.5 экранного px). В Electron uiScale = 1, поведение прежнее.
         ['--fx' as string]: String(uiFx),
+        /* (правка 1255) толщина рамки выделения — не волосяная 1 px, а ~2
+           ЭКРАННЫХ пикселя при любом зуме: считает boardUiPx(2, …), которая
+           так же квантует толщину до целого числа квантов Chromium. Одна рамка
+           вместо прежних border + outline. */
+        ['--frame-w' as string]: `${boardUiPx(2, zoom, uiScale || 1)}px`,
       } as React.CSSProperties}
       data-type={item.type}
       onDoubleClick={onDoubleClick}

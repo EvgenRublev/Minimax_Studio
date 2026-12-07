@@ -238,3 +238,19 @@ export function boardUiFx(zoom: number, uiScale: number, minZoom = 0.2): number 
   // давал 2.4989 вместо 2.5 и рамка теряла половину толщины)
   return (steps / u) * 1.002
 }
+
+/**
+ * (правка 1255) Толщина интерфейсной линии в world-px для ЗАДАННОЙ экранной
+ * толщины. `boardUiFx` всегда целит в 1 экранный px; рамке выделения это мало:
+ * на крупном масштабе карточка большая, а линия остаётся волосяной. Тут цель —
+ * сколько экранных пикселей нужно (2, 3, …), и она так же квантуется до целого
+ * числа квантов Chromium, чтобы линия не осела вниз.
+ */
+export function boardUiPx(screenPx: number, zoom: number, uiScale: number, minZoom = 0.2): number {
+  const target = Number.isFinite(screenPx) && screenPx > 0 ? screenPx : 1
+  const z = Number.isFinite(zoom) && zoom > 0 ? Math.max(minZoom, zoom) : 1
+  const u = Number.isFinite(uiScale) && uiScale > 0 ? uiScale : 1
+  // экранная толщина = steps × zoom, значит нужное число квантов — target/zoom
+  const steps = Math.max(1, Math.round(target / z))
+  return (steps / u) * 1.002
+}

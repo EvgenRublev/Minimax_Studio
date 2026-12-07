@@ -1796,10 +1796,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && geo.boardUiFx(4, 1) > 1 && geo.boardUiFx(4, 1) < 1.02,
         'board-geometry: boardUiFx устойчив к нулю и NaN и не тоньше одного кванта')
     }
-    expect(/border-width: calc\(1px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css'))
-      && /outline-width: calc\(1px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css'))
+    expect(/border-width: var\(--frame-w/.test(read('src/app/globals.css'))
       && /\.board-handle \{[\s\S]{0,120}width: calc\(9px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css')),
-      'board: рамка выделения и ручки не тончают при отдалении')
+      'board: рамка выделения и ручки не тончают при отдалении (1225, 1255)')
     // у картинок и видео цвета не предлагают — тон на них не влияет
     expect(/showTone=\{!isMedia\}/.test(itemSrc) && /\{showTone \? \(/.test(itemSrc),
       'board-item: палитра тонов убрана с карточек картинок и видео')
@@ -1994,6 +1993,29 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /\.board-card \{[^}]*border-radius: var\(--r-panel\)/.test(read('src/app/globals.css'))
       && /\.board-card \{[^}]*overflow: hidden/.test(read('src/app/globals.css')),
       'board: у карточки медиа нет серой рамки, скругление и обрезка кадра остались')
+    /* ── правка 1255: у выделенного объекта ОДНА рамка и толщина от экранных px ──
+       Было две тонкие линии (border 75 % + outline 22 % со сдвигом), а ширина
+       1px * --fx на крупном масштабе читалась как волосная. */
+    expect(/\.board-frame \{[^}]*border-width: var\(--frame-w/.test(read('src/app/globals.css'))
+      && !/\.board-item--selected \.board-frame \{[^}]*(outline-style|outline-width)/.test(read('src/app/globals.css')),
+      'board: рамка выделения одна — второй контур outline убран')
+    expect(/'--frame-w' as string\]: `\$\{boardUiPx\(2, zoom, uiScale \|\| 1\)\}px`/.test(itemSrc),
+      'board-item: толщина рамки считается от экранных пикселей, а не от world-толщины')
+    {
+      const geo1255 = await import('../src/lib/board-geometry.ts')
+      for (const z of [0.25, 0.5, 1, 1.6, 2.5]) {
+        const screenPx = geo1255.boardUiPx(2, z, 1) * z
+        /* Толщину Chromium квантует до целого числа world-пикселей, поэтому
+           цель ±2 экранных px достигается ближайшим квантом. Главное — линия
+           перестаёт быть волосяной на любом зуме. */
+        expect(screenPx >= 1.4 && screenPx <= 2.9,
+          `board-geometry: при зуме ${z} рамка ~2 экранных px (получено ${screenPx.toFixed(2)})`)
+      }
+      expect(geo1255.boardUiPx(2, 0.55, 1) * 0.55 > geo1255.boardUiFx(0.55, 1) * 0.55 * 1.5,
+        'board-geometry: на крупном виде (zoom < 1) рамка стала вдвое жирнее прежней')
+      expect(geo1255.boardUiPx(2, 1, 0.8) * 0.8 > 1.7 && geo1255.boardUiPx(2, 0.4, 0.8) * 0.4 * 0.8 > 1.7,
+        'board-geometry: в веб-превью с CSS-zoom 0.8 рамка тоже не тоньше ~2 px')
+    }
     expect(/\.board-card__broken \{/.test(read('src/app/globals.css'))
       && /Файл недоступен/.test(itemSrc),
       'board: если файл пропал, карточка честно показывает место вместо кадра')
@@ -2195,6 +2217,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /RotateCcwIcon/.test(itemSrc)
         && /mediaItem\.media\.source === 'output' && !mediaItem\.regen/.test(itemSrc),
         'board-item: кнопка «Перегенерировать» есть только у работ студии и гаснет на время прогона')
+      /* ── правка 1256: нет метаданных — нет кнопки ──
+         Видео, сохранённые в output не из студии (экспорт монтажки без
+         .meta.json, чужие ролики), повторить нельзя; раньше кнопка была
+         видна и отвечала тостом-отказом. */
+      expect(/function useOutputSidecar/.test(itemSrc)
+        && /sidecarCache\.get\(key\)/.test(itemSrc) && /sidecarCache\.set\(key, ok\)/.test(itemSrc)
+        && /\/api\/comfy\/meta\?path=/.test(itemSrc),
+        'board-item: наличие сайдкара проверяется через API и кэшируется на файл')
+      expect(/&& !mediaItem\.regen && hasSidecar/.test(itemSrc),
+        'board-item: без метаданных генерации кнопки «Перегенерировать» вовсе нет')
+      const hookAt = itemSrc.indexOf('const hasSidecar = useOutputSidecar(')
+      const guardAt = itemSrc.indexOf('if (!item) return null')
+      expect(hookAt > 0 && guardAt > 0 && hookAt < guardAt,
+        'board-item: хук проверки сайдкара стоит ДО раннего return (иначе React #310)')
       const regenAt = itemSrc.indexOf('if (item.regen)')
       const probeAt = itemSrc.indexOf('}, [item.type, thumb, onNatural])')
       expect(regenAt > 0 && probeAt > 0 && regenAt > probeAt,

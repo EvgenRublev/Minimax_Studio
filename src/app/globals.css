@@ -971,19 +971,22 @@ input[type="checkbox"]:disabled {
   inset: 0;
   border-style: solid;
   border-color: transparent;
-  /* (правка 1225) рамка и отступ — интерфейс, а не содержимое: умножаем на
-     --fx (1/zoom), иначе при отдалении циановая рамка становится волосной
-     и почти невидимой */
-  border-width: calc(1px * var(--fx, 1));
+  /* (правка 1255) РАМКА ОДНА и её толщина адаптивная: `--frame-w` считает
+     boardUiPx(2, zoom, uiScale) — то есть ровно ~2 ЭКРАННЫХ пикселя при любом
+     зуме и любом CSS-zoom превью. Прежний вариант `1px * --fx` давал волосяную
+     линию: на крупном масштабе карточка большая, а рамка всё та же 1 px.
+     (правка 1225) линия — интерфейс, а не содержимое, поэтомуworld-толщина
+     считается через кванты, а не делением на зум. */
+  border-width: var(--frame-w, calc(1px * var(--fx, 1)));
   border-radius: var(--r-panel);
   pointer-events: none;
 }
+/* (правка 1255) второго контура больше нет: у выбранного объекта рисовались
+   ДВЕ рамки — border (75 % цвета вкладки) и outline (22 % со сдвигом 2 px),
+   которые на глаз читались как грязная двойная обводка. Теперь один плотный
+   контур; уголки-ручки ресайза остаются — это не рамка, а инструмент. */
 .board-item--selected .board-frame {
-  border-color: color-mix(in srgb, var(--mode) 75%, transparent);
-  outline-style: solid;
-  outline-color: color-mix(in srgb, var(--mode) 22%, transparent);
-  outline-width: calc(1px * var(--fx, 1));
-  outline-offset: calc(2px * var(--fx, 1));
+  border-color: color-mix(in srgb, var(--mode) 85%, transparent);
 }
 
 /* карточка медиа: НИКАКОЙ подписи-полосы снизу. (правка 1232) подпись с именем
