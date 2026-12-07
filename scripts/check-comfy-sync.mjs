@@ -1705,8 +1705,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /\.board-item-bar \{[\s\S]{0,900}transform-origin: 0 100%/.test(read('src/app/globals.css'))
       && !/\.board-item-bar \{[\s\S]{0,400}top: -34px/.test(read('src/app/globals.css'))
       && !/top: -34 \* uiFx/.test(itemSrc)
-      && /className="board-item-bar"[\s\S]{0,300}style=\{\{ transform: `scale\(\$\{uiFx\}\)` \}\}/.test(itemSrc),
-      'board-item: панель прикреплена нижней кромкой — не налазит на объект ни при каком зуме')
+      && /className="board-item-bar"[\s\S]{0,300}style=\{\{ transform: `scale\(\$\{uiFx\}\)` \}\}/.test(itemSrc)
+      /* (правка 1233) панель обязана быть шире узкого контейнера элемента, иначе
+         flex сжимает метку «N px» и она переносится в две строки */
+      && /\.board-item-bar \{[\s\S]{0,500}width: max-content;/.test(read('src/app/globals.css'))
+      && /className="ui-num[^"]*whitespace-nowrap[^"]*"[\s\S]{0,120}\{strokeWidth\} px/.test(itemSrc),
+      'board-item: панель прикреплена нижней кромкой и не сжимается — метка толщины в одну строку')
     // незаполненная рамка не накрывает то, что внутри неё: у корня указатель
     // снят, попасть можно только в штрих (SVG-кольцо, pointer-events: stroke)
     expect(/item\.type === 'shape' && !item\.filled && 'board-item--hollow'/.test(itemSrc),

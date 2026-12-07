@@ -795,7 +795,10 @@ function ItemBar({
           >
             <span className="text-[11px] leading-none">−</span>
           </button>
-          <span className="ui-num px-1 text-[10px] text-muted-foreground" title={tt('Толщина линии')}>
+          <span
+            className="ui-num px-1 text-[10px] leading-none whitespace-nowrap text-muted-foreground"
+            title={tt('Толщина линии')}
+          >
             {strokeWidth} px
           </span>
           <button

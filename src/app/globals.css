@@ -1278,6 +1278,10 @@ input[type="checkbox"]:disabled {
   position: absolute;
   left: 0;
   bottom: calc(100% + 6px * var(--fx, 1));
+  /* (правка 1233) ширина по содержимому: у узкой фигуры контейнер элемента уже,
+     чем панель, и flex сжимал метку «N px» в две строки */
+  width: max-content;
+  max-width: none;
   display: flex;
   align-items: center;
   gap: 3px;
