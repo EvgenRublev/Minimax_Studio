@@ -1695,6 +1695,49 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/if \(item\.type === 'shape'\) setShapeTone\(next\)/.test(itemSrc),
       'board-item: выбранный тон фигуры становится тоном следующей фигуры')
 
+    /* ── правка 1231: панель params не должна налезать на объект; внутрь рамки
+       должен попадать клик по объектам под ней ── */
+    // панель крепится НИЖНЕЙ кромкой к верхней границе элемента. Прежний
+    // числовой отступ (`top: -34px` + `top: -34 * uiFx`) ломался, как только
+    // панель становилась выше 34 px (степпер толщины, правка 1229) — и она
+    // садилась поверх верхней границы фигуры.
+    expect(/\.board-item-bar \{[\s\S]{0,400}bottom: calc\(100% \+ 6px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css'))
+      && /\.board-item-bar \{[\s\S]{0,900}transform-origin: 0 100%/.test(read('src/app/globals.css'))
+      && !/\.board-item-bar \{[\s\S]{0,400}top: -34px/.test(read('src/app/globals.css'))
+      && !/top: -34 \* uiFx/.test(itemSrc)
+      && /className="board-item-bar"[\s\S]{0,300}style=\{\{ transform: `scale\(\$\{uiFx\}\)` \}\}/.test(itemSrc),
+      'board-item: панель прикреплена нижней кромкой — не налазит на объект ни при каком зуме')
+    // незаполненная рамка не накрывает то, что внутри неё: у корня указатель
+    // снят, попасть можно только в штрих (SVG-кольцо, pointer-events: stroke)
+    expect(/item\.type === 'shape' && !item\.filled && 'board-item--hollow'/.test(itemSrc),
+      'board-item: незаполненная фигура помечается board-item--hollow')
+    expect(/const hit = Math\.max\(11 \* uiFx, item\.strokeWidth \* 2\)/.test(itemSrc)
+      && /className=\{cn\('board-shape__hit'/.test(itemSrc)
+      && /<ellipse cx="50%" cy="50%" rx="50%" ry="50%" strokeWidth=\{hit\}/.test(itemSrc)
+      && /<rect x="0" y="0" width="100%" height="100%" strokeWidth=\{hit\}/.test(itemSrc),
+      'board-item: у пустой рамки есть кольцо попадания по штриху (для эллипса — эллипс)')
+    expect(/\.board-item--hollow \{ pointer-events: none; \}/.test(read('src/app/globals.css'))
+      && /\.board-item--hollow \.board-shape \{ pointer-events: none; \}/.test(read('src/app/globals.css'))
+      && /\.board-shape__hit rect,\s*\n\.board-shape__hit ellipse \{[\s\S]{0,200}pointer-events: stroke/.test(read('src/app/globals.css'))
+      && /\.board-item--hollow \.board-handle \{ pointer-events: auto; \}/.test(read('src/app/globals.css')),
+      'board: пустая рамка берёт клик только за штрих, ручки и панель остаются живыми')
+    /* геометрия крепления панели: зазор = 6 world-px, умноженный на --fx и зум,
+       не зависит от высоты панели и всегда положителен (панель над объектом).
+       При старом числовом отступе знак менялся вместе с высотой панели */
+    {
+      const geo2 = await import('../src/lib/board-geometry.ts')
+      for (const u of [0.8, 1, 1.25]) {
+        for (const z of [0.1, 0.25, 0.5, 0.8, 1, 1.5, 2, 4]) {
+          // мир умножается на zoom; CSS-zoom интерфейса уже учтён в самом --fx
+          const gap = 6 * geo2.boardUiFx(z, u) * z
+          // нижняя граница: boardUiFx клампится на minZoom 0.2, поэтому на
+          // предельном отдалении зазор чуть меньше 6 px — но всегда положительный
+          expect(gap >= 2.2 && gap <= 32,
+            `board-item: зазор панели ${gap.toFixed(1)} px при zoom ${z} и uiScale ${u}`)
+        }
+      }
+    }
+
     /* (правка 1227) двойной клик ловит КОРЕНЬ элемента: setPointerCapture
        перенаправляет dblclick на захвативший указатель элемент, и обработчик
        внутри заметки/поля не срабатывал никогда — заметки не редактировались */

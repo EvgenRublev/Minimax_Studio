@@ -1125,6 +1125,28 @@ input[type="checkbox"]:disabled {
 .board-shape--rounded { border-radius: var(--r-panel); }
 .board-shape--ellipse { border-radius: 50%; }
 .board-shape--empty { background: transparent; }
+/* (правка 1231) пустая рамка не имеет права накрывать то, что внутри неё:
+   раньше её квадратный bounding box лежал поверх всех объектов внутри, и клик
+   по картинке выделял рамку, а не картинку. Теперь указатель у фигуры снимается
+   целиком, а попасть можно только в штрих — широкий прозрачный контур поверх
+   самого штриха (тот же приём, что у стрелки выше). Ручки и панель элемента
+   остаются живыми. */
+.board-item--hollow { pointer-events: none; }
+.board-item--hollow .board-shape { pointer-events: none; }
+.board-shape__hit {
+  position: absolute;
+  inset: 0;
+  overflow: visible;
+  pointer-events: none;
+}
+.board-shape__hit rect,
+.board-shape__hit ellipse {
+  fill: none;
+  stroke: transparent;
+  pointer-events: stroke;
+  cursor: move;
+}
+.board-shape__hit--rounded rect { rx: var(--r-panel); ry: var(--r-panel); }
 /* (правка 1229) превью фигуры прямо во время протяжки: пунктир и лёгкая
    подложка, чтобы человек видел границы ещё до отпускания кнопки. Тон задаёт
    сам элемент (у превью нет корня `.board-item`, который обычно и ставит
@@ -1252,6 +1274,9 @@ input[type="checkbox"]:disabled {
   border-radius: 2px;
   background: var(--surface-2);
 }
+/* (правка 1231) у пустой рамки указатель снят со всего элемента, но ручки
+   ресайза обязаны остаться кликабельными */
+.board-item--hollow .board-handle { pointer-events: auto; }
 .board-handle--n { top: calc(-5px * var(--fx, 1)); left: 50%; margin-left: calc(-4.5px * var(--fx, 1)); cursor: ns-resize; }
 .board-handle--s { bottom: calc(-5px * var(--fx, 1)); left: 50%; margin-left: calc(-4.5px * var(--fx, 1)); cursor: ns-resize; }
 .board-handle--w { left: calc(-5px * var(--fx, 1)); top: 50%; margin-top: calc(-4.5px * var(--fx, 1)); cursor: ew-resize; }
@@ -1261,11 +1286,16 @@ input[type="checkbox"]:disabled {
 .board-handle--sw { bottom: calc(-5px * var(--fx, 1)); left: calc(-5px * var(--fx, 1)); cursor: nesw-resize; }
 .board-handle--se { bottom: calc(-5px * var(--fx, 1)); right: calc(-5px * var(--fx, 1)); cursor: nwse-resize; }
 
-/* ── плавающий тулбар элемента: контр-масштаб, чтобы остаться читаемым ── */
+/* ── плавающий тулбар элемента: контр-масштаб, чтобы остаться читаемым ──
+   (правка 1231) панель крепится НИЖНЕЙ кромкой к верхней границе объекта и
+   масштабируется относительно этой кромки (transform-origin: 0 100%), поэтому
+   она не налазит на объект ни при каком зуме: раньше отступ задавался числом
+   (`top: -34px`), и как только панель стала выше этого числа (степпер толщины,
+   правка 1229), она села поверх верхней границы фигуры. */
 .board-item-bar {
   position: absolute;
   left: 0;
-  top: -34px;
+  bottom: calc(100% + 6px * var(--fx, 1));
   display: flex;
   align-items: center;
   gap: 3px;

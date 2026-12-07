@@ -304,7 +304,13 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
 
   return (
     <div
-      className={cn('board-item', isArrow && 'board-item--arrow', selected && 'board-item--selected')}
+      className={cn(
+        'board-item',
+        isArrow && 'board-item--arrow',
+        // (правка 1231) пустая рамка не накрывает то, что внутри неё
+        item.type === 'shape' && !item.filled && 'board-item--hollow',
+        selected && 'board-item--selected',
+      )}
       style={{
         left: bounds.x,
         top: bounds.y,
@@ -333,7 +339,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       ) : item.type === 'text' ? (
         <TextBody item={item} textRef={textRef} editing={editing} setEditing={setEditing} />
       ) : item.type === 'shape' ? (
-        <ShapeBody item={item} />
+        <ShapeBody item={item} uiFx={uiFx} />
       ) : item.type === 'arrow' ? (
         <ArrowBody
           item={item}
@@ -354,7 +360,10 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       {showBar ? (
         <div
           className="board-item-bar"
-          style={{ top: -34 * uiFx, transform: `scale(${uiFx})` }}
+          /* (правка 1231) смещение задаёт CSS: панель прикреплена нижней кромкой
+             к верхней границе объекта, поэтому не налазит на неё ни при каком
+             зуме; здесь только контр-масштаб */
+          style={{ transform: `scale(${uiFx})` }}
         >
           {/* ручка перемещения: у заметки и текстового блока всё тело — поле
               ввода, поэтому их можно сдвинуть только за grip (или за полосу
@@ -599,17 +608,39 @@ function TextBody({
   )
 }
 
-function ShapeBody({ item }: { item: Extract<BoardItem, { type: 'shape' }> }) {
+function ShapeBody({ item, uiFx }: { item: Extract<BoardItem, { type: 'shape' }>; uiFx: number }) {
+  // (правка 1231) ширина полосы попадания: сам штрих, но не меньше ~11 экран px
+  // (uiFx уже переворачивает и зум мира, и CSS-zoom интерфейса)
+  const hit = Math.max(11 * uiFx, item.strokeWidth * 2)
   return (
-    <div
-      className={cn(
-        'board-shape',
-        item.shape === 'rounded' && 'board-shape--rounded',
-        item.shape === 'ellipse' && 'board-shape--ellipse',
-        !item.filled && 'board-shape--empty',
+    <>
+      <div
+        className={cn(
+          'board-shape',
+          item.shape === 'rounded' && 'board-shape--rounded',
+          item.shape === 'ellipse' && 'board-shape--ellipse',
+          !item.filled && 'board-shape--empty',
+        )}
+        style={{ borderWidth: item.strokeWidth }}
+      />
+      {/* незаполненная рамка: клик берётся только за штрих, interior проваливается
+          к объектам под ней (и к рамке выделения канваса) */}
+      {item.filled ? null : (
+        <svg
+          className={cn('board-shape__hit', item.shape === 'rounded' && 'board-shape__hit--rounded')}
+          width="100%"
+          height="100%"
+          aria-hidden="true"
+          focusable="false"
+        >
+          {item.shape === 'ellipse' ? (
+            <ellipse cx="50%" cy="50%" rx="50%" ry="50%" strokeWidth={hit} />
+          ) : (
+            <rect x="0" y="0" width="100%" height="100%" strokeWidth={hit} />
+          )}
+        </svg>
       )}
-      style={{ borderWidth: item.strokeWidth }}
-    />
+    </>
   )
 }
 
