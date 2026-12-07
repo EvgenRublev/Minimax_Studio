@@ -96,12 +96,15 @@ export const videoSubItems = (t: (key: string) => string) => [
 /**
  * (правка 1242) Полоса подвкладок «Видео» — живёт в верхней панели окна
  * (AppTopBar) вместо уехавшего вниз прогресса. Та же цветовая кодировка,
- * что у сайдбара: активная подвкладка — своим цветом режима и полоской снизу.
+ * что у сайдбара: активная подвкладка — своим цветом режима.
+ * (правка 1244) активная подвкладка помечена пилюлей с тонким контуром цвета
+ * режима, а не полоской под текстом: полоска ложилась на надпись и спорила с
+ * нижней кромкой шапки.
  */
 export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onChange: (sub: VideoSubType) => void }) {
   const { t } = useTranslation()
   return (
-    <nav className="flex h-full min-w-0 items-stretch gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Видео»')}>
+    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Видео»')}>
       {videoSubItems(t).map((item) => {
         const isActive = active === item.id
         const Icon = item.icon
@@ -112,20 +115,24 @@ export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onCha
             onClick={() => onChange(item.id)}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'relative flex shrink-0 items-center gap-2 rounded-t-md px-3 text-sm transition-colors',
-              isActive ? 'bg-[var(--surface-2)] text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
+              'relative flex shrink-0 items-center gap-2 rounded-[var(--r-ctl)] px-3 py-2 text-sm transition-colors',
+              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
             )}
+            /* (правка 1244) вместо полоски под текстом — тонкий контур цвета
+               режима вокруг активной пилюли: он не пересекает надпись и не
+               спорит с нижней кромкой шапки, а цветовой код вкладки (1197)
+               остаётся читаемым */
+            style={isActive ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${item.color} 40%, transparent)` } : undefined}
           >
-            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
-            <span className="truncate font-medium">{t(item.label)}</span>
             {isActive && (
               <motion.span
                 layoutId="video-sub-active"
-                className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full"
-                style={{ backgroundColor: item.color }}
+                className="absolute inset-0 -z-[1] rounded-[var(--r-ctl)] bg-[var(--surface-2)]"
                 transition={{ duration: 0.2, ease: 'easeInOut' }}
               />
             )}
+            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
+            <span className="truncate font-medium">{t(item.label)}</span>
           </button>
         )
       })}

@@ -106,7 +106,23 @@ function GenerationInfo() {
     return () => clearInterval(timer)
   }, [current?.startedAt, current?.createdAt, current])
 
-  if (!current) return null
+  if (!current) {
+    /* (правка 1247) Панель прогресса больше НЕ прячется, когда задачи нет:
+       строка остаётся на месте, и окно не прыгает на ~50 px в момент старта
+       и окончания прогона. В простое — спокойная подпись и пустой трек тем же
+       каркасом, что и рабочий вариант (та же высота). */
+    return (
+      <div className="min-w-0 flex-1">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-xs font-medium text-muted-foreground/70">{t('Генерации нет')}</span>
+          <span className="min-w-0 truncate text-[11px] text-muted-foreground/60">
+            {t('Полоса оживает, когда запускаешь видео, картинку, Refine, апскейл или любую другую задачу.')}
+          </span>
+        </div>
+        <Meter className="mt-1.5" pct={0} state="idle" label={t('Прогресс генерации')} />
+      </div>
+    )
+  }
   const pct = current.progressMax > 0
     ? Math.min(100, Math.round((current.progressValue / current.progressMax) * 100))
     : (live?.percent ?? 0)
@@ -212,8 +228,10 @@ export function AppTopBar({
 
       {/* Центр — (правка 1242) подвкладки раздела «Видео»; раньше здесь жил
           прогресс генерации, он уехал в AppBottomBar. На остальных разделах
-          центр пуст: у них своих подвкладок нет */}
-      <div className="flex min-w-0 flex-1 items-center">
+          центр пуст: у них своих подвкладок нет.
+          (правка 1246) полоса ЦЕНТРУЕТСЯ в свободном месте: раньше она
+          прижималась к блоку бренда и справа оставалась пустая дыра */}
+      <div className="flex min-w-0 flex-1 items-center justify-center">
         {activeTab === 'video' && videoSub && onVideoSub ? (
           <VideoSubTabs active={videoSub} onChange={onVideoSub} />
         ) : null}
@@ -229,17 +247,18 @@ export function AppTopBar({
 
 /**
  * (правка 1242) Нижняя панель: сводка текущей генерации с полосой прогресса —
- * то, что раньше занимало центр верхней панели. Показывается только пока есть
- * активная задача, иначе нижняя кромка окна свободна.
+ * то, что раньше занимало центр верхней панели.
+ * (правка 1247) Она ПОСТОЯННАЯ: не появляется и не исчезает, а живёт внизу
+ * всегда, показывая в простое пустой трек. Прыжки высоты окна при старте и
+ * finish прогона раздражали больше, чем пустая полоса.
  */
 export function AppBottomBar() {
-  const items = useGenQueue((s) => s.items)
-  const any = items.some(
-    (i) => i.status === 'running' || i.status === 'submitting' || i.status === 'queued',
-  )
-  if (!any) return null
   return (
-    <footer className="relative z-40 flex w-full shrink-0 items-center border-t border-border bg-[var(--surface-1)] px-4 py-2">
+    /* (правка 1245) снизу — отступ 16 px, а не 8: полоса прогресса упиралась
+       в нижнюю кромку окна и визуально сливалась с панелью задач Windows.
+       (правка 1247) панель стоит ВНУТРИ main, то есть начинается правее
+       сайдбара и тянется до правого края окна — под левыми вкладками её нет */
+    <footer className="relative z-40 flex w-full shrink-0 items-center border-t border-border bg-[var(--surface-1)] px-4 pt-2.5 pb-4">
       <GenerationInfo />
     </footer>
   )
