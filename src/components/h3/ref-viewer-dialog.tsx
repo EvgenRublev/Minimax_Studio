@@ -23,7 +23,7 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
 import { createPortal } from 'react-dom' // (правка 692) портал в body — без рамки, на весь экран
 import { motion, AnimatePresence } from 'framer-motion'
-import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon } from 'lucide-react'
+import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LayersIcon } from 'lucide-react'
 
 // (правка 908) Тип кропа вынесен в src/lib/crop.ts — он нужен и всем остальным
 // местам, где подключён кроп референсов. Ре-экспорт оставлен, чтобы существующие
@@ -430,6 +430,7 @@ export function RefViewerDialog({
   onVolumeChange,
   onCropChange,
   nav,
+  onSendToBoard,
 }: {
   data: RefViewerData | null
   onOpenChange: (v: boolean) => void
@@ -444,6 +445,10 @@ export function RefViewerDialog({
   /** (правка 1181) Листание списка картинок стрелками ←/→ и кнопками по краям
    *  (галерея «Изображений»). Без nav просмотр остаётся одиночным. */
   nav?: RefViewerNav
+  /** (правка 1239) «Отправить на Доску» — кнопка в шапке появляется только если
+   *  родитель может назвать файл (галерея «Изображений»). Просмотр референсов
+   *  из других вкладок её не получает: там показывать нечего. */
+  onSendToBoard?: () => void
 }) {
   const { t } = useTranslation() // (правка 955)
 
@@ -730,6 +735,18 @@ export function RefViewerDialog({
                 >
                   <DownloadIcon className="pointer-events-none w-4 h-4" />
                 </a>
+              )}
+              {/* (правка 1239) «На Доску» — только когда родитель назвал файл
+                  (галерея картинок); в просмотре референсов кнопки нет */}
+              {onSendToBoard && (
+                <button
+                  type="button"
+                  onClick={onSendToBoard}
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+                  title={t("Отправить на Доску")}
+                >
+                  <LayersIcon className="pointer-events-none w-4 h-4" />
+                </button>
               )}
               {/* (правка 895) Кнопка кропа — только для картинок, если родитель
                   умеет сохранять кроп, и пока не в режиме рамки. */}

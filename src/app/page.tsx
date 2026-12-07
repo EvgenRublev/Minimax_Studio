@@ -116,6 +116,8 @@ export default function Home() {
     const gotoFaceRefine = () => setActiveTab('face-refine')
     const gotoAssets = () => setActiveTab('assets') // (правка 1175)
     const gotoMontage = () => setActiveTab('montage') // (правка 720)
+    // (правка 1239) «Показать» в тосте «Отправлено на „Доску“»
+    const gotoBoard = () => setActiveTab('board')
     // (правка 442) «Открыть ассистента»: вкладки «Ассистент» больше нет —
     // переключаемся на вкладку нужного режима (generate/extend) и разворачиваем
     // правую панель. Стор модульный: панель примонтируется уже развёрнутой.
@@ -142,6 +144,7 @@ export default function Home() {
     window.addEventListener('h3:goto-face-refine', gotoFaceRefine)
     window.addEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
     window.addEventListener('h3:goto-montage', gotoMontage) // (правка 720)
+    window.addEventListener('h3:goto-board', gotoBoard) // (правка 1239)
     window.addEventListener('h3:open-assistant-panel', openAssistantPanel)
     return () => {
       window.removeEventListener('h3:goto-generate', gotoGenerate)
@@ -155,6 +158,7 @@ export default function Home() {
       window.removeEventListener('h3:goto-face-refine', gotoFaceRefine)
       window.removeEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
       window.removeEventListener('h3:goto-montage', gotoMontage) // (правка 720)
+      window.removeEventListener('h3:goto-board', gotoBoard) // (правка 1239)
       window.removeEventListener('h3:open-assistant-panel', openAssistantPanel)
     }
   }, [])

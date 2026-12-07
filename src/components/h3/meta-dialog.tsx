@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
-import { XIcon, InfoIcon, Loader2Icon, ImageIcon, FilmIcon, AudioLinesIcon, ArrowDownToLineIcon, RotateCcwIcon } from 'lucide-react'
+import { XIcon, InfoIcon, Loader2Icon, ImageIcon, FilmIcon, AudioLinesIcon, ArrowDownToLineIcon, RotateCcwIcon, LayersIcon } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -17,6 +17,8 @@ import { useGenStore } from '@/lib/gen-store'
 // (правка 1206) «В редактор» для картинки несёт промпт в стор «Изображений»
 import { usePhotoStore } from '@/lib/photo-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
+// (правка 1239) «На Доску» из окна метаданных
+import { addMediaToBoard } from '@/lib/board-send'
 import { RefViewerDialog, RefViewerData } from './ref-viewer-dialog'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -541,6 +543,21 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                       >
                         <RotateCcwIcon className="w-3 h-3" />
                         {' '}{t("Повторить")}
+                      </button>
+                      {/* (правка 1239) «На Доску» — окно метаданных открывается и
+                          из видеогалерей, и из «Изображений»; файл всегда в output/ */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = filePath.lastIndexOf('/')
+                          const subfolder = idx >= 0 ? filePath.slice(0, idx) : ''
+                          addMediaToBoard({ filename, subfolder, source: 'output' })
+                        }}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors"
+                        title={t("Положить карточку этой работы на «Доску»")}
+                      >
+                        <LayersIcon className="w-3 h-3" />
+                        {' '}{t("На Доску")}
                       </button>
                     </div>
                   </div>

@@ -953,5 +953,10 @@
   "Перегенерация завершена, но файл результата не найден": "Regeneration finished, but the result file was not found",
   "Работа появилась в галерее — перетащите её на доску.": "The work appeared in the gallery — drag it onto the board.",
   "Перегенерация не удалась": "Regeneration failed",
-  "Исходные файлы удалены из ComfyUI input/: {{p1}}. Без них это будет уже не тот кадр.": "The source files were deleted from ComfyUI input/: {{p1}}. Without them this would no longer be the same shot."
+  "Исходные файлы удалены из ComfyUI input/: {{p1}}. Без них это будет уже не тот кадр.": "The source files were deleted from ComfyUI input/: {{p1}}. Without them this would no longer be the same shot.",
+  "На Доску": "To Board",
+  "Отправить на Доску": "Send to Board",
+  "Отправить на Доску — карточка ляжет в центр вида": "Send to Board — the card lands in the center of the view",
+  "Положить карточку этой работы на «Доску»": "Put a card of this work on the Board",
+  "Отправлено на «Доску»": "Sent to the Board"
 }

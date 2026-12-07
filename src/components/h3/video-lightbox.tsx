@@ -30,6 +30,7 @@ import {
   VolumeXIcon,
   Maximize2Icon,
   Minimize2Icon,
+  LayersIcon, // (правка 1239) «На Доску»
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -44,6 +45,12 @@ interface VideoLightboxProps {
   initialIndex: number
   onClose: () => void
   onDelete?: (filename: string, subfolder: string) => void | Promise<void>
+  /**
+   * (правка 1239) «Отправить на Доску» — кнопка в шапке есть только если
+   * родитель умеет называть файлы галереи (видеогалереи). Просмотр референсов
+   * (ref-preview-thumb) колбэк не передаёт: референс — вход, а не работа.
+   */
+  onSendToBoard?: (file: VideoFile) => void
 }
 
 /** (правка 256) Громкость/мьют лайтбокса — в localStorage: жалоба с YouTube
@@ -57,7 +64,7 @@ function readStoredVolume(): number {
   return Number.isFinite(n) && n >= 0 && n <= 1 ? n : 0.7
 }
 
-export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoLightboxProps) {
+export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendToBoard }: VideoLightboxProps) {
   const { t } = useTranslation() // (правка 955)
 
   const [index, setIndex] = useState(initialIndex)
@@ -455,6 +462,18 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete }: VideoL
             >
               <DownloadIcon className="pointer-events-none w-4 h-4" />
             </a>
+            {/* (правка 1239) «На Доску» — есть только в галереях (родитель передал
+                колбэк); в просмотре референсов кнопки нет */}
+            {onSendToBoard && file && (
+              <button
+                type="button"
+                onClick={(e) => { e.stopPropagation(); onSendToBoard(file) }}
+                className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-white/10 text-white transition-colors hover:bg-white/20"
+                title={t("Отправить на Доску")}
+              >
+                <LayersIcon className="pointer-events-none w-4 h-4" />
+              </button>
+            )}
             {/* Delete */}
             {onDelete && (
               showDeleteConfirm ? (

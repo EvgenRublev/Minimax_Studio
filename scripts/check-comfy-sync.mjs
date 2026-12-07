@@ -1828,8 +1828,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/board-item-bar__grip/.test(itemSrc) && /className="board-item-bar"(?!\s+data-nogesture)/.test(itemSrc),
       'board-item: у бара есть ручка перемещения, а сам бар не помечен data-nogesture целиком')
 
-    expect(/st\.container\.w \* START_SHARE/.test(read('src/components/h3/board-view.tsx'))
-      && /ratio = ph\.height \/ ph\.width/.test(read('src/components/h3/board-view.tsx')),
+    // (правка 1239) расчёт переехал в общий board-send.ts — проверяем там
+    expect(/st\.container\.w \* START_SHARE/.test(read('src/lib/board-send.ts'))
+      && /ratio = ph\.height \/ ph\.width/.test(read('src/lib/board-send.ts')),
       'board: размер карточки считается от текущего вида и настоящих пикселей картинки, а не константой')
 
     expect(/closest\('\.board-item'\)\) return/.test(canvasSrc),
@@ -2097,6 +2098,43 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       const viewSrc = strip(read('src/components/h3/board-view.tsx'))
       expect(/Ctrl\+C\/X\/V — копировать\/вырезать\/вставить/.test(viewSrc),
         'board-view: подсказка внизу доски перечисляет новые клавиши')
+    }
+
+    /* ── правка 1239: «Отправить на Доску» из галерей и просмотров ──
+       Одна общая функция (src/lib/board-send.ts) для всех точек: приём на
+       самой доске и отправка из видеогалереи, «Изображений», лайтбокса видео,
+       полноэкранного просмотра картинки и окна метаданных. Если точка
+       разъедется с хелпером — карточка в одном месте встала бы не по правилам
+       (размер/пропорция/каскад), а тост «Показать» повёл бы в никуда. */
+    {
+      const send = read('src/lib/board-send.ts')
+      expect(/export function addMediaToBoard/.test(send)
+        && /START_SHARE/.test(send) && /cascade/.test(send)
+        && /h3:goto-board/.test(send),
+        'board-send: общая отправка на доску (размер от вида, каскад, тост с переходом)')
+      const boardViewSrc = read('src/components/h3/board-view.tsx')
+      expect(/addMediaToBoard\(media, at, \{ silent: true \}\)/.test(boardViewSrc)
+        && !/START_MIN_W = /.test(boardViewSrc),
+        'board-view: приём на доске делегирует общему хелперу (константы не дублируются)')
+      const page1239 = read('src/app/page.tsx')
+      expect(/h3:goto-board/.test(page1239) && /gotoBoard/.test(page1239),
+        'page: событие h3:goto-board подключено (кнопка «Показать» в тосте)')
+      const gridSrc = read('src/components/h3/video-gallery-grid.tsx')
+      expect(/На Доску/.test(gridSrc) && /addMediaToBoard\(\{ filename: file\.filename/.test(gridSrc)
+        && /onSendToBoard=/.test(gridSrc),
+        'video-gallery-grid: пункт меню «На Доску» и кнопка в лайтбоксе видео')
+      const photoSrc = read('src/components/h3/photo-view.tsx')
+      expect(/title=\{tt\('Отправить на Доску'\)\}/.test(photoSrc) && /onSendToBoard=/.test(photoSrc),
+        'photo-view: «На Доску» на карточке и в полноэкранном просмотре картинки')
+      const lb = read('src/components/h3/video-lightbox.tsx')
+      expect(/onSendToBoard\?: \(file: VideoFile\) => void/.test(lb) && /\{onSendToBoard && file && \(/.test(lb),
+        'video-lightbox: кнопка только когда родитель передаёт колбэк (рефы без кнопки)')
+      const rv = read('src/components/h3/ref-viewer-dialog.tsx')
+      expect(/onSendToBoard\?: \(\) => void/.test(rv) && /\{onSendToBoard && \(/.test(rv),
+        'ref-viewer-dialog: та же условная кнопка для просмотрщика картинок')
+      const md = read('src/components/h3/meta-dialog.tsx')
+      expect(/addMediaToBoard\(\{ filename, subfolder, source: 'output' \}\)/.test(md),
+        'meta-dialog: «На Доску» из окна метаданных')
     }
   }
   // (правка 1224) во вкладке «О программе» настройках сначала сама программа,

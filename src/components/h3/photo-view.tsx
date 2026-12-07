@@ -29,6 +29,7 @@ import {
   DownloadIcon,
   ImageIcon,
   InfoIcon,
+  LayersIcon, // (правка 1239) «На Доску»
   PencilIcon,
   RotateCcwIcon,
   SparklesIcon,
@@ -72,6 +73,8 @@ import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, photoPath, type PhotoFi
 // точка восстановления, что у видео: restoreFromMeta сам узнаёт photo-сайдкар
 import { MetaDialog } from './meta-dialog'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
+// (правка 1239) «На Доску» — общий экшен со всей студией
+import { addMediaToBoard } from '@/lib/board-send'
 // (правка 1198) кроп референсов теперь делает общий <RefCard> → src/lib/crop
 // здесь нужен только адрес превью из input/
 import { comfyInputUrl } from '@/lib/crop'
@@ -1071,6 +1074,16 @@ export function PhotoView() {
                   >
                     <RotateCcwIcon className="h-3.5 w-3.5" />
                   </button>
+                  {/* (правка 1239) «На Доску» — та же отправка, что в меню
+                      карточки видеогалереи: карточка доски ссылается на файл */}
+                  <button
+                    type="button"
+                    title={tt('Отправить на Доску')}
+                    onClick={() => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime })}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
+                  >
+                    <LayersIcon className="h-3.5 w-3.5" />
+                  </button>
                   {/* (правка 1181) «Скачать» — файла в галерее раньше нельзя
                       было получить вообще: оставался только экран просмотра. */}
                   <a
@@ -1127,6 +1140,13 @@ export function PhotoView() {
               total: visiblePhotos.length,
               onPrev: () => stepPhoto(-1),
               onNext: () => stepPhoto(1),
+            }
+          : undefined}
+        // (правка 1239) «На Доску» из полноэкранного просмотра картинки
+        onSendToBoard={viewer && viewer.photoIndex != null
+          ? () => {
+              const f = visiblePhotos[viewer.photoIndex as number]
+              if (f) addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime })
             }
           : undefined}
       />

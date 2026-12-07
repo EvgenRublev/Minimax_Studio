@@ -28,25 +28,16 @@ import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
 import { ViewHeader } from '@/components/h3/kit/view'
 import { type BoardPoint } from '@/lib/board-geometry'
-import { usePhotoGallery } from '@/lib/photo-store'
 import { mediaKindOf } from './board/board-media'
+import { addMediaToBoard } from '@/lib/board-send'
 import { useBoardStore, type BoardMediaRef } from '@/lib/board-store'
 import { uploadInputFile } from '@/lib/upload'
 import { BoardCanvas } from './board/board-canvas'
 import { BoardRail } from './board/board-rail'
 import { BoardToolbar } from './board/board-toolbar'
 
-/** Стартовый размер карточки считается ОТ ВИДА, а не константой: 42 % ширины
- *  холста с поправкой на текущий зум (в world-px), в границах 320–1100.
- *  Пропорция картинки — из её настоящих пикселей, если они уже известны
- *  (галерея картинок отдаёт width/height), иначе — из загрузки файла. */
-const START_MIN_W = 320
-const START_MAX_W = 1100
-const START_SHARE = 0.42
-
 export function BoardView() {
   const { t: tt } = useTranslation()
-  const addItem = useBoardStore((s) => s.addItem)
   const container = useBoardStore((s) => s.container)
   const viewport = useBoardStore((s) => s.viewport)
   const items = useBoardStore((s) => s.items)
@@ -67,42 +58,13 @@ export function BoardView() {
   }, [container.w, container.h])
 
   const addMedia = useCallback(
+    // (правка 1239) приём на доске и «Отправить на доску» из галерей — одна и та
+    // же функция (src/lib/board-send.ts), иначе две копии разъедутся по размеру,
+    // пропорции и каскаду. Здесь тихо: пользователь уже смотрит на доску.
     (media: BoardMediaRef, at?: BoardPoint) => {
-      const kind = mediaKindOf(media.filename) ?? 'image'
-      const st = useBoardStore.getState()
-      const zoom = st.viewport.zoom > 0 ? st.viewport.zoom : 1
-      let ratio = kind === 'video' ? 9 / 16 : 1
-      if (kind === 'image') {
-        const ph = usePhotoGallery
-          .getState()
-          .photos.find((p) => p.filename === media.filename && (p.subfolder || '') === (media.subfolder || ''))
-        if (ph && ph.width && ph.height) ratio = ph.height / ph.width
-      }
-      // размер — от текущего вида, иначе на 2K карточка выглядит визиткой
-      const w = Math.round(Math.min(START_MAX_W, Math.max(START_MIN_W, (st.container.w * START_SHARE) / zoom)))
-      const size = { width: w, height: Math.round(w * ratio) }
-      // каскад: несколько добавлений подряд не должны ложиться одна на другую
-      const cascade = (Object.keys(st.items).length % 4) * 28
-      const pos = at
-        ? { x: Math.round(at.x - size.width / 2), y: Math.round(at.y - size.height / 2) }
-        : {
-            // в центр текущего вида
-            x: Math.round((st.container.w / 2 - st.viewport.x) / zoom - size.width / 2 + cascade),
-            y: Math.round((st.container.h / 2 - st.viewport.y) / zoom - size.height / 2 + cascade),
-          }
-      addItem({
-        type: kind,
-        media,
-        x: pos.x,
-        y: pos.y,
-        width: size.width,
-        height: size.height,
-        label: media.filename.replace(/\.[a-z0-9]+$/i, ''),
-      })
+      addMediaToBoard(media, at, { silent: true })
     },
-    // состояние читаем через getState: карточка должна считаться от ВИДА на
-    // момент добавления, а не от snapshot-а замыкания
-    [addItem],
+    [],
   )
 
   /** Файлы из Проводника: грузим в ComfyUI input/ и кладём на доску в точку drop'а. */

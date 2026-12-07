@@ -30,6 +30,7 @@ import {
   ArrowLeftRightIcon,
   XIcon,
   StarIcon,
+  LayersIcon, // (правка 1239) «На Доску»
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 // (правка 1197) каркас: пилюля-бейдж и единый цветовой код вкладок
@@ -53,6 +54,8 @@ import { RefPreviewThumb } from './ref-preview-thumb'
 import { useGenDurations, formatDuration, formatSeconds } from '@/lib/gen-duration-store'
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
+// (правка 1239) «На Доску» — общий с приёмом на самой доске экшен
+import { addMediaToBoard } from '@/lib/board-send'
 import { useUpscaleTarget } from '@/lib/upscale-target-store'
 // (правка 1193) режимы размера превью — общий модуль с галереей картинок
 import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
@@ -766,7 +769,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                   const _btn = actionBtnRefs.current[index]!
                   const _rect = _btn.getBoundingClientRect()
                   const _MENU_W = 224 // 14rem
-                  const _MENU_H = 560 // запас: реальный рост ~470px, кламп влезает
+                  const _MENU_H = 600 // запас: реальный рост ~500px + пункт «На Доску» (правка 1239)
                   const _top = Math.max(4, Math.min(_rect.bottom + 4, window.innerHeight - _MENU_H - 4))
                   // Меню занимает [left .. left+_MENU_W]; правый край = правый край кнопки.
                   let _left = _rect.right - _MENU_W
@@ -811,6 +814,19 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                     >
                       <InfoIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
                       {' '}{tt("Метаданные")}
+                    </button>
+                    {/* (правка 1239) «На Доску» — карточка доски ссылается на этот
+                        же файл; перейти к ней можно кнопкой «Показать» в тосте */}
+                    <button
+                      onClick={() => {
+                        addMediaToBoard({ filename: file.filename, subfolder: file.subfolder || '', source: 'output', mtime: file.mtime })
+                        setActionsOpenIndex(null)
+                      }}
+                      title={tt("Отправить на Доску — карточка ляжет в центр вида")}
+                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+                    >
+                      <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
+                      {' '}{tt("На Доску")}
                     </button>
                     <button
                       onClick={() => {
@@ -1016,6 +1032,13 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
           initialIndex={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
           onDelete={onDeleteFile ? (filename, subfolder) => handleDelete(filename, subfolder) : undefined}
+          // (правка 1239) «На Доску» прямо из полноэкранного просмотра
+          onSendToBoard={(f) => addMediaToBoard({
+            filename: f.filename,
+            subfolder: f.subfolder || '',
+            source: 'output',
+            mtime: shownFiles.find((x) => x.filename === f.filename && (x.subfolder || '') === (f.subfolder || ''))?.mtime,
+          })}
         />
       )}
 
