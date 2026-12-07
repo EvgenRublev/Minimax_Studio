@@ -23,6 +23,17 @@
 import fs from 'fs'
 import path from 'path'
 import { getAppConfig } from './app-config'
+// (правка 1230) очистка библиотеки ассетов и потолок «создаётся» — в чистом
+// модуле refmod-purge.ts (его импортирует и регресс-тест). Здесь — обёртки над
+// путями ЭТОЙ машины.
+import {
+  buildingAlive,
+  isPendingPurge,
+  purgeDir as purgeRefModDir,
+  readPendingPurge as readPendingPurgeAt,
+  retryPurge as retryPurgeAt,
+  writePendingPurge as writePendingPurgeAt,
+} from './refmod-purge'
 
 /** Тип ассета — три пользовательских категории (не путать с concept_type пака). */
 export type AssetKind = 'person' | 'location' | 'object'
@@ -108,6 +119,12 @@ interface IndexEntry {
   createdAt?: number
   /** Помечено при старте джоба создания; снимается, когда файл появился. */
   building?: boolean
+  /**
+   * (правка 1230) Момент, когда ассет встал в статус «создаётся». По нему
+   * судим, что джоб мёртв: перезапуск ComfyUI или сброс обрывает прогон, файла
+   * на диске не будет, а карточка-пустышка останется навсегда.
+   */
+  buildingAt?: number
   copies?: number
   /** (правка 1204) рецепт сборки — см. AssetRecipe */
   recipe?: AssetRecipe
@@ -395,6 +412,8 @@ function liveInputFile(name: unknown): string {
 export function listRefMods(): RefModAsset[] {
   const dir = refmodsDir()
   const files = walkRefmodFiles(dir)
+  // (правка 1230) файлы, помеченные полным сбросом к удалению
+  const pendingPurged = readPendingPurgeAt(pendingPurgeFile())
   const index = new Map(readIndex().map((e) => [e.id, e]))
   const out: RefModAsset[] = []
 
@@ -421,6 +440,9 @@ export function listRefMods(): RefModAsset[] {
     const abs = path.join(dir, relPath)
     let st: fs.Stats
     try { st = fs.statSync(abs) } catch { continue }
+    // (правка 1230) файл уже помечен сбросом к удалению, но ядро его держит:
+    // карточку показывать нельзя, иначе после «полного сброса» остаются пустые
+    if (isPendingPurge(pendingPurged, relPath, st.mtimeMs)) continue
     const meta = readRefmodMeta(abs)
     const entry = index.get(id)
     // (правка 1180) пара «показываемый файл / оригинал до кропа» проверяется на
@@ -459,6 +481,11 @@ export function listRefMods(): RefModAsset[] {
   for (const entry of index.values()) {
     if (out.some((a) => a.id === entry.id)) continue
     if (!entry.building) continue // осиротевшая запись без файла — чистим ниже
+    // (правка 1230) «Создаётся» живёт ровно столько, сколько может идти
+    // извлечение: если прогон убило перезапуском ComfyUI или сбросом, файл на
+    // диск не придёт никогда, а карточка-пустышка стояла бы вечно. Потолок и
+    // его расчёт — buildingAlive() в src/lib/refmod-purge.ts.
+    if (!buildingAlive(entry.buildingAt ?? entry.createdAt)) continue
     const buildingRecipeSplit = splitRecipe(entry.recipe)
     out.push({
       id: entry.id,
@@ -491,11 +518,63 @@ export function listRefMods(): RefModAsset[] {
 
   // (аналог правки 89 для LoRA) мусорные записи индекса, у которых нет ни файла,
   // ни статуса «создаётся», не копим.
+  // (правка 1230) файл, помеченный сбросом к удалению, — НЕ повод терять его
+  // запись индекса: карточка скрыта, а метаданные ещё могут пригодиться, пока
+  // файл не доудалён.
   const live = new Set(out.map((a) => a.id))
-  const pruned = readIndex().filter((e) => live.has(e.id))
+  const hidden = new Set<string>()
+  for (const rel of files) {
+    try {
+      if (isPendingPurge(pendingPurged, rel, fs.statSync(path.join(dir, rel)).mtimeMs)) {
+        hidden.add(rel.replace(/\.safetensors$/i, ''))
+      }
+    } catch { /* файл исчез между обходами — пусть записью распорядится позже */ }
+  }
+  const pruned = readIndex().filter((e) => live.has(e.id) || hidden.has(e.id))
   if (pruned.length !== index.size) writeIndex(pruned)
 
   return out.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * (правка 1230) Полная очистка библиотеки ассетов.
+ *
+ * Вся механика — в чистом модуле src/lib/refmod-purge.ts (там каталог, очередь
+ * дозачистки и потолок статуса «создаётся»); здесь только пути ЭТОЙ машины,
+ * которые берутся из config.ini. Причина, почему сброс обязан чистить и
+ * ассеты, и почему их приходится доудалять на следующем старте, описана там.
+ * ──────────────────────────────────────────────────────────────────────── */
+
+function pendingPurgeFile(): string {
+  return path.join(process.cwd(), 'data', 'refmods-pending-purge.json')
+}
+
+/** Сбрасывает индекс ассетов и чистит models/refmods. */
+export function purgeRefModLibrary(): { deleted: number; failed: string[] } {
+  let deleted = 0
+  for (const f of [indexFile(), `${indexFile()}.tmp`, pendingPurgeFile()]) {
+    try {
+      if (fs.existsSync(f)) {
+        fs.rmSync(f, { force: true })
+        deleted++
+      }
+    } catch { /* не удалось — пусть хотя бы очередь перепишется ниже */ }
+  }
+  const failed = purgeRefModDir(refmodsDir())
+  if (failed.length) {
+    const rows = readPendingPurgeAt(pendingPurgeFile())
+    for (const r of failed) rows.set(r.file, r.mtimeMs)
+    writePendingPurgeAt(pendingPurgeFile(), rows)
+  }
+  return { deleted, failed: failed.map((r) => r.file) }
+}
+
+/**
+ * (правка 1230) Дозачистка того, что не отдалось при сбросе. Вызывается на
+ * старте сервера: ComfyUI ещё не поднят, поэтому файлы свободны.
+ */
+export function retryPendingRefModPurge(): { deleted: number; left: number } {
+  return retryPurgeAt(pendingPurgeFile(), refmodsDir())
 }
 
 /** Удаляет файл ассета (+ превью и запись индекса). */

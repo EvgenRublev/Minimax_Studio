@@ -6,6 +6,7 @@ import { resetLorasToDefaults } from '@/lib/loras-config'
 import { writeExtraModelPathsYaml } from '@/lib/extra-model-paths'
 import { clearInflight } from '@/lib/inflight-journal'
 import { clearAllMirrors } from '@/lib/settings-mirror' // (правка 804)
+import { purgeRefModLibrary } from '@/lib/refmod-config' // (правка 1230)
 import { stopLlm } from '@/lib/llm-runner'
 import { stopStt } from '@/lib/stt-runner'
 import { st } from '@/lib/i18n/server'
@@ -22,6 +23,9 @@ export const dynamic = 'force-dynamic'
  *   • data/chat-attachments  — вложения чатов ассистента
  *   • data/upscale-*         — входы/выходы апскейла
  *   • upscale/outputs|jobs|logs — результаты и журналы апскейла
+ *   • ComfyUI/models/refmods + data/refmods.json — библиотека «Ассетов»
+ *     (правка 1230): сами ассеты студия создаёт из загрузок пользователя,
+ *     а превью живут в input/
  *   • .local-input           — офлайн-загрузки
  *   • data/assistant-chats.json, data/inflight-generate.json — чаты и журнал задач
  *   • ComfyUI/user         — логи ComfyUI (содержат промпты), comfyui.db,
@@ -34,7 +38,9 @@ export const dynamic = 'force-dynamic'
  *
  * Сами каталоги сохраняются (удаляется только содержимое), поэтому
  * ComfyUI и приложение продолжают работать без переустановки.
- * Модели, custom_nodes и код программы НЕ трогаются.
+ * Модели, custom_nodes и код программы НЕ трогаются — кроме models/refmods:
+ * это не скачанные модели, а RefMod-кодировки, которые студия собрала из
+ * загрузок пользователя (правка 1230).
  *
  * Клиентская часть (localStorage, Zustand-сторы, очередь ComfyUI)
  * очищается в settings-dialog.tsx.
@@ -117,6 +123,26 @@ async function removeFile(file: string): Promise<number> {
   }
 }
 
+/**
+ * (правка 1230) Просим ComfyUI выгрузить модели ПОЗДНО: загруженный RefMod
+ * ядро держит как mmap-секцию, и такой файл Windows не отдаёт на удаление.
+ * Отказ не фатален — purgeRefModLibrary кладёт незакрытые файлы в очередь
+ * дозачистки, а её поднимает src/instrumentation.ts на следующем старте.
+ */
+async function releaseComfyModels(): Promise<void> {
+  const url = (process.env.COMFY_URL || 'http://127.0.0.1:8188').replace(/\/+$/, '')
+  try {
+    await fetch(`${url}/free`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+      signal: AbortSignal.timeout(8_000),
+    })
+    // /free асинхронен на стороне ComfyUI: даю ему секунду отпустить файлы
+    await new Promise((r) => setTimeout(r, 1000))
+  } catch { /* ComfyUI не запущен — держать нечего */ }
+}
+
 export async function POST(req: Request) {
 
   // (правка 926) Вторая линия защиты от «drive-by» сброса (первая — CSRF-guard
@@ -187,6 +213,27 @@ export async function POST(req: Request) {
     warnings.push(
       `ComfyUI/user (заняты работающим ComfyUI, обнулятся после перезапуска): ${user.failed.join(', ')}`,
     )
+  }
+
+  // 2.6) (правка 1230) Библиотека «Ассетов» (RefMod): сами .safetensors и наш
+  //      индекс data/refmods.json. Без этого шага после сброса оставались
+  //      ПУСТЫЕ карточки: превью ассета живёт в input/ (её чистит шаг 2), а
+  //      файл ассета и запись индекса — нет; описания и типа такой карточка
+  //      тоже не несёт. Загруженный ассет ComfyUI держит как mmap-секцию,
+  //      поэтому сначала просим /free, а что не отдалось — уходит в очередь
+  //      дозачистки; её поднимает retryPendingRefModPurge на следующем старте.
+  await releaseComfyModels()
+  try {
+    const assets = purgeRefModLibrary()
+    deleted += assets.deleted
+    details['ComfyUI/models/refmods'] = assets.deleted
+    if (assets.failed.length) {
+      warnings.push(
+        `Ассеты (файлы заняты работающим ComfyUI, удалятся после перезапуска программы): ${assets.failed.join(', ')}`,
+      )
+    }
+  } catch (e) {
+    errors.push(`Ассеты: ${e instanceof Error ? e.message : String(e)}`)
   }
 
   // 3) Файлы с пользовательскими данными.

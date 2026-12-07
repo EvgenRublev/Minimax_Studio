@@ -190,6 +190,9 @@ export async function POST(req: NextRequest) {
     // отредактировать и пересобрать
     recipe,
     building: !rebuildId,
+    // (правка 1230) метка старта «создаётся»: по ней listRefMods снимает
+    // статус у джоба, который был убит и никогда не доедет до диска
+    buildingAt: Date.now(),
     createdAt: previous?.createdAt ?? Date.now(),
   })
 

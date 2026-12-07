@@ -3045,6 +3045,118 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'make-test-update-zip.mjs: data/ запрещён в тестовом архиве')
 }
 
+// ── 14.6) (правка 1230) полный сброс чистит библиотеку «Ассетов» ──
+// Жалоба: после «Сбросить всё» во вкладке «Ассеты» оставались карточки, да ещё
+// пустые. Причина: /api/reset/full вычищал ComfyUI/input (там живут превью
+// ассетов), но не трогал ни сами .safetensors в models/refmods, ни индекс
+// data/refmods.json. Карточка без превью = пустой плитка; а запись со статусом
+// «создаётся» от оборванного джоба не исчезала вовсе, потому что файла на диске
+// так и не случилось.
+{
+  const resetSrc = read('src/app/api/reset/full/route.ts')
+  expect(/import \{ purgeRefModLibrary \} from '@\/lib\/refmod-config'/.test(resetSrc),
+    'сброс: роут импортирует очистку библиотеки ассетов')
+  expect(/await releaseComfyModels\(\)[\s\S]{0,600}purgeRefModLibrary\(\)/.test(resetSrc),
+    'сброс: модели ComfyUI выгружены ПЕРЕД удалением RefMod-файлов')
+  expect(/unload_models: true/.test(resetSrc) && /free_memory: true/.test(resetSrc),
+    'сброс: ядру послан /free (иначе загруженный RefMod держит файл как mmap)')
+  expect(/details\['ComfyUI\/models\/refmods'\]/.test(resetSrc),
+    'сброс: сколько ассетов удалено попадает в отчёт')
+  expect(/Ассеты[\s\S]{0,160}перезапуска/.test(resetSrc),
+    'сброс: занятые ассеты — предупреждение с объяснением, а не молчание')
+
+  const cfgSrc = read('src/lib/refmod-config.ts')
+  const purgeSrc = read('src/lib/refmod-purge.ts')
+  expect(/^import \{[\s\S]{0,400}\} from '\.\/refmod-purge'/m.test(cfgSrc),
+    'refmod-config: очистка вынесена в чистый src/lib/refmod-purge.ts')
+  expect(/export function purgeRefModLibrary\(/.test(cfgSrc)
+    && /export function retryPendingRefModPurge\(/.test(cfgSrc),
+    'refmod-config: публичные очистка библиотеки и дозачистка очереди')
+  expect(/indexFile\(\), `\$\{indexFile\(\)\}\.tmp`, pendingPurgeFile\(\)/.test(cfgSrc),
+    'refmod-config: при сбросе снимаются индекс ассетов, его .tmp и старая очередь')
+  expect(/isPendingPurge\(pendingPurged, relPath, st\.mtimeMs\)/.test(cfgSrc),
+    'refmod-config: помеченный сбросом файл не показывается карточкой')
+  expect(/live\.has\(e\.id\) \|\| hidden\.has\(e\.id\)/.test(cfgSrc),
+    'refmod-config: запись индекса скрытого сбросом файла не выбрасывается, пока файл не доудалён')
+  expect(/if \(!buildingAlive\(entry\.buildingAt \?\? entry\.createdAt\)\) continue/.test(cfgSrc),
+    'refmod-config: зависший статус «создаётся» больше не вечен')
+  expect(/buildingAt: Date\.now\(\)/.test(read('src/app/api/refmods/create/route.ts')),
+    'refmod: старт «создаётся» помечается временем в индексе')
+
+  const instr = read('src/instrumentation.ts')
+  expect(/retryPendingRefModPurge\(\)/.test(instr),
+    'startup: очередь дозачистки RefMod поднимается на старте сервера')
+  const zipMust = read('scripts/make-test-update-zip.mjs')
+  expect(/'src\/app\/api\/reset\/full\/route\.ts'/.test(zipMust) && /'src\/instrumentation\.ts'/.test(zipMust),
+    'make-test-update-zip.mjs: роут сброса и стартап-хук обязаны доезжать в апдейте')
+  expect(/'data\/refmods-pending-purge\.json',/.test(zipMust)
+    && /^\/data\/refmods-pending-purge\.json$/m.test(read('.gitignore')),
+    'очередь дозачистки RefMod не ездит в апдейт-зипе и не попадает в git')
+
+  // поведенческая часть: очистка каталога, очередь и её границы
+  const tmp = mkdtempSync(join(tmpdir(), 'refmod-purge-'))
+  try {
+    const pm = await import('../src/lib/refmod-purge.ts')
+    const dir = join(tmp, 'refmods')
+    mkdirSync(join(dir, 'sub'), { recursive: true })
+    writeFileSync(join(dir, 'a.safetensors'), 'A')
+    writeFileSync(join(dir, 'sub', 'b.safetensors'), 'B')
+    writeFileSync(join(dir, 'sub', 'deep.txt'), 'C')
+    const failed = pm.purgeDir(dir)
+    expect(failed.length === 0, `refmod purge: не отдались файлы ${JSON.stringify(failed)}`)
+    expect(existsSync(dir) && readdirSync(dir).length === 0,
+      'refmod purge: содержимое models/refmods вычищено, сам каталог жив (его ждёт пак)')
+    expect(pm.purgeDir(join(tmp, 'нет-такой-папки')).length === 0,
+      'refmod purge: отсутствующий каталог — не ошибка (RefMod-пака может не быть)')
+
+    const pf = join(tmp, 'pending.json')
+    writeFileSync(join(dir, 'busy.safetensors'), 'X')
+    pm.writePendingPurge(pf, new Map([['busy.safetensors', 0]]))
+    const r1 = pm.retryPurge(pf, dir)
+    expect(r1.deleted === 1 && r1.left === 0 && !existsSync(pf),
+      `refmod purge: очередь закрывается сама (${JSON.stringify(r1)})`)
+
+    // путь из очереди обязан оставаться внутри models/refmods
+    writeFileSync(join(tmp, 'outside.txt'), 'NO')
+    writeFileSync(pf, JSON.stringify([{ file: '../outside.txt', mtimeMs: 0 }]))
+    const r2 = pm.retryPurge(pf, dir)
+    expect(r2.deleted === 0 && existsSync(join(tmp, 'outside.txt')),
+      'refmod purge: очередь не имеет права выходить за пределы models/refmods')
+
+    // ассет создали заново под тем же именем — чужой файл не трогаем
+    writeFileSync(join(dir, 'new.safetensors'), 'N')
+    const fresh = statSync(join(dir, 'new.safetensors')).mtimeMs
+    writeFileSync(pf, JSON.stringify([{ file: 'new.safetensors', mtimeMs: fresh + 99999 }]))
+    const r3 = pm.retryPurge(pf, dir)
+    expect(r3.deleted === 0 && existsSync(join(dir, 'new.safetensors')),
+      'refmod purge: перезаписанный ассет (другой mtime) остаётся в покое')
+
+    // BOM и битое содержимое очередь не должны превращать в вечный мусор
+    writeFileSync(join(dir, 'bom.safetensors'), 'B')
+    writeFileSync(pf, '\uFEFF' + JSON.stringify([{ file: 'bom.safetensors', mtimeMs: 0 }]), 'utf-8')
+    const rb = pm.retryPurge(pf, dir)
+    expect(rb.deleted === 1 && !existsSync(pf) && !existsSync(join(dir, 'bom.safetensors')),
+      `refmod purge: очередь с BOM разбирается и доучищается (${JSON.stringify(rb)})`)
+    writeFileSync(pf, '   {не JSON', 'utf-8')
+    pm.retryPurge(pf, dir)
+    expect(!existsSync(pf), 'refmod purge: битую очередь снимаем, а не перечитываем на каждом старте')
+
+    // TTL статуса «создаётся»
+    expect(pm.buildingAlive(Date.now()) && !pm.buildingAlive(Date.now() - 7 * 3600 * 1000),
+      `refmod purge: «создаётся» живой сейчас и мёртв через 7 ч (потолок ${pm.BUILDING_TTL_MS} мс)`)
+    expect(!pm.buildingAlive(undefined) && !pm.buildingAlive(0),
+      'refmod purge: запись без метки старта считается мёртвой (чистим наследие старых версий)')
+    expect(pm.isPendingPurge(new Map([['x.s', 10]]), 'x.s', 10)
+      && !pm.isPendingPurge(new Map([['x.s', 10]]), 'x.s', 20)
+      && pm.isPendingPurge(new Map([['x.s', 0]]), 'x.s', 7),
+      'refmod purge: пометка «к удалению» сверяется по mtime')
+  } catch (e) {
+    expect(false, `refmod purge: src/lib/refmod-purge.ts не импортируется — ${e instanceof Error ? e.message : e}`)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+}
+
 // ── 15) мост Electron ↔ рендерер и «Сохранить стоп-кадр» (правка 1178) ──
 {
   const mainSrc = read('electron/main.js')

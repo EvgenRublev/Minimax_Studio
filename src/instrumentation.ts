@@ -15,4 +15,16 @@ export async function register() {
   } catch (e) {
     console.error('[startup] extra_model_paths.yaml:', e instanceof Error ? e.message : e)
   }
+  // (правка 1230) Полный сброс не смог удалить RefMod-файлы, которые держал
+  // загруженный ComfyUI. Сейчас ядро ещё не поднято — самое время дозачистить
+  // очередь, иначе во вкладке «Ассеты» снова встанут пустые карточки.
+  try {
+    const { retryPendingRefModPurge } = await import('./lib/refmod-config')
+    const r = retryPendingRefModPurge()
+    if (r.deleted || r.left) {
+      console.log(`[startup] refmods purge: удалено ${r.deleted}, занято ещё ${r.left}`)
+    }
+  } catch (e) {
+    console.error('[startup] refmods purge:', e instanceof Error ? e.message : e)
+  }
 }

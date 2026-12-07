@@ -61,6 +61,10 @@ const MUST_HAVE = [
   'src/lib/refmods-store.ts',
   'src/lib/comfy/refmod-graph.ts',
   'src/lib/comfy/refmod-nodes.ts',
+  // (правка 1230) полный сброс обязан доезжать целиком: роут чистит библиотеку
+  // ассетов, а instrumentation.ts доудаляет то, что держал запущенный ComfyUI
+  'src/app/api/reset/full/route.ts',
+  'src/instrumentation.ts',
   'src/lib/i18n/messages/en/views.json',
   'src/lib/i18n/messages/en/api.json',
 ]
@@ -117,6 +121,8 @@ const FORBIDDEN = [
   'config/config.ini',
   // (правка 1178) индекс библиотеки ассетов этого пользователя
   'data/refmods.json',
+  // (правка 1230) очередь недоеденных удалений RefMod — состояние этой машины
+  'data/refmods-pending-purge.json',
 ]
 for (const p of FORBIDDEN) {
   if (listing.includes(p)) throw new Error(`в дереве есть ${p} — рабочее дерево мусорит в апдейт`)
