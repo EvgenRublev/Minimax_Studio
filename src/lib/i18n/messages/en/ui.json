@@ -212,7 +212,7 @@
   "Если на компьютере несколько устройств ввода — выберите нужный здесь.": "If your computer has multiple input devices, select the one you need here.",
   "ждём рантайм DLSS…": "waiting for the DLSS runtime…",
   "Ждём чистовик из Refine — он заменит файл слоя": "Waiting for the finished render from Refine — it will replace the layer file",
-  "Живое анимированное зерно 35mm плёнки (noise=allf=t+u)": "Live animated 35mm film grain (noise=allf=t+u)",
+  "Живое анимированное зерно 35mm: в файле накладывается на кадр ПОСЛЕ подгонки под размер секвенции и только по яркости — как в превью": "Live animated 35mm film grain: in the exported file it is applied to the frame AFTER fitting it to the sequence size, and to the luma plane only — exactly like the preview",
   "Заглушить": "Mute",
   "Загрузите видео, выберите режим и нажмите «Запустить». Результат появится в общей галерее справа.": "Load a video, choose a mode and press \"Start\". The result appears in the shared gallery on the right.",
   "Загрузите первый кадр (и при желании последний) — видео плавно построится между ними, а описание задаёт, что происходит по пути.": "Load the first frame (and optionally the last one) — the video is built smoothly between them, while the description sets what happens along the way.",

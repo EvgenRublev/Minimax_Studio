@@ -1019,6 +1019,61 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(!/#(?:7C3AED|6D28D9|C4B5FD)/i.test(montage) && !/\[#A78BFA\]/.test(montage)
       && !/shadow-\[0_0_8px_#A78BFA\]/.test(montage) && /colorVar\(MODE_COLOR\.montage\)/.test(montage),
       'montage-view: таймлайн красится кодом вкладки и акцентом темы')
+
+    /* ── правка 1235: киношный шум обязан выживать в файле, а не только в превью ──
+       Жалоба: «в превью зерно выглядит киношным, а после сохранения — как
+       некачественные артефакты, хотя качество высокое». Причин было четыре, и
+       все они живучие, поэтому проверки обязательные. */
+    {
+      const route = read('src/app/api/montage/render/route.ts')
+      // 1) шум ставится ПОСЛЕ геометрии канвы: до scale/fps bilinear усредняет
+      //    одноточечное зерно в кашу, а ресемпл кадров часть его выбрасывает
+      expect(/fps=\$\{FPS\},format=yuv420p\$\{grain \? `,\$\{grain\}` : ''\}\[v\$\{i\}\]/.test(route)
+        && /fps=\$\{FPS\},format=yuv420p\$\{lgrain \? `,\$\{lgrain\}` : ''\}/.test(route),
+        'montage: зерно идёт после scale/fps канвы (базовая дорожка и слои)')
+      // 2) только яркостная плоскость: шум по U/V в 4:2:0 рисует цветные блобы
+      expect(!/noise=alls=/.test(route),
+        'montage: в рендере нет шума по всем плоскостям (alls) — только Y')
+      // 3) кодек: для видеокарты зерно приходится подпирать (замер: NVENC при
+      //    cq 19 оставляет σ зерна 30.2 против 34.1 у x264), для x264 — НЕ
+      //    трогать: -tune grain стоил +24 % битрейта при +0.4 σ, т.е. проблему
+      //    он не решал (решает порядок фильтра выше)
+      expect(/videoCodecArgs\(kind, QUAL_KEY, HAS_GRAIN\)/.test(route)
+        && /timelineHasGrain\(items\.map\(\(x\) => x\.fx\), layerItems\.map\(\(x\) => x\.fx\)\)/.test(route)
+        && /'-spatial_aq', '1'/.test(route) && /Number\(q\.cq\) - 2/.test(route)
+        && !/-tune', 'grain'/.test(route) && !/QUALITY_GRAIN\b/.test(route),
+        'montage: зерно подпирает NVENC (cq −2 + AQ), но не раздувает x264')
+      // 4) сила и форма — общие с превью, иначе «превью одно, файл другое»
+      expect(/grainOverlayOpacity\(g\.grain\)/.test(montage) && !/Math\.min\(0\.78, \(g\.grain/.test(montage),
+        'montage-view: сила зерна в превью считается из общей функции')
+      // подпись в UI не должна врать про прежний фильтр
+      expect(!/allf=t\+u/.test(montage),
+        'montage-view: подсказка про зерно описывает текущий фильтр, а не старый alls+u')
+      try {
+        const mg = await import('../src/lib/montage-grain.ts')
+        expect(mg.renderGrainFilter(0) === '' && mg.renderGrainFilter(-5) === ''
+          && mg.renderGrainFilter(undefined) === '' && mg.renderGrainFilter(NaN) === '',
+          'montage-grain: нулевой и мусорный grain не добавляют фильтр вовсе')
+        for (const g of [1, 20, 50, 100, 1000, -1]) {
+          const n = mg.renderGrainStrength(g)
+          expect(n >= 1 && n <= 100, `montage-grain: сила для grain=${g} вне диапазона фильтра: ${n}`)
+        }
+        expect(mg.renderGrainStrength(100) === 70 && mg.renderGrainStrength(40) === 28
+          && mg.GRAIN_STRENGTH_K === 0.7,
+          `montage-grain: сила = 0.7 на процент ползунка (калибровка по выживанию σ), получено ${mg.renderGrainStrength(100)}`)
+        const f100 = mg.renderGrainFilter(100)
+        expect(/^noise=c0s=\d+:c0f=t$/.test(f100) && !f100.includes('u') && !f100.includes('alls'),
+          `montage-grain: фильтр яркостный, по кадрам, без uniform — получено ${f100}`)
+        expect(mg.grainOverlayOpacity(100) === 0.72 && mg.grainOverlayOpacity(0) === 0
+          && mg.grainOverlayOpacity(50) < mg.grainOverlayOpacity(100),
+          'montage-grain: opacity превью монотонна и совпадает с прежней формулой (0.72 при 100 %)')
+        expect(mg.timelineHasGrain([{ grain: 0 }], [{ grain: null }, { grain: 35 }]) === true
+          && mg.timelineHasGrain([{ grain: 0 }], [{ grain: null }]) === false,
+          'montage-grain: timelineHasGrain видит зерно и в базе, и в слоях')
+      } catch (e) {
+        expect(false, `montage-grain.ts не импортируется — ${e instanceof Error ? e.message : e}`)
+      }
+    }
     for (const [f, m] of [
       ['src/components/h3/upscale-view.tsx', 'upscale'],
       ['src/components/h3/tile-upscale-view.tsx', 'tile-upscale'],

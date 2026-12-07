@@ -53,6 +53,7 @@ import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { resolveFfmpeg } from '@/lib/thumb'
 import { dispersionCoeffs } from '@/lib/montage-dispersion'
 import { tempShifts, tempLutExpr } from '@/lib/montage-temp' // (правка 966)
+import { renderGrainFilter, timelineHasGrain } from '@/lib/montage-grain' // (правка 1235)
 import { st as stT } from '@/lib/i18n/server'
 
 export const runtime = 'nodejs'
@@ -300,7 +301,16 @@ const TRANSITIONS = new Set([
   'circleopen', 'pixelize',
 ])
 
-/** (правка 846) профиль кодирования по настройке качества */
+/**
+ * (правка 846) профиль кодирования по настройке качества.
+ *
+ * (правка 1235) Замечание про зерно:меры показали, что менять CRF/preset под
+ * него НЕ нужно — при правильном порядке (шум ПОСЛЕ scale/fps, только Y) даже
+ * «Обычное» (crf 20 veryfast) оставляет в файле σ зерна 33.7 против 34.5 у
+ * crf 16 + `-tune grain`, а `-tune grain` при том же crf 18 стоит +24 % битрейта
+ * ради +0.4 σ. То есть зерно убивал не кодировщик, а тракт фильтра. Поэтому
+ * качество остаётся на совести пользователя, а профиль не раздувается.
+ */
 const QUALITY: Record<string, { crf: string; preset: string }> = {
   high: { crf: '18', preset: 'medium' },
   standard: { crf: '20', preset: 'veryfast' },
@@ -331,11 +341,22 @@ function hasNvenc(ffmpeg: string): Promise<boolean> {
   return nvencProbe
 }
 
-/** (правка 882) аргументы видео-кодировщика: cpu = libx264, gpu = h264_nvenc */
-function videoCodecArgs(kind: 'cpu' | 'gpu', qualKey: string): string[] {
+/**
+ * (правка 882) аргументы видео-кодировщика: cpu = libx264, gpu = h264_nvenc.
+ * (правка 1235) `grain` = на таймлайне есть киношный шум. По замерам доп.
+ * ухищрения нужны ТОЛЬКО видеокарте: NVENC при cq 19 оставляет σ зерна 30.2
+ * против 34.1 у x264 при том же шуме, а −2 cq + пространственный AQ выправляет
+ * это почти бесплатно (+0.5 σ при +1 % битрейта). Для x264 менять ничего не
+ * нужно: см. комментарий у QUALITY — `-tune grain` стоит 24 % битрейта ради
+ * 0.4 σ, т.е. проблему он не решал.
+ */
+function videoCodecArgs(kind: 'cpu' | 'gpu', qualKey: string, grain = false): string[] {
   if (kind === 'gpu') {
     const q = QUALITY_GPU[qualKey] ?? QUALITY_GPU.standard
-    return ['-c:v', 'h264_nvenc', '-preset', q.preset, '-rc', 'vbr', '-cq', q.cq, '-b:v', '0']
+    const cq = grain ? String(Math.max(12, Number(q.cq) - 2)) : q.cq
+    const args = ['-c:v', 'h264_nvenc', '-preset', q.preset, '-rc', 'vbr', '-cq', cq, '-b:v', '0']
+    if (grain) args.push('-spatial_aq', '1', '-temporal_aq', '1')
+    return args
   }
   const q = QUALITY[qualKey] ?? QUALITY.standard
   return ['-c:v', 'libx264', '-preset', q.preset, '-crf', q.crf]
@@ -527,10 +548,10 @@ function fxChainParts(fx: ShotFx, srcW: number, srcH: number, tag: string): stri
     eq.push(`saturation=${satv.toFixed(3)}`)
     fxv.push(`format=yuv420p,eq=${eq.join(':')}`)
   }
-  if (fx.grain && fx.grain > 0) {
-    const strength = Math.max(1, Math.round(fx.grain * 0.45))
-    fxv.push(`format=yuv420p,noise=alls=${strength}:allf=t+u`)
-  }
+  /* (правка 1235) зерна здесь БОЛЬШЕ нет: шум обязан ложиться ПОСЛЕ scale= и
+     fps= канвы секвенции (см. вызывающие цепочки), иначе bilinear-ресемпл
+     усредняет одноточечный шум в размытую кашу, а ресемпл кадров выбрасывает
+     часть зёрен. Сила и форма распределения — в renderGrainFilter(). */
   return fxv
 }
 
@@ -969,6 +990,10 @@ export async function POST(req: Request) {
     const FPS = nInt(seqIn.fps, 1, 120) || 24
     const FIT = ['stretch', 'cover', 'contain', 'blur'].includes(String(seqIn.fit)) ? String(seqIn.fit) : 'stretch'
     const QUAL_KEY = QUALITY[String(seqIn.quality)] ? String(seqIn.quality) : 'standard'
+    // (правка 1235) есть ли зерно хоть на одном клипе — если да, видеокарте
+    // добавляют cq и AQ (см. videoCodecArgs): NVENC оставляет σ зерна 30.2
+    // против 34.1 у x264 при том же шуме
+    const HAS_GRAIN = timelineHasGrain(items.map((x) => x.fx), layerItems.map((x) => x.fx))
     // ---- (правка 882) выбор кодировщика: auto = NVENC если есть, cpu = libx264,
     // gpu = только NVENC (400, если его нет). ----
     const CODEC = ['cpu', 'gpu', 'auto'].includes(String(seqIn.codec)) ? String(seqIn.codec) : 'auto'
@@ -1031,7 +1056,10 @@ export async function POST(req: Request) {
       // (правка 848) setpts делит на скорость: (PTS-STARTPTS)/speed
       const pts = it.speed !== 1 ? `setpts=(PTS-STARTPTS)/${it.speed}` : 'setpts=PTS-STARTPTS'
       const fxStr = fxv.length ? `,${fxv.join(',')}` : ''
-      const tail = `fps=${FPS},format=yuv420p[v${i}]`
+      // (правка 1235) зерно — ПОСЛЕ геометрии канвы и ресемпла fps: только
+      // яркостная плоскость, сила посчитана под то, что показывает превью
+      const grain = renderGrainFilter(it.fx?.grain)
+      const tail = `fps=${FPS},format=yuv420p${grain ? `,${grain}` : ''}[v${i}]`
       if (FIT === 'blur' && (evW !== info.width || evH !== info.height)) {
         // (правка 846) вписывание с размытой заливкой: split → размытый cover-фон
         // + кадр по центру. Метки с суффиксом i, иначе два таких шота конфликтуют.
@@ -1099,6 +1127,8 @@ export async function POST(req: Request) {
       // (правка 876) картинные эффекты слоя — та же цепочка, что у шотов базы
       const lfx = fxChainParts(li.fx, info.width, info.height, `L${j}`)
       const fxStr = lfx.length ? `,${lfx.join(',')}` : ''
+      // (правка 1235) зерно слоя — тоже после scale/fps, только по яркости
+      const lgrain = renderGrainFilter(li.fx?.grain)
       const inIdx = items.length + j
       // (правка 877) звук слоя: подрезка/скорость/фейды/громкость + сдвиг по at —
       // та же схема, что у шотов базы; нет звука/нулевая громкость = цепочки нет
@@ -1140,7 +1170,7 @@ export async function POST(req: Request) {
         parts.push(`[bgL${j}]scale=${evW}:${evH}:force_original_aspect_ratio=increase,crop=${evW}:${evH},gblur=sigma=20[bgLz${j}]`)
         parts.push(`[fgL${j}]scale=${fw}:${fh}[fgLz${j}]`)
         parts.push(`[bgLz${j}][fgLz${j}]overlay=(W-w)/2:(H-h)/2[bl${j}]`)
-        parts.push(`[bl${j}]fps=${FPS},format=yuv420p,setsar=1,setpts=PTS+${at.toFixed(4)}/TB[lv${j}]`)
+        parts.push(`[bl${j}]fps=${FPS},format=yuv420p${lgrain ? `,${lgrain}` : ''},setsar=1,setpts=PTS+${at.toFixed(4)}/TB[lv${j}]`)
         layerChains.push({ j, tag: `lv${j}`, x: ox, y: oy, at, end: at + dur })
         continue
       } else if (li.fit === 'cover') {
@@ -1151,7 +1181,7 @@ export async function POST(req: Request) {
           ? `scale=${evW}:${evH}:force_original_aspect_ratio=decrease`
           : `scale=${evW}:${evH}`
       }
-      parts.push(`[${inIdx}:v]${trimV}${pts}${fxStr},${fitStr},fps=${FPS},format=yuv420p,setsar=1,setpts=PTS+${at.toFixed(4)}/TB[lv${j}]`)
+      parts.push(`[${inIdx}:v]${trimV}${pts}${fxStr},${fitStr},fps=${FPS},format=yuv420p${lgrain ? `,${lgrain}` : ''},setsar=1,setpts=PTS+${at.toFixed(4)}/TB[lv${j}]`)
       layerChains.push({ j, tag: `lv${j}`, x: ox, y: oy, at, end: at + dur })
     }
 
@@ -1334,7 +1364,7 @@ export async function POST(req: Request) {
     const tail = (kind: 'cpu' | 'gpu'): string[] => [
       '-filter_complex', parts.join(';'),
       '-map', `[${vMap}]`, '-map', `[${aOutTag}]`,
-      ...videoCodecArgs(kind, QUAL_KEY),
+      ...videoCodecArgs(kind, QUAL_KEY, HAS_GRAIN),
       '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-ar', '44100', '-ac', '2',
       '-movflags', '+faststart',

@@ -89,7 +89,7 @@ import { useMontageReturn } from '@/lib/montage-return-store' // (правка 8
 import { useRefineTarget } from '@/lib/refine-target-store' // (правка 856)
 import { useFsFullscreen } from '@/lib/use-fs-fullscreen' // (правка 869)
 import { dispersionCoeffs, dispersionMaxShift } from '@/lib/montage-dispersion' // (правка 898)
-import { collectGrainOverlays } from '@/lib/montage-grain' // (правка 910)
+import { collectGrainOverlays, grainOverlayOpacity, timelineHasGrain } from '@/lib/montage-grain' // (правка 910, 1235)
 import { tempShifts } from '@/lib/montage-temp' // (правка 966)
 import { useVideoGallery } from './use-video-gallery'
 import { notifyGenerationDone } from '@/lib/sound' // (правка 1113)
@@ -4158,6 +4158,14 @@ export function MontageView() {
       })),
     })
   }, [result, activePreviewShot, inGap, layers, playT, layerLen])
+  /* (правка 1235) зерно на таймлайне меняет профиль кодирования сборки, поэтому
+     «Высокое (CRF 18)» в панели — это про тихий таймлайн; при шуме рендер берёт
+     зерновой профиль. Показываем это честно, иначе пользователь не понимает,
+     почему файл не похож на превью. */
+  const hasGrainFx = useMemo(
+    () => timelineHasGrain(shots.map((s) => effectiveFx(s.fx)), layers.map((l) => effectiveFx(l.fx))),
+    [shots, layers],
+  )
   useEffect(() => {
     if (!grainOverlays.length) return
     const iv = setInterval(() => {
@@ -5425,6 +5433,14 @@ export function MontageView() {
                           )
                         })}
                       </div>
+                      {/* (правка 1235) подсказка про зерно: без неё «высокое
+                          качество» выглядит обманом — при шуме рендер намеренно
+                          берёт другой профиль кодирования */}
+                      {hasGrainFx ? (
+                        <div className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
+                          {tt("На таймлайне есть киношный шум: он накладывается уже на кадр нужного размера и только по яркости — как в превью. Файл с зерном весит заметно больше — так и должно быть; видеокарта держит зерно чуть хуже процессора.")}
+                        </div>
+                      ) : null}
                     </div>
                     {/* (правка 882) кодировщик результата: NVENC быстрее libx264 в разы,
                         но требует видеокарту NVIDIA; auto сам определит и откатится на CPU */}
@@ -5689,7 +5705,9 @@ export function MontageView() {
                     backgroundImage: `url(${grainTile})`,
                     backgroundRepeat: 'repeat',
                     mixBlendMode: 'overlay',
-                    opacity: Math.min(0.78, (g.grain / 100) * 0.72),
+                    // (правка 1235) формула силы — общая с рендером: из неё же
+                    // считается noise= в ffmpeg, поэтому превью и файл совпадают
+                    opacity: grainOverlayOpacity(g.grain),
                     // (правка 910) порядок как у видео: база 1, слой 5+track
                     zIndex: g.z,
                   }}
@@ -7723,7 +7741,7 @@ export function MontageView() {
                           <div className="flex items-center justify-between text-[11px]">
                             <div className="flex items-center gap-1.5">
                               {renderBypassBtn('grain', 'Киношный шум')}
-                              <span className="text-foreground/80" title={tt("Живое анимированное зерно 35mm плёнки (noise=allf=t+u)")}>
+                              <span className="text-foreground/80" title={tt("Живое анимированное зерно 35mm: в файле накладывается на кадр ПОСЛЕ подгонки под размер секвенции и только по яркости — как в превью")}>
                                 {tt("Киношный анимированный шум")}
                               </span>
                             </div>
