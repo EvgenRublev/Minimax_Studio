@@ -1812,6 +1812,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && !/board-card__label/.test(read('src/app/globals.css'))
       && !/board-card__label/.test(itemSrc),
       'board: у картинок и видео нет подписи-имени поверх кадра (не закрывает контролы)')
+    /* (правка 1234) серой рамки вокруг карточки работы на доске быть не должно:
+       она превращала кадр в плитку интерфейса */
+    expect(!/\.board-card \{[^}]*border: 1px solid var\(--border\)/.test(read('src/app/globals.css'))
+      && /\.board-card \{[^}]*border-radius: var\(--r-panel\)/.test(read('src/app/globals.css'))
+      && /\.board-card \{[^}]*overflow: hidden/.test(read('src/app/globals.css')),
+      'board: у карточки медиа нет серой рамки, скругление и обрезка кадра остались')
     expect(/\.board-card__broken \{/.test(read('src/app/globals.css'))
       && /Файл недоступен/.test(itemSrc),
       'board: если файл пропал, карточка честно показывает место вместо кадра')
