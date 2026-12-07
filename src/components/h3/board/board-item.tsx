@@ -483,7 +483,9 @@ function MediaBody({
   if (item.regen) {
     return (
       <div className="board-card">
-        <BoardRegenOverlay token={item.regen.token} />
+        {/* (правка 1241) onNatural — карточка подстраивается под пропорцию
+            кадра прогона, пустых полей по бокам оставаться не должно */}
+        <BoardRegenOverlay token={item.regen.token} onNatural={onNatural} />
       </div>
     )
   }

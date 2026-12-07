@@ -1087,19 +1087,26 @@ input[type="checkbox"]:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 4px;
-  padding: 6px 8px 5px;
-  font-size: 10px;
+  gap: 6px;
+  padding: 14px 10px 9px;
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
   font-family: var(--font-mono, monospace);
-  color: rgb(255 255 255 / 70%);
+  color: rgb(255 255 255 / 90%);
+  text-shadow: 0 1px 2px rgb(0 0 0 / 60%);
+  background: linear-gradient(to top, rgb(0 0 0 / 55%), transparent);
   pointer-events: none;
 }
+/* (правка 1241) полоса прогресса — толще и со свечением: тонкая 2 px линия
+   не читалась на тёмном кадре */
 .board-card__regen-bar {
   position: absolute;
   left: 0;
   bottom: 0;
-  height: 2px;
+  height: 5px;
   background: var(--mode);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--mode) 60%, transparent);
   transition: width 0.4s ease-out;
 }
 
@@ -1461,6 +1468,36 @@ input[type="checkbox"]:disabled {
   min-height: 0;
   border-left: 1px solid var(--border);
   background: var(--surface-1);
+}
+/* (правка 1240) свёрнутая рейка — узкая полоска по образцу панели ассистента:
+   шеврон разворота сверху и вертикальная подпись «Источники» */
+.board-rail--collapsed {
+  width: 46px;
+  align-items: center;
+  padding-top: 12px;
+  gap: 12px;
+  background: var(--surface-0);
+}
+.board-rail__toggle {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  transition: color 0.15s, background-color 0.15s;
+}
+.board-rail__toggle:hover {
+  color: var(--mode);
+  background: var(--surface-2);
+}
+.board-rail__vlabel {
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: color-mix(in srgb, var(--muted-foreground) 65%, transparent);
+  writing-mode: vertical-rl;
+  user-select: none;
 }
 .board-rail__list {
   flex: 1;

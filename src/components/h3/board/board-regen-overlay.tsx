@@ -12,7 +12,19 @@ import { Loader2Icon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useGenQueue } from '@/lib/gen-queue-store'
 
-export function BoardRegenOverlay({ token }: { token: string }) {
+export function BoardRegenOverlay({
+  token,
+  onNatural,
+}: {
+  token: string
+  /**
+   * (правка 1241) когда кадр прогона раскодирован — карточка подгоняется под
+   * ЕГО настоящую пропорцию тем же механизмом, что у обычного кадра
+   * (applyNatural из правки 1223). Иначе карточка остаётся в пропорции старого
+   * файла, а `object-fit: contain` рисует по бокам пустые поля.
+   */
+  onNatural?: (w: number, h: number) => void
+}) {
   const { t: tt } = useTranslation()
   const q = useGenQueue((s) => s.items.find((i) => i.clientToken === token))
   const promptId = q?.promptId ?? null
@@ -61,9 +73,29 @@ export function BoardRegenOverlay({ token }: { token: string }) {
     <div className="board-card__regen">
       {preview ? (
         isVideo ? (
-          <video src={preview.url} autoPlay loop muted playsInline className="board-card__regen-media" />
+          <video
+            src={preview.url}
+            autoPlay
+            loop
+            muted
+            playsInline
+            className="board-card__regen-media"
+            onLoadedMetadata={(e) => {
+              const v = e.currentTarget
+              if (v.videoWidth > 0 && v.videoHeight > 0) onNatural?.(v.videoWidth, v.videoHeight)
+            }}
+          />
         ) : (
-          <img src={preview.url} alt={tt('Превью генерации')} className="board-card__regen-media" draggable={false} />
+          <img
+            src={preview.url}
+            alt={tt('Превью генерации')}
+            className="board-card__regen-media"
+            draggable={false}
+            onLoad={(e) => {
+              const el = e.currentTarget
+              if (el.naturalWidth > 0 && el.naturalHeight > 0) onNatural?.(el.naturalWidth, el.naturalHeight)
+            }}
+          />
         )
       ) : (
         <div className="board-card__regen-wait">

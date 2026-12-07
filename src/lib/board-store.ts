@@ -193,6 +193,13 @@ interface BoardState {
   setShowGrid: (on: boolean) => void
   toggleGrid: () => void
   /**
+   * (правка 1240) рейка «Источники» сворачивается как панель ассистента.
+   * По умолчанию СВЁРНУТА: доска — рабочее пространство, и список галерей
+   * справа постоянным не нужен, а на маленьких окнах он съедает холст.
+   */
+  railOpen: boolean
+  setRailOpen: (on: boolean) => void
+  /**
    * (правка 1229) тон и толщина НОВЫХ фигур и стрелок. Тулбар выбранного
    * элемента правит и сам объект, и эту настройку: следующая фигура выходит
    * такой же толщины, как только что подогнанная, — и её прев видно ещё во
@@ -289,6 +296,10 @@ export const useBoardStore = create<BoardState>()(
       showGrid: true,
       setShowGrid: (on) => set((s) => (s.showGrid === on ? s : { showGrid: on })),
       toggleGrid: () => set((s) => ({ showGrid: !s.showGrid })),
+      /* (правка 1240) рейка «Источники» по умолчанию свёрнута; состояние —
+         настройка человека, персистится вместе с остальными */
+      railOpen: false,
+      setRailOpen: (on) => set((s) => (s.railOpen === on ? s : { railOpen: on })),
       shapeTone: 'a',
       setShapeTone: (tone) => set((s) => (s.shapeTone === tone ? s : { shapeTone: tone })),
       lineWidth: 2,
@@ -606,6 +617,7 @@ export const useBoardStore = create<BoardState>()(
       version: 1,
       // окно и содержимое — да; выделение и режимы инструментов — нет.
       // (правка 1229) showGrid/shapeTone/lineWidth — настройки человека, их держим
+      // (правка 1240) railOpen — запоминать, свёрнута ли рейка «Источники»
       partialize: (s) => ({
         items: s.items,
         maxZ: s.maxZ,
@@ -614,6 +626,7 @@ export const useBoardStore = create<BoardState>()(
         showGrid: s.showGrid,
         shapeTone: s.shapeTone,
         lineWidth: s.lineWidth,
+        railOpen: s.railOpen,
       }),
     },
   ),
