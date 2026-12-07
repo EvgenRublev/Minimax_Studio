@@ -18,6 +18,8 @@ import { FaceRefineView } from '@/components/h3/face-refine-view'
 import { AssetsView } from '@/components/h3/assets-view'
 import { GalleryView } from '@/components/h3/gallery-view'
 import { MontageView } from '@/components/h3/montage-view' // (правка 720)
+// (правка 1221) Вкладка «Доска»: рабочее пространство готовых работ
+import { BoardView } from '@/components/h3/board-view'
 import { LearnView } from '@/components/h3/learn/learn-view'
 import { SettingsDialog } from '@/components/h3/settings-dialog'
 import { PrefsSync } from '@/components/h3/prefs-sync' // (правка 804)
@@ -58,6 +60,7 @@ const TAB_CONTENT = {
   assets: AssetsView, // (правка 1175)
   gallery: GalleryView,
   montage: MontageView, // (правка 720)
+  board: BoardView, // (правка 1221)
   learn: LearnView,
 }
 

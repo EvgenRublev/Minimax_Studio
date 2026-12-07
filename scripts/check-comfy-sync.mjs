@@ -560,14 +560,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/width: number \| null/.test(pStore) && /typeof f\.width === 'number'/.test(pStore),
       'photo-store: пропорция файла доехала до стора галереи')
     const pView = read('src/components/h3/photo-view.tsx')
-    expect(/aspectRatio: `\$\{f\.width\} \/ \$\{f\.height\}`/.test(pView)
-      && /columnCount/.test(pView) && /gridTemplateColumns/.test(pView),
-      'photo: карточка в настоящей пропорции, галерея — мультиколонки без дырок')
+    // (правка 1228) карточка картинки — кадр 16:9, как превью в видеогалерее:
+    // одна сетка на обе галереи, ряды одной высоты, пропорции файлов в
+    // раскладке не участвуют (картинка в кадре обрезается object-cover)
+    expect(/className="block aspect-video w-full overflow-hidden"/.test(pView)
+      && /className="block h-full w-full object-cover/.test(pView),
+      'photo: карточка картинки — кадр 16:9, как превью в видеогалерее')
     expect(!/aspect-square w-full object-cover/.test(pView),
       'photo: карточка картинки больше не обрезается квадратом (полоска рефов осталась квадратной)')
     const grid = read('src/components/h3/video-gallery-grid.tsx')
-    expect(/LiveGenerationCard\(\{ aspectRatio \}/.test(grid) && /aspectRatio=\{targetAspect\}/.test(pView),
-      'photo: живая карточка превью — в пропорции цели, а не 16:9')
+    // (правка 1228) и живой кадр прогона держит общий кадр 16:9: inline-пропорция
+    // ломала бы ряды сетки
+    expect(/LiveGenerationCard\(\{ aspectRatio \}/.test(grid)
+      && /\{busy && <LiveGenerationCard \/>\}/.test(pView),
+      'photo: живая карточка превью держит кадр 16:9 вместе с остальными')
     // (правка 1189) тот же баг, что уронил вкладку при первом же прогоне:
     // хуки раскладки встали ПОСЛЕ раннего return гидратации → React #310
     // «Rendered fewer hooks than expected», весь экран «Изображений» падал.
@@ -605,70 +611,39 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(unknown.w === 0 && unknown.h === 0,
       'pixel-fit: размеры медиа ещё неизвестны → нули (UI оставляет прежнее вписывание)')
   }
-  // (правка 1192) Галерея картинок: карточки отсортированы по ДАТЕ генерации, но
-  // CSS-мультиколонки (`columns`) заполняются сверху-вниз — визуально порядок
-  // выглядел перемешанным. Колонки считает distributeIntoColumns («в самую
-  // короткую колонку»), инвариант: flatten() == порядок входа.
+  /* (правки 1192, 1220, 1226, 1228) Галерея картинок: карточки отсортированы по
+   * ДАТЕ генерации, и жалоба та же — «картинки не по порядку». CSS-мультиколонки
+   * заполняются сверху-вниз; masonry (правки 1192, 1220) и «полосы» (правка 1226)
+   * держали порядок ценой измерения ширины и пересчёта карточек — из-за этого
+   * галерея подёргивалась. С правки 1228 сетка та же, что у видеогалереи: grid +
+   * класс ступени (auto-fill) и карточка 16:9, а порядок задаёт порядок DOM. */
   {
-    const masonry = await import('../src/lib/photo-masonry.ts')
-    const items = [
-      { name: 'a', h: 1 }, { name: 'b', h: 0.56 }, { name: 'c', h: 1.2 },
-      { name: 'd', h: 0.56 }, { name: 'e', h: 1 }, { name: 'f', h: 2 },
-    ]
-    const cols = masonry.distributeIntoColumns(items, 3, (x) => x.h)
-    const idxOf = (name) => items.findIndex((x) => x.name === name)
-    const colOf = (name) => cols.findIndex((c) => c.some((x) => x.name === name))
-    const flat = cols.flat()
-    expect(flat.length === items.length && new Set(flat.map((x) => x.name)).size === items.length,
-      `masonry: карточки не теряются и не задваиваются (${flat.map((x) => x.name).join('')})`)
-    expect(cols.every((c) => c.every((x, i) => i === 0 || idxOf(x.name) > idxOf(c[i - 1].name))),
-      `masonry: внутри колонки порядок по дате сохранён (${cols.map((c) => c.map((x) => x.name).join('')).join(' | ')})`)
-    const firstRow = items.slice(0, 3).map((x) => colOf(x.name))
-    expect(new Set(firstRow).size === 3,
-      `masonry: три самые свежие карточки — в разных колонках, читаются строкой (${firstRow.join(',')})`)
-    const heights = cols.map((c) => c.reduce((s, x) => s + x.h, 0))
-    const spread = Math.max(...heights) - Math.min(...heights)
-    expect(spread <= Math.max(...items.map((x) => x.h)) * 1.5,
-      `masonry: колонки сбалансированы (разброс высот ${spread.toFixed(2)})`)
-    expect(masonry.distributeIntoColumns(items, 0, (x) => x.h).length === 1
-      && masonry.distributeIntoColumns([], 4, (x) => x.h).length === 4,
-      'masonry: минимум одна колонка; пустой список не ломает раскладку')
-    expect(Math.abs(masonry.aspectFromSize(2048, 1152) - 1152 / 2048) < 1e-9
-      && masonry.aspectFromSize(null, null) === 1,
-      'masonry: пропорция карточки берётся из пикселей файла')
-    // (правка 1220) та же раскладка, но устойчивая к появлению новой карточки:
-    // выбор колонки для уже показанных карточек не меняется, когда сверху
-    // добавляется самая свежая. Иначе после каждого прогона переставляются все
-    // колонки, и галерея выглядит перемешанной.
-    const stableCols = (list) => masonry.distributeIntoColumnsStable(list, 3, (x) => x.h)
-    const before = stableCols(items)
-    const colOfBefore = new Map(before.flatMap((c, ci) => c.map((x) => [x.name, ci])))
-    const withNewer = [{ name: 'g', h: 1 }, ...items]
-    const after = stableCols(withNewer)
-    const moved = after.flatMap((c, ci) => c.filter((x) => x.name !== 'g' && colOfBefore.get(x.name) !== ci).map((x) => x.name))
-    expect(moved.length === 0,
-      `masonry(stable): новые карточки не переставляют уже стоящие (переехали: ${moved.join(',') || 'никто'})`)
-    const flatStable = after.flat()
-    const pos = (name) => withNewer.findIndex((x) => x.name === name)
-    expect(flatStable.length === withNewer.length
-      && new Set(flatStable.map((x) => x.name)).size === withNewer.length
-      && after.every((c) => c.every((x, i) => i === 0 || pos(x.name) > pos(c[i - 1].name))),
-      'masonry(stable): карточки не теряются, внутри колонки — порядок по дате (свежие первыми)')
-    const stH = after.map((c) => c.reduce((s, x) => s + x.h, 0))
-    expect(Math.max(...stH) - Math.min(...stH) <= Math.max(...withNewer.map((x) => x.h)) * 1.5,
-      `masonry(stable): колонки сбалансированы (разброс ${(Math.max(...stH) - Math.min(...stH)).toFixed(2)})`)
     const photoView = read('src/components/h3/photo-view.tsx')
-    expect(/distributeIntoColumns(Stable)?\(/.test(photoView) && !/columns-2/.test(photoView)
-      && !/break-inside-avoid/.test(photoView),
-      'photo: CSS-мультиколонки (заполнение сверху-вниз) из галереи убраны')
-    // (правка 1220) живая карточка прогона — участник раскладки, а не вставка
-    // поверх первой колонки: иначе она сдвигает вниз всю первую колонку.
-    expect(/distributeIntoColumnsStable\(/.test(photoView)
-      && !/ci === 0 && busy && <LiveGenerationCard/.test(photoView),
-      'photo: живая карточка участвует в раскладке галереи картинок')
     const pStore = read('src/lib/photo-store.ts')
+    // порядок сортировки — дата генерации, со стабильным вторичным ключом
     expect(/b\.mtime - a\.mtime/.test(pStore) && /localeCompare/.test(pStore),
       'photo-store: сортировка по дате генерации + стабильный вторичный ключ')
+    // порядок читается сеткой: карточки идут прямо по списку, ячейка i = карточка i
+    expect(/\{visiblePhotos\.map\(\(f, i\) => \(/.test(photoView)
+      && !/photoRows|packPhotoRows|distributeIntoColumns|photo-masonry/.test(photoView),
+      'photo: карточки раскладываются прямо по списку сортировки, без перегруппировки')
+    // живой кадр прогона — первой ячейкой: там же, где встанет его PNG (индекс 0)
+    expect(/\{busy && <LiveGenerationCard \/>\}/.test(photoView)
+      && photoView.indexOf('<LiveGenerationCard />') < photoView.indexOf('{visiblePhotos.map((f, i) => ('),
+      'photo: живая карточка — первая ячейка сетки, готовые карточки не сдвигает')
+    // карточка 16:9 с обрезкой: ряды одинаковой высоты без вычислений (как видео)
+    expect(/className="block aspect-video w-full overflow-hidden"/.test(photoView)
+      && /className="block h-full w-full object-cover/.test(photoView),
+      'photo: карточка картинки — кадр 16:9 с object-cover, как превью видеогалереи')
+    // пересчётов больше нет: ни ResizeObserver, ни замера ширины, ни inline-пропорций
+    expect(!/new ResizeObserver/.test(photoView) && !/clientWidth/.test(photoView)
+      && !/aspectRatio:/.test(photoView) && !/gridTemplateColumns/.test(photoView)
+      && !/columns-2/.test(photoView) && !/break-inside-avoid/.test(photoView),
+      'photo: галерея не измеряет ширину и не пересчитывает карточки под пропорции')
+    // (правка 1210) номер на карточке считается от того же списка, что и сетка:
+    // фильтр «Избранное» и сортировка по дате не разъезжаются с нумерацией
+    expect(/String\(visiblePhotos\.length - i\)\.padStart\(3, '0'\)/.test(photoView),
+      'photo: нумерация карточек идёт от того же списка, что и сетка')
   }
   // (правка 1193) Галерея картинок получила те же режимы размера превью, что
   // видеогалерея (правка 981): один модуль, один ключ хранилища, три ступени.
@@ -683,10 +658,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'галереи: обе берут режимы превью из общего модуля')
     expect(!/minimax\.gallery\.preview-size/.test(grid) && !/minimax\.gallery\.preview-size/.test(pView),
       'галереи: ключ хранилища не продублирован в компонентах')
-    expect(/PREVIEW_MIN_WIDTH_PX\[previewSize\]/.test(pView)
+    // (правка 1228) масштаб карточек задаёт та же CSS-сетка, что у видеогалереи:
+    // auto-fill по минимальной ширине ступени. Разница ступеней видна на любых
+    // окнах, и пересчёта колонок в JS больше нет.
+    expect(/className=\{cn\('grid gap-3', previewColumnClass\(previewSize\)\)\}/.test(pView)
+      && /const gridCols = previewColumnClass\(previewSize\)/.test(grid)
       // (правка 1213) сам сегмент уехал в общий компонент — вкладка обязана его рендерить
       && /<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(pView),
-      'photo: переключатель «Крупные/Средние/Мелкие» в шапке галереи картинок')
+      'photo: сетка картинок берёт класс колонок из общего модуля превью')
+    const pvLib = await import('../src/lib/preview-size.ts')
+    expect(pvLib.PREVIEW_COLUMN_CLASS.large.includes('minmax(450px')
+      && pvLib.PREVIEW_COLUMN_CLASS.medium.includes('minmax(330px')
+      && pvLib.PREVIEW_COLUMN_CLASS.small.includes('minmax(270px')
+      && pvLib.PREVIEW_COLUMN_CLASS.large !== pvLib.PREVIEW_COLUMN_CLASS.medium
+      && pvLib.PREVIEW_COLUMN_CLASS.medium !== pvLib.PREVIEW_COLUMN_CLASS.small,
+      'preview-size: ступени дают три разных класса сетки — колонки считает auto-fill')
     expect(/PHOTO_THUMB_WIDTH\[previewSize\]/.test(pView),
       'photo: ширина серверной миниатюры следует за режимом превью')
     const pv = await import('../src/lib/preview-size.ts')
@@ -1312,6 +1298,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'Карточка персонажа — 4 вида в ряд',
       'персонаж в 4 ракурса',
       'хочу справочный лист по герою',
+      // (правка 1222) ровно та формулировка, на которой ассистент отказывал
+      'ты можешь создать из одной картинки карточку персонажа',
+      'сделай карточку персонажа из моего референса',
+      'нужен reference sheet по этому ассету',
     ]
     const no = [
       'нарисуй персонажа в полный рост на закате',
@@ -1319,14 +1309,34 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'сделай портрет героини крупно',
       'персонаж держит лист бумаги',
       'убери фон с картинки персонажа',
+      'нарисуй предмет на столе, свет сверху',
+      'герой в локации на закате, один кадр',
       '',
     ]
     for (const t of yes) {
-      expect(spec.wantsCharacterSheet(t) === true, `photo: «${t}» узнаётся как карточка персонажа`)
+      expect(spec.wantsCharacterSheet(t) === true, `photo: «${t}» узнаётся как карточка-лист`)
     }
     for (const t of no) {
-      expect(spec.wantsCharacterSheet(t) === false, `photo: «${t}» НЕ считается карточкой персонажа`)
+      expect(spec.wantsCharacterSheet(t) === false, `photo: «${t}» НЕ считается карточкой-листом`)
     }
+    // (правка 1222) три ВИДА листа: персонаж, локация, предмет
+    const kindCases = [
+      ['character', 'сделай карточку персонажа по этому рефу'],
+      ['character', 'карточка персонажа с его оружием в руках'],
+      ['character', 'покажи этого героя со всех сторон'],
+      ['location', 'сделай карточку локации'],
+      ['location', 'нужен лист локации: несколько видов этого места'],
+      ['location', 'location sheet из этой картинки'],
+      ['location', 'покажи локацию с 4 сторон'],
+      ['object', 'сделай карточку предмета'],
+      ['object', 'лист объекта: спереди, сбоку, сзади и сверху'],
+      ['object', 'object turnaround sheet из референса'],
+      ['object', 'покажи эту вещь спереди, сбоку, сзади, сверху'],
+    ]
+    for (const [want, t] of kindCases) {
+      expect(spec.sheetKindOf(t) === want, `photo: «${t}» → вид листа ${want}`)
+    }
+    const recipe = String(spec.PHOTO_SHEET_RECIPE || '')
     const sheet = String(spec.PHOTO_CHARACTER_SHEET || '')
     expect(sheet.includes('Ultra-realistic character turnaround reference sheet')
       && sheet.includes('Four clean isolated views arranged in a single horizontal row of four equal-width columns')
@@ -1334,6 +1344,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && sheet.includes('neutral medium gray studio backdrop')
       && sheet.includes('85mm lens'),
       'photo: есть фиксированный шаблон листа персонажа (4 колонки, серый фон, анкоры)')
+    const loc = String(spec.PHOTO_LOCATION_SHEET || '')
+    expect(loc.includes('location reference sheet reproducing exactly the same place')
+      && loc.includes('Four clean views of the SAME location')
+      && loc.includes('wide establishing view')
+      && loc.includes('elevated three-quarter overview')
+      && loc.includes('no people and no moving action'),
+      'photo: лист локации = четыре разных ракурса одного места, без людей и движения')
+    const obj = String(spec.PHOTO_OBJECT_SHEET || '')
+    expect(obj.includes('object turnaround reference sheet reproducing exactly the same object')
+      && obj.includes('four equal square tiles in a 2x2 grid')
+      && obj.includes('straight-on front view')
+      && obj.includes('strict 90-degree side profile view')
+      && obj.includes('rear view seen from exactly behind')
+      && obj.includes('top-down view seen straight from above'),
+      'photo: лист предмета = плитки 2×2: спереди, сбоку, сзади, сверху')
     const specSrc = read('src/lib/h3-prompt-spec.ts')
     const aStart = specSrc.indexOf('export const H3_SPEC_PHOTO_A')
     const bStart = specSrc.indexOf('export const H3_SPEC_PHOTO_B')
@@ -1345,11 +1370,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       streamSrc.indexOf('function buildPhotoSystemMessage('),
       streamSrc.indexOf('/** Ensure roles alternate'),
     )
-    expect(/wantsCharacterSheet\(lastUserText\)/.test(photoFn)
-      && /images\.length > 0 && wantsCharacterSheet/.test(photoFn)
-      && /\$\{sheetOn \? `\\n\\n\$\{PHOTO_CHARACTER_SHEET\}` : ''\}/.test(photoFn)
+    expect(/const sheetKind = sheetKindOf\(lastUserText\)/.test(photoFn)
+      && !/images\.length > 0 && wantsCharacterSheet/.test(photoFn)
+      && /\$\{sheetKind \? `\\n\\n\$\{PHOTO_SHEET_RECIPE\}\$\{sheetTemplate\}\$\{sheetSource\}` : ''\}/.test(photoFn)
+      && /=== ИСТОЧНИК ЛИСТА \(вид листа: \$\{sheetKind\}\)/.test(photoFn)
+      && /PHOTO_LOCATION_SHEET/.test(photoFn) && /PHOTO_OBJECT_SHEET/.test(photoFn)
       && /buildSystemMessage\(videoVisionOn, chatMode, ac\.signal, refs, assets, lastUserText\)/.test(streamSrc),
-      'photo: рецепт листа подкладывается в системный промпт по запросу и только с приложенным референсом')
+      'photo: рецепт листа подкладывается по самому запросу, вид листа (персонаж/локация/предмет) выбирает свой шаблон, а источник идентичности объясняет блок «ИСТОЧНИК ЛИСТА»')
+    // (правка 1222) отказ модели «режим не может» — закрыт прямым правилом чата
+    expect(/НЕ ОТКАЗЫВАЙСЯ от задачи/.test(photoFn)
+      && /ОТКАЗЫВАТЬСЯ и просить «сначала приложи референс» нельзя/.test(photoFn),
+      'photo: чат «Изображений» прямо запрещает отказываться от выполнимой задачи')
+    expect(/ПРИОРИТЕТ/.test(recipe) && /ЭТА ЗАДАЧА ВЫПОЛНИМА/.test(recipe)
+      && /FORMAT A/.test(recipe) && /integrated_multimodal_description/.test(recipe)
+      && /локация — архитектурный стиль/.test(recipe) && /предмет — форма и пропорции/.test(recipe),
+      'photo: рецепт объявляет приоритет над общими правилами, умеет FORMAT A и анкоры для всех трёх видов листа')
   }
   // (правка 1212) Отмена генерации картинки/видео не должна превращаться в
   // красную «ошибку» или в висящую кнопку «Остановить». ComfyUI за прерванный
@@ -1443,19 +1478,363 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const guide = read('src/components/h3/learn/prompt-guide.tsx')
     const sidebar = read('src/components/h3/sidebar.tsx')
     const tabs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as TabType/g)].map((m) => m[1])
-    expect(tabs.length === 13,
-      `learn: сайдбар отдаёт 13 вкладок (сейчас ${tabs.length}) — по этому числу пишутся тексты обучения`)
+    expect(tabs.length === 14,
+      `learn: сайдбар отдаёт 14 вкладок (сейчас ${tabs.length}) — по этому числу пишутся тексты обучения`)
     expect(/^    id: 'photo',$/m.test(steps) && /^    id: 'assets',$/m.test(steps),
       'learn: в туре есть отдельные шаги для «Изображений» и «Ассетов»')
-    expect(/Тринадцать вкладок/.test(steps) && /Тринадцать вкладок/.test(quick)
-      && !/Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
-      'learn: тексты говорят про тринадцать вкладок, а не про прежние одиннадцать')
+    expect(/Четырнадцать вкладок/.test(steps) && /Четырнадцать вкладок/.test(quick)
+      && !/Тринадцать вкладок|Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
+      'learn: тексты говорят про четырнадцать вкладок, а не про прежние тринадцать')
     expect(/«Генерация», «Изображения», «Продление» и «ControlNet»/.test(guide)
       && /«Генерация», «Изображения», «Продление» и «ControlNet»/.test(steps),
       'learn: ассистент описан как правая панель на четырёх вкладках')
     const scenarioCount = [...recipes.matchAll(/title: 'Сценарий \d\./g)].length
     expect(scenarioCount === 5,
       `learn: сценариев пять (сейчас ${scenarioCount}) — «Картинка → ассет» и «Править картинку» добавлены в 1215`)
+  }
+
+  /* (правка 1221) Вкладка «Доска»: математика окна, culling, привязанные
+   * стрелки, приём трёх источников контента и жизнь в теме студии. Доска —
+   * чистая геометрия + стор без ComfyUI, поэтому её проверки считаются здесь,
+   * на тех же числах, на которых рисует браузер. */
+  {
+    const geo = await import('../src/lib/board-geometry.ts')
+    const vp = { x: 120, y: -40, zoom: 0.62 }
+    const back = geo.screenToWorld(geo.worldToScreen({ x: 300, y: 200 }, vp), vp)
+    expect(Math.abs(back.x - 300) < 1e-6 && Math.abs(back.y - 200) < 1e-6,
+      'board: world↔screen обратимы (карточка не уезжает при пан/зуме)')
+    const c = { x: 500, y: 300 }
+    const w0 = geo.screenToWorld(c, vp)
+    const c2 = geo.worldToScreen(w0, geo.zoomAt(vp, 1.7, c))
+    expect(Math.abs(c2.x - c.x) < 1e-6 && Math.abs(c2.y - c.y) < 1e-6,
+      `board: зум держит мировую точку под курсором (сдвиг ${(c2.x - c.x).toFixed(3)}px)`)
+    expect(geo.clampZoom(0.01) === geo.BOARD_MIN_ZOOM && geo.clampZoom(99) === geo.BOARD_MAX_ZOOM
+      && geo.clampZoom(NaN) === 1,
+      'board: масштаб зажат 10–400 %, мусор не проходит')
+    const view = geo.visibleWorldRect({ w: 800, h: 600 }, { x: 0, y: 0, zoom: 1 }, 64)
+    expect(geo.isItemVisible({ x: 900, y: 0, w: 100, h: 100 }, view) === false
+      && geo.isItemVisible({ x: 700, y: 0, w: 50, h: 50 }, view) === true,
+      'board: culling отсекает то, что за краем, и оставляет то, что у края')
+    const ep = geo.edgePoint({ x: 0, y: 0, w: 100, h: 60 }, 500, 30, 10)
+    expect(ep.x > 100 && Math.abs(ep.y - 30) < 1e-6,
+      `board: стрелка упирается в грань карточки, а не в её центр (x=${ep.x.toFixed(1)})`)
+    const epv = geo.edgePoint({ x: 0, y: 0, w: 100, h: 60 }, 50, 500, 10)
+    expect(epv.y > 60 && Math.abs(epv.x - 50) < 1e-6,
+      'board: и по вертикали конец стрелки на нормали к лучу')
+    const fit = geo.fitViewport({ x: 0, y: 0, w: 1000, h: 500 }, { w: 800, h: 600 })
+    expect(fit.zoom > 0 && fit.zoom <= 1 && Math.abs(fit.x + 500 * fit.zoom - 400) < 1e-6,
+      `board: содержимое вписывается и центрируется (zoom=${fit.zoom.toFixed(3)})`)
+    // маленькое содержимое в большом окне НЕ должно приближаться выше 100 %:
+    // иначе одна карточка на пустой доске растягивается на весь экран
+    const fitSmall = geo.fitViewport({ x: 0, y: 0, w: 300, h: 200 }, { w: 1600, h: 900 })
+    expect(fitSmall.zoom === 1,
+      `board: fitViewport не приближает выше 100 % (zoom=${fitSmall.zoom.toFixed(3)})`)
+    expect(geo.unionBounds([{ x: 5, y: 5, w: 10, h: 10 }, { x: 40, y: -20, w: 20, h: 30 }]).w === 55
+      && geo.unionBounds([]).w === 0,
+      'board: габарит набора считается по всем элементам, пустой список не ломает раскладку')
+
+    const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^'":])\/\/[^\n]*/g, '$1')
+    const store = read('src/lib/board-store.ts')
+    expect(/name: 'h3-board'/.test(store), 'board: persist-ключ студийной конвенции (h3-*), не comfy-board-v1 из демо')
+    expect(/stepViewport\(s\.viewport, s\.targetViewport\)/.test(store),
+      'board: плавный зум сглаживается в сторе, канвас крутит один шаг за кадр')
+    expect(/function reattachArrows/.test(store) && /moveBy: \(ids, dx, dy\)/.test(store),
+      'board: при перемещении элементов концы привязанных стрелок пересчитываются')
+    expect(/if \(\(it\.fromId && !fromId\) && \(it\.toId && !toId\)\) continue/.test(store),
+      'board: удаление элемента не оставляет висячую стрелку')
+    expect(/viewport: s\.viewport,/.test(store) && /partialize/.test(store),
+      'board: персистует содержимое и вид, а не выделение/режимы инструментов')
+
+    const canvasSrc = strip(read('src/components/h3/board/board-canvas.tsx'))
+    expect(/addEventListener\('wheel', onWheel, \{ passive: false \}\)/.test(canvasSrc),
+      'board: колесо перехвачено без passive — иначе браузер прокрутит страницу')
+    expect(/visibleWorldRect\(/.test(canvasSrc) && /intersects\(/.test(canvasSrc),
+      'board: за пределами вьюпорта элементы не монтируются')
+    // экранные px пересчитаны в CSS-px канваса: в веб-превью ui-scale рисует
+    // CSS `zoom` 0.8, и без этой поправки рамка выделения и точка зума уезжают
+    // к левому верхнему углу, а карточка выходит меньше задуманной (правка 1223)
+    expect(/function canvasScale\(el: HTMLElement\): number/.test(canvasSrc)
+      && /const fx = r\.width \/ cw/.test(canvasSrc)
+      && /x: \(clientX - r\.left\) \/ f/.test(canvasSrc),
+      'board: координаты указателя делятся на масштаб канваса (canvasScale) — рамка выделения там, где кликнули')
+    // размер окна публикуется в тех же CSS-px, что и мир под трансформацией
+    expect(/setUiScale\(f\)/.test(canvasSrc) && /const f = canvasScale\(el\) \|\| 1/.test(canvasSrc),
+      'board: канвас публикует масштаб uiScale — борды пересчитывают дельты указателя')
+    // инструменты одноразовые: создали объект — вернулись в режим выделения
+    expect(/st\.addItem\(\{[\s\S]{0,200}type: 'note'[\s\S]{0,1400}st\.setDrawTool\(null\)/.test(canvasSrc)
+      && /st\.createShape\(rect\)[\s\S]{0,300}st\.setDrawTool\(null\)/.test(canvasSrc),
+      'board: инструмент создаёт один объект и сразу гасится (режим выделения)')
+    expect(/key === 'v' \|\| key === 'V'/.test(canvasSrc),
+      'board: V — явный возврат в режим выделения с клавиатуры')
+
+    const itemSrc = strip(read('src/components/h3/board/board-item.tsx'))
+    /* (правка 1225) пан доступен, где бы курсор ни был: проверка пан-жеста
+       ОБЯЗАНА идти раньше выхода по `.board-item`, иначе доску нельзя двигать,
+       пока курсор на карточке */
+    expect(/if \(e\.button === 1 \|\| useBoardStore\.getState\(\)\.panMode \|\| e\.altKey\)/.test(canvasSrc)
+      && /if \(e\.button === 1 \|\| useBoardStore\.getState\(\)\.panMode \|\| e\.altKey\)[\s\S]{0,260}closest\('\.board-item'\)/.test(canvasSrc),
+      'board: пан средней кнопкой/Alt/пробелом отрабатывает и поверх объектов')
+    // борды обязаны пропустить пан-жест, а не перехватывать его
+    expect(/if \(e\.altKey \|\| useBoardStore\.getState\(\)\.panMode\) return/.test(itemSrc),
+      'board-item: при Alt или зажатым пробелом элемент не хватает жест, а панит доска')
+    // заметка и надпись — размер от окна, а не фиксированные 220×140 / 280×40
+    expect(/NOTE_SHARE = 0\.32/.test(canvasSrc) && /TEXT_SHARE = 0\.42/.test(canvasSrc)
+      && /noteBox\(st\)/.test(canvasSrc) && /textBox\(st\)/.test(canvasSrc)
+      && !/width: 220, height: 140/.test(canvasSrc),
+      'board: заметка и надпись стартуют в доле от окна, как карточки медиа')
+    // надпись по умолчанию белая
+    expect(/tone: 'white',/.test(canvasSrc) && /font-size|fontSize: s\.fontSize/.test(canvasSrc),
+      'board: новая надпись — белая, шрифт считается от размера')
+    // шрифт заметки растёт вместе со стикером
+    expect(/noteFontSize\(item\.width\)/.test(itemSrc) && /width \/ 18/.test(itemSrc),
+      'board-item: кегль заметки привязан к её ширине, а не жёсткие 13 px')
+    // редактирование — по двойному клику, одиночный клик переносит элемент
+    expect(/readOnly=\{!editing\}/.test(itemSrc) && /onDoubleClick=\{\(\) => setEditing\(true\)\}/.test(itemSrc)
+      && /if \(editing\) e\.stopPropagation\(\)/.test(itemSrc),
+      'board-item: текст/заметка редактируются двойным кликом, одинарный — перенос')
+    // рамка выделения и ручки контр-масштабируются
+    expect(/\['--fx' as string\]: String\(uiFx\)/.test(itemSrc)
+      && /const uiFx = boardUiFx\(zoom, uiScale\)/.test(itemSrc)
+      && /useBoardStore\(\(s\) => s\.uiScale\)/.test(itemSrc),
+      'board-item: элемент публикует --fx для системной графики (правка 1227 — с учётом uiScale)')
+    /* (правка 1227) одного 1/zoom (правка 1225) оказалось мало: в веб-превью
+       интерфейс рисуют CSS-`zoom` (0.8), а Chromium берёт толщину рамки квантом
+       1/uiScale px, округляя вниз. Живой замер в превью при zoom 0.48 давал 0.48
+       экранных px («волосная» рамка). Теперь цель кратна целому числу квантов:
+       на экране остаётся round(1/zoom)*zoom px, т.е. около 1 px на любом зуме */
+    {
+      const geo = await import('../src/lib/board-geometry.ts')
+      for (const u of [0.8, 1, 1.25]) {
+        for (const z of [0.2, 0.3, 0.48, 0.6, 0.7, 0.85, 1, 1.5, 2, 4]) {
+          const fx = geo.boardUiFx(z, u)
+          // на экране целое число квантов по zoom px каждый
+          const painted = Math.floor(fx * u + 1e-9) * z
+          const want = z <= 1 ? 1 : z
+          expect(Math.abs(painted - want) <= (z <= 1 ? z / 2 : 1e-9),
+            `board-geometry: --fx=${fx.toFixed(3)} при zoom ${z} и uiScale ${u} даёт ${painted.toFixed(2)} экранных px (ожидалось около ${want})`)
+        }
+      }
+      expect(Math.abs(geo.boardUiFx(0.5, 0.8) - 2.5) < 0.02
+        && geo.boardUiFx(1, 1) > 1 && geo.boardUiFx(1, 1) < 1.02
+        && geo.boardUiFx(0, 0) > 1 && geo.boardUiFx(0, 0) < 1.02
+        && Number.isFinite(geo.boardUiFx(NaN, NaN))
+        && geo.boardUiFx(4, 1) > 1 && geo.boardUiFx(4, 1) < 1.02,
+        'board-geometry: boardUiFx устойчив к нулю и NaN и не тоньше одного кванта')
+    }
+    expect(/border-width: calc\(1px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css'))
+      && /outline-width: calc\(1px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css'))
+      && /\.board-handle \{[\s\S]{0,120}width: calc\(9px \* var\(--fx, 1\)\)/.test(read('src/app/globals.css')),
+      'board: рамка выделения и ручки не тончают при отдалении')
+    // у картинок и видео цвета не предлагают — тон на них не влияет
+    expect(/showTone=\{!isMedia\}/.test(itemSrc) && /\{showTone \? \(/.test(itemSrc),
+      'board-item: палитра тонов убрана с карточек картинок и видео')
+    // флаг «пан зажato» живёт в сторе, его читают и канвас, и борды
+    expect(/panMode: boolean/.test(read('src/lib/board-store.ts'))
+      && /setPanMode: \(on\) =>/.test(read('src/lib/board-store.ts'))
+      && /setPanMode\(true\)/.test(canvasSrc),
+      'board-store: panMode — общий флаг пробела для канваса и бордов')
+    // в режиме правки текст обязан выделяться
+    expect(/\.board-note__text--editing \{[\s\S]{0,140}user-select: text/.test(read('src/app/globals.css'))
+      && /\.board-text--editing \{[\s\S]{0,420}user-select: text/.test(read('src/app/globals.css')),
+      'board: выделение текста доступно только в режиме правки')
+    expect(/e\.button === 1\) e\.preventDefault\(\)/.test(canvasSrc),
+      'board: средняя кнопка мыши глушит браузерный autoscroll')
+
+    /* ── правка 1229: превью фигуры во время протяжки, толщина, точки фона ── */
+    // превью обязано держать тот же тон, что и будущая фигура: без --tone
+    // color-mix делает рамку недействительной, и протяжка не видна
+    expect(/style=\{\{[\s\S]{0,320}\.\.\.toneStyle\(shapeTone\)/.test(canvasSrc)
+      && /borderWidth: Math\.max\(lineWidth,/.test(canvasSrc)
+      && /drawTool === 'ellipse' && 'board-shape--ellipse'/.test(canvasSrc)
+      && /drawTool === 'rounded' && 'board-shape--rounded'/.test(canvasSrc),
+      'board-canvas: превью фигуры видно во время протяжки (тон, форма и толщина как у результата)')
+    // превью не тоньше пикселя даже на сильном отдалении
+    expect(/boardUiFx\(viewport\.zoom, uiScale\)/.test(canvasSrc)
+      && /board-shape--draft/.test(canvasSrc)
+      && /\.board-shape--draft \{[\s\S]{0,200}border-style: dashed/.test(read('src/app/globals.css')),
+      'board-canvas: у превью есть пол толщины и отдельный класс пунктира')
+    // настройки новых объектов живут в сторе и создавая фигура берёт именно их
+    {
+      const store = read('src/lib/board-store.ts')
+      expect(/showGrid: boolean/.test(store) && /toggleGrid: \(\) =>/.test(store)
+        && /shapeTone: BoardTone/.test(store) && /lineWidth: number/.test(store),
+        'board-store: showGrid / shapeTone / lineWidth — настройки доски')
+      expect(/tone: st\.shapeTone/.test(store) && /strokeWidth: st\.lineWidth/.test(store),
+        'board-store: новая фигура берёт текущие тон и толщину')
+      expect(/strokeWidth: get\(\)\.lineWidth/.test(store),
+        'board-store: новая стрелка берёт текущую толщину линии')
+      expect(/showGrid: s\.showGrid/.test(store) && /shapeTone: s\.shapeTone/.test(store)
+        && /lineWidth: s\.lineWidth/.test(store),
+        'board-store: настройки точки/тона/толщины сохраняются (partialize)')
+      // clamp: в пределах 1..12 px, мусор не роняет
+      const lineMod = await import('../src/lib/board-geometry.ts')
+      for (const [given, want] of [[0, 1], [-5, 1], [1.4, 1], [2, 2], [7, 7], [12, 12], [99, 12], [NaN, 1]]) {
+        expect(lineMod.clampLineWidth(given) === want,
+          `board-geometry: clampLineWidth(${given}) = ${want}, а не ${lineMod.clampLineWidth(given)}`)
+      }
+      expect(lineMod.BOARD_LINE_MIN === 1 && lineMod.BOARD_LINE_MAX === 12,
+        'board-geometry: пределы толщины линии 1..12 px')
+    }
+    // точки фона гасятся и кнопкой, и клавишей G
+    expect(/if \(!showGrid\) return \{ backgroundImage: 'none' \}/.test(canvasSrc)
+      && /\[viewport, showGrid\]/.test(canvasSrc),
+      'board-canvas: showGrid=false снимает точечную сетку фона')
+    expect(/key === 'g' \|\| key === 'G' \|\| key === 'п' \|\| key === 'П'/.test(canvasSrc)
+      && /st\.toggleGrid\(\)/.test(canvasSrc),
+      'board-canvas: G — переключатель точек фона (и русская раскладка)')
+    const barSrc = read('src/components/h3/board/board-toolbar.tsx')
+    expect(/aria-pressed=\{showGrid\}/.test(barSrc) && /onClick=\{toggleGrid\}/.test(barSrc),
+      'board-toolbar: кнопка точек фона')
+    // толщина — в меню самого элемента, и она же становится значением по умолчанию
+    expect(/strokeWidth=\{item\.type === 'shape' \|\| item\.type === 'arrow' \? item\.strokeWidth : undefined\}/.test(itemSrc)
+      && /onStrokeWidth=\{\(delta\) => \{/.test(itemSrc)
+      && /const cur = useBoardStore\.getState\(\)\.items\[id\]/.test(itemSrc)
+      && /onClick=\{\(\) => onStrokeWidth\?\.\(1\)\}/.test(itemSrc)
+      && /\{strokeWidth\} px/.test(itemSrc),
+      'board-item: толщина линии в параметрах фигуры и стрелки + задаёт умолчанию')
+    expect(/if \(item\.type === 'shape'\) setShapeTone\(next\)/.test(itemSrc),
+      'board-item: выбранный тон фигуры становится тоном следующей фигуры')
+
+    /* (правка 1227) двойной клик ловит КОРЕНЬ элемента: setPointerCapture
+       перенаправляет dblclick на захвативший указатель элемент, и обработчик
+       внутри заметки/поля не срабатывал никогда — заметки не редактировались */
+    expect(/const \[editing, setEditing\] = useState\(false\)/.test(itemSrc)
+      && /onDoubleClick=\{onDoubleClick\}/.test(itemSrc)
+      && /editing=\{editing\} setEditing=\{setEditing\}/.test(itemSrc)
+      && !/useState\(autoFocus\)/.test(itemSrc),
+      'board-item: режим правки живёт на корне — dblclick доходит несмотря на pointer capture')
+    // скроллбар и уголок ресайза у полей доски не рисуются вообще
+    expect(/\.board-text \{[\s\S]{0,900}resize: none;[\s\S]{0,140}overflow: hidden/.test(read('src/app/globals.css'))
+      && /\.board-note__text \{[\s\S]{0,700}overflow: hidden/.test(read('src/app/globals.css'))
+      && !/\.board-text \{[\s\S]{0,900}overflow: auto/.test(read('src/app/globals.css')),
+      'board: у надписи и заметки нет полосы прокрутки и уголка ресайза')
+    /* (правка 1227) readOnly-поле — НЕ «печать»: поле заметки висит в DOM всегда,
+       поэтому прежний фильтр глушил Delete, Ctrl+D, стрелки и пробел-пан */
+    expect(/function isTypingTarget\([\s\S]{0,500}readOnly/.test(canvasSrc)
+      && (canvasSrc.match(/if \(isTypingTarget\(e\.target\)\) return/g) || []).length >= 2
+      && !/el\.tagName === 'TEXTAREA' \|\| el\.isContentEditable/.test(canvasSrc),
+      'board: фильтру «печатают в поле» не мешает readOnly-поле (Delete работает)')
+
+    // порядок важен: stopPropagation ДО ветки data-nogesture. Иначе клик по полю
+    // или кнопке всплывает к канвасу, канвас снимает выделение, тулбар элемента
+    // размонтируется до click — кнопки «не работают», объект нельзя выделить при
+    // активном инструменте, в текст нельзя написать.
+    expect(
+      itemSrc.indexOf('e.stopPropagation()') < itemSrc.indexOf("closest('[data-nogesture]')"),
+      'board-item: stopPropagation ставится до ветки data-nogesture (иначе тулбар элемента не кликабелен)',
+    )
+    expect(/board-item-bar__grip/.test(itemSrc) && /className="board-item-bar"(?!\s+data-nogesture)/.test(itemSrc),
+      'board-item: у бара есть ручка перемещения, а сам бар не помечен data-nogesture целиком')
+
+    expect(/st\.container\.w \* START_SHARE/.test(read('src/components/h3/board-view.tsx'))
+      && /ratio = ph\.height \/ ph\.width/.test(read('src/components/h3/board-view.tsx')),
+      'board: размер карточки считается от текущего вида и настоящих пикселей картинки, а не константой')
+
+    expect(/closest\('\.board-item'\)\) return/.test(canvasSrc),
+      'board-canvas: событие от элемента доски не считается жестом канваса')
+
+    /* видеоплеер карточки: свой, в теме, играет сразу / по кругу / без звука,
+       нативные контролы запрещены (они вне темы и вне масштаба UI) */
+    const player = read('src/components/h3/board/board-video.tsx')
+    expect(/\n\s+loop\b/.test(player) && /\n\s+muted\b/.test(player) && !/\n\s+controls\b/.test(player),
+      'board-video: loop + muted по умолчанию, нативный controls запрещён')
+    expect(/videoRef\.current[\s\S]{0,400}\.play\(\)/.test(player),
+      'board-video: карточка начинает играть сама при монтаже')
+    expect(/onPause=\{\(\) => setPlaying\(false\)\}/.test(player),
+      'board-video: пауза держится — состояние читается из события pause, а не из замыкания')
+    expect(/<BoardVideoPlayer/.test(itemSrc) && !/<video[\s\S]{0,200}controls/.test(itemSrc),
+      'board-item: видео на доске рисуется своим плеером')
+    expect(/\.board-player \{/.test(read('src/app/globals.css'))
+      && /var\(--mode, var\(--primary\)\)/.test(read('src/app/globals.css')),
+      'board: панель плеера и бегунок одеты в токены темы')
+
+    /* (правка 1223) панель контролов — только на выбранной карточке, и в ней
+       есть ползунок громкости */
+    expect(/selected: boolean/.test(player) && /board-player--active/.test(player),
+      'board-video: контролы показываются, только когда карточка выбрана кликом')
+    expect(/type="range"/.test(player) && /aria-label=\{tt\('Громкость'\)\}/.test(player),
+      'board-video: в контролах есть ползунок громкости')
+    expect(/\.board-player--active \.board-player__bar \{[\s\S]{0,140}opacity: 1/.test(read('src/app/globals.css'))
+      && /opacity: 0;\s*pointer-events: none;/.test(read('src/app/globals.css')),
+      'board: контролы скрыты (opacity 0 + pointer-events none), пока карточка не выбрана')
+
+    /* карточка видео — чётко по видео: медиа заполняет карточку целиком, а
+       подпись лежит сверху кадра, а не отъедает высоту полосы */
+    expect(/\.board-card__media \{\s*position: absolute;\s*inset: 0;/.test(read('src/app/globals.css'))
+      && /\.board-card__label \{\s*position: absolute;/.test(read('src/app/globals.css')),
+      'board: медиа и подпись — слои карточки, чёрных полос от подписи нет')
+    expect(/new window\.Image\(\)/.test(itemSrc) && /probe\.src = thumb/.test(itemSrc),
+      'board-item: пропорция видео берётся из постера раньше, чем дойдут метаданные потока')
+    expect(/useBoardStore\.getState\(\)\.uiScale \|\| 1/.test(itemSrc),
+      'board-item: перенос и ресайз делят дельту указателя на масштаб канваса')
+
+    /* нейтральные тона палитры + режим выделения кнопкой на панели */
+    expect(/'gray'/.test(read('src/components/h3/board/board-tone.ts'))
+      && /'white'/.test(read('src/components/h3/board/board-tone.ts'))
+      && /BOARD_TONE_LABELS/.test(read('src/components/h3/board/board-tone.ts')),
+      'board-tone: в палитре есть серый и белый, у каждого свотча своя подпись')
+    expect(/--board-gray:/.test(read('src/app/globals.css')) && /--board-white:/.test(read('src/app/globals.css')),
+      'board: нейтральные тона — токены темы, а не hex в компоненте')
+    expect(/'gray' \| 'white'/.test(read('src/lib/board-store.ts')),
+      'board-store: BoardTone умеет нейтральные ключи палитры')
+    expect(/MousePointer2Icon/.test(read('src/components/h3/board/board-toolbar.tsx'))
+      && /drawTool === null && !arrowFromId/.test(read('src/components/h3/board/board-toolbar.tsx')),
+      'board-toolbar: режим выделения показан отдельной кнопкой')
+
+    /* конвенция колеса (правка 1221): колесо = ЗУМ к курсору, пан — Shift/горизонталь */
+    expect(/if \(e\.shiftKey \|\| Math\.abs\(e\.deltaX\) > Math\.abs\(e\.deltaY\)\)[\s\S]{0,120}panView\([\s\S]{0,80}zoomView\(Math\.exp\(-e\.deltaY/.test(canvasSrc),
+      'board-canvas: колесо мыши масштабит доску к курсору, а не панорамит')
+
+    const mediaMod = read('src/components/h3/board/board-media.ts')
+
+    expect(/PHOTO_DND_MIME/.test(mediaMod) && /H3_VIDEO_DND_MIME/.test(mediaMod),
+      'board: принимает те же MIME, что зоны референсов, — общий путь приёма из галерей')
+    expect(/type=input|&type=\$\{media\.source\}/.test(mediaMod),
+      'board: карточка ссылается на файл (output|input), а не на протухший URL')
+    const railSrc = read('src/components/h3/board/board-rail.tsx')
+    expect(/usePhotoGallery/.test(railSrc) && /useVideoGallery/.test(railSrc),
+      'board: рейка источников читает существующие галереи студии, а не свой список')
+    const boardView = read('src/components/h3/board-view.tsx')
+    expect(/uploadInputFile/.test(boardView),
+      'board: файлы с ПК уходят в существующий /api/comfy/upload (ComfyUI input/)')
+    expect(/MODE_COLOR\.board/.test(boardView) && /mode="board"/.test(boardView),
+      'board: шапка и подсветки берут цвет вкладки из единой кодировки')
+
+    // тема: компоненты доски не красят hex-классами (правило правки 1197),
+    // палитра стикеров живёт в токенах --board-*
+    const HEXB = /\b(?:text|bg|border|ring|fill|stroke)-\[#[0-9a-fA-F]{3,8}\](?:\/\d+)?/g
+    for (const rel of [
+      'src/components/h3/board/board-item.tsx',
+      'src/components/h3/board/board-canvas.tsx',
+      'src/components/h3/board/board-video.tsx',
+      'src/components/h3/board/board-toolbar.tsx',
+      'src/components/h3/board/board-rail.tsx',
+      'src/components/h3/board-view.tsx',
+    ]) {
+      const hits = strip(read(rel)).match(HEXB) || []
+      expect(hits.length === 0, `${rel}: нет hex-акцентов в классах (найдено ${hits.length})`)
+    }
+    const css = read('src/app/globals.css')
+    expect(/--board-a:/.test(css) && /--board-e:/.test(css) && /\.board-canvas \{/.test(css),
+      'board: палитра и каркас доски объявлены токенами в globals.css')
+    const tone = read('src/components/h3/board/board-tone.ts')
+    expect(/var\(--board-/.test(tone) && /var\(--mode\)/.test(tone),
+      'board: тон элемента — ключ палитры, цвет даёт тема')
+
+    expect(/id: 'board' as TabType/.test(read('src/components/h3/sidebar.tsx')),
+      'sidebar: вкладка «Доска» зарегистрирована')
+    expect(/board: BoardView/.test(read('src/app/page.tsx')),
+      'page: «Доска» подключена к TAB_CONTENT')
+  }
+  // (правка 1224) во вкладке «О программе» настройках сначала сама программа,
+  // потом блок обновлений (просьба пользователя)
+  {
+    const s = read('src/components/h3/settings-dialog.tsx')
+    const about = s.indexOf('title={tt("О программе")}')
+    const upd = s.indexOf('title={tt("Обновления")}')
+    const links = s.indexOf('title={tt("Ссылки автора")}')
+    expect(about > 0 && upd > 0 && about < upd && upd < links,
+      'settings: порядок секций «О программе» → «Обновления» → «Ссылки автора»')
   }
 }
 

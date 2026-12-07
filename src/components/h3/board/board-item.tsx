@@ -1,0 +1,826 @@
+'use client'
+
+/**
+ * (правка 1221) Один элемент «Доски».
+ *
+ * Подписан на СВОЙ id, а не на весь стор, и обёрнут в `memo`: иначе драг одной
+ * карточки перерисовывает всю доску (в демо именно так и было).
+ *
+ * Координаты — world-px: элемент лежит внутри слоя `.board-world` с одной
+ * трансформацией `translate(...) scale(zoom)`, поэтому здесь нет ни матрицы, ни
+ * пересчёта размеров под зум — только дельты указателя, поделённые на `zoom`
+ * (экранная дельта в CSS-px = world-px × zoom).
+ *
+ * Жесты:
+ *  • ЛКМ по телу — выделение + перенос (сразу всего мультивыбора, чтобы
+ *    привязанные стрелки ехали вместе);
+ *  • ручки по краям — ресайз; у медиа только углы, пропорция кадра сохраняется;
+ *  • всё интерактивное внутри помечено `data-nogesture` (текст, `<video
+ *    controls>`), иначе нельзя ни напечатать, ни перемотать;
+ *  • в режиме стрелки клик по элементу завершает связь;
+ *  • у стрелки тело НЕ перехватывает клики (`pointer-events: none`), кликабельн
+ *    только сам штрих: рамка bounding box иначе лежала бы поверх соседних
+ *    элементов и не давала бы их выделить.
+ */
+import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+import {
+  AlignCenterIcon,
+  AlignLeftIcon,
+  AlignRightIcon,
+  ArrowDownToLineIcon,
+  ArrowUpToLineIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  GripVerticalIcon,
+  ImageIcon,
+  MoreHorizontalIcon,
+  Trash2Icon,
+  VideoIcon,
+} from 'lucide-react'
+import { cn } from '@/lib/utils'
+import {
+  type BoardArrowItem,
+  type BoardItem,
+  type BoardTone,
+  isBoxed,
+  itemBounds,
+  useBoardStore,
+} from '@/lib/board-store'
+import { boardUiFx, clampLineWidth } from '@/lib/board-geometry'
+import {
+  BOARD_TONE_KEYS,
+  BOARD_TONE_LABELS,
+  toneStyle,
+  toneValue,
+} from './board-tone'
+import { boardMediaUrl } from './board-media'
+import { BoardVideoPlayer } from './board-video'
+
+type ResizeDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
+
+const CORNERS: readonly ResizeDir[] = ['nw', 'ne', 'se', 'sw']
+const SIDES: readonly ResizeDir[] = ['n', 'e', 's', 'w']
+
+/* (правка 1225) шрифт заметки растёт вместе со стикером: 13 px на стикере
+   шириной 600 px читаются как сноска, а заметка как раз должна быть сопоставима
+   с карточкой картинок */
+function noteFontSize(width: number): number {
+  return Math.max(15, Math.min(34, Math.round(width / 18)))
+}
+
+const MIN_SIZE = 28
+
+interface DragState {
+  mode: 'move' | 'resize'
+  dir?: ResizeDir
+  startClientX: number
+  startClientY: number
+  /** накопленный сдвиг указателя в world-px: двигаем НА разницу, а не ОТ старта */
+  lastDx: number
+  lastDy: number
+  ids: string[]
+  /** пропорция h/w на начало ресайза (для медиа) */
+  ratio?: number
+  /** снимок геометрии НА начало ресайза: патчим от него, а не от текущего
+      значения — иначе ресайз «накапливает» смещение каждый кадр */
+  orig?: { x: number; y: number; width: number; height: number }
+}
+
+export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: string; zoom: number }) {
+  const { t: tt } = useTranslation()
+  const item = useBoardStore((s) => s.items[id])
+  const selected = useBoardStore((s) => s.selected.includes(id))
+  const selectedCount = useBoardStore((s) => s.selected.length)
+  // (правка 1227) фактор, которым рисуется интерфейс: в веб-превью это CSS
+  // `zoom` (0.8), в Electron — 1. Нужен, чтобы системная графика элемента
+  // (рамка, ручки, панель) оставалась своего размера и в превью тоже
+  const uiScale = useBoardStore((s) => s.uiScale)
+
+  const moveBy = useBoardStore((s) => s.moveBy)
+  const patchItem = useBoardStore((s) => s.patchItem)
+  const setSize = useBoardStore((s) => s.setSize)
+  const setSelection = useBoardStore((s) => s.setSelection)
+  const toggleSelected = useBoardStore((s) => s.toggleSelected)
+  const completeArrow = useBoardStore((s) => s.completeArrow)
+  const beginArrow = useBoardStore((s) => s.beginArrow)
+  const raise = useBoardStore((s) => s.raise)
+  const lower = useBoardStore((s) => s.lower)
+  const duplicate = useBoardStore((s) => s.duplicate)
+  const removeItems = useBoardStore((s) => s.removeItems)
+  // (правка 1229) правка выбранной фигуры задаёт тон и толщину СЛЕДУЮЩЕЙ
+  const setShapeTone = useBoardStore((s) => s.setShapeTone)
+  const setLineWidth = useBoardStore((s) => s.setLineWidth)
+  const lineWidth = useBoardStore((s) => s.lineWidth)
+
+  const dragRef = useRef<DragState | null>(null)
+  const textRef = useRef<HTMLTextAreaElement | null>(null)
+  /* (правка 1227) режим правки живёт НА КОРНЕ элемента. `setPointerCapture`
+     (хват указателя для переноса) перенаправляет и `dblclick` на захвативший
+     элемент, то есть на корень `.board-item`: обработчик внутри заметки или
+     текстового поля не вызывался никогда, и в заметку нельзя было написать.
+     Поэтому двойной клик слушает корень, а тела только рендерят переданный флаг. */
+  const [editing, setEditing] = useState(false)
+  useEffect(() => {
+    /* «только что созданный»: фокус поле берёт лишь у свежего элемента, иначе
+       пустые заметки со старой доски перехватывали фокус при загрузке */
+    const it = useBoardStore.getState().items[id]
+    if (!it) return
+    setEditing((it.type === 'note' || it.type === 'text') && Date.now() - it.createdAt < 1500)
+  }, [id])
+
+  /* Медиа: приводим высоту к настоящей пропорции файла — карточка не должна
+     кривить кадр, даже если размеры пришли из drop'а на глаз. */
+  const applyNatural = useCallback(
+    (naturalW: number, naturalH: number) => {
+      const cur = useBoardStore.getState().items[id]
+      if (!cur || !isBoxed(cur) || !(naturalW > 0) || !(naturalH > 0)) return
+      const want = naturalH / naturalW
+      if (Math.abs(cur.height / cur.width - want) < 0.02) return
+      setSize(id, cur.width, Math.max(MIN_SIZE, Math.round(cur.width * want)))
+    },
+    [id, setSize],
+  )
+
+  /* Текстовый блок: высота по содержимому, иначе рамка режет строки. */
+  useEffect(() => {
+    if (!item || item.type !== 'text') return
+    const el = textRef.current
+    if (!el) return
+    const h = Math.max(MIN_SIZE, el.scrollHeight)
+    if (Math.abs(h - item.height) > 1) setSize(id, item.width, h)
+  }, [item, id, setSize])
+
+  if (!item) return null
+
+  const bounds = itemBounds(item)
+  const isMedia = item.type === 'image' || item.type === 'video'
+  const isArrow = item.type === 'arrow'
+  const tone: BoardTone = 'tone' in item ? item.tone : 'accent'
+  const showBar = selected && selectedCount === 1
+  // (правка 1227) обратный множитель для системной графики элемента: без uiScale
+  // (правка 1225) в веб-превью рамка при отдалении всё равно оставалась ~0.5
+  // экранного пикселя — Chromium снапает толщину к кванту CSS-zoom (1/0.8 px)
+  const uiFx = boardUiFx(zoom, uiScale)
+  /* (правка 1227) двойной клик ловит корень: из-за `setPointerCapture` событие
+     приходит на захвативший элемент, а не на заметку/поле (см. useState выше) */
+  const onDoubleClick = (e: React.MouseEvent) => {
+    if (item.type === 'note' || item.type === 'text') {
+      e.stopPropagation()
+      setEditing(true)
+    }
+  }
+
+  const capture = (el: EventTarget | null, pointerId: number) => {
+    // setPointerCapture бросает исключение, если указатель уже отпущен или
+    // захвачен другим элементом (быстрый клик+drag, тачскрин). Без try/catch это
+    // роняло обработчик, и жест обрывался на середине.
+    try {
+      if (el && typeof (el as HTMLElement).setPointerCapture === 'function') {
+        ;(el as HTMLElement).setPointerCapture(pointerId)
+      }
+    } catch {
+      /* захват недоступен — жест продолжится без него */
+    }
+  }
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return
+    // (правка 1225) Alt или зажатый пробел — это пан доски, а не перенос
+    // объекта: событие должно дойти до канваса, поэтому здесь ранний выход
+    if (e.altKey || useBoardStore.getState().panMode) return
+    // stopPropagation ОБЯЗАТЕЛЕН и для `data-nogesture`-целей: без него событие
+    // всплывало к канвасу, тот снимал выделение (marquee-start) — и тулбар
+    // элемента успевал размонтироваться ДО наступления click. Отсюда три
+    // «разных» бага: кнопки бара не реагируют, при активном инструменте нельзя
+    // выделить объект, в текстовый блок нельзя написать.
+    e.stopPropagation()
+    if ((e.target as HTMLElement).closest('[data-nogesture]')) return
+    // режим связи читаем ИЗ СТОРА, а не из замыкания: два клика подряд
+    // (первый элемент → второй элемент) приходят раньше, чем React перерисует
+    // компонент, и замыкание всё ещё видит `arrowFromId === null` — второй клик
+    // начинал новую стрелку вместо завершения первой.
+    const st = useBoardStore.getState()
+    const from = st.arrowFromId
+    if (from && from !== id) {
+      completeArrow(id)
+      return
+    }
+    // инструмент «стрелка»: первый клик по элементу — начало связи
+    if (!from && st.drawTool === 'arrow') {
+      beginArrow(id)
+      return
+    }
+    let ids = st.selected
+    if (e.shiftKey) {
+      toggleSelected(id)
+      return
+    }
+    if (!ids.includes(id)) {
+      setSelection([id])
+      ids = [id]
+    }
+    dragRef.current = {
+      mode: 'move',
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      lastDx: 0,
+      lastDy: 0,
+      ids,
+    }
+    capture(e.currentTarget, e.pointerId)
+  }
+
+  const startResize = (dir: ResizeDir) => (e: React.PointerEvent) => {
+    if (e.button !== 0 || !isBoxed(item)) return
+    e.stopPropagation()
+    setSelection([id])
+    dragRef.current = {
+      mode: 'resize',
+      dir,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      lastDx: 0,
+      lastDy: 0,
+      ids: [id],
+      ratio: item.width > 0 ? item.height / item.width : 1,
+      orig: { x: item.x, y: item.y, width: item.width, height: item.height },
+    }
+    capture(e.currentTarget, e.pointerId)
+  }
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    const drag = dragRef.current
+    if (!drag || !(zoom > 0)) return
+    // экранные px указателя → CSS-px мира: в веб-превью интерфейс рисуется с
+    // CSS `zoom` 0.8, и без поправки элемент отставал бы от курсора (правка 1223)
+    const ux = useBoardStore.getState().uiScale || 1
+    const dx = (e.clientX - drag.startClientX) / (zoom * ux)
+    const dy = (e.clientY - drag.startClientY) / (zoom * ux)
+    if (drag.mode === 'move') {
+      if (dx === drag.lastDx && dy === drag.lastDy) return
+      moveBy(drag.ids, dx - drag.lastDx, dy - drag.lastDy)
+      drag.lastDx = dx
+      drag.lastDy = dy
+      return
+    }
+    const src = drag.orig
+    if (!src || !drag.dir) return
+    const d = drag.dir
+    let { x, y, width, height } = { x: src.x, y: src.y, width: src.width, height: src.height }
+    if (d.includes('e')) width = src.width + dx
+    if (d.includes('s')) height = src.height + dy
+    if (d.includes('w')) {
+      x = src.x + dx
+      width = src.width - dx
+    }
+    if (d.includes('n')) {
+      y = src.y + dy
+      height = src.height - dy
+    }
+    if (isMedia && drag.ratio) {
+      const w = Math.max(MIN_SIZE, Math.max(width, height / drag.ratio))
+      height = w * drag.ratio
+      width = w
+      if (d.includes('w')) x = src.x + (src.width - w)
+      if (d.includes('n')) y = src.y + (src.height - height)
+    }
+    if (width < MIN_SIZE || height < MIN_SIZE) return
+    patchItem(id, { x, y, width, height })
+  }
+
+  const endDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current) return
+    dragRef.current = null
+    const el = e.currentTarget as HTMLElement
+    if (typeof el.releasePointerCapture === 'function') {
+      try {
+        el.releasePointerCapture(e.pointerId)
+      } catch {
+        /* захват уже снят браузером */
+      }
+    }
+  }
+
+  return (
+    <div
+      className={cn('board-item', isArrow && 'board-item--arrow', selected && 'board-item--selected')}
+      style={{
+        left: bounds.x,
+        top: bounds.y,
+        width: bounds.w,
+        height: bounds.h,
+        zIndex: item.z,
+        ...toneStyle(tone),
+        // (правки 1225, 1227) инверсия зума для системной графики элемента: рамка
+        // выделения и ручки — это интерфейс, а не содержимое, поэтому они не
+        // должны тончать при отдалении (--fx умножает px в CSS). Множитель
+        // считается и от зума мира, и от uiScale: в веб-превью интерфейс рисуется
+        // с CSS `zoom`, а Chromium ещё и снапает толщину рамки к целому пикселю,
+        // поэтому одного 1/zoom не хватало — при отдалении рамка становилась
+        // волосной (~0.5 экранного px). В Electron uiScale = 1, поведение прежнее.
+        ['--fx' as string]: String(uiFx),
+      } as React.CSSProperties}
+      data-type={item.type}
+      onDoubleClick={onDoubleClick}
+      onPointerDown={isArrow ? undefined : onPointerDown}
+      onPointerMove={isArrow ? undefined : onPointerMove}
+      onPointerUp={isArrow ? undefined : endDrag}
+      onPointerCancel={isArrow ? undefined : endDrag}
+    >
+      {item.type === 'note' ? (
+        <NoteBody item={item} editing={editing} setEditing={setEditing} fontSize={noteFontSize(item.width)} />
+      ) : item.type === 'text' ? (
+        <TextBody item={item} textRef={textRef} editing={editing} setEditing={setEditing} />
+      ) : item.type === 'shape' ? (
+        <ShapeBody item={item} />
+      ) : item.type === 'arrow' ? (
+        <ArrowBody
+          item={item}
+          width={Math.max(1, bounds.w)}
+          height={Math.max(1, bounds.h)}
+          selected={selected}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+        />
+      ) : (
+        <MediaBody item={item} selected={selected} onNatural={applyNatural} />
+      )}
+
+      {!isArrow ? <span className="board-frame" aria-hidden="true" /> : null}
+
+      {showBar ? (
+        <div
+          className="board-item-bar"
+          style={{ top: -34 * uiFx, transform: `scale(${uiFx})` }}
+        >
+          {/* ручка перемещения: у заметки и текстового блока всё тело — поле
+              ввода, поэтому их можно сдвинуть только за grip (или за полосу
+              стикера) */}
+          <span
+            className="board-item-bar__grip"
+            title={tt('Переместить')}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={endDrag}
+            onPointerCancel={endDrag}
+          >
+            <GripVerticalIcon className="h-3.5 w-3.5" />
+          </span>
+          <ItemBar
+            tone={tone}
+            showTone={!isMedia}
+            align={item.type === 'text' ? item.align : undefined}
+            fontSize={item.type === 'text' ? item.fontSize : undefined}
+            dashed={item.type === 'arrow' ? item.dashed : undefined}
+            head={item.type === 'arrow' ? item.head : undefined}
+            onTone={(next) => {
+              patchItem(id, { tone: next } as Partial<BoardItem>)
+              // (правка 1229) выбранная фигура задаёт тон и для следующей:
+              // превью протяжки рисует именно его
+              if (item.type === 'shape') setShapeTone(next)
+            }}
+            // (правка 1229) толщина линии — в параметрах фигуры и стрелки
+            strokeWidth={item.type === 'shape' || item.type === 'arrow' ? item.strokeWidth : undefined}
+            onStrokeWidth={(delta) => {
+              // (правка 1229) значение читаем ИЗ СТОРА, а не из замыкания:
+              // два быстрых клика «+» подряд иначе дают +1, а не +2
+              const cur = useBoardStore.getState().items[id] as { strokeWidth?: number } | undefined
+              const v = clampLineWidth((cur?.strokeWidth ?? lineWidth) + delta)
+              patchItem(id, { strokeWidth: v } as Partial<BoardItem>)
+              setLineWidth(v)
+            }}
+            onAlign={(a) => patchItem(id, { align: a } as Partial<BoardItem>)}
+            onFontSize={(n) => patchItem(id, { fontSize: n } as Partial<BoardItem>)}
+            onDashed={item.type === 'arrow' ? () => patchItem(id, { dashed: !item.dashed }) : undefined}
+            onHead={item.type === 'arrow' ? () => patchItem(id, { head: !item.head }) : undefined}
+            onRaise={() => raise([id])}
+            onLower={() => lower([id])}
+            onDuplicate={() => duplicate([id])}
+            onDelete={() => removeItems([id])}
+          />
+        </div>
+      ) : null}
+
+      {showBar && isBoxed(item)
+        ? (isMedia ? CORNERS : [...CORNERS, ...SIDES]).map((dir) => (
+            <span
+              key={dir}
+              className={`board-handle board-handle--${dir}`}
+              data-nogesture
+              onPointerDown={startResize(dir)}
+              onPointerMove={onPointerMove}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+            />
+          ))
+        : null}
+    </div>
+  )
+})
+
+/* ─────────────────────────── тела элементов ─────────────────────────── */
+
+function MediaBody({
+  item,
+  selected,
+  onNatural,
+}: {
+  item: Extract<BoardItem, { type: 'image' | 'video' }>
+  selected: boolean
+  onNatural: (w: number, h: number) => void
+}) {
+  const { t: tt } = useTranslation()
+  const [broken, setBroken] = useState(false)
+  // картинка — серверная миниатюра с запасом по ширине (sharp, диск-кэш);
+  // видео — постер той же миниатюрой, сам поток только у видеоэлемента
+  const thumb = boardMediaUrl(item.media, Math.max(320, Math.round(item.width * 1.5)))
+
+  /* (правка 1223) Пропорция карточки берётся из постера: серверный ffmpeg-постер
+     имеет настоящие размеры видео, и они известны РАНЬШЕ, чем дойдут метаданные
+     самого потока. Иначе первые полсекунды карточка стоит с неправильным
+     соотношением, а `object-fit: contain` рисует чёрные полосы. */
+  useEffect(() => {
+    if (item.type !== 'video' || !thumb) return
+    const probe = new window.Image()
+    probe.onload = () => {
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) onNatural(probe.naturalWidth, probe.naturalHeight)
+    }
+    probe.src = thumb
+    return () => {
+      probe.onload = null
+    }
+  }, [item.type, thumb, onNatural])
+  if (broken) {
+    return (
+      <div className="board-card">
+        <div className="board-card__broken">
+          {item.type === 'video' ? (
+            <VideoIcon className="h-5 w-5 opacity-50" />
+          ) : (
+            <ImageIcon className="h-5 w-5 opacity-50" />
+          )}
+          <span>{tt('Файл недоступен')}</span>
+          <span className="text-[10px] opacity-70">{item.media.filename}</span>
+        </div>
+      </div>
+    )
+  }
+  return (
+    <div className="board-card">
+      {item.type === 'image' ? (
+        <img
+          className="board-card__media"
+          src={thumb}
+          alt={item.label || item.media.filename}
+          loading="lazy"
+          draggable={false}
+          onLoad={(e) => {
+            const el = e.currentTarget
+            if (el.naturalWidth) onNatural(el.naturalWidth, el.naturalHeight)
+          }}
+          onError={() => setBroken(true)}
+        />
+      ) : (
+        <BoardVideoPlayer
+          src={boardMediaUrl(item.media)}
+          poster={thumb}
+          selected={selected}
+          onNatural={onNatural}
+          onBroken={() => setBroken(true)}
+        />
+      )}
+      <div className="board-card__label">
+        {item.type === 'video' ? (
+          <VideoIcon className="h-3 w-3 shrink-0 opacity-70" />
+        ) : (
+          <ImageIcon className="h-3 w-3 shrink-0 opacity-70" />
+        )}
+        <span className="truncate">{item.label || item.media.filename}</span>
+      </div>
+    </div>
+  )
+}
+
+function NoteBody({
+  item,
+  editing,
+  setEditing,
+  fontSize,
+}: {
+  item: Extract<BoardItem, { type: 'note' }>
+  editing: boolean
+  setEditing: (on: boolean) => void
+  fontSize: number
+}) {
+  const { t: tt } = useTranslation()
+  const patch = useBoardStore((s) => s.patchItem)
+  const ref = useRef<HTMLTextAreaElement | null>(null)
+  /* (правка 1225) Заметка редактируется по ДВОЙНОМУ клику. Одинарный клик по
+     стикеру теперь переносит и выделяет его: раньше textarea перехватывал
+     pointerdown, и стикер нельзя было сдвинуть — только за grip в баре.
+     (правка 1227) сам двойной клик ловит корень элемента — см. BoardItem. */
+  useEffect(() => {
+    if (!editing) return
+    const t = window.setTimeout(() => ref.current?.focus(), 0)
+    return () => window.clearTimeout(t)
+  }, [editing])
+  return (
+    <div className="board-note">
+      <textarea
+        ref={ref}
+        className={cn('board-note__text', editing && 'board-note__text--editing')}
+        style={{ fontSize }}
+        value={item.text}
+        readOnly={!editing}
+        {...(editing ? { 'data-nogesture': '' } : {})}
+        placeholder={editing ? tt('Заметка…') : ''}
+        onChange={(e) => patch(item.id, { text: e.target.value })}
+        onBlur={() => setEditing(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.stopPropagation()
+            setEditing(false)
+            ref.current?.blur()
+          }
+        }}
+        onPointerDown={(e) => {
+          if (editing) e.stopPropagation()
+        }}
+      />
+    </div>
+  )
+}
+
+function TextBody({
+  item,
+  textRef,
+  editing,
+  setEditing,
+}: {
+  item: Extract<BoardItem, { type: 'text' }>
+  textRef: React.RefObject<HTMLTextAreaElement | null>
+  editing: boolean
+  setEditing: (on: boolean) => void
+}) {
+  const patch = useBoardStore((s) => s.patchItem)
+  // (правка 1225) тот же порядок, что у заметки: двойной клик — правка
+  useEffect(() => {
+    if (!editing) return
+    const t = window.setTimeout(() => textRef.current?.focus(), 0)
+    return () => window.clearTimeout(t)
+  }, [editing, textRef])
+  return (
+    <textarea
+      ref={textRef}
+      className={cn('board-text', editing && 'board-text--editing')}
+      style={{ fontSize: item.fontSize, textAlign: item.align }}
+      value={item.text}
+      rows={1}
+      spellCheck={false}
+      readOnly={!editing}
+      {...(editing ? { 'data-nogesture': '' } : {})}
+      onDoubleClick={() => setEditing(true)}
+      onBlur={() => setEditing(false)}
+      onChange={(e) => patch(item.id, { text: e.target.value })}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          e.stopPropagation()
+          setEditing(false)
+          textRef.current?.blur()
+        }
+      }}
+      onPointerDown={(e) => {
+        if (editing) e.stopPropagation()
+      }}
+    />
+  )
+}
+
+function ShapeBody({ item }: { item: Extract<BoardItem, { type: 'shape' }> }) {
+  return (
+    <div
+      className={cn(
+        'board-shape',
+        item.shape === 'rounded' && 'board-shape--rounded',
+        item.shape === 'ellipse' && 'board-shape--ellipse',
+        !item.filled && 'board-shape--empty',
+      )}
+      style={{ borderWidth: item.strokeWidth }}
+    />
+  )
+}
+
+/**
+ * Стрелка: SVG в своих габаритах, концы уже посчитаны стором (для привязанных
+ * — на границе элементов). Прозрачный широкий штрих под основным — чтобы в
+ * тонкую стрелку можно было попасть курсором.
+ */
+function ArrowBody({
+  item,
+  width,
+  height,
+  selected,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+  onPointerCancel,
+}: {
+  item: BoardArrowItem
+  width: number
+  height: number
+  selected: boolean
+  onPointerDown: (e: React.PointerEvent) => void
+  onPointerMove: (e: React.PointerEvent) => void
+  onPointerUp: (e: React.PointerEvent) => void
+  onPointerCancel: (e: React.PointerEvent) => void
+}) {
+  const x1 = item.x1 - Math.min(item.x1, item.x2)
+  const y1 = item.y1 - Math.min(item.y1, item.y2)
+  const x2 = item.x2 - Math.min(item.x1, item.x2)
+  const y2 = item.y2 - Math.min(item.y1, item.y2)
+  return (
+    <svg className="board-preview" width={width} height={height} style={{ overflow: 'visible' }}>
+      <defs>
+        <marker
+          id={`bh-${item.id}`}
+          viewBox="0 0 10 10"
+          refX="8"
+          refY="5"
+          markerWidth="6"
+          markerHeight="6"
+          orient="auto-start-reverse"
+        >
+          <path d="M 0 0 L 10 5 L 0 10 z" fill="context-stroke" />
+        </marker>
+      </defs>
+      <g onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}>
+        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={Math.max(14, item.strokeWidth * 6)} />
+        <line
+          x1={x1}
+          y1={y1}
+          x2={x2}
+          y2={y2}
+          stroke={toneValue(item.tone)}
+          strokeWidth={selected ? item.strokeWidth + 1.5 : item.strokeWidth}
+          strokeDasharray={item.dashed ? '6 4' : undefined}
+          markerEnd={item.head ? `url(#bh-${item.id})` : undefined}
+        />
+      </g>
+    </svg>
+  )
+}
+
+/* ─────────────────────── тулбар выделенного элемента ─────────────────── */
+
+function ItemBar({
+  tone,
+  showTone,
+  align,
+  fontSize,
+  dashed,
+  head,
+  strokeWidth,
+  onTone,
+  onAlign,
+  onFontSize,
+  onStrokeWidth,
+  onDashed,
+  onHead,
+  onRaise,
+  onLower,
+  onDuplicate,
+  onDelete,
+}: {
+  tone: BoardTone
+  /** (правка 1225) у картинок и видео тон ни на что не влияет — свотчи не показываем */
+  showTone: boolean
+  align?: 'left' | 'center' | 'right'
+  fontSize?: number
+  dashed?: boolean
+  head?: boolean
+  /** (правка 1229) толщина линии: есть у фигур и стрелок; дельту считает родитель из стора */
+  strokeWidth?: number
+  onTone: (t: BoardTone) => void
+  onAlign: (a: 'left' | 'center' | 'right') => void
+  onFontSize: (n: number) => void
+  onStrokeWidth?: (delta: number) => void
+  onDashed?: () => void
+  onHead?: () => void
+  onRaise: () => void
+  onLower: () => void
+  onDuplicate: () => void
+  onDelete: () => void
+}) {
+  const { t: tt } = useTranslation()
+  const ALIGN_ICON = { left: AlignLeftIcon, center: AlignCenterIcon, right: AlignRightIcon } as const
+  return (
+    <>
+      {align !== undefined ? (
+        <div className="ui-icon-seg" data-nogesture>
+          {(['left', 'center', 'right'] as const).map((a) => {
+            const Icon = ALIGN_ICON[a]
+            return (
+              <button
+                key={a}
+                type="button"
+                className="ui-icon-seg__item"
+                aria-pressed={align === a}
+                title={tt('Выравнивание')}
+                onClick={() => onAlign(a)}
+              >
+                <Icon className="h-3.5 w-3.5" />
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+      {fontSize !== undefined ? (
+        <div className="ui-icon-seg" data-nogesture>
+          <button
+            type="button"
+            className="ui-icon-seg__item"
+            title={tt('Мельче')}
+            onClick={() => onFontSize(Math.max(11, fontSize - 2))}
+          >
+            <span className="text-[10px] leading-none">A−</span>
+          </button>
+          <button
+            type="button"
+            className="ui-icon-seg__item"
+            title={tt('Крупнее')}
+            onClick={() => onFontSize(Math.min(120, fontSize + 2))}
+          >
+            <span className="text-[12px] leading-none">A+</span>
+          </button>
+        </div>
+      ) : null}
+      {strokeWidth !== undefined ? (
+        /* (правка 1229) толщина линии: у фигуры она идёт в рамку, у стрелки —
+           в штрих. Значение показывает число px, чтобы человек не гадывал */
+        <div className="ui-icon-seg" data-nogesture>
+          <button
+            type="button"
+            className="ui-icon-seg__item"
+            title={tt('Тоньше')}
+            onClick={() => onStrokeWidth?.(-1)}
+          >
+            <span className="text-[11px] leading-none">−</span>
+          </button>
+          <span className="ui-num px-1 text-[10px] text-muted-foreground" title={tt('Толщина линии')}>
+            {strokeWidth} px
+          </span>
+          <button
+            type="button"
+            className="ui-icon-seg__item"
+            title={tt('Толще')}
+            onClick={() => onStrokeWidth?.(1)}
+          >
+            <span className="text-[12px] leading-none">+</span>
+          </button>
+        </div>
+      ) : null}
+      {onDashed && onHead ? (
+        <div className="ui-icon-seg" data-nogesture>
+          <button type="button" className="ui-icon-seg__item" aria-pressed={dashed} title={tt('Пунктир')} onClick={onDashed}>
+            <MoreHorizontalIcon className="h-3.5 w-3.5" />
+          </button>
+          <button type="button" className="ui-icon-seg__item" aria-pressed={head} title={tt('Остриё')} onClick={onHead}>
+            <ChevronRightIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      ) : null}
+      {showTone ? (
+        <div className="board-swatches" data-nogesture>
+          {BOARD_TONE_KEYS.map((key) => (
+            <button
+              key={key}
+              type="button"
+              className="board-swatch"
+              style={toneStyle(key)}
+              aria-pressed={tone === key}
+              title={tt(BOARD_TONE_LABELS[key])}
+              onClick={() => onTone(key)}
+            />
+          ))}
+        </div>
+      ) : null}
+      <div className="ui-icon-seg" data-nogesture>
+        <button type="button" className="ui-icon-seg__item" title={tt('На передний план')} onClick={onRaise}>
+          <ArrowUpToLineIcon className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" className="ui-icon-seg__item" title={tt('На задний план')} onClick={onLower}>
+          <ArrowDownToLineIcon className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" className="ui-icon-seg__item" title={tt('Дублировать')} onClick={onDuplicate}>
+          <CopyIcon className="h-3.5 w-3.5" />
+        </button>
+        <button type="button" className="ui-icon-seg__item" title={tt('Удалить')} onClick={onDelete}>
+          <Trash2Icon className="h-3.5 w-3.5" />
+        </button>
+      </div>
+    </>
+  )
+}

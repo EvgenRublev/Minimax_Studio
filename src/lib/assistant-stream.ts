@@ -31,7 +31,7 @@ import { usePhotoStore } from './photo-store' // (правка 1181) чат вк
 // обязан видеть их так же, как референсы — список + digest по превью ассета.
 import { useRefModSelection, type RefModMode } from './refmod-selection-store'
 import { useRefModLibrary } from './refmods-store'
-import { H3_SPEC_A, H3_SPEC_B, H3_SPEC_EXTEND, H3_SPEC_PHOTO_A, H3_SPEC_PHOTO_B, PHOTO_CHARACTER_SHEET, wantsCharacterSheet } from './h3-prompt-spec' // (правка 1208, 1211)
+import { H3_SPEC_A, H3_SPEC_B, H3_SPEC_EXTEND, H3_SPEC_PHOTO_A, H3_SPEC_PHOTO_B, PHOTO_SHEET_RECIPE, PHOTO_CHARACTER_SHEET, PHOTO_LOCATION_SHEET, PHOTO_OBJECT_SHEET, sheetKindOf } from './h3-prompt-spec' // (правка 1208, 1211, 1222)
 import {
   buildAssetSet,
   buildReferenceSet,
@@ -836,10 +836,47 @@ function buildPhotoSystemMessage(
 
   const assetsBlock = buildAssetsBlock(assets, images.length === 0)
 
-  // (правка 1211) «Сделай карточку персонажа» + приложенный референс → фиксированный
-  // turnaround-шаблон с идентификационными анкорами из digest. Без референса блок
-  // не подкладывается: держивать идентичность четырёх колонок нечем.
-  const sheetOn = images.length > 0 && wantsCharacterSheet(lastUserText)
+  // (правки 1211, 1222) «Сделай карточку» → фиксированный шаблон листа. Видов
+  // три: персонаж (4 колонки), локация (4 разных ракурса одного места), предмет
+  // (2×2 плитки: спереди, сбоку, сзади, сверху). Раньше рецепт требовал
+  // картинки-референса в панели (`images.length`), и когда идентичность держал
+  // АССЕТ (RefMod) или слова пользователя, рецепта в контексте не было — модель
+  // оставалась одна на одна с правилами «один кадр» и «не расписывай референс» и
+  // отказывала лекцией про ограничения. Теперь рецепт включается по самой
+  // просьбе, а блок «ИСТОЧНИК ЛИСТА» объясняет, чем идентичность держится и
+  // каким FORMAT'ом отвечать.
+  const sheetKind = sheetKindOf(lastUserText)
+  const sheetTemplate =
+    sheetKind === 'location'
+      ? PHOTO_LOCATION_SHEET
+      : sheetKind === 'object'
+        ? PHOTO_OBJECT_SHEET
+        : sheetKind === 'character'
+          ? PHOTO_CHARACTER_SHEET
+          : ''
+  const sheetWhat = sheetKind === 'location' ? 'location' : sheetKind === 'object' ? 'object' : 'character'
+  const assetNames = assets.map((a) => `«${a.name}»`).join(', ')
+  const sheetSource = !sheetKind
+    ? ''
+    : (
+        `\n\n=== ИСТОЧНИК ЛИСТА (вид листа: ${sheetKind}) ===\n` +
+        (images.length > 0
+          ? `Идентичность держат картинки-референсы: ${images.map((r, i) => `<Picture ${i + 1}> = ${r.name}`).join('; ')}.\n` +
+            'FORMAT ответа: B (subject_definitions / summary / retention_analysis / detailed_description).\n' +
+            'Фраза вместо «the attached reference image»: «the attached reference image <Picture 1>».\n' +
+            `Метка <Subject 1> — только для листа персонажа; для локации и предмета метку не ставь.\n` +
+            'Анкоры — из digest этих картинок (разделы «ЛЮДИ/ЛИЦА», «ОДЕЖДА/ДЕТАЛИ», «МЕСТО/СРЕДА»).'
+          : assets.length > 0
+            ? `Идентичность держит АССЕТ (RefMod, подмешан латентом): ${assetNames}. У ассета НЕТ тега — метки <Picture N>/<Subject N> не использовать.\n` +
+              'FORMAT ответа: A (лист идёт полем integrated_multimodal_description).\n' +
+              `Фраза вместо «the attached reference image»: «the same ${sheetWhat} locked by the attached ${sheetKind === 'location' ? 'location' : sheetKind === 'object' ? 'object' : 'character'} asset».\n` +
+              'Анкоры — из описания ассета и его визуального описания (digest), если он приложен.'
+            : 'Визуального источника идентичности СЕЙЧАС нет (ни картинок-референсов, ни ассетов).\n' +
+              'FORMAT ответа: A (лист идёт полем integrated_multimodal_description).\n' +
+              `Фраза вместо «the attached reference image»: «the same ${sheetWhat} described by the user».\n` +
+              'Анкоры — из слов пользователя; если признаков мало — допиши нейтральные (один силуэт, один материал, один масштаб) и одной строкой по-русски перед fence это отметь. ОТКАЗЫВАТЬСЯ и просить «сначала приложи референс» нельзя: лист делается и так, идентичность в нём держится словами.\n' +
+              'Метки <Picture N>/<Subject N> при этом ЗАПРЕЩЕНЫ — их неоткуда взять.')
+      )
 
   const rulesBlock =
     '\n=== ПРАВИЛА РЕЖИМА «ИЗОБРАЖЕНИЕ» ===\n' +
@@ -850,19 +887,23 @@ function buildPhotoSystemMessage(
     '3) Статика: никаких описаний движения камеры и персонажей, смены плана и позы — картинка одна и статична. Движение в промпте вредит: оно размывает кадр.\n' +
     '4) Звук не сохраняется: overall_soundscape/non_diegetic_music — кратко (ambient/N/A); <d>…</d>, диалоги и <Audio N> не писать.\n' +
     '5) ЧЕСТНОСТЬ: список референсов выше — источник правды о том, что на них изображено; деталей, которых на них нет, референсам не приписывай, но окружение, свет, фон и новые элементы придумывай сам (см. «Референсы и творческое дополнение»).\n' +
-    '6) Этот чат независим: сообщений других чатов ты не видишь, режим «Генерация»/«ControlNet» здесь не участвует. Вложения из чата — только для описания, это НЕ референсы: НИКОГДА не помечай их <Picture N>. Текущий список выше — ТЕКУЩЕЕ состояние вкладки «Изображения».'
+    '6) Этот чат независим: сообщений других чатов ты не видишь, режим «Генерация»/«ControlNet» здесь не участвует. Вложения из чата — только для описания, это НЕ референсы: НИКОГДА не помечай их <Picture N>. Текущий список выше — ТЕКУЩЕЕ состояние вкладки «Изображения».\n' +
+    // (правка 1222) Отказ — самое частое, что пользователь ловит в этом чате:
+    // модель объявляет «режим не может» там, где может. Список отказов закрыт
+    // явно, и рядом сказано, что делать вместо отказа.
+    '7) НЕ ОТКАЗЫВАЙСЯ от задачи. «Я не могу», «режим этого не делает», «нужен ещё один референс», «это невозможно упаковать в один PNG», «лучше сделай в другом режиме» — ЗАПРЕЩЕНО. Всё, что просят в этом чате, делается одним промптом: несколько поз/ракурсов/видов — это КОЛОНКИ одного кадра; два места действия — две половины одного кадра; «без фона» — seamless backdrop. Если у задачи есть компромисс — СНАЧАЛА выдай готовый промпт, а потом одной строкой по-русски скажи, в чём компромисс.'
 
   return `${H3_SPEC}
 
 === SESSION CONTEXT (ИЗОБРАЖЕНИЕ) ===
 ${lines.join('\n')}
-${assetsBlock}${rulesBlock}${sheetOn ? `\n\n${PHOTO_CHARACTER_SHEET}` : ''}
+${assetsBlock}${rulesBlock}${sheetKind ? `\n\n${PHOTO_SHEET_RECIPE}${sheetTemplate}${sheetSource}` : ''}
 
 Промпт — ОДИН \`\`\`text fence, на английском. Русская заметка до fence — ОК, но сам промпт до fence НЕ дублируй.
 Имена полей — ТОЛЬКО английские, дословно: integrated_multimodal_description / overall_soundscape / non_diegetic_music${images.length > 0 ? ' (FORMAT B: subject_definitions / summary / retention_analysis / detailed_description)' : ''}. Не переводи названия полей на русский.
-${sheetOn
-    ? 'Главное: это ЛИСТ ПЕРСОНАЖА — один кадр из четырёх колонок; шаблон рецепта не переписывай, подставь в него только свои анкоры из digest.'
-    : 'Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай.'}
+${sheetKind
+    ? `Главное: это ЛИСТ (${sheetKind === 'location' ? 'локации — четыре разных ракурса одного места' : sheetKind === 'object' ? 'предмета — четыре плитки 2×2: спереди, сбоку, сзади, сверху' : 'персонажа — четыре колонки'}), ОДИН кадр; FORMAT и источник идентичности — в блоке «ИСТОЧНИК ЛИСТА»; шаблон названного вида не переписывай, подставь в него только свои анкоры. Отказ («режим не может», «нужен ещё референс») запрещён.`
+    : 'Главное: ОДИН ЗАСТОЙШИЙ КАДР — композиция, свет, фактура; движение, монтаж и звук не описывай. Отказ от задачи запрещён: всё, что просят, делается одним промптом.'}
 `
 }
 

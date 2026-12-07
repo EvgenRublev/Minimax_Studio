@@ -710,6 +710,23 @@ input[type="checkbox"]:disabled {
      вкладки фиолетовый, и A/B совпали бы). */
   --mark-a: #22d3ee;
   --mark-b: #a78bfa;
+  /* (правка 1221) Палитра «Доски»: стикеры, текстовые блоки и фигуры. Это НЕ
+     акцент вкладки — у доски свой цветовой код, а содержимое пользователь
+     красит сам. Значения те же пять оттенков, что и смысловая палитра студии,
+     поэтому доска не расходится с остальным интерфейсом; поверхности стикеров
+     считаются из них через color-mix(--surface-*), то есть в светлой теме
+     стикер светлый, в тёмной тёмный, и hex в компонентах не нужен. */
+  --board-a: #f59e0b;
+  --board-b: #22d3ee;
+  --board-c: #a78bfa;
+  --board-d: #34d399;
+  --board-e: #f472b6;
+  /* (правка 1223) Два нейтральных тона: на цветной палитре нечем было пометить
+     «обычный» объект. Серый берётся из приглушённого текста темы — он серый и в
+     тёмной, и в светлой теме; белый — почти белый, но с примесью foreground,
+     чтобы не сливался с белой же поверхностью светлой темы. */
+  --board-gray: var(--muted-foreground);
+  --board-white: color-mix(in srgb, white 92%, var(--foreground));
   --assistant: #a78bfa;
   /* «Зациклено» — маркер особого режима сэмплирования, а не акцент вкладки. */
   --feature-loop: #8b5cf6;
@@ -906,5 +923,490 @@ input[type="checkbox"]:disabled {
 .ui-icon-seg__item[aria-pressed='true'] {
   background: color-mix(in srgb, var(--mode, var(--primary)) 18%, transparent);
   color: var(--foreground);
+}
+
+/* ═══════════════════════ Доска (правка 1221) ═══════════════════════════
+ * Отдельный холст, поэтому и классы свои — но visual language тот же:
+ * hairline-рамки, уровни поверхностей, радиусы из токенов, ноль теней и
+ * свечения. Цвет выделения и активных инструментов — `--mode`, то есть цвет
+ * вкладки «Доска»; цвет стикера/фигуры — локальная переменная `--tone`,
+ * которую ставит компонент элемента. */
+
+.board-canvas {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  background-color: var(--surface-0);
+  /* точечная сетка: шаг и сдвиг считает компонент (world-px × zoom), здесь
+     только сама точка и её прозрачность */
+  background-image: radial-gradient(circle, color-mix(in srgb, var(--foreground) 14%, transparent) 1px, transparent 1.6px);
+  cursor: default;
+  touch-action: none;
+}
+.board-canvas[data-panning='1'] { cursor: grabbing; }
+.board-canvas[data-tool='arrow'] { cursor: crosshair; }
+.board-canvas[data-tool^='rect'],
+.board-canvas[data-tool='rounded'],
+.board-canvas[data-tool='ellipse'] { cursor: crosshair; }
+
+/* Слой мира: одна трансформация на все элементы. Элементы внутри живут в
+   world-px, поэтому масштабируются бесплатно и остаются резкими (DOM, не
+   canvas-растр). */
+.board-world {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+/* ── карточки элементов ── */
+.board-item {
+  position: absolute;
+  user-select: none;
+}
+.board-item--selected { z-index: auto; }
+.board-frame {
+  position: absolute;
+  inset: 0;
+  border-style: solid;
+  border-color: transparent;
+  /* (правка 1225) рамка и отступ — интерфейс, а не содержимое: умножаем на
+     --fx (1/zoom), иначе при отдалении циановая рамка становится волосной
+     и почти невидимой */
+  border-width: calc(1px * var(--fx, 1));
+  border-radius: var(--r-panel);
+  pointer-events: none;
+}
+.board-item--selected .board-frame {
+  border-color: color-mix(in srgb, var(--mode) 75%, transparent);
+  outline-style: solid;
+  outline-color: color-mix(in srgb, var(--mode) 22%, transparent);
+  outline-width: calc(1px * var(--fx, 1));
+  outline-offset: calc(2px * var(--fx, 1));
+}
+
+/* карточка медиа: НИКАКОЙ подписи-полосы снизу. Подпись — наложение у нижней
+   кромки, иначе она съедала высоту карточки, видео не влезало в оставшуюся
+   область и по краям появлялись чёрные полосы (правка 1223 — «карточка видео
+   должна быть чётко по видео»). Медиа заполняет карточку целиком, а пропорция
+   карточки подгоняется под настоящий размер файла. */
+.board-card {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--surface-2);
+}
+.board-card__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--surface-0);
+}
+.board-card__label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: none;
+  align-items: center;
+  gap: 4px;
+  padding: 12px 8px 5px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--surface-0) 92%, transparent), transparent);
+  font-size: 10px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.board-item:hover .board-card__label,
+.board-item--selected .board-card__label { display: flex; }
+.board-card__broken {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  gap: 4px;
+  padding: 8px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--muted-foreground);
+}
+
+/* стикер: тон задаёт полосу сверху, рамку и лёгкий подкрашенный фон. Сам тон
+   не «заливает» карточку: на тёмной теме большая плашка amber читалась как
+   грязное пятно, а так цвет опознаётся сразу и в светлой теме тоже. */
+.board-note {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 11px 10px;
+  border: 1px solid color-mix(in srgb, var(--tone) 55%, transparent);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--tone) 13%, var(--surface-2));
+  box-shadow: inset 0 3px 0 0 color-mix(in srgb, var(--tone) 75%, transparent);
+}
+.board-note__text {
+  flex: 1;
+  min-height: 0;
+  border: 0;
+  padding: 0;
+  resize: none;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 13px;
+  line-height: 1.35;
+  outline: none;
+  /* (правка 1227) полос прокрутки у стикера не видно: размер заметки задают
+     ручки элемента, а каретка внутри скрытого переполнения прокручивается сама */
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.board-note__text::-webkit-resizer,
+.board-note__text::-webkit-scrollbar {
+  display: none;
+}
+/* (правка 1225) пока заметка не в правке, её тело — ручка переноса (у борда
+   user-select: none), а в правке текст обязан выделяться */
+.board-note__text--editing {
+  user-select: text;
+  cursor: text;
+}
+
+/* текстовый блок без подложки — его держит только самого текста */
+.board-text {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-start;
+  border: 0;
+  padding: 2px 4px;
+  background: transparent;
+  color: var(--tone);
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  /* (правка 1227) у поля НЕТ скроллбара и уголка ресайза: высота текстового
+     блока считается по содержимому (scrollHeight в BoardItemView), а размеры
+     меняются ручками элемента. Без этого рядом с надписью висела серая полоса
+     прокрутки с треугольником ресайза — даже когда объект не выделен */
+  resize: none;
+  overflow: hidden;
+  scrollbar-width: none;
+}
+.board-text::-webkit-resizer,
+.board-text::-webkit-scrollbar {
+  display: none;
+}
+.board-text--editing {
+  border: 1px dashed color-mix(in srgb, var(--tone) 55%, transparent);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  /* (правка 1225) в правке текст обязан выделяться, вне правки поле readOnly
+     и не мешает переносу блока */
+  user-select: text;
+  cursor: text;
+}
+
+.board-shape {
+  position: absolute;
+  inset: 0;
+  border: 1px solid color-mix(in srgb, var(--tone) 70%, transparent);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.board-shape--rounded { border-radius: var(--r-panel); }
+.board-shape--ellipse { border-radius: 50%; }
+.board-shape--empty { background: transparent; }
+/* (правка 1229) превью фигуры прямо во время протяжки: пунктир и лёгкая
+   подложка, чтобы человек видел границы ещё до отпускания кнопки. Тон задаёт
+   сам элемент (у превью нет корня `.board-item`, который обычно и ставит
+   --tone), поэтому color-mix здесь обязан находить переменную */
+.board-shape--draft {
+  border-style: dashed;
+  background: color-mix(in srgb, var(--tone) 10%, transparent);
+}
+
+/* ── видеоплеер карточки (правка 1221, 1223) ──
+   Свои контролы вместо нативных: нативная панель `<video controls>` не живёт
+   в теме студии и в масштабе UI. Бегунок — цвет вкладки, панель — поверхности
+   темы; никаких своих оттенков. Панель скрыта, пока карточка не выбрана
+   кликом: доска — холст с работами, постоянные контролы сверху съедают кадр. */
+.board-player {
+  position: absolute;
+  inset: 0;
+  background: var(--surface-0);
+}
+.board-player__media {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.board-player__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 7px;
+  background: linear-gradient(to top, color-mix(in srgb, var(--surface-0) 94%, transparent), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.14s ease;
+}
+.board-player--active .board-player__bar {
+  opacity: 1;
+  pointer-events: auto;
+}
+.board-player__btn {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--foreground);
+  transition: background 0.12s ease;
+}
+.board-player__btn:hover { background: var(--surface-3); }
+.board-player__btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.board-player__track {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--surface-3);
+  cursor: pointer;
+}
+.board-player__fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: 999px;
+  background: var(--mode, var(--primary));
+}
+.board-player__time {
+  flex-shrink: 0;
+  font-size: 10px;
+  color: var(--muted-foreground);
+  white-space: nowrap;
+}
+/* громкость: иконка + штатный ползунок, окрашенный тоном вкладки (accent-color
+   — единственный способ покрасить range, не рисуя свой контрол) */
+.board-player__vol {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.board-player__range {
+  width: 56px;
+  height: 14px;
+  accent-color: var(--mode, var(--primary));
+  cursor: pointer;
+  background: transparent;
+}
+.board-player__range:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+/* стрелка: тело НЕ перехватывает указатель (иначе его bounding box лёг бы поверх
+   соседних карточек), кликабелен только штрих — тонкий основной и широкий
+   прозрачный под ним как зона попадания */
+.board-item--arrow { pointer-events: none; }
+.board-item--arrow svg { pointer-events: none; }
+.board-item--arrow line { pointer-events: stroke; }
+/* тулбар элемента живёт и над стрелкой, поэтому сам он указатель принимает */
+.board-item-bar { pointer-events: auto; }
+.board-item-bar__grip {
+  width: 18px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 4px;
+  color: var(--muted-foreground);
+  cursor: grab;
+}
+.board-item-bar__grip:hover { background: var(--surface-3); color: var(--foreground); }
+.board-item-bar__grip:active { cursor: grabbing; }
+
+/* ── ручки изменения размера ──
+   (правка 1225) тоже контр-масштаб: на отдалении 9 world-px ручки превращались
+   в точку, в которую нельзя было попасть */.board-handle {
+  position: absolute;
+  width: calc(9px * var(--fx, 1));
+  height: calc(9px * var(--fx, 1));
+  border: 1px solid color-mix(in srgb, var(--mode) 80%, transparent);
+  border-radius: 2px;
+  background: var(--surface-2);
+}
+.board-handle--n { top: calc(-5px * var(--fx, 1)); left: 50%; margin-left: calc(-4.5px * var(--fx, 1)); cursor: ns-resize; }
+.board-handle--s { bottom: calc(-5px * var(--fx, 1)); left: 50%; margin-left: calc(-4.5px * var(--fx, 1)); cursor: ns-resize; }
+.board-handle--w { left: calc(-5px * var(--fx, 1)); top: 50%; margin-top: calc(-4.5px * var(--fx, 1)); cursor: ew-resize; }
+.board-handle--e { right: calc(-5px * var(--fx, 1)); top: 50%; margin-top: calc(-4.5px * var(--fx, 1)); cursor: ew-resize; }
+.board-handle--nw { top: calc(-5px * var(--fx, 1)); left: calc(-5px * var(--fx, 1)); cursor: nwse-resize; }
+.board-handle--ne { top: calc(-5px * var(--fx, 1)); right: calc(-5px * var(--fx, 1)); cursor: nesw-resize; }
+.board-handle--sw { bottom: calc(-5px * var(--fx, 1)); left: calc(-5px * var(--fx, 1)); cursor: nesw-resize; }
+.board-handle--se { bottom: calc(-5px * var(--fx, 1)); right: calc(-5px * var(--fx, 1)); cursor: nwse-resize; }
+
+/* ── плавающий тулбар элемента: контр-масштаб, чтобы остаться читаемым ── */
+.board-item-bar {
+  position: absolute;
+  left: 0;
+  top: -34px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: color-mix(in srgb, var(--surface-2) 94%, transparent);
+  transform-origin: 0 100%;
+}
+.board-swatches { display: flex; gap: 3px; padding-inline: 3px; }
+.board-swatch {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--tone) 60%, transparent);
+  background: color-mix(in srgb, var(--tone) 55%, var(--surface-3));
+}
+.board-swatch[aria-pressed='true'] { outline: 1px solid var(--foreground); outline-offset: 1px; }
+
+/* оверлей поверх мира: рамка протяжки и предпросмотр стрелки живут в экранных
+   координатах и НЕ масштабируются вместе с доской */
+.board-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ── рамка протяжки и предпросмотр фигуры/стрелки (экранные координаты) ── */
+.board-marquee {
+  position: absolute;
+  border: 1px solid color-mix(in srgb, var(--mode) 70%, transparent);
+  background: color-mix(in srgb, var(--mode) 10%, transparent);
+  pointer-events: none;
+}
+.board-preview {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+/* ── плавающий тулбар инструментов ── */
+.board-toolbar {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 16px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 3px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: color-mix(in srgb, var(--surface-2) 95%, transparent);
+}
+.board-toolbar__sep { width: 1px; height: 18px; background: var(--border); margin-inline: 3px; }
+.board-tool {
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-ctl);
+  color: var(--muted-foreground);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.board-tool:hover { background: var(--surface-3); color: var(--foreground); }
+.board-tool:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.board-tool[aria-pressed='true'] {
+  background: color-mix(in srgb, var(--mode) 20%, transparent);
+  color: var(--foreground);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mode) 45%, transparent);
+}
+.board-tool--danger:hover { color: var(--destructive); }
+
+/* ── строка состояния под канвасом ── */
+.board-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  color: var(--muted-foreground);
+  background: var(--surface-1);
+}
+
+/* ── рейка источников справа: та же структура, что у папок в «Галерее» ── */
+.board-rail {
+  width: 292px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--border);
+  background: var(--surface-1);
+}
+.board-rail__list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
+  gap: 8px;
+  align-content: start;
+}
+.board-rail__item {
+  position: relative;
+  aspect-ratio: 16 / 10;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctl);
+  background: var(--surface-2);
+  cursor: grab;
+}
+.board-rail__item img,
+.board-rail__item video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.board-rail__item:hover { border-color: color-mix(in srgb, var(--mode) 55%, transparent); }
+.board-rail__item:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.board-rail__badge {
+  position: absolute;
+  left: 4px;
+  bottom: 4px;
+  padding: 1px 4px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  color: var(--foreground);
+  background: color-mix(in srgb, black 55%, transparent);
+}
+
+/* приём внешнего дропа: подсветка всего канваса тем же током, что и рамка */
+.board-canvas[data-drop='1'] {
+  outline: 2px dashed color-mix(in srgb, var(--mode) 65%, transparent);
+  outline-offset: -6px;
 }
 

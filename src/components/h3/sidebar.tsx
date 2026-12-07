@@ -22,6 +22,8 @@ import {
   BoxesIcon,
   // (правка 1181) иконка вкладки «Изображения»
   ImageIcon,
+  // (правка 1221) иконка вкладки «Доска»
+  LayersIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -37,7 +39,7 @@ import {
 
 // (правка 442) Вкладки «Ассистент» больше нет: ассистент — правая панель
 // на вкладках «Генерация» и «Продление».
-export type TabType = 'generate' | 'photo' | 'extend' | 'refine' | 'upscale' | 'tile-upscale' | 'controlnet' | 'fps' | 'face-refine' | 'assets' | 'gallery' | 'montage' | 'learn' // (правка 1181) 'photo'
+export type TabType = 'generate' | 'photo' | 'extend' | 'refine' | 'upscale' | 'tile-upscale' | 'controlnet' | 'fps' | 'face-refine' | 'assets' | 'gallery' | 'montage' | 'board' | 'learn' // (правка 1181) 'photo', (правка 1221) 'board'
 
 interface SidebarProps {
   activeTab: TabType
@@ -65,6 +67,9 @@ const navItems = (t: (key: string) => string) => [
   { id: 'assets' as TabType, label: t('Ассеты'), icon: BoxesIcon, color: MODE_COLOR.assets },
   { id: 'gallery' as TabType, label: t('Галерея'), icon: FolderOpenIcon, color: MODE_COLOR.gallery },
   { id: 'montage' as TabType, label: t('Монтаж'), icon: ScissorsIcon, color: MODE_COLOR.montage }, // (правка 720)
+  // (правка 1221) «Доска» — рабочее пространство готовых работ; стоит после
+  // «Монтажа»: оба про результат, но доска ничего не генерирует.
+  { id: 'board' as TabType, label: t('Доска'), icon: LayersIcon, color: MODE_COLOR.board },
   { id: 'learn' as TabType, label: t('Обучение'), icon: GraduationCapIcon, color: MODE_COLOR.learn },
 ]
 

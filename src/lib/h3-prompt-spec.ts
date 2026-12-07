@@ -175,50 +175,101 @@ const PHOTO_REFERENCE_CREATIVITY = `
 НЕ РАСПИСЫВАЙ референсы в промпте. Короткая роль и 2–3 слова, которые точно видны (или есть в описании референса), — достаточно; длинное описание внешности, одежды и фона пиши ТОЛЬКО если пользователь прямо попросил описать референс. Если не уверен, что деталь реально на референсе, — не пиши её: оставь метку <Picture N>/<Subject N> и роль. MiniMax H3 чувствителен к промпту: одна придуманная деталь меняет кадр сильнее, чем её отсутствие.`
 
 /**
- * (правка 1211) «Карточка персонажа» — эталонный лист (turnaround / reference
- * sheet): НЕ сцена, а одна картинка, где четыре вида ОДНОГО персонажа в ряд.
+ * (правки 1211, 1222) «Карточка» — эталонный лист (reference sheet): НЕ сцена, а
+ * одна картинка, где несколько неподвижных видов ОДНОГО объекта съёмки. Вида
+ * три: персонаж (4 колонки: лицо анфас, лицо профиль, корпус спереди, корпус
+ * сзади), локация (4 колонки: четыре разных ракурса одного и того же места) и
+ * предмет (сетка 2×2: спереди, сбоку, сзади, сверху).
  * Общее правило «НЕ РАСПИСЫВАЙ референс» (PHOTO_REFERENCE_CREATIVITY) этой
- * задаче противоречит: идентичность четырёх колонок держат именно названные
- * словами признаки, поэтому тут расписывать надо. Отсюда фиксированный рецепт
+ * задаче противоречит: идентичность колонок держат именно названные словами
+ * признаки, поэтому тут расписывать надо. Отсюда фиксированный рецепт
  * с готовым шаблоном и своим правилом про анкоры.
  *
- * В H3_SPEC_PHOTO_A/B он НЕ вшит: ~2.7k знаков висели бы в каждом ходе чата
+ * В H3_SPEC_PHOTO_A/B они НЕ вшиты: ~3k знаков висели бы в каждом ходе чата
  * картинок и замедляли префилл (студия считается на локальные/CPU модели).
- * Блок подкладывает buildPhotoSystemMessage — только когда просьба похожа на
- * карточку персонажа (wantsCharacterSheet) и к картинке приложен референс.
+ * Рецепт подкладывает buildPhotoSystemMessage — как только просьба похожа на
+ * карточку (sheetKindOf), НЕ завися от того, есть ли картинки-референсы:
+ * идентичность может держать ассет (RefMod) или слова пользователя. (правка
+ * 1222) Раньше рецепт требовал `images.length > 0`, и без картинок-референсов
+ * модель оставалась без рецепта — и отказывала, ссылаясь на «один застаившийся
+ * кадр».
+ *
+ * Сразу после рецепта идёт короткий runtime-блок «ИСТОЧНИК ЛИСТА»: он говорит,
+ * каким FORMAT'ом отвечать, чем держится идентичность и какой фразой заменить
+ * «the attached reference image».
  */
-export const PHOTO_CHARACTER_SHEET = `
-=== РЕЦЕПТ: КАРТОЧКА ПЕРСОНАЖА (turnaround / reference sheet) ===
-Просят карточку/лист персонажа по прикреплённому референсу. Результат — ОДНА
-статичная картинка, референсный лист: четыре неподвижных вида одного персонажа
-в ряд. Это НЕ монтаж и НЕ движение: правило «один кадр, статичная камера»
-сохраняется, просто в кадре четыре колонки.
+export const PHOTO_SHEET_RECIPE = `
+=== РЕЦЕПТ: КАРТОЧКА-ЛИСТ (reference sheet) ===
+Просят карточку/лист. ВИД ЛИСТА назван в блоке «ШАБЛОН ЛИСТА» ниже — делается
+именно он. Результат — ОДНА статичная картинка, референсный лист: несколько
+неподвижных видов одного и того же. Это НЕ монтаж и НЕ движение: правило «один
+кадр, статичная камера» сохраняется, просто в кадре несколько колонок или
+плиток.
 
-Ответ — FORMAT B, где detailed_description = шаблон ниже. Шаблон пиши ДОСЛОВНО,
-меняя ровно два места:
+ЭТА ЗАДАЧА ВЫПОЛНИМА В РЕЖИМЕ «ИЗОБРАЖЕНИЯ». Отказываться, «объяснять
+ограничения режима» и пересылать пользователя в другой инструмент здесь
+ЗАПРЕЩЕНО. На время этой задачи рецепт ИМЕЕТ ПРИОРИТЕТ над двумя общими
+правилами: «НЕ РАСПИСЫВАЙ референсы» (для листа признаки называть обязательно —
+иначе колонки разойдутся в четырёх разных людей / мест / предметов) и «ракурс и
+крупность задавай ОДИН раз» (ракурсов в кадре четыре колонки или четыре плитки).
+
+FORMAT ответа и то, чем держится идентичность, берёт блок «ИСТОЧНИК ЛИСТА»
+(он идёт сразу после рецепта): там же — чем заменить фразу про приложенный
+референс. Шаблон пиши ДОСЛОВНО, меняя ровно два места:
 1) [IDENTITY ANCHORS] → свои 3–5 идентификационных признаков на английском, каждая
-   фраза 2–6 слов, через запятую. Бери их СТРОГО из digest приложенного референса
-   (разделы «ЛЮДИ/ЛИЦА» и «ОДЕЖДА/ДЕТАЛИ»): причёска и цвет волос, черты и возраст
-   лица, приметы (форма ушей, шрамы, тату), одежда с материалом и цветом,
-   снаряжение. Форма примера: silver-blond shoulder-length hair with two temple
-   braids, long pointed ears, leaf-green leather armor with vine engraving,
-   silver-gray cloak. Сами скобки и пример из них в промпте не остаются.
-   Признаки не выдумывай: digestа нет — честно скажи по-русски, что без
-   референса лист идентичность не держит, и попроси пользователя назвать 3–5
-   признаков словами.
-2) «the attached reference image» → «the attached reference image <Picture 1>», и
+   фраза 2–6 слов, через запятую. Бери их из визуального описания (digest) того
+   источника, который назван в «ИСТОЧНИК ЛИСТА», и по сути они про ВИД ЛИСТА:
+   • персонаж — причёска и цвет волос, черты и возраст лица, приметы (форма ушей,
+     шрамы, тату), одежда с материалом и цветом, снаряжение. Пример: silver-blond
+     shoulder-length hair with two temple braids, long pointed ears, leaf-green
+     leather armor with vine engraving, silver-gray cloak.
+   • локация — архитектурный стиль и материал (red brick, raw concrete, weathered
+     wood), планировка и ключевые объекты, палитра, время суток, характерный свет
+     и погода, износ. Пример: cracked asphalt courtyard with a single dry tree,
+     red brick walls with rusted fire escapes, cold overcast daylight.
+   • предмет — форма и пропорции, материал и цвет каждой части, крепления, швы и
+     механизмы, износ, надписи или гравировки. Пример: brushed steel vintage
+     camera with a black leather bellows, brass lens rim, worn leather strap.
+   Сами скобки и пример из них в промпте не остаются.
+   Признаки не выдумывай: бери их из визуального описания (digest) того
+   источника, который назван в «ИСТОЧНИК ЛИСТА». Визуального источника нет —
+   НЕ отказывай: собери признаки из слов пользователя (если их меньше трёх,
+   добавь нейтральные: один и тот же силуэт, один и тот же материал, один масштаб
+   во всех колонках), одной строкой по-русски перед fence отметь, что лист собран
+   по описанию словами, и выдавай готовый промпт.
+2) фразу «the attached reference image» замени на то, что назначено в блоке
+   «ИСТОЧНИК ЛИСТА»: для картинки-референса — «the attached reference image <Picture 1>»;
+   для ассета (RefMod) — «the same character locked by the attached character
+   asset» БЕЗ метки (у ассетов тегов нет); если источника нет вовсе — «the
+   character described by the user». Если FORMAT B — и
    там, где шаблон говорит о персонаже, поставь метку <Subject 1>:
    subject_definitions → «<Subject 1> is the character in <Picture 1> — …» (одна строка).
-Остальные поля: retention_analysis → «<Subject 1> ([Shot 1]): fully_preserved»;
-overall_soundscape → ambient; non_diegetic_music → N/A. Сюжет, фон, эмоции и всё
-прочее в шаблон не добавляй, фраз шаблона не удаляй.
+Поля FORMAT B: retention_analysis → «<Subject 1> ([Shot 1]): fully_preserved»;
+overall_soundscape → ambient; non_diegetic_music → N/A.
+Поля FORMAT A: лист идёт полем integrated_multimodal_description (шаблон целиком),
+overall_soundscape → ambient; non_diegetic_music → N/A.
+Сюжет, фон, эмоции и всё прочее в шаблон не добавляй, фраз шаблона не удаляй.
 
-Если кадр по пропорции уже, чем 16:9 (1:1, 4:3, 3:4, вертикальный) — одной строкой
-по-русски ДО fence скажи, что лист из четырёх колонок просит широкий кадр: лучше
-21:9, годится 16:9. Сам промпт от этого не меняется.
+`
 
-Шаблон detailed_description (первая строка после «[Shot 1]»):
-Ultra-realistic character turnaround reference sheet reproducing exactly the same character as in the attached reference image, with identical face, hairstyle, body proportions, costume design, colors and materials: [IDENTITY ANCHORS — 3–5 ключевых признака, считанных с входной картинки]. Four clean isolated views arranged in a single horizontal row of four equal-width columns from left to right on a plain seamless neutral medium gray studio backdrop with generous empty space between and around each view: first column on the far left — extreme close-up frontal face portrait cropped at the shoulders, second column — extreme close-up strict side profile face portrait cropped at the shoulders, third column — full-body front view standing in a neutral relaxed A-pose, fourth column on the far right — full-body rear view showing the back of the costume, hair and any strapped gear. Both full-body views share identical scale and a common ground line. Consistent identical character identity, face, hair, costume and color palette across all four views, matching the reference image exactly. Hyper-detailed material realism: visible skin pores and subsurface scattering, individual hair strands with flyaways, fabric weave with natural drape folds, leather grain with creases, metal micro-scratches and wear on edges, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where surfaces meet, neutral 5500K white balance, consistent flat exposure across all four views. Photorealistic medium-format studio capture quality, physical material properties, subtle fine film grain, low dynamic range. Straight-on eye-level angles, 85mm lens for the face close-ups and 50mm lens for the full-body views, deep depth of field, sharp focus throughout all four views, clean character reference masterpiece.`
+/** Шаблон листа ПЕРСОНАЖА: четыре колонки в ряд. */
+export const PHOTO_CHARACTER_SHEET = `
+=== ШАБЛОН ЛИСТА: ПЕРСОНАЖ (this sheet kind = character) ===
+Первая строка после «[Shot 1]»:
+Ultra-realistic character turnaround reference sheet reproducing exactly the same character as in the attached reference image, with identical face, hairstyle, body proportions, costume design, colors and materials: [IDENTITY ANCHORS — 3–5 ключевых признака, считанных с входной картинки]. Four clean isolated views arranged in a single horizontal row of four equal-width columns from left to right on a plain seamless neutral medium gray studio backdrop with generous empty space between and around each view: first column on the far left — extreme close-up frontal face portrait cropped at the shoulders, second column — extreme close-up strict side profile face portrait cropped at the shoulders, third column — full-body front view standing in a neutral relaxed A-pose, fourth column on the far right — full-body rear view showing the back of the costume, hair and any strapped gear. Both full-body views share identical scale and a common ground line. Consistent identical character identity, face, hair, costume and color palette across all four views, matching the reference image exactly. Hyper-detailed material realism: visible skin pores and subsurface scattering, individual hair strands with flyaways, fabric weave with natural drape folds, leather grain with creases, metal micro-scratches and wear on edges, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where surfaces meet, neutral 5500K white balance, consistent flat exposure across all four views. Photorealistic medium-format studio capture quality, physical material properties, subtle fine film grain, low dynamic range. Straight-on eye-level angles, 85mm lens for the face close-ups and 50mm lens for the full-body views, deep depth of field, sharp focus throughout all four views, clean character reference masterpiece.
+`
+
+/** Шаблон листа ЛОКАЦИИ: четыре разных ракурса одного и того же места. */
+export const PHOTO_LOCATION_SHEET = `
+=== ШАБЛОН ЛИСТА: ЛОКАЦИЯ (this sheet kind = location) ===
+Первая строка после «[Shot 1]»:
+Ultra-realistic location reference sheet reproducing exactly the same place as in the attached reference image, with identical layout, architecture, materials, props, color palette, time of day and light direction: [IDENTITY ANCHORS — 3–5 ключевых признака места, считанных с входной картинки]. Four clean views of the SAME location arranged in a single horizontal row of four equal-width columns from left to right, separated by thin neutral dividers, with no people and no moving action: first column on the far left — wide establishing view of the whole space seen from the entrance side, second column — the same space seen from the opposite side looking back, third column — a closer angled view of the most characteristic corner of the set, fourth column on the far right — an elevated three-quarter overview from a slightly raised camera showing how the space connects. All four views share identical architecture, materials, props, weather, time of day, color grading and light direction, matching the reference image exactly. Hyper-detailed material realism: visible surface grain, wear and repair marks, accurate reflections, wood, concrete and fabric texture, true-to-life material color response. Consistent natural lighting across all four views with the same sun direction and color temperature, soft ambient bounce, no flicker between columns. Photorealistic architectural reference photography, straight-on eye-level camera for the first three views, 35mm lens, deep depth of field, sharp focus throughout, clean location reference masterpiece.`
+
+/** Шаблон листа ПРЕДМЕТА: одна и та же вещь четырьмя плитками 2×2. */
+export const PHOTO_OBJECT_SHEET = `
+=== ШАБЛОН ЛИСТА: ПРЕДМЕТ (this sheet kind = object) ===
+Первая строка после «[Shot 1]»:
+Ultra-realistic object turnaround reference sheet reproducing exactly the same object as in the attached reference image, with identical shape, proportions, materials, colors, fasteners, seams and wear: [IDENTITY ANCHORS — 3–5 ключевых признака предмета, считанных с входной картинки]. The object shown four times as four equal square tiles in a 2x2 grid with thin neutral gutters between them: top-left tile — straight-on front view, top-right tile — strict 90-degree side profile view, bottom-left tile — rear view seen from exactly behind, bottom-right tile — top-down view seen straight from above. All four tiles share identical object scale and a common centered composition on a plain seamless neutral light gray studio backdrop with generous empty space around the object. Consistent identical object geometry, material, color palette and wear pattern across all four tiles, matching the reference image exactly. Hyper-detailed material realism: accurate metal micro-scratches and edge wear, fabric weave, leather grain, plastic sheen, visible seams, screws and fasteners, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where the object meets the surface, neutral 5500K white balance, consistent flat exposure across all four tiles. Photorealistic product-photography capture quality, orthographic-like straight-on angles, 85mm lens, deep depth of field, sharp focus throughout all four tiles, clean prop reference masterpiece.`
 
 /** (правка 1211) Слова самого листа-раскладки. */
 /**
@@ -233,19 +284,58 @@ const SHEET_CHARACTER_RE = /(персонаж[а-яё]*|геро[а-яё]*|hero|
 const SHEET_VIEWS_RE = /(со\s+всех\s+сторон|с\s+(?:разных|всех|обеих|нескольких|\d+)[\s\-]*(?:сторон|ракурс[а-яё]*|вид[а-яё]*)|все\s+(?:стороны|ракурсы)|спереди\s+и\s+сзади|сзади\s+и\s+спереди|(?:ан|)фас\s*(?:и|\/|\+|,)\s*профиль|профиль\s*(?:и|\/|\+|,)\s*(?:ан|)фас|front\s*(?:and|\/)\s*(?:side|back)|side\s*(?:\/|and)\s*(?:front|back)|(?:three|four|two)\s+views?|[2345]\s*(?:вида|видов|ракурс[а-яё]*|сторон)|(?:три|четыре|два)\s*(?:вида|видов|ракурс[а-яё]*|сторон))/
 /** (правка 1211) Термин сам по себе — персонажа можно не называть. */
 const SHEET_STRONG_RE = /(turn\s*around|reference\s+sheet|ref\s+sheet|character\s+sheet|concept\s+sheet|model\s+sheet|концепт[-\s]?лист)/
+/**
+ * (правка 1222) «Карточка/лист» рядом со словом про МЕСТО — тогда это лист
+ * локации: несколько разных ракурсов одного и того же пространства.
+ */
+const SHEET_LOCATION_RE = /(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|раскладк[а-яё]*|справочн[а-яё]*|эталонн[а-яё]*|sheet)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:локац[а-яё]*|мест[а-яё]*|окружени[а-яё]*|интер[а-яё]*|комнат[а-яё]*|здани[а-яё]*|улиц[а-яё]*|ландшаф[а-яё]*|пейзаж[а-яё]*|location|environment)|(?:локац[а-яё]*|мест[а-яё]*|окружени[а-яё]*|интер[а-яё]*|комнат[а-яё]*|здани[а-яё]*|улиц[а-яё]*|ландшаф[а-яё]*|location|environment)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|sheet)/
+/** (правка 1222) «Карточка/лист» рядом со словом про ВЕЩЬ — лист предмета. */
+const SHEET_OBJECT_RE = /(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|раскладк[а-яё]*|справочн[а-яё]*|эталонн[а-яё]*|sheet)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:предмет[а-яё]*|объект[а-яё]*|objects?|вещ[а-яё]*|оруж[еёи]*|машина[а-яё]*|транспорт[а-яё]*|props?|item|weapon|vehicle)|(?:предмет[а-яё]*|объект[а-яё]*|objects?|вещ[а-яё]*|оруж[еёи]*|машина[а-яё]*|транспорт[а-яё]*|props?|item|weapon|vehicle)[\s\-–—]*(?:[а-яё]{1,4}[\s\-–—]*)?(?:лист[а-яё]*|карточк[а-яё]*|карт[аыеу](?![а-яё])|sheet|turn\s*around)/
+/** (правка 1222) Просьба про «спереди, сбоку, сзади, сверху» — признак листа предмета. */
+const SHEET_TOPDOWN_RE = /(?:вид|ракурс|сним[а-яё]*|view)\s+(?:сверху|side|top)|(?:top[\s\-–—]*(?:down|view)|bird[\s\-–—]*eye)|(?:спереди|сбоку|сзади|сверху)[^.\n]{0,40}(?:спереди|сбоку|сзади|сверху)[^.\n]{0,40}(?:спереди|сбоку|сзади|сверху)/
+/** (правка 1222) Слово про ВЕЩЬ где угодно в запросе (вид листа выбирает вид). */
+const SHEET_ITEM_WORD_RE = /(предмет[а-яё]*|объект[а-яё]*|objects?|вещ[а-яё]*|оруж[еёи]*|машин[а-яё]*|транспорт[а-яё]*|механизм[а-яё]*|props?\b|item|weapon|vehicle)/
+/** (правка 1222) Слово про МЕСТО где угодно в запросе. */
+const SHEET_PLACE_WORD_RE = /(локац[а-яё]*|мест[а-яё]*|окружен[а-яё]*|интер[еь]ер[а-яё]*|комнат[а-яё]*|здан[иияё]*|улиц[а-яё]*|ландшаф[а-яё]*|пейзаж[а-яё]*|location|environment|backdrop)/
 
 /**
- * (правка 1211) Похожа ли реплика на просьбу «сделай карточку персонажа»?
+ * (правки 1211, 1222) Похожа ли реплика на просьбу «сделай карточку-лист» и
+ * какого ВИДА: персонаж, локация (несколько разных ракурсов одного места) или
+ * предмет (одна вещь четырьмя плитками: спереди, сбоку, сзади, сверху).
  * Дешёвая клиентская проверка по тексту последних ходов пользователя: рецепт
  * подкладывается только под такой запрос. Да — «карточка/лист персонажа»,
- * «покажи персонажа с 4 сторон», «turnaround sheet»; нет — «персонаж в полный
- * рост» (одна поза, не лист) и «персонаж держит лист бумаги».
+ * «покажи персонажа с 4 сторон», «карточка локации», «лист предмета сверху»;
+ * нет — «персонаж в полный рост» (одна поза, не лист) и «персонаж держит лист
+ * бумаги».
  */
-export function wantsCharacterSheet(text?: string | null): boolean {
+export type SheetKind = 'character' | 'location' | 'object'
+
+export function sheetKindOf(text?: string | null): SheetKind | null {
   const t = (text ?? '').toLowerCase().replace(/ё/g, 'е')
-  if (!t.trim()) return false
-  if (SHEET_STRONG_RE.test(t)) return true
-  return SHEET_CHARACTER_RE.test(t) && (SHEET_NEAR_RE.test(t) || SHEET_VIEWS_RE.test(t))
+  if (!t.trim()) return null
+  const topdown = SHEET_TOPDOWN_RE.test(t)
+  const charWord = SHEET_CHARACTER_RE.test(t)
+  const asked =
+    SHEET_STRONG_RE.test(t) ||
+    SHEET_NEAR_RE.test(t) ||
+    SHEET_VIEWS_RE.test(t) ||
+    SHEET_LOCATION_RE.test(t) ||
+    SHEET_OBJECT_RE.test(t) ||
+    (topdown && (SHEET_ITEM_WORD_RE.test(t) || SHEET_PLACE_WORD_RE.test(t) || !charWord))
+  if (!asked) return null
+  // вид выбирается по тому, НАЗВАНО ли место/вещь; персонаж главнее, если он
+  // назван (иначе «карточка персонажа с оружием» уехала бы в лист предмета)
+  if (SHEET_OBJECT_RE.test(t) && !charWord) return 'object'
+  if (SHEET_LOCATION_RE.test(t) && !charWord) return 'location'
+  if (topdown && !charWord) return 'object'
+  if (!charWord && SHEET_PLACE_WORD_RE.test(t)) return 'location'
+  if (!charWord && SHEET_ITEM_WORD_RE.test(t)) return 'object'
+  return 'character'
+}
+
+/** (правка 1211) Совместимость: раньше была булева проверка «карточка персонажа». */
+export function wantsCharacterSheet(text?: string | null): boolean {
+  return sheetKindOf(text) !== null
 }
 
 /** Спека «Изображения» без референсов (FORMAT A). */

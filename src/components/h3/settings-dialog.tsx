@@ -1792,18 +1792,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         {tab === 'links' && <ManualDownloadPanel />}
 
         {/* ─────────── О программе ─────────── */}
-        {/* ─────────── О программе ─────────── */}
         {tab === 'about' && (
           <div className="space-y-3">
-            {/* (правка 790) Обновление — выше остального, чтобы про него не «забыли» */}
-            <SettingsCard
-              icon={<RefreshCwIcon className="w-4 h-4" />}
-              title={tt("Обновления")}
-              description={tt("Проверка и установка новой версии студии")}
-            >
-              <UpdatePanel />
-            </SettingsCard>
-
+            {/* (правка 790 держала «Обновления» сверху; правка 1224 — по просьбе
+                пользователя порядок обратный: сначала «О программе», потом
+                обновления. Сами карточки и их логика не менялись. */}
             <SettingsCard icon={<InfoIcon className="w-4 h-4" />} title={tt("О программе")}>
               <div className="flex items-center gap-3 px-3.5 py-3">
                 <img src="/logo.svg" alt="" className="h-10 w-10 shrink-0" />
@@ -1816,6 +1809,14 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               <p className="whitespace-pre-line px-3.5 py-3 text-[11px] leading-relaxed text-muted-foreground">
                 {tt(ABOUT_TEXT)}
               </p>
+            </SettingsCard>
+
+            <SettingsCard
+              icon={<RefreshCwIcon className="w-4 h-4" />}
+              title={tt("Обновления")}
+              description={tt("Проверка и установка новой версии студии")}
+            >
+              <UpdatePanel />
             </SettingsCard>
 
             {/* (правка 484) Ссылки автора */}

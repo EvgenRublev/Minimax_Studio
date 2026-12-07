@@ -86,10 +86,10 @@ import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
 import { Pill, ViewHeader } from '@/components/h3/kit/view'
-import { aspectFromSize, distributeIntoColumnsStable, MASONRY_CAPTION_UNITS } from '@/lib/photo-masonry' // (правки 1192, 1220) порядок карточек по дате
-// (правка 1193) режимы размера превью — те же три ступени и тот же ключ
-// хранилища, что у видеогалереи (правка 981): переключатель один на все вкладки.
-import { PREVIEW_MIN_WIDTH_PX, type PreviewSize, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
+// (правки 1193, 1228) режимы размера превью — те же три ступени, тот же ключ
+// хранилища и та же CSS-сетка, что у видеогалереи (правка 981): переключатель
+// один на все вкладки, а число колонок считает auto-fill.
+import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/bmp'
 
@@ -106,27 +106,15 @@ function newRefId(): string {
   return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
 }
 
-/* ─── (правки 1189, 1192, 1193) Плитка картинок ───
- * Карточка повторяет ФОРМУ самой картинки: ширина колонки фиксирована, высота
- * берётся из пропорции файла (PNG/JPEG читаются в /api/comfy/files), поэтому
- * галерея не обрезает всё подряд в квадрат и не делает все карточки 16:9.
- * Колонки считает masonry-раскладка (правка 1192; с правки 1220 — её
- * устойчивый вариант `distributeIntoColumnsStable`) — сортировка по дате
- * читается строками слева направо. Число колонок зависит от режима превью
- * (правка 1193): те же три ступени, что у видеогалереи (правка 981). */
-const PHOTO_COLUMN_MAX = 6
-
-/**
- * (правка 1220) Ячейка раскладки: готовая картинка или живая карточка прогона.
- * Живая карточка стоит в списке как самая свежая — так она занимает ровно тот
- * слот, который достанется её PNG, когда прогон закончится.
- */
-type PhotoCell = { live: true } | { f: PhotoFile; i: number }
-
-/** Узкий тип для ветки «готовая картинка» (живая карточка — вторая ветка). */
-function isPhotoShotCell(c: PhotoCell): c is Extract<PhotoCell, { f: PhotoFile }> {
-  return 'f' in c
-}
+/* ─── (правки 1189, 1193, 1228) Плитка картинок ───
+ * Карточка — КАДР 16:9, как в видеогалерее: сетка `grid` с классом ступени
+ * превью (auto-fill по минимальной ширине), ряд читается слева направо, а
+ * порядок задаёт порядок DOM — карточка i занимает ячейку i, то есть самые
+ * свежие идут первыми. Никаких измерений ширины, ResizeObserver и раскладки по
+ * пропорциям файлов (правки 1192, 1220, 1226): из-за пересчёта галерея
+ * подёргивалась, а карточки прыгали с места на место. Картинка в кадре
+ * обрезается (object-cover) — форма превью важнее целого кадра, оригинал всегда
+ * открывается в просмотре. */
 
 /**
  * (правка 1193) Ширина серверной миниатюры по режиму превью: крупные карточки
@@ -405,24 +393,15 @@ export function PhotoView() {
   // (acquireComfyTurn) сам ждёт своего хода перед POST /generate.
   const canGenerate = prompt.trim().length > 0
 
-  /* ─── (правки 1189, 1202) пропорция цели: живая карточка превью обязана быть
-   * той же формы, что и будущий PNG (KJ отдаёт кадр канвы, т.е. той же
-   * пропорции). Без снимка в очереди (previewAspect) карточка следит за
-   * текущим выбором и перекашивается, когда соотношение сторон меняют уже
-   * во время генерации. (правка 1220) снимок стоит ВЫШЕ раскладки: живая
-   * карточка теперь участвует в ней как самая свежая карточка. Сами хуки
-   * раскладки — ВЫШЕ раннего return гидратации: хуки после него =
-   * «Rendered fewer hooks than expected» (React #310), вкладка падала. */
-  const targetAspect = previewAspectFromResolution(resolution, freeResolution, finalResolution, presets)
-
-  /* ─── (правка 1189) раскладка галереи картинок ───
+  /* ─── (правки 1193, 1228) режим превью галереи картинок ───
    * Хуки обязаны стоять ДО раннего return гидратации: иначе «Rendered fewer
-   * hooks than expected» (React #310) и вкладка «Изображения» падает. */
-  const galleryRef = useRef<HTMLDivElement | null>(null)
-  const [columnCount, setColumnCount] = useState(2)
-  // (правка 1193) тот же переключатель размера превью, что у видеогалереи:
-  // крупнее карточка — меньше колонок. Значение общее (один ключ localStorage),
-  // поэтому выбранный в видео режим действует и здесь, и наоборот.
+   * hooks than expected» (React #310) и вкладка «Изображения» падает.
+   * (правка 1228) карточки картинок — такие же, как у видеогалереи: одна и та же
+   * CSS-сетка по классу ступени (auto-fill) и карточка 16:9. Никаких измерений
+   * ширины, ResizeObserver и раскладки по пропорциям файлов (правки 1192, 1220,
+   * 1226): из-за пересчёта галерея подёргивалась, а карточки прыгали с места на
+   * место. Порядок задаёт порядок DOM: карточка i занимает ячейку i, то есть
+   * строки читаются слева направо, самые свежие первыми. */
   const [previewSize, setPreviewSize] = useState<PreviewSize>('medium')
   useEffect(() => {
     setPreviewSize(readPreviewSize())
@@ -431,44 +410,6 @@ export function PhotoView() {
     setPreviewSize(size)
     savePreviewSize(size)
   }
-  useEffect(() => {
-    const el = galleryRef.current
-    if (!el) return
-    const measure = () => {
-      const n = Math.floor(el.clientWidth / PREVIEW_MIN_WIDTH_PX[previewSize])
-      setColumnCount(Math.max(1, Math.min(PHOTO_COLUMN_MAX, Number.isFinite(n) && n > 0 ? n : 1)))
-    }
-    measure()
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver(measure)
-    ro.observe(el)
-    return () => ro.disconnect()
-    // сетка появляется/исчезает вместе с картинками и живой карточкой — иначе
-    // ref.current в момент измерений равен null
-  }, [photos.length, busy, previewSize])
-  // (правки 1192, 1220) порядок обязано видеть глазом: карточки отсортированы по
-  // дате (mtime убыв.), поэтому колонки считает distributeIntoColumnsStable —
-  // «в самую короткую колонку», но расставляя карточки от старых к новым.
-  // Живая карточка прогона — тоже участник раскладки (самая свежая ячейка), а
-  // не карточка, вставленная поверх первой колонки: раньше она сдвигала вниз
-  // всё, что уже стояло в колонке 0, и сама колонка становилась выше остальных.
-  // Устойчивость раскладки важна и для готовых карточек: при вставке нового
-  // файла в начало списка жадная раскладка «с нуля» переезжала всеми колонками,
-  // и галерея каждый прогон выглядела перемешанной.
-  const photoColumns = useMemo(() => {
-    const cells: PhotoCell[] = [
-      ...(busy ? [{ live: true } as const] : []),
-      ...visiblePhotos.map((f, i) => ({ f, i }) as PhotoCell),
-    ]
-    return distributeIntoColumnsStable(
-      cells,
-      columnCount,
-      (c) => ('live' in c
-        // у живой карточки подписи нет, поэтому учитывается только форма кадра
-        ? (targetAspect > 0 ? 1 / targetAspect : 9 / 16)
-        : aspectFromSize(c.f.width, c.f.height) + MASONRY_CAPTION_UNITS),
-    )
-  }, [visiblePhotos, busy, columnCount, targetAspect])
 
   const submit = useCallback(async () => {
     const s = store.getState()
@@ -1041,144 +982,132 @@ export function PhotoView() {
               <div className="text-[12px] text-muted-foreground/70">output/photos</div>
             </div>
           ) : (
-            <div
-              ref={galleryRef}
-              className="grid gap-3"
-              style={{ gridTemplateColumns: `repeat(${columnCount}, minmax(0, 1fr))` }}
-            >
-              {/* (правка 1192) колонки считает masonry-раскладка, а не CSS
-                  `columns`: мультиколонки заполняются сверху-вниз, из-за чего
-                  карточки, отсортированные по дате генерации, визуально
-                  «перемешивались». Здесь порядок сохраняется: свежие идут
-                  строками слева направо, а баланс высоты даёт раскладка
-                  «в самую короткую колонку». (правка 1220) раскладка ещё и
-                  устойчива: новый файл не переставляет уже стоящие карточки. */}
-              {photoColumns.map((column, ci) => (
-                <div key={ci} className="flex min-w-0 flex-col gap-3">
-                  {/* (правка 1220) живая карточка превью стоит в той колонке,
-                      которую ей выбрала раскладка: она участвует в ней как
-                      самая свежая ячейка, поэтому не сдвигает вниз чужие
-                      карточки и не делает свою колонку выше остальных, как
-                      это было, когда её вставляли поверх колонки 0 (1189) */}
-                  {column.some((c) => 'live' in c) && (
-                    <LiveGenerationCard aspectRatio={targetAspect} />
-                  )}
-                  {column.filter(isPhotoShotCell).map(({ f, i }) => (
-                    <figure
-                      key={`${f.subfolder}/${f.filename}`}
-                      className="group relative overflow-hidden rounded-lg border border-border bg-black/40"
-                      // (правка 1198) картинку можно утащить в зону референсов
-                      draggable
-                      onDragStart={(ev) => {
-                        ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
-                        ev.dataTransfer.effectAllowed = 'copy'
-                      }}
-                    >
+            <div className={cn('grid gap-3', previewColumnClass(previewSize))}>
+              {/* (правка 1228) та же сетка, что у видеогалереи: auto-fill по классу
+                  ступени превью и карточка 16:9. Порядок задаёт порядок DOM:
+                  карточка i занимает ячейку i, то есть строки читаются слева
+                  направо от самых свежих. Раскладки по пропорциям файлов и
+                  измерения ширины (правки 1192, 1220, 1226) здесь больше нет:
+                  из-за пересчёта галерея подёргивалась, а карточки прыгали. */}
+              {/* (правка 1221) живая карточка прогона — первой ячейкой: ровно там,
+                  где встанет её готовый PNG (индекс 0), сетка не прыгает */}
+              {busy && <LiveGenerationCard />}
+              {visiblePhotos.map((f, i) => (
+                <figure
+                  key={`${f.subfolder}/${f.filename}`}
+                  className="group relative overflow-hidden rounded-lg border border-border bg-black/40"
+                  // (правка 1228) ширина — у сетки, высота — у кадра 16:9 ниже:
+                  // карточка Никаких вычислений ширины из пропорции файла
+                  // (правка 1189/1226): кадр всегда одинаковой формы, как у видео
+                  // (правка 1198) картинку можно утащить в зону референсов
+                  draggable
+                  onDragStart={(ev) => {
+                    ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
+                    ev.dataTransfer.effectAllowed = 'copy'
+                  }}
+                >
+              <button
+                type="button"
+                className="block aspect-video w-full overflow-hidden"
+                title={tt('Открыть; листать стрелками ← и →')}
+                onClick={() => openPhoto(i)}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={outputUrl(f, PHOTO_THUMB_WIDTH[previewSize])}
+                  alt={f.filename}
+                  loading="lazy"
+                  // (правка 1228) кадр карточки — 16:9, как в видеогалерее: картинка
+                  // вписывается обрезкой (object-cover), поэтому все карточки
+                  // одинаковой высоты и сетка не перескакивает при загрузке
+                  className="block h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
+                />
+              </button>
+              {f.generationTime != null && (
+                <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-mode">
+                  {f.generationTime}{tt('с')}
+                </span>
+              )}
+              {/* (правка 1206) «Избранное» картинки — та же звёздочка и тот
+                  же флаг liked в сайдкаре, что у видео (правка 793). */}
+              <button
+                type="button"
+                onClick={() => void togglePhotoLike(f)}
+                title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
+                aria-pressed={f.liked}
+                className="absolute left-1 top-1 rounded bg-black/60 p-1 text-muted-foreground backdrop-blur-sm transition-colors hover:text-warning"
+              >
+                <StarIcon className={cn('h-4 w-4', f.liked && 'fill-[var(--warning)] text-warning')} />
+              </button>
+              <figcaption className="flex items-center justify-between gap-1 px-2 py-1.5">
+                {/* (правка 1210) карточка картинки показывает порядковый номер,
+                    как карточка видео (video-gallery-grid): имя файла в сетке
+                    только мешало — оно всегда `Minimax_Studio_NNNNN.png`, а
+                    различает прогоны именно счётчик. Номер считается от конца
+                    списка к началу (свежая картинка — самый большой номер), по
+                    тому же списку, что и грид, поэтому фильтр «Избранное» и
+                    сортировка по дате не разъезжаются с нумерацией. Имя файла
+                    осталось в подсказке и в кнопке «Скачать». */}
+                <span className="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground" title={f.filename}>
+                  {String(visiblePhotos.length - i).padStart(3, '0')}
+                </span>
+                <span className="flex shrink-0 items-center gap-1">
+                  {/* (правка 1206) «Метаданные» и «Повторить» — те же пункты,
+                      что в меню карточки видеогалереи: у картинки ровно тот
+                      же сайдкар. */}
                   <button
                     type="button"
-                    className="block w-full"
-                    title={tt('Открыть; листать стрелками ← и →')}
-                    onClick={() => openPhoto(i)}
+                    title={tt('Метаданные')}
+                    onClick={() => setMetaPhoto(f)}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={outputUrl(f, PHOTO_THUMB_WIDTH[previewSize])}
-                      alt={f.filename}
-                      loading="lazy"
-                      // (правка 1189) карточка — в настоящей пропорции картинки
-                      // (размеры приходят из /api/comfy/files); aspectRatio
-                      // резервирует место до загрузки, поэтому колонки не прыгают.
-                      className="block w-full object-cover transition-transform group-hover:scale-[1.02]"
-                      style={f.width && f.height ? { aspectRatio: `${f.width} / ${f.height}` } : undefined}
-                    />
+                    <InfoIcon className="h-3.5 w-3.5" />
                   </button>
-                  {f.generationTime != null && (
-                    <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-mode">
-                      {f.generationTime}{tt('с')}
-                    </span>
-                  )}
-                  {/* (правка 1206) «Избранное» картинки — та же звёздочка и тот
-                      же флаг liked в сайдкаре, что у видео (правка 793). */}
                   <button
                     type="button"
-                    onClick={() => void togglePhotoLike(f)}
-                    title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
-                    aria-pressed={f.liked}
-                    className="absolute left-1 top-1 rounded bg-black/60 p-1 text-muted-foreground backdrop-blur-sm transition-colors hover:text-warning"
+                    title={tt('Повторить генерацию')}
+                    onClick={() => void restoreFromMeta(photoPath(f))}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
                   >
-                    <StarIcon className={cn('h-4 w-4', f.liked && 'fill-[var(--warning)] text-warning')} />
+                    <RotateCcwIcon className="h-3.5 w-3.5" />
                   </button>
-                  <figcaption className="flex items-center justify-between gap-1 px-2 py-1.5">
-                    {/* (правка 1210) карточка картинки показывает порядковый номер,
-                        как карточка видео (video-gallery-grid): имя файла в сетке
-                        только мешало — оно всегда `Minimax_Studio_NNNNN.png`, а
-                        различает прогоны именно счётчик. Номер считается от конца
-                        списка к началу (свежая картинка — самый большой номер), по
-                        тому же списку, что и грид, поэтому фильтр «Избранное» и
-                        сортировка по дате не разъезжаются с нумерацией. Имя файла
-                        осталось в подсказке и в кнопке «Скачать». */}
-                    <span className="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground" title={f.filename}>
-                      {String(visiblePhotos.length - i).padStart(3, '0')}
-                    </span>
-                    <span className="flex shrink-0 items-center gap-1">
-                      {/* (правка 1206) «Метаданные» и «Повторить» — те же пункты,
-                          что в меню карточки видеогалереи: у картинки ровно тот
-                          же сайдкар. */}
-                      <button
-                        type="button"
-                        title={tt('Метаданные')}
-                        onClick={() => setMetaPhoto(f)}
-                        className="rounded p-1 text-muted-foreground hover:text-mode"
-                      >
-                        <InfoIcon className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={tt('Повторить генерацию')}
-                        onClick={() => void restoreFromMeta(photoPath(f))}
-                        className="rounded p-1 text-muted-foreground hover:text-mode"
-                      >
-                        <RotateCcwIcon className="h-3.5 w-3.5" />
-                      </button>
-                      {/* (правка 1181) «Скачать» — файла в галерее раньше нельзя
-                          было получить вообще: оставался только экран просмотра. */}
-                      <a
-                        href={outputUrl(f)}
-                        download={f.filename}
-                        title={tt('Скачать')}
-                        className="rounded p-1 text-muted-foreground hover:text-mode"
-                      >
-                        <DownloadIcon className="h-3.5 w-3.5" />
-                      </a>
-                      <button
-                        type="button"
-                        title={tt('Править эту картинку')}
-                        onClick={() => void editPhoto(f)}
-                        className="rounded p-1 text-muted-foreground hover:text-mode"
-                      >
-                        <PencilIcon className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={tt('Добавить референсом в «Генерацию»')}
-                        onClick={() => void editPhoto(f, true)}
-                        className="rounded p-1 text-muted-foreground hover:text-mode"
-                      >
-                        <SparklesIcon className="h-3.5 w-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        title={tt('Удалить')}
-                        onClick={() => void deletePhoto(f)}
-                        className="rounded p-1 text-muted-foreground hover:text-destructive"
-                      >
-                        <Trash2Icon className="h-3.5 w-3.5" />
-                      </button>
-                    </span>
-                  </figcaption>
-                </figure>
-                  ))}
-                </div>
+                  {/* (правка 1181) «Скачать» — файла в галерее раньше нельзя
+                      было получить вообще: оставался только экран просмотра. */}
+                  <a
+                    href={outputUrl(f)}
+                    download={f.filename}
+                    title={tt('Скачать')}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
+                  >
+                    <DownloadIcon className="h-3.5 w-3.5" />
+                  </a>
+                  <button
+                    type="button"
+                    title={tt('Править эту картинку')}
+                    onClick={() => void editPhoto(f)}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
+                  >
+                    <PencilIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={tt('Добавить референсом в «Генерацию»')}
+                    onClick={() => void editPhoto(f, true)}
+                    className="rounded p-1 text-muted-foreground hover:text-mode"
+                  >
+                    <SparklesIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={tt('Удалить')}
+                    onClick={() => void deletePhoto(f)}
+                    className="rounded p-1 text-muted-foreground hover:text-destructive"
+                  >
+                    <Trash2Icon className="h-3.5 w-3.5" />
+                  </button>
+                </span>
+              </figcaption>
+            </figure>
               ))}
             </div>
           )}
