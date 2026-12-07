@@ -29,6 +29,11 @@ const ACTIVE_POLL_MS = 2500
 export function useVideoGallery(opts?: {
   /** Current generation phase — retriggers loads shortly after 'done'. */
   phase?: string
+  /** (правка 1258) Просить в список и картинки (PNG режима «Изображения»).
+   *  По умолчанию — только видео: вкладка «Генерация» показывает свои ролики,
+   *  а картинками интересуется вкладка «Галерея», где они лежат в тех же
+   *  папках рядом с видео. */
+  includeImages?: boolean
 }) {
   const [files, setFiles] = useState<VideoGalleryFile[]>([])
   /** (правка 91) Папки проектов (подпапки output; общая '' не входит). */
@@ -52,6 +57,8 @@ export function useVideoGallery(opts?: {
   // GalleryView (and any consumer) auto-refreshes without wiring a prop.
   const storePhase = useGenProgress((s) => s.video.phase)
   const phase = opts?.phase ?? storePhase
+  // (правка 1258) нужен ли в списке тип «картинка» (считается один раз за рендер)
+  const includeImages = opts?.includeImages === true
   // (правка 134) Сигнал внешнего обновления — заводской сброс / удаление
   // контента. При bump() галерея сразу перечитывает список файлов, не
   // дожидаясь переключения вкладок.
@@ -79,19 +86,36 @@ export function useVideoGallery(opts?: {
       const data = await res.json()
       if (seq !== loadSeq.current) return
       setFolders(Array.isArray(data.folders) ? data.folders : [])
-      // (правка 308) Промежуточные клипы продления (extclip_*) и куски
-      // рефайна (refinepart_*) не показываем в галерее — только итоговый
-      // склеенный файл. Они временные файлы, после сшивки не нужны.
-      const videoFiles = (data.files ?? []).filter(
-        (f: { type?: string; name?: string; filename?: string }) =>
-          (f.type?.startsWith('video') || f.name?.match(/\.(mp4|webm|mov)$/i)) &&
-          !/Minimax_Studio_extclip_/i.test(f.name || f.filename || '') &&
-          !/Minimax_Studio_refinepart_/i.test(f.name || f.filename || ''),
-      )
-      const next: VideoGalleryFile[] = videoFiles.map(
-        (f: { url: string; filename?: string; name?: string; subfolder?: string; mtime?: number; generationTime?: number | null; pipeline?: string | null; liked?: boolean }) => ({
+      /* (правка 308) Промежуточные клипы продления (extclip_*) и куски
+         рефайна (refinepart_*) не показываем в галерее — только итоговый
+         склеенный файл. Они временные файлы, после сшивки не нужны.
+         (правка 1258) Картинки (PNG режима «Изображения») попадают в список,
+         только если их попросил владелец грида: у папки теперь ОДИН список
+         работ, и в одной папке лежат и ролики, и картинки. */
+      const next: VideoGalleryFile[] = []
+      for (const f of (data.files ?? []) as Array<{
+        url: string
+        filename?: string
+        name?: string
+        subfolder?: string
+        type?: string
+        mtime?: number
+        generationTime?: number | null
+        pipeline?: string | null
+        liked?: boolean
+        hasMeta?: boolean
+      }>) {
+        const name = f.filename || f.name || ''
+        const isVideo = f.type === 'video' || /\.(mp4|webm|mov)$/i.test(name)
+        const isImage = !isVideo && (f.type === 'image' || /\.(png|jpe?g|webp|bmp)$/i.test(name))
+        if (isVideo) {
+          if (/Minimax_Studio_extclip_/i.test(name) || /Minimax_Studio_refinepart_/i.test(name)) continue
+        } else if (!isImage || !includeImages) {
+          continue
+        }
+        next.push({
           url: f.url,
-          filename: f.filename || f.name || '',
+          filename: name,
           subfolder: f.subfolder || '',
           mtime: f.mtime,
           generationTime: typeof f.generationTime === 'number' ? f.generationTime : null,
@@ -99,8 +123,14 @@ export function useVideoGallery(opts?: {
           pipeline: f.pipeline === 'draft' || f.pipeline === 'full' ? f.pipeline : null,
           // (правка 793) liked из .meta.json — звёздочка «избранное».
           liked: f.liked === true,
-        }),
-      )
+          // (правка 1258) тип карточки: грид по нему рисует <img> вместо
+          // постера ffmpeg и прячет видео-действия.
+          kind: isVideo ? 'video' : 'image',
+          // (правка 1258) есть ли сайдкар — без него «Повторить генерацию»
+          // не показываем (кнопка была бы глухой).
+          hasMeta: f.hasMeta === true,
+        })
+      }
       // Only update state if the file list actually changed (avoids re-renders)
       setFiles((prev) => {
         if (
@@ -112,7 +142,10 @@ export function useVideoGallery(opts?: {
             p.generationTime === next[i].generationTime &&
             // (правка 793) liked участвует: иначе звёздочка не перерисовывалась
             // после внешнего изменения (например, другим окном).
-            p.liked === next[i].liked)
+            p.liked === next[i].liked &&
+            // (правка 1258) тип участвует: картинка и видео с одним именем
+            // (rare) не должны считаться одним и тем же элементом.
+            p.kind === next[i].kind)
         ) {
           return prev
         }
@@ -130,7 +163,9 @@ export function useVideoGallery(opts?: {
       // ВЕЧНО («не отображаются видео» после запуска с активной генерацией).
       if (seq === loadSeq.current) setLoading(false)
     }
-  }, [])
+  // (правка 1258) includeImages в зависимостях: смена набора типов должна
+  // перечитать список, а не оставить старый.
+  }, [includeImages])
 
   useEffect(() => {
     load()

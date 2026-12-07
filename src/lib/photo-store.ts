@@ -7,7 +7,10 @@
  * «Референсы», те же ассеты (RefMod), то же разрешение и сид, та же очередь и
  * тот же /api/comfy/generate. Отличается только вывод: картинка = ОДИН КАДР
  * короткого клипа (22 кадра — правка 1186; модель H3 не умеет один кадр, см.
- * PHOTO_FRAMES в minimax-h3-template), и пишется он PNG-файлом в output/photos/.
+ * PHOTO_FRAMES в minimax-h3-template), и пишется он PNG-файлом. Папку вывода
+ * выбирает человек (правка 1257, поле outputFolder) — ту же, что и в
+ * «Генерации»; '' = общая папка. В прежних версиях PNG писался только в
+ * служебную output/photos, и те работы там и остались.
  *
  * Свой стор, а не поля gen-store: вкладки размонтируются (`page.tsx` ключует
  * содержимое по activeTab), а настройки картинки должны жить отдельно от
@@ -67,6 +70,12 @@ export interface PhotoSettings {
   refinerDetail: number
   /** -1 = каждый раз новый сид */
   seed: number
+  /**
+   * (правка 1257) Папка проекта, куда писать PNG. '' = общая (корень output) —
+   * ровно как `video.outputFolder` в «Генерации»: в одной папке могут лежать и
+   * картинки, и видео. Прежние работы при этом остались в служебной `photos`.
+   */
+  outputFolder: string
 }
 
 interface PhotoState extends PhotoSettings {
@@ -117,6 +126,8 @@ export const usePhotoStore = create<PhotoState>()(
       lowResMP: PHOTO_DEFAULT_LOW_RES_MP,
       refinerDetail: 0,
       seed: -1,
+      // (правка 1257) картинка по умолчанию идёт в общую папку, как видео
+      outputFolder: '',
       refs: [],
 
       setPrompt: (prompt) => set({ prompt }),
@@ -163,7 +174,9 @@ export const usePhotoStore = create<PhotoState>()(
       // нет — поле pipeline удалено из стора и из персиста.
       // v5 (правка 1209): заводская канва pass 1 поднята 0.2 → 0.6 Мп, старые
       // персисты с 0.2 поднимаются до нормы (ниже неё — «чешуя» апскейлера).
-      version: 5,
+      // v6 (правка 1257): появилось поле outputFolder — папка, куда пишется PNG
+      // (тот же выбор папки, что в «Генерации»). У старых персистов '' = общая.
+      version: 6,
       partialize: (s) => ({
         prompt: s.prompt,
         mode: s.mode,
@@ -175,6 +188,8 @@ export const usePhotoStore = create<PhotoState>()(
         lowResMP: s.lowResMP,
         refinerDetail: s.refinerDetail,
         seed: s.seed,
+        // (правка 1257) выбор папки вывода картинки — настройка человека
+        outputFolder: s.outputFolder,
         refs: s.refs,
       }),
       migrate: (persisted, version) => {
@@ -204,17 +219,21 @@ export const usePhotoStore = create<PhotoState>()(
             num(raw.lowResMP, PHOTO_DEFAULT_LOW_RES_MP, 0.1, 2),
           ),
           refinerDetail: num(raw.refinerDetail, 0, 0, 2),
+          // (правка 1257) v6: папка вывода картинки. Старые персисты поля не
+          // имели — для них остаётся общая папка (''), как и было раньше.
+          outputFolder: typeof raw.outputFolder === 'string' ? raw.outputFolder : '',
         }
       },
     },
   ),
 )
 
-/* ─── Галерея картинок (output/photos/) ─── */
+/* ─── Галерея картинок (все папки output, правка 1258) ─── */
 
 export interface PhotoFile {
-  /** имя файла в output/photos/ */
+  /** имя файла PNG/JPEG в output (папка — в subfolder) */
   filename: string
+  /** подпапка output: '' = общая папка, 'photos' = работы прежних версий */
   subfolder: string
   /** mtime в секундах (как в /api/comfy/files) */
   mtime: number
@@ -251,10 +270,11 @@ export const usePhotoGallery = create<PhotoGalleryState>()((set, get) => ({
   loading: false,
   error: null,
 
-  // Служебная подпапка 'photos' исключена из списка папок видеогалереи
-  // (files/route.ts), но её файлы приходят общим списком — отфильтровываем
-  // их здесь. type=image: PNG/JPEG, постеры видео живут в .thumbs (dot-папка,
-  // наружу не отдаётся), поэтому пересечения нет.
+  /* (правка 1257/1258) Галерея картинок берёт ИЗОБРАЖЕНИЯ СО ВСЕХ папок:
+     картинка теперь пишется туда же, куда и видео (выбор папки в
+     «Изображениях»), а служебная `photos` остаётся только для работ прежних
+     версий. type=image: PNG/JPEG, постеры видео живут в .thumbs (dot-папка,
+     наружу не отдаётся), поэтому пересечения с видеогалереей нет. */
   load: async () => {
     if (get().loading) return
     set({ loading: true })
@@ -267,7 +287,8 @@ export const usePhotoGallery = create<PhotoGalleryState>()((set, get) => ({
       }
       const data = await res.json()
       const photos: PhotoFile[] = (data.files ?? [])
-        .filter((f: { subfolder?: string }) => (f.subfolder || '') === 'photos')
+        // (правка 1258) никакой привязки к 'photos': картинки лежат там же,
+        // где выбранная папка вывода (общая папка или папка проекта)
         .map((f: { filename: string; subfolder?: string; mtime?: number; size?: number; hasMeta?: boolean; generationTime?: number | null; liked?: boolean; width?: number | null; height?: number | null }) => ({
           filename: f.filename,
           subfolder: f.subfolder || '',

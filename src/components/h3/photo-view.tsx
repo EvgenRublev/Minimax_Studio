@@ -13,7 +13,9 @@
  * (латентная сетка `length ≡ 5 (mod 17)`), поэтому граф строится на короткий
  * клип — 22 кадра (правка 1186; раньше было 5, и первый кадр выходил
  * «недогретым»), а результатом становится PNG с ноды `SaveImage` — ПЕРВЫЙ кадр
- * клипа (правка 1186: последний на коротком клипе хуже) в `output/photos/`.
+ * клипа (правка 1186: последний на коротком клипе хуже). Папку вывода выбирает
+ * человек (правка 1257) — ту же, что и в «Генерации»; в прежних версиях PNG
+ * лежал только в служебной `output/photos/`.
  *
  * Правка картинки — тоже родная Ref2VA-цепочка: PNG результата копируется в
  * `input/` (`/api/comfy/photo-to-ref`) и становится референсом `<Picture 1>`,
@@ -141,6 +143,8 @@ export function PhotoView() {
   const lowResMP = usePhotoStore((s) => s.lowResMP)
   const refinerDetail = usePhotoStore((s) => s.refinerDetail)
   const seed = usePhotoStore((s) => s.seed)
+  // (правка 1257) папка, куда пишется PNG — тот же выбор, что в «Генерации»
+  const outputFolder = usePhotoStore((s) => s.outputFolder)
   const refs = usePhotoStore((s) => s.refs)
   const store = usePhotoStore
 
@@ -449,9 +453,11 @@ export function PhotoView() {
         // держит именно её: смена соотношения сторон во время прогона не
         // должна перекашивать карточку.
         previewAspect: previewAspectFromResolution(s.resolution, s.freeResolution, s.finalResolution, presets),
-        outputSubfolder: '',
+        // (правка 1257) картинка пишется в выбранную папку проекта — тот же
+        // выбор папки, что и в «Генерации»; '' = общая (корень output).
+        outputSubfolder: s.outputFolder || '',
       })
-      // кадр уже лежит в output/photos/ — галерея подхватит по bump'у, но
+      // кадр уже лежит на диске — галерея подхватит по bump'у, но
       // свежий файл может быть младше HOT_SKIP: перезагрузимся ещё раз позже
       setTimeout(() => void usePhotoGallery.getState().load(), 5000)
     } catch {
@@ -861,6 +867,10 @@ export function PhotoView() {
             nodeTotal={nodeTotal}
             nodeElapsedMs={nodeElapsedMs}
             stageKind="passes"
+            /* (правка 1257) выбор папки вывода картинки — тот же пикер, что у
+               «Генерации»: PNG можно положить в папку проекта, рядом с видео */
+            outputFolder={outputFolder || ''}
+            onOutputFolderChange={(f) => usePhotoStore.setState({ outputFolder: f })}
           />
         </div>
       </div>
@@ -982,7 +992,10 @@ export function PhotoView() {
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
               <ImageIcon className="h-8 w-8 opacity-40" />
               <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
-              <div className="text-[12px] text-muted-foreground/70">output/photos</div>
+              {/* (правка 1257/1258) картинки больше не привязаны к служебной
+                  папке photos: они лежат в той папке, что выбрана внизу панели
+                  (общая папка или папка проекта), и галерея показывает их все */}
+              <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
             </div>
           ) : (
             <div className={cn('grid gap-3', previewColumnClass(previewSize))}>

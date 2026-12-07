@@ -38,6 +38,10 @@ interface VideoFile {
   url: string
   filename: string
   subfolder: string
+  /** (правка 1258) Картинка или ролик. Галерея теперь показывает и те и другие
+   *  в одном списке, поэтому просмотрщик общий: у картинки — <img> без
+   *  плеерных контролов, у ролика — обычный плеер. */
+  kind?: 'video' | 'image'
 }
 
 interface VideoLightboxProps {
@@ -89,6 +93,9 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
   /** Set when the video element fails to load (broken cache entry etc.). */
   const [loadError, setLoadError] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
+  // (правка 1258) кадр для картинок: <video> у них нет, а «пиксел в пиксел» и
+  // вписывание в окно считаются по naturalWidth/naturalHeight.
+  const imgRef = useRef<HTMLImageElement>(null)
   const controlsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // (правка 869) F — полный экран: разворачивает и окно (скрывает таскбар),
   // см. use-fs-fullscreen.
@@ -105,6 +112,10 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
 
   // Keyboard navigation
   useEffect(() => {
+    /* (правка 1258) У картинки нет плеера: пробел (пауза), m (звук) и s
+       (стоп-кадр) к ней неприменимы — иначе клавиша «s» молча лезла бы в
+       отсутствующий <video>. Навигация стрелками и F/Esc работают у обоих. */
+    const isImage = files[index]?.kind === 'image'
     const handler = (e: KeyboardEvent) => {
       switch (e.key) {
         case 'Escape':
@@ -115,11 +126,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
         case 'ArrowLeft': goTo(index - 1); break
         case 'ArrowRight': goTo(index + 1); break
         case ' ':
+          if (isImage) break
           e.preventDefault()
           togglePlay()
           break
         case 'm':
         case 'M':
+          if (isImage) break
           toggleMute()
           break
         // (правка 1178) S (и «ы» в русской раскладке) — сохранить стоп-кадр.
@@ -127,6 +140,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
         case 'S':
         case 'ы':
         case 'Ы':
+          if (isImage) break
           void saveFrame()
           break
         // (правка 869) F (и «а» в русской раскладке) — полный экран, как в «Монтаже».
@@ -140,7 +154,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [index, onClose, goTo, isFs, setIsFs, toggleFs])
+  }, [index, files, onClose, goTo, isFs, setIsFs, toggleFs])
 
   // Apply volume imperatively — covers slider changes and initial mount alike
   useEffect(() => {
@@ -183,11 +197,14 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
   const areaRef = useRef<HTMLDivElement>(null)
   const [fit, setFit] = useState<{ w: number; h: number } | null>(null)
   const computeFit = useCallback(() => {
+    // (правка 1258) один расчёт для ролика и картинки: берём тот элемент,
+    // который сейчас в DOM, и его нативные размеры.
     const v = videoRef.current
+    const img = imgRef.current
+    const vw = v ? v.videoWidth : img ? img.naturalWidth : 0
+    const vh = v ? v.videoHeight : img ? img.naturalHeight : 0
     const area = areaRef.current
-    if (!v || !area) return
-    const vw = v.videoWidth
-    const vh = v.videoHeight
+    if (!area) return
     if (!vw || !vh) return
     const aw = area.clientWidth
     const ah = area.clientHeight
@@ -352,7 +369,22 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
         onClick={(e) => { if (e.target === e.currentTarget) onClose() }}
       >
         {/* Video — volume is applied imperatively (React types dropped the
-            `volume` attribute for <video>, so a prop here is a silent no-op) */}
+            `volume` attribute for <video>, so a prop here is a silent no-op)
+            (правка 1258) у картинки — <img>: тот же закон вписывания
+            (pixelFitSize), но без автоплея, паузы и звука */}
+        {file.kind === 'image' ? (
+          <img
+            key={`${file.subfolder}/${file.filename}`}
+            ref={imgRef}
+            src={file.url}
+            alt={file.filename}
+            draggable={false}
+            className="max-w-full max-h-full object-contain"
+            style={fit ? { width: `${fit.w}px`, height: `${fit.h}px` } : undefined}
+            onLoad={computeFit}
+            onError={() => setLoadError(true)}
+          />
+        ) : (
         <video
           key={`${file.subfolder}/${file.filename}#${retryCount}`}
           ref={videoRef}
@@ -375,11 +407,14 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
           onTimeUpdate={handleTimeUpdate}
           onError={() => setLoadError(true)}
         />
+        )}
 
         {/* Load error overlay with retry */}
         {loadError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/60 pointer-events-auto">
-            <p className="text-sm text-white/80">{t("Не удалось загрузить видео")}</p>
+            <p className="text-sm text-white/80">
+              {file.kind === 'image' ? t("Не удалось загрузить картинку") : t("Не удалось загрузить видео")}
+            </p>
             <button
               onClick={() => setRetryCount((n) => n + 1)}
               className="px-4 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white text-xs font-medium transition-colors"
@@ -389,9 +424,9 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
           </div>
         )}
 
-        {/* Play/Pause center indicator */}
+        {/* Play/Pause center indicator (у картинки паузы нет) */}
         <AnimatePresence>
-          {!isPlaying && showControls && (
+          {!isPlaying && showControls && file.kind !== 'image' && (
             <motion.div
               initial={{ opacity: 0, scale: 0.8 }}
               animate={{ opacity: 0.3, scale: 1 }}
@@ -443,6 +478,8 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
                 контента, и в flex-строке с длинным именем файла кнопки сжимались
                 до размеров иконки — попадать в «центр» было некуда, кликабельной
                 оставалась только кромка. */}
+            {/* (правка 1258) стоп-кадр картинке не нужен — она и есть кадр */}
+            {file.kind !== 'image' && (
             <button
               type="button"
               onClick={(e) => { e.stopPropagation(); void saveFrame() }}
@@ -453,6 +490,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
                   (курсор «на кнопке», а клика шло в <svg>) — добавляем явно. */}
               <CameraIcon className="pointer-events-none w-4 h-4" />
             </button>
+            )}
             {/* Download */}
             <a
               href={file.url}
@@ -527,7 +565,8 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
             clearTimeout(controlsTimer.current)
           }}
         >
-          {/* Progress bar */}
+          {/* Progress bar (у картинки таймлайна нет — правка 1258) */}
+          {file.kind !== 'image' && (
           <div
             className="mx-4 mb-2 h-1 bg-white/20 rounded-full cursor-pointer group/bar hover:h-1.5 transition-all"
             onClick={handleSeek}
@@ -539,11 +578,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
               <div className="absolute right-0 top-1/2 -translate-y-1/2 w-3 h-3 bg-white rounded-full opacity-0 group-hover/bar:opacity-100 transition-opacity shadow-lg" />
             </div>
           </div>
+          )}
 
           {/* Controls row */}
           <div className="flex items-center justify-between px-4 pb-3">
             <div className="flex items-center gap-2">
               {/* Play/Pause */}
+              {file.kind !== 'image' && (<>
               <button onClick={togglePlay} className="p-1.5 text-white/90 hover:text-white transition-colors" title="Play/Pause (Space)">
                 {isPlaying ? <PauseIcon className="w-5 h-5 fill-current" /> : <PlayIcon className="w-5 h-5 fill-current" />}
               </button>
@@ -569,6 +610,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
               <span className="text-xs text-white/60 font-mono ml-1">
                 {formatTime((progress / 100) * duration)} / {formatTime(duration)}
               </span>
+              </>)}
             </div>
 
             {/* Nav + fullscreen */}
@@ -623,10 +665,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
       {/* Keyboard hints */}
       {showControls && (
         <div className="absolute bottom-[80px] left-1/2 -translate-x-1/2 flex items-center gap-4 text-[10px] text-white/30 pointer-events-none">
+          {/* (правка 1258) подсказки про плеер показываем только роликам */}
+          {file.kind !== 'image' && (<>
           <span>Space — Play/Pause</span>
           <span>M — Mute</span>
           {/* (правка 1178) S — сохранить текущий кадр как JPEG (диалог выбора места). */}
           <span>{t('S — Стоп-кадр')}</span>
+          </>)}
           <span>{t("F — Полный экран")}</span>
           <span>{t("←→ — Навигация")}</span>
           <span>{t("Esc — Закрыть")}</span>

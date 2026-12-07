@@ -3,7 +3,8 @@ import fs from 'fs/promises'
 import { existsSync } from 'fs'
 import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
-import { PHOTO_OUTPUT_SUBFOLDER } from '@/lib/comfy/minimax-h3-template'
+// (правка 1257) картинку можно брать из любой папки output — константа
+// PHOTO_OUTPUT_SUBFOLDER больше не ограничивает этот маршрут
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -46,11 +47,10 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid path' }, { status: 400 })
   }
   const safeName = path.basename(src)
-  const sub = path.relative(outRoot, path.dirname(src)).split(path.sep).join('/')
-  // Править разрешаем только свои картинки из подпапки режима.
-  if (sub.split('/')[0] !== PHOTO_OUTPUT_SUBFOLDER) {
-    return NextResponse.json({ error: st('Править можно только картинки из папки {{p1}}', { p1: PHOTO_OUTPUT_SUBFOLDER }) }, { status: 400 })
-  }
+  /* (правка 1257) картинка теперь живёт там же, где выбранная папка вывода
+     (общая папка или папка проекта), поэтому прежнее ограничение «только из
+     photos» снято: править можно любую картинку из output — путь уже
+     ограничен выше выходом за output/. */
   if (!IMAGE_EXTS.has(path.extname(safeName).toLowerCase())) {
     return NextResponse.json({ error: st('Это не картинка: {{p1}}', { p1: safeName }) }, { status: 400 })
   }

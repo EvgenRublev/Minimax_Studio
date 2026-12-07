@@ -1317,8 +1317,9 @@ export function useVideoGen() {
           clientToken, // (правка 331) inflight-восстановление prompt_id
           mode: genMode, // (правка 146) ref | t2v | flf | extend
           // (правка 1181) «Изображения»: картинка = ОДИН кадр 22-кадрового
-          // клипа, вывод — SaveImage в output/photos/ вместо mp4. Цепочка
-          // референсов, ассеты и разрешения — общие с «Генерацией».
+          // клипа, вывод — SaveImage вместо mp4, папка та же, что выбрана для вывода
+          // (правка 1257). Цепочка референсов, ассеты и разрешения — общие с
+          // «Генерацией».
           ...(photoMode ? { photoMode: true } : {}),
           pipeline: genMode === 'extend' ? 'full' : (params.pipeline || 'full'), // draft | full
           // (правка 1181) В «Изображениях» качество прохода — такой же выбор

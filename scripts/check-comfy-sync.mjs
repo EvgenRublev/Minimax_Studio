@@ -530,7 +530,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /pipeline: 'full'/.test(photoView),
       'photo: переключателя «Драфт/Полное» нет, запрос всегда двухпроходный')
     expect(!/pipeline: s\.pipeline/.test(pStore) && !/setPipeline/.test(pStore)
-      && /version: 5/.test(pStore) && /delete raw\.pipeline/.test(pStore),
+      && /version: 6/.test(pStore) && /delete raw\.pipeline/.test(pStore),
       'photo-store: поле pipeline удалено из стора, персист (v4 → v5) его выбрасывает')
     expect(/body\.pipeline = 'full'/.test(route)
       && /body\.mode !== 'ref'/.test(route) && /body\.refImages = \[\]/.test(route)
@@ -542,8 +542,75 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /\{mode === 'ref' && \(/.test(photoView) && !/Референсы не участвуют/.test(photoView),
       'photo: секции референсов и ассетов скрыты целиком в режиме «Текст»')
   }
-  expect(/PHOTO_OUTPUT_SUBFOLDER/.test(read('src/app/api/comfy/files/route.ts')),
-    'files: служебная подпапка photos скрыта из списка папок галереи')
+  /* ── правки 1257/1258: картинка живёт там же, где видео ──
+     Раньше фото-тракт писал PNG только в служебную output/photos, а вкладка
+     «Галерея» знала только видео. Теперь у «Изображений» есть выбор папки
+     (тот же OutputFolderPicker, что у «Генерации»), папка photos перестаёт быть
+     служебной (прежние работы обязаны находиться в дереве), а «Галерея»
+     показывает оба типа в одной папке. Проверяем текстом — всё это ездит в
+     апдейт-зипе. */
+  {
+    const tplPhoto = read('src/lib/comfy/minimax-h3-template.ts')
+    const saveAt = tplPhoto.indexOf("class_type: 'SaveImage'")
+    const prefixAt = saveAt > 0 ? tplPhoto.lastIndexOf('filename_prefix', saveAt) : -1
+    expect(saveAt > 0 && prefixAt > 0 && tplPhoto.slice(prefixAt, saveAt).includes('p.outputSubfolder'),
+      'photo: SaveImage пишет в выбранную папку проекта, а не только в photos')
+    expect(!tplPhoto.includes("filename_prefix: PHOTO_OUTPUT_SUBFOLDER + '/Minimax_Studio'"),
+      'photo: жёсткой привязки картинки к output/photos больше нет')
+    const filesRoute = read('src/app/api/comfy/files/route.ts')
+    expect(!/PHOTO_OUTPUT_SUBFOLDER/.test(filesRoute) && /const uiFolders = folders/.test(filesRoute),
+      'files: папка photos больше не скрыта из списка папок галереи (там лежат прежние картинки)')
+    const pStore = read('src/lib/photo-store.ts')
+    expect(/outputFolder: string/.test(pStore) && /outputFolder: s\.outputFolder/.test(pStore)
+      && /outputFolder: typeof raw\.outputFolder/.test(pStore),
+      'photo-store: папка вывода картинки — настройка, она персистится и мигрирует')
+    expect(!/\(f\.subfolder \|\| ''\) === 'photos'/.test(pStore),
+      'photo-store: галерея картинок не привязана к папке photos')
+    const photoView = read('src/components/h3/photo-view.tsx')
+    expect(/outputSubfolder: s\.outputFolder \|\| ''/.test(photoView)
+      && /outputFolder=\{outputFolder \|\| ''\}/.test(photoView)
+      && /onOutputFolderChange=\{\(f\) => usePhotoStore\.setState\(\{ outputFolder: f \}\)\}/.test(photoView),
+      'photo: выбор папки вывода есть и в запросе, и в панели (тот же пикер, что у «Генерации»))')
+    const photoRegen = read('src/lib/board-regen.ts')
+    expect(!/outputSubfolder: photo \? '' :/.test(photoRegen),
+      'board-regen: перегенерация картинки возвращается в ту же папку, что оригинал')
+    const photoRefRoute = read('src/app/api/comfy/photo-to-ref/route.ts')
+    expect(!/sub\.split\('\/'\)\[0\] !== PHOTO_OUTPUT_SUBFOLDER/.test(photoRefRoute)
+      && /IMAGE_EXTS\.has\(path\.extname\(safeName\)/.test(photoRefRoute),
+      'photo-to-ref: править можно картинку из любой папки output (путь ограничен выходом за output/)')
+  }
+  /* ── правка 1258: «Галерея» показывает и видео, и картинки ── */
+  {
+    const hook = read('src/components/h3/use-video-gallery.ts')
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    const view = read('src/components/h3/gallery-view.tsx')
+    const lightbox = read('src/components/h3/video-lightbox.tsx')
+    expect(/includeImages\?: boolean/.test(hook) && /kind: isVideo \? 'video' : 'image'/.test(hook),
+      'use-video-gallery: список умеет оба типа и помечает kind')
+    expect(/export function isImageGalleryFile/.test(grid)
+      && /isImageGalleryFile\(file\) \? \(\s*<img/.test(grid),
+      'gallery-grid: карточка картинки рисуется <img>, а не постером ffmpeg')
+    expect(/kindFilter\?: 'all' \| 'video' \| 'image'/.test(grid)
+      && /onKindFilterChange && \(/.test(grid) && /imageCount\?: number/.test(grid),
+      'gallery-grid: чипы «Все / Видео / Картинки» есть только там, где их обслуживает родитель')
+    expect(/!isImageGalleryFile\(file\) && \(<>/.test(grid)
+      && /pendingDelete\?\.image \? tt\("Удалить картинку\?"\)/.test(grid),
+      'gallery-grid: видео-действия (апскейл/рефайн/монтаж/обрезка…) скрыты у картинок')
+    expect(/useVideoGallery\(\{ includeImages: true \}\)/.test(view)
+      && /kindFilter=\{kindFilter\}/.test(view) && /videoCount=\{kindCounts\.video\}/.test(view),
+      'gallery-view: галерея просит оба типа и держит фильтр типа')
+    expect(/kind\?: 'video' \| 'image'/.test(lightbox)
+      && /file\.kind === 'image' \?\s*\(\s*<img/.test(lightbox),
+      'lightbox: просмотрщик картинки показывает <img> по законам вписания ролика')
+    expect(/if \(isImage\) break/.test(lightbox) && /file\.kind !== 'image' && \(<>/.test(lightbox),
+      'lightbox: у картинки нет паузы/звука/стоп-кадра и полос таймлайна')
+    /* (правка 1258) «Повторить генерацию» в галерее — только у файлов с
+       сайдкаром, как на Доске (правка 1256): без .meta.json повтор нечем
+       собрать, и кнопка только раздражала отказом. */
+    expect(/hasMeta\?: boolean/.test(grid) && /file\.hasMeta !== false && \(<>/.test(grid)
+      && /hasMeta: f\.hasMeta === true/.test(hook),
+      'gallery: без метаданных «Повторить генерацию» скрыта и у видео, и у картинок')
+  }
   // (правка 1189) Карточка картинки обязана повторять ФОРМУ самой картинки, а
   // не обрезаться квадратом: размеры файла читаются из заголовка на сервере
   // (без декодирования) и уходят в листинг, а галерея ставит aspectRatio и
@@ -1246,7 +1313,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // «дорисовывает» сеткой. Старые персисты v4 и ниже поднимаются в migrate.
     expect(/export const PHOTO_DEFAULT_LOW_RES_MP = 0\.6/.test(read('src/lib/photo-store.ts'))
       && /lowResMP: PHOTO_DEFAULT_LOW_RES_MP,/.test(read('src/lib/photo-store.ts'))
-      && /version: 5,/.test(read('src/lib/photo-store.ts'))
+      && /version: 6,/.test(read('src/lib/photo-store.ts'))
       && /version < 5 \? PHOTO_DEFAULT_LOW_RES_MP/.test(read('src/lib/photo-store.ts')),
       'photo: заводская канва pass 1 = 0.6 Мп, старый персист 0.2 поднимается в migrate')
     // (правка 1186) Клип картинки: 22 кадра — легальная ступень сетки 17n+5, и
@@ -2323,6 +2390,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         const ph = map({ prompt: 'x', generation_mode: 't2v', photo: 'true' }, { presetResolutions: PRESETS, mods: [] })
         expect(ph.ok === true && ph.photo === true && ph.params.photoMode === true && ph.params.outputSubfolder === '',
           'board-regen: строковый photo:true (старые сайдкары) тоже узнаётся')
+        const phFolder = map({ prompt: 'x', generation_mode: 't2v', photo: 'true', output_subfolder: 'proj' }, { presetResolutions: PRESETS, mods: [] })
+        expect(phFolder.ok === true && phFolder.params.outputSubfolder === 'proj',
+          'board-regen: перегенерация картинки едет в ту же папку, что оригинал (правка 1257)')
         const free = map({ prompt: 'x', generation_mode: 'ref', resolution: '1337x747', final_resolution_mp: 1 }, { presetResolutions: PRESETS, mods: [] })
         expect(free.ok === true && free.params.finalResolution === 1,
           'board-regen: неизвестный размер идёт свободным MP-путём, как «Повторить»')

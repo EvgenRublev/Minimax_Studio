@@ -3,7 +3,7 @@ import { promises as fs } from 'fs'
 import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import { listGalleryFolders } from '@/lib/gallery-folders'
-import { PHOTO_OUTPUT_SUBFOLDER } from '@/lib/comfy/minimax-h3-template' // (правка 1181)
+// (правка 1258) папку 'photos' из списка папок больше не выключаем — см. ниже
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -227,10 +227,12 @@ export async function GET(req: NextRequest) {
     // уже исключает dot-папки и служебные 'latents', сортирует).
     const folders = await listGalleryFolders()
 
-    // (правка 1181) 'photos' — служебная подпапка режима «Изображения». Её
-    // файлы листаются наравне с остальными (их выбирает сама вкладка), но в
-    // списке папок видеогалереи она лишняя: карточек mp4 там нет.
-    const uiFolders = folders.filter((f) => f !== PHOTO_OUTPUT_SUBFOLDER && !f.startsWith(PHOTO_OUTPUT_SUBFOLDER + '/'))
+    /* (правка 1258) папку `photos` больше НЕ прячем: картинки пишутся в общую
+       папку или в папку проекта (выбор папки в «Изображениях», правка 1257), а
+       прежние работы остались в `photos` — в «Галерее» она должна быть видна,
+       иначе эти картинки стало бы не найти. Пустая папка с mp4 там не мешает:
+       грид и так фильтрует по типу. */
+    const uiFolders = folders
 
     // (правка 354) Папки проектов листаем параллельно.
     const nested = await Promise.all(

@@ -1,14 +1,21 @@
 'use client'
 
 /**
- * GalleryView (правка 91) — полная библиотека сгенерированных видео.
+ * GalleryView (правка 91) — полная библиотека сгенерированных работ.
  *
- * Справа — рейка папок: «Все видео» (всё подряд), «Общая» (корень output,
+ * (правка 1258) Здесь лежат ОБА типа: ролики вкладок «Генерация»/«Продление» и
+ * картинки режима «Изображения». Картинка теперь пишется в ту же папку, что и
+ * видео (выбор папки появился в «Изображениях», правка 1257), поэтому в одной
+ * папке проекта они стоят рядом; тип разделяют чипы «Все / Видео / Картинки» в
+ * тулбаре грида.
+ *
+ * Справа — рейка папок: «Все работы» (всё подряд), «Общая» (корень output,
  * есть всегда) и папки проектов (подпапки output). Папки создаются кнопкой
  * «+», переименовываются карандашом (правка 122), удаляются крестиком
- * (только пустые). Видео перетаскиваются в папки drag&drop'ом (карточки
+ * (только пустые). Работы перетаскиваются в папки drag&drop'ом (карточки
  * грида уже draggable — тем же MIME, что и для Upscale; drop-цели здесь
- * читают его).
+ * читают его). Переезжает и сайдкар .meta.json, поэтому «Перегенерировать»
+ * у картинки работает и после перемещения.
  *
  * (правка 495) Вложенные папки: путь 'проект/сцены', в рейке — дерево с
  * отступом по глубине. Подпапка создаётся кнопкой «+» на строке родителя
@@ -19,7 +26,8 @@
  * переписываются по префиксу.
  *
  * Выбор на этой вкладке НЕ влияет на вкладку «Генерация» — у неё своя
- * активная папка (gen-store → video.outputFolder).
+ * активная папка (gen-store → video.outputFolder). У «Изображений» — своя
+ * (photo-store → outputFolder, правка 1257).
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
@@ -49,7 +57,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { useGenStore } from '@/lib/gen-store'
-import { VideoGalleryGrid, H3_VIDEO_DND_MIME } from './video-gallery-grid'
+import { VideoGalleryGrid, H3_VIDEO_DND_MIME, isImageGalleryFile } from './video-gallery-grid'
 // (правка 1197) Каркас вкладок: общая шапка (метка в цветовом коде вкладки).
 import { ViewHeader } from '@/components/h3/kit/view'
 import { useVideoGallery } from './use-video-gallery'
@@ -86,8 +94,13 @@ function remapFolderPath(value: string, oldPath: string, newPath: string): strin
 export function GalleryView() {
   const { t } = useTranslation() // (правка 955)
 
-  const { files, folders, loading, load, deleteFile, toggleLike } = useVideoGallery()
+  /* (правка 1258) Галерея показывает ОБА типа работ: в одной папке лежат и
+     ролики, и PNG режима «Изображения» (картинка теперь пишется в ту же папку,
+     что и видео — выбор папки появился в «Изображениях»). */
+  const { files, folders, loading, load, deleteFile, toggleLike } = useVideoGallery({ includeImages: true })
   const [filter, setFilter] = useState<FolderFilter>('__all__')
+  /** (правка 1258) Фильтр типа в тулбаре грида: всё / только видео / только картинки. */
+  const [kindFilter, setKindFilter] = useState<'all' | 'video' | 'image'>('all')
   // (правка 793) Фильтр «только избранные» — по флагу liked в сайдкарах.
   const [onlyLiked, setOnlyLiked] = useState(false)
   const [creating, setCreating] = useState(false)
@@ -157,13 +170,16 @@ export function GalleryView() {
     })
   }, [])
 
-  /** (правка 495) Счётчики — с учётом вложенных папок (префикс). */
+  /** (правка 495) Счётчики — с учётом вложенных папок (префикс).
+   *  (правка 1258) счётчик папки считает работы текущего ТИПА: выбрал
+   *  «Картинки» — в рейке видно, сколько картинок в каждой папке. */
   const countFor = useCallback(
     (key: FolderFilter) => {
-      if (key === '__all__') return files.length
-      return files.filter((f) => inFolder(f.subfolder || '', key)).length
+      const scoped = kindFilter === 'all' ? files : files.filter((f) => isImageGalleryFile(f) === (kindFilter === 'image'))
+      if (key === '__all__') return scoped.length
+      return scoped.filter((f) => inFolder(f.subfolder || '', key)).length
     },
-    [files],
+    [files, kindFilter],
   )
 
   // (правка 793) Список текущей папки, затем фильтр «только избранные».
@@ -172,14 +188,37 @@ export function GalleryView() {
     () => (filter === '__all__' ? files : files.filter((f) => inFolder(f.subfolder || '', filter))),
     [files, filter],
   )
+  // (правка 1258) счётчики для чипов типа — в текущей папке, до фильтра типа
+  const kindCounts = useMemo(() => {
+    let video = 0
+    let image = 0
+    for (const f of folderFiles) {
+      if (isImageGalleryFile(f)) image += 1
+      else video += 1
+    }
+    return { video, image }
+  }, [folderFiles])
+  const kindFiles = useMemo(
+    () => (kindFilter === 'all' ? folderFiles : folderFiles.filter((f) => isImageGalleryFile(f) === (kindFilter === 'image'))),
+    [folderFiles, kindFilter],
+  )
   const likedCount = useMemo(
-    () => folderFiles.reduce((n, f) => n + (f.liked ? 1 : 0), 0),
-    [folderFiles],
+    () => kindFiles.reduce((n, f) => n + (f.liked ? 1 : 0), 0),
+    [kindFiles],
   )
   const visibleFiles = useMemo(
-    () => (onlyLiked ? folderFiles.filter((f) => f.liked) : folderFiles),
-    [folderFiles, onlyLiked],
+    () => (onlyLiked ? kindFiles.filter((f) => f.liked) : kindFiles),
+    [kindFiles, onlyLiked],
   )
+  /* (правка 1258) Фильтр типа гасим сам, если в текущей папке работ такого типа
+     не осталось (удалили/переместили последнюю): иначе чип активен, а грид пуст
+     и тулбара нет — выключить фильтр было бы нельзя. Тот же приём, что у
+     «только избранные» ниже. */
+  useEffect(() => {
+    if (kindFilter === 'all') return
+    const n = kindFilter === 'image' ? kindCounts.image : kindCounts.video
+    if (n === 0) setKindFilter('all')
+  }, [kindFilter, kindCounts])
   // (правка 793) Избранное в текущей папке кончилось (сняли последнюю
   // звёздочку / удалили файл / перешли в пустую папку) — фильтр гасим сам,
   // иначе грид покажет пустоту без тулбара и фильтр не выключить.
@@ -459,7 +498,7 @@ export function GalleryView() {
           sub={
             <>
               {filter === '__all__'
-                ? t("Все видео из всех папок")
+                ? t("Все работы из всех папок")
                 : filter === ''
                   ? t("Общая папка (без проектов)")
                   : t("Папка «{{p1}}» (включая подпапки)", { p1: filter })}
@@ -486,7 +525,16 @@ export function GalleryView() {
             onlyLiked={onlyLiked}
             onToggleOnlyLiked={toggleOnlyLiked}
             likedCount={likedCount}
-            emptyHint="Пока нет видео. Сгенерируйте первое на вкладке «Генерация»."
+            /* (правка 1258) чипы «Все / Видео / Картинки» + счётчики по типу */
+            kindFilter={kindFilter}
+            onKindFilterChange={setKindFilter}
+            videoCount={kindCounts.video}
+            imageCount={kindCounts.image}
+            emptyHint={kindFilter === 'image'
+              ? "Пока нет картинок. Создайте первое изображение на вкладке «Изображения»."
+              : kindFilter === 'video'
+                ? "Пока нет видео. Сгенерируйте первое на вкладке «Генерация»."
+                : "Пока нет работ. Сгенерируйте видео на вкладке «Генерация» или изображение на вкладке «Изображения»."}
           />
         </motion.div>
       </div>
@@ -538,7 +586,7 @@ export function GalleryView() {
         )}
 
         <div className="flex-1 overflow-y-auto">
-          {folderItem('__all__', <LayersIcon className="w-3.5 h-3.5" />, t("Все видео"))}
+          {folderItem('__all__', <LayersIcon className="w-3.5 h-3.5" />, t("Все работы"))}
           {folderItem('', <FilmIcon className="w-3.5 h-3.5" />, t("Общая"), { onAddChild: true })}
           {/* (правка 495) Папки приходят отсортированными (родитель раньше
               детей) — рисуем дерево отступами по глубине пути. */}

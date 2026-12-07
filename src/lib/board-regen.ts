@@ -220,9 +220,10 @@ export function mapSidecarToRegenParams(
       : 'auto',
     autoContextWindows: m.auto_context_windows !== false,
     refinerDetail: typeof m.refiner_detail === 'number' ? m.refiner_detail : undefined,
-    // картинка всегда пишется в output/photos (так задаёт фото-тракт), а видео
-    // — в ту же папку проекта, что и оригинал
-    outputSubfolder: photo ? '' : (typeof m.output_subfolder === 'string' ? m.output_subfolder : ''),
+    /* (правка 1257) картинка пишется в ту же папку, что и видео — в папку
+       оригинала, если она записана в сайдкаре. Раньше фото-тракт жёстко
+       писал в output/photos; теперь там лежат только прежние работы. */
+    outputSubfolder: typeof m.output_subfolder === 'string' ? m.output_subfolder : '',
     // форма живой карточки в галерее — по пропорции карточки на доске
     previewAspect: opts.cardAspect,
   }

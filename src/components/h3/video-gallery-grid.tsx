@@ -31,6 +31,7 @@ import {
   XIcon,
   StarIcon,
   LayersIcon, // (правка 1239) «На Доску»
+  ImageIcon, // (правка 1258) чипы «Видео / Картинки» и карточки-картинки
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 // (правка 1197) каркас: пилюля-бейдж и единый цветовой код вкладок
@@ -112,6 +113,21 @@ export interface VideoGalleryFile {
   pipeline?: 'draft' | 'full' | null
   /** (правка 793) «Избранное» — звёздочка на превью, флаг liked в .meta.json. */
   liked?: boolean
+  /** (правка 1258) Тип карточки. Раньше галерея знала только видео; теперь в
+   *  одной папке лежат и картинки режима «Изображения», и ролики. Поле coming
+   *  from /api/comfy/files (`type`); для старых вызовов выводим по расширению. */
+  kind?: 'video' | 'image'
+  /** (правка 1258) Есть ли рядом сайдкар `.meta.json` — из него студия берёт
+   *  параметры повтора. `false` → пункт «Повторить генерацию» не показываем
+   *  (кнопка без метаданных глухая, тот же смысл, что у доски, правка 1256). */
+  hasMeta?: boolean
+}
+
+/** (правка 1258) Картинка ли это. `kind` ставит хук списка, но грид используется
+ *  и другими вызывающими кодами, поэтому запасной путь — расширение имени. */
+export function isImageGalleryFile(f: Pick<VideoGalleryFile, 'kind' | 'filename'>): boolean {
+  if (f.kind) return f.kind === 'image'
+  return /\.(png|jpe?g|webp|bmp)$/i.test(f.filename)
 }
 
 interface VideoGalleryGridProps {
@@ -130,6 +146,15 @@ interface VideoGalleryGridProps {
   /** (правка 1001) Показывать только видео из этой папки.
    *  '' = «Общая папка» — показывать все видео. */
   folder?: string
+  /* ── (правка 1258) картинки рядом с видео ──
+     Грид показывает и ролики, и PNG режима «Изображения»: в одной папке они
+     лежат вместе. Чипы «Все / Видео / Картинки» рисуются только если родитель
+     передаёт onKindFilterChange (вкладка «Галерея»); «Генерация» их не просит и
+     остаётся видеосписком. Сами списки режет родитель — грид лишь рисует тип. */
+  kindFilter?: 'all' | 'video' | 'image'
+  onKindFilterChange?: (kind: 'all' | 'video' | 'image') => void
+  videoCount?: number
+  imageCount?: number
 }
 
 /**
@@ -342,6 +367,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   onToggleOnlyLiked,
   likedCount,
   folder,
+  // (правка 1258) чипы типа + счётчики (их даёт только вкладка «Галерея»)
+  kindFilter = 'all',
+  onKindFilterChange,
+  videoCount,
+  imageCount,
 }: VideoGalleryGridProps) {
   const { t: tt } = useTranslation() // (правка 955)
   const generationActive = useGenQueue((s) =>
@@ -376,8 +406,9 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [metaIndex, setMetaIndex] = useState<number | null>(null)
-  /** Удаление, ожидающее подтверждения (диалог «Удалить видео?»). */
-  const [pendingDelete, setPendingDelete] = useState<{ filename: string; subfolder: string } | null>(null)
+  /** Удаление, ожидающее подтверждения (диалог «Удалить видео?»).
+   *  (правка 1258) `image` — картинка это или ролик: заголовок диалога разный. */
+  const [pendingDelete, setPendingDelete] = useState<{ filename: string; subfolder: string; image?: boolean } | null>(null)
   // (правка 272) Индекс карточки, у которой открыто меню действий (MoreVertical)
   const [actionsOpenIndex, setActionsOpenIndex] = useState<number | null>(null)
   // (правка 305) Мини-видеоредактор: файл для обрезки
@@ -564,8 +595,47 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
       <div className="flex items-center justify-between gap-2 mb-3">
         <div className="flex items-center gap-2 min-w-0">
           <Badge variant="secondary" className="text-xs shrink-0">
-            {shownFiles.length} {' '}{tt("видео")}
+            {shownFiles.length} {' '}
+            {(kindFilter === 'image'
+              ? tt("картинок")
+              : kindFilter === 'video'
+                ? tt("видео")
+                : tt("работ"))}
           </Badge>
+          {/* (правка 1258) Тип показываемого: в одной папке лежат и ролики, и
+              PNG режима «Изображения». Чипы есть только там, где родитель их
+              обслуживает (вкладка «Галерея»). */}
+          {onKindFilterChange && (
+            <div className="flex items-center gap-1 shrink-0">
+              {([
+                ['all', tt("Все"), (videoCount ?? 0) + (imageCount ?? 0)],
+                ['video', tt("Видео"), videoCount ?? 0],
+                ['image', tt("Картинки"), imageCount ?? 0],
+              ] as const).map(([kind, label, n]) => (
+                <button
+                  key={kind}
+                  type="button"
+                  onClick={() => onKindFilterChange(kind)}
+                  className={cn(
+                    'h-7 px-2.5 rounded-[var(--r-ctl)] text-xs border transition-colors inline-flex items-center gap-1.5',
+                    kindFilter === kind
+                      ? 'bg-[color-mix(in_srgb,var(--color-mode)_15%,transparent)] text-mode border-[color-mix(in_srgb,var(--color-mode)_45%,transparent)] font-semibold'
+                      : 'text-muted-foreground border-transparent hover:bg-[var(--surface-3)]',
+                  )}
+                  title={kind === 'image'
+                    ? tt("Только картинки режима «Изображения»")
+                    : kind === 'video'
+                      ? tt("Только ролики")
+                      : tt("Показывать и видео, и картинки")}
+                >
+                  {kind === 'video' && <FilmIcon className="w-3.5 h-3.5" />}
+                  {kind === 'image' && <ImageIcon className="w-3.5 h-3.5" />}
+                  {label}
+                  <span className="text-[10px] text-muted-foreground/70">{n}</span>
+                </button>
+              ))}
+            </div>
+          )}
           {/* (правка 729) Подсказка о сравнении: Ctrl+клик по двум карточкам */}
           {selectedKeys.length === 0 ? (
             <span className="hidden sm:inline text-[10px] text-muted-foreground/70 truncate">
@@ -646,7 +716,9 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
               )}
               onClick={(e) => {
                 // (правка 729) Ctrl/⌘+клик — выбор для сравнения, обычный клик — лайтбокс.
-                if (e.ctrlKey || e.metaKey) {
+                // (правка 1258) Сравнение — видеошный инструмент (два плеера
+                // рядом), поэтому у картинки Ctrl+клик открывает просмотр.
+                if ((e.ctrlKey || e.metaKey) && !isImageGalleryFile(file)) {
                   e.preventDefault()
                   toggleSelect(file)
                   return
@@ -677,7 +749,26 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
             >
               {/* Video thumbnail — poster JPEG (server-cached) + lazy video.
                   preload="none" keeps the grid light: full video streams
-                  only on hover (pointer events below) or in the lightbox. */}
+                  only on hover (pointer events below) or in the lightbox.
+                  (правка 1258) У картинки свой путь: PNG показывается напрямую
+                  (он и есть кадр), постер ffmpeg не нужен, и «проигрывание»
+                  на ховере отсутствует. */}
+              {isImageGalleryFile(file) ? (
+                <img
+                  /* (правка 1258) превью картинки отдаёт сервер той же
+                      миниатюрой (sharp + дисковый кэш), что и постеры видео:
+                      гонять в сетку полномерный PNG нельзя — пачка картинок
+                      2K съела бы трафик и память. */
+                  src={`${file.url}${file.url.includes('?') ? '&' : '?'}width=${THUMB_WIDTH}`}
+                  alt={file.filename}
+                  loading="lazy"
+                  draggable={false}
+                  /* (правка 1258) object-contain, а не cover: сетка держит ряд
+                     16:9, но обрезать портретную картинку «до головы» хуже, чем
+                     поля по краям — здесь кадр виден целиком. */
+                  className="w-full h-full object-contain pointer-events-none rounded-lg"
+                />
+              ) : (
               <video
                 ref={(el) => { videoRefs.current[index] = el }}
                 src={file.url}
@@ -689,6 +780,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                 className="w-full h-full object-cover pointer-events-none rounded-lg"
                 onLoadedMetadata={(e) => { e.currentTarget.currentTime = 0; }}
               />
+              )}
 
               {/* (правка 729) Метка выбранного для сравнения: A — «до», B — «после».
                   Порядок выбора задаёт сторону (первый = A), поэтому метка
@@ -828,6 +920,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
                       {' '}{tt("На Доску")}
                     </button>
+                    {/* (правка 1258) «Повторить генерацию» требует сайдкар
+                        .meta.json: у файлов без метаданных (загруженные извне
+                        картинки и ролики, экспорт монтажки) кнопка глухая —
+                        скрыли её здесь так же, как на Доске (правка 1256). */}
+                    {file.hasMeta !== false && (<>
                     <button
                       onClick={() => {
                         void restoreFromMeta(`${file.subfolder}/${file.filename}`)
@@ -839,6 +936,12 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
                       {' '}{tt("Повторить генерацию")}
                     </button>
+                    </>)}
+                    {/* (правка 1258) Действия, которые имеют смысл только у
+                        роликов (апскейл/рефайн/тайл/лица/ControlNet/FPS/
+                        продление/монтаж/обрезка), у картинок скрыты: у PNG нет
+                        ни таймлайна, ни видеотракта. */}
+                    {!isImageGalleryFile(file) && (<>
                     <button
                       onClick={() => {
                         sendToUpscale(file)
@@ -940,10 +1043,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                       <ScissorsIcon className="w-4 h-4 shrink-0 text-warning" />
                       {' '}{tt("Обрезать")}
                     </button>
+                    </>)}
                     {onDeleteFile && (
                       <button
                         onClick={() => {
-                          setPendingDelete({ filename: file.filename, subfolder: file.subfolder })
+                          setPendingDelete({ filename: file.filename, subfolder: file.subfolder, image: isImageGalleryFile(file) })
                           setActionsOpenIndex(null)
                         }}
                         title={tt("Удалить")}
@@ -1028,7 +1132,14 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
           (раньше было двойное подтверждение). */}
       {lightboxIndex !== null && (
         <VideoLightbox
-          files={shownFiles.map((f) => ({ url: f.url, filename: f.filename, subfolder: f.subfolder }))}
+          files={shownFiles.map((f) => ({
+            url: f.url,
+            filename: f.filename,
+            subfolder: f.subfolder,
+            // (правка 1258) тип нужен плееру: картинка рисуется <img> без
+            // плеерных контролов, ролик — как раньше.
+            kind: isImageGalleryFile(f) ? ('image' as const) : ('video' as const),
+          }))}
           initialIndex={lightboxIndex}
           onClose={() => setLightboxIndex(null)}
           onDelete={onDeleteFile ? (filename, subfolder) => handleDelete(filename, subfolder) : undefined}
@@ -1082,7 +1193,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Trash2Icon className="w-4 h-4 text-destructive" />
-              {' '}{tt("Удалить видео?")}
+              {' '}{pendingDelete?.image ? tt("Удалить картинку?") : tt("Удалить видео?")}
             </DialogTitle>
             <DialogDescription>
               {tt("Файл «")}{pendingDelete?.filename}{tt("» и его метаданные будут удалены безвозвратно. Это действие нельзя отменить.")}
