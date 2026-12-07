@@ -1532,20 +1532,79 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const recipes = read('src/components/h3/learn/learn-recipes.tsx')
     const guide = read('src/components/h3/learn/prompt-guide.tsx')
     const sidebar = read('src/components/h3/sidebar.tsx')
+    // (правка 1242) сайдбар больше не перечисляет всё подряд: 7 разделов,
+    // а восемь видеорежимов — подвкладки раздела «Видео»
     const tabs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as TabType/g)].map((m) => m[1])
-    expect(tabs.length === 14,
-      `learn: сайдбар отдаёт 14 вкладок (сейчас ${tabs.length}) — по этому числу пишутся тексты обучения`)
+    const subs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as VideoSubType/g)].map((m) => m[1])
+    expect(tabs.length === 7 && subs.length === 8,
+      `learn: сайдбар отдаёт 7 разделов и 8 подвкладок «Видео» (сейчас ${tabs.length}/${subs.length}) — по этому числу пишутся тексты обучения`)
+    expect(tabs.join(',') === 'video,photo,assets,gallery,montage,board,learn',
+      `sidebar: порядок разделов — Видео · Изображения · Ассеты · Галерея · Монтаж · Доска · Обучение (сейчас ${tabs.join(',')})`)
+    expect(subs.join(',') === 'generate,extend,refine,upscale,controlnet,tile-upscale,fps,face-refine',
+      `sidebar: порядок подвкладок «Видео» (сейчас ${subs.join(',')})`)
     expect(/^    id: 'photo',$/m.test(steps) && /^    id: 'assets',$/m.test(steps),
       'learn: в туре есть отдельные шаги для «Изображений» и «Ассетов»')
-    expect(/Четырнадцать вкладок/.test(steps) && /Четырнадцать вкладок/.test(quick)
-      && !/Тринадцать вкладок|Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
-      'learn: тексты говорят про четырнадцать вкладок, а не про прежние тринадцать')
+    expect(/Семь разделов/.test(steps) && /Семь разделов/.test(quick)
+      && !/Четырнадцать вкладок|Тринадцать вкладок|Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
+      'learn: тексты описывают семь разделов сайдбара, а не прежние четырнадцать вкладок')
+    expect(/Подвкладки вверху окна|подвкладками вверху окна/.test(steps + quick),
+      'learn: тексты говорят, где именно лежат подвкладки «Видео»')
     expect(/«Генерация», «Изображения», «Продление» и «ControlNet»/.test(guide)
       && /«Генерация», «Изображения», «Продление» и «ControlNet»/.test(steps),
       'learn: ассистент описан как правая панель на четырёх вкладках')
     const scenarioCount = [...recipes.matchAll(/title: 'Сценарий \d\./g)].length
     expect(scenarioCount === 5,
       `learn: сценариев пять (сейчас ${scenarioCount}) — «Картинка → ассет» и «Править картинку» добавлены в 1215`)
+  }
+
+  /* (правка 1242) Группировка UI: сайдбар — 7 разделов, видеорежимы — подвкладки
+   * раздела «Видео» в верхней панели, сводка генерации — в нижнем баре. Правки
+   * текстом, потому что это каркас окна: если он разъедется, вкладки просто
+   * перестанут открываться, и никаких ошибок в консоли не будет. */
+  {
+    const sidebar = read('src/components/h3/sidebar.tsx')
+    const topbar = read('src/components/h3/app-top-bar.tsx')
+    const page = read('src/app/page.tsx')
+
+    expect(/export type TabType = 'video' \| 'photo' \| 'assets' \| 'gallery' \| 'montage' \| 'board' \| 'learn'/.test(sidebar),
+      'sidebar: TabType — семь разделов, видеорежимов в сайдбаре больше нет')
+    expect(/export type VideoSubType = 'generate' \| 'extend' \| 'refine' \| 'upscale' \| 'controlnet' \| 'tile-upscale' \| 'fps' \| 'face-refine'/.test(sidebar),
+      'sidebar: VideoSubType держит восемь видеорежимов')
+    expect(/export function VideoSubTabs/.test(sidebar) && /export const videoSubItems/.test(sidebar),
+      'sidebar: полоса подвкладок экспортируется — её рисует верхняя панель')
+    expect(/MODE_COLOR\.generate/.test(sidebar) && /MODE_COLOR\.controlnet/.test(sidebar)
+      && /MODE_COLOR\['face-refine'\]/.test(sidebar),
+      'sidebar: подвкладки красятся теми же цветами режимов, что и раньше (правка 1197)')
+
+    // верхняя панель: центр — подвкладки, прогресс уехал в низ
+    expect(/<VideoSubTabs active=\{videoSub\} onChange=\{onVideoSub\}/.test(topbar),
+      'app-top-bar: в центре верхней панели — подвкладки «Видео»')
+    expect(/export function AppBottomBar/.test(topbar) && /<GenerationInfo \/>/.test(topbar),
+      'app-top-bar: сводка генерации живёт в AppBottomBar')
+    const headerBody = topbar.slice(topbar.indexOf('export function AppTopBar'), topbar.indexOf('export function AppBottomBar'))
+    expect(!/<GenerationInfo \/>/.test(headerBody),
+      'app-top-bar: в шапке больше нет GenerationInfo — иначе прогресс займёт место подвкладок')
+    expect(/const effectiveTab = activeTab === 'video' && videoSub \? videoSub : activeTab/.test(topbar)
+      && /<QueueIndicator activeTab=\{effectiveTab\} embedded \/>/.test(topbar),
+      'app-top-bar: очередь получает «эффективный» режим, иначе отступ ассистента сломается')
+
+    // page: содержимое всех восьми режимов осталось прежним
+    const subs = ['generate', 'extend', 'refine', 'upscale', 'controlnet', 'tile-upscale', 'fps', 'face-refine']
+    const viewOf = {
+      generate: 'GenerateView', extend: 'ExtendView', refine: 'RefineView', upscale: 'UpscaleView',
+      controlnet: 'ControlNetView', 'tile-upscale': 'TileUpscaleView', fps: 'FpsView', 'face-refine': 'FaceRefineView',
+    }
+    for (const s of subs)
+      expect(new RegExp(`\\n\\s*'?'?${s}'?: ${viewOf[s]},`).test(page),
+        `page: подвкладка «${s}» ведёт в ${viewOf[s]} — содержимое вкладки не менялось`)
+    expect(/VIDEO_SUB_CONTENT\[videoSub\]/.test(page) && /const contentKey = activeTab === 'video' \? `video:\$\{videoSub\}` : activeTab/.test(page),
+      'page: контент выбирается по подвкладке, а ключ анимации различает режимы')
+    expect(/<AppBottomBar \/>/.test(page) && /videoSub=\{videoSub\}\s*\n?\s*onVideoSub=\{setVideoSub\}/.test(page),
+      'page: нижний бар прогресса примонтирован, подвкладки проброшены в шапку')
+    // переходы «в редактор» из галерей/мета/ассистента обязаны попадать в нужную подвкладку
+    for (const ev of ['generate', 'extend', 'refine', 'upscale', 'controlnet', 'tile-upscale', 'fps', 'face-refine'])
+      expect(new RegExp(`goVideo\\('${ev}'\\)`).test(page),
+        `page: событие h3:goto-${ev} ставит раздел «Видео» и подвкладку ${ev}`)
   }
 
   /* (правка 1221) Вкладка «Доска»: математика окна, culling, привязанные
@@ -1908,6 +1967,35 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const railSrc = read('src/components/h3/board/board-rail.tsx')
     expect(/usePhotoGallery/.test(railSrc) && /useVideoGallery/.test(railSrc),
       'board: рейка источников читает существующие галереи студии, а не свой список')
+    /* ── правка 1240: рейка сворачивается как ассистент + масштаб превью ── */
+    expect(/railOpen: false/.test(read('src/lib/board-store.ts'))
+      && /railOpen: s\.railOpen/.test(read('src/lib/board-store.ts'))
+      && /setRailOpen: \(on\)/.test(read('src/lib/board-store.ts')),
+      'board-store: рейка по умолчанию свёрнута, выбор пользователя персистится')
+    expect(/PreviewSizeSegment/.test(railSrc) && /readPreviewSize\(\)/.test(railSrc) && /savePreviewSize\(size\)/.test(railSrc),
+      'board-rail: масштаб превью — общий с галереями сегмент и ключ')
+    expect(/if \(!mounted \|\| !railOpen\)/.test(railSrc)
+      && /board-rail--collapsed/.test(railSrc)
+      && /ChevronLeftIcon/.test(railSrc) && /ChevronRightIcon/.test(railSrc),
+      'board-rail: свёрнутая полоска с шевроном (полоска и до hydration стора — дефолт свёрнут)')
+    expect(/\.board-rail--collapsed \{[\s\S]{0,120}width: 46px/.test(read('src/app/globals.css')),
+      'board: свёрнутая рейка — 46 px, как полоска ассистента')
+    const allRailHooksBeforeReturn = railSrc.indexOf('if (!mounted || !railOpen)') > railSrc.indexOf('useCallback(')
+    expect(allRailHooksBeforeReturn,
+      'board-rail: все хуки стоят ДО раннего return свёрнутого состояния (иначе React #310)')
+
+    /* ── правка 1243: рейка «Источники» обновляется сама по завершении джоба ──
+       Раньше человек видел старый список, пока не нажмёт «Обновить»: у
+       картинок стор без самослежения, а рейка читала оба списка один раз. */
+    expect(/useGalleryRefresh\(\(s\) => s\.version\)/.test(railSrc),
+      'board-rail: рейка подписана на общий сигнал «джоб завершился» (gallery-refresh-store)')
+    expect(/\[0, 1500, 4000, 8000\]\.map\(\(d\) => setTimeout\(\(\) => void loadPhotos\(\), d\)\)/.test(railSrc),
+      'board-rail: картинки перезагружаются серией по задержкам — файл мог ещё дописываться на диск')
+    const vghook = read('src/components/h3/use-video-gallery.ts')
+    expect(/useGenProgress\(\(s\) => s\.video\.phase\)/.test(vghook) && /refreshVersion/.test(vghook),
+      'use-video-gallery: видеосписок рейки следит за фазой генерации и bump сам')
+    expect(/useGalleryRefresh\.getState\(\)\.bump\(\)/.test(read('src/hooks/use-video-gen.ts')),
+      'gen: завершение джоба шлёт сигнал обновления галереям — на нём и живёт рейка доски')
     const boardView = read('src/components/h3/board-view.tsx')
     expect(/uploadInputFile/.test(boardView),
       'board: файлы с ПК уходят в существующий /api/comfy/upload (ComfyUI input/)')
@@ -1983,6 +2071,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/board-card__regen-spin h-14 w-14/.test(overlay)
         && /\.board-card__regen-spin \{[\s\S]{0,120}color: var\(--mode\)/.test(regenCss),
         'board-regen: индикатор процесса крупный (56 px) и окрашен кодом вкладки')
+      // (правка 1241) карточка подстраивается под кадр прогона, а не обременяется
+      // пустыми полями; прогресс и подписи — крупные
+      expect(/onNatural=\{onNatural\}/.test(itemSrc)
+        && /onLoad=\{\(e\) => \{/.test(overlay) && /onLoadedMetadata=/.test(overlay)
+        && /naturalWidth > 0 && el\.naturalHeight > 0\) onNatural/.test(overlay),
+        'board-regen: кадр прогона гонит карточку к своей пропорции через applyNatural')
+      expect(/\.board-card__regen-foot \{[\s\S]{0,400}font-size: 13px/.test(regenCss)
+        && /\.board-card__regen-bar \{[\s\S]{0,160}height: 5px/.test(regenCss),
+        'board-regen: шаги/проценты 13 px и прогресс-полоса 5 px — читаемые')
       const hook = strip(read('src/hooks/use-video-gen.ts'))
       expect(/params\.clientToken/.test(hook) && /return queueId/.test(hook),
         'use-video-gen: generate() принимает чужой clientToken и возвращает queueId')

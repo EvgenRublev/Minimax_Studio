@@ -4,10 +4,16 @@
  * (правка 987) Верхняя панель на всё окно и на все вкладки.
  * Слева — бренд, по центру — сводка текущей генерации, справа — очередь.
  * Раньше бренд жил в сайдбаре, а очередь плавала поверх контента.
+ *
+ * (правка 1242) Центр панели заняли ПОДВКЛАДКИ раздела «Видео» — восемь
+ * видеоредакторов свёрнуты в один раздел сайдбара и переключаются сверху.
+ * Сводка генерации с полосой прогресса переежала в AppBottomBar (низ окна):
+ * она нужна и на «Галерее», и на «Доске», а место в центре теперь дорогое.
  */
 import { useEffect, useState } from 'react'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue, TYPE_LABEL } from '@/lib/gen-queue-store'
+import { VideoSubTabs, type VideoSubType } from '@/components/h3/sidebar'
 import { QueueIndicator } from '@/components/queue-indicator'
 // (правка 1199) полоса прогресса генерации — общий индикатор каркаса
 import { Meter } from '@/components/h3/kit/view'
@@ -177,7 +183,18 @@ function GenerationInfo() {
   )
 }
 
-export function AppTopBar({ activeTab }: { activeTab?: string }) {
+export function AppTopBar({
+  activeTab,
+  videoSub,
+  onVideoSub,
+}: {
+  activeTab?: string
+  videoSub?: VideoSubType
+  onVideoSub?: (sub: VideoSubType) => void
+}) {
+  // для QueueIndicator важен «эффективный» режим: ассистент-панель резервирует
+  // отступ на generate/extend/controlnet/photo — теперь это и подвкладки «Видео»
+  const effectiveTab = activeTab === 'video' && videoSub ? videoSub : activeTab
   return (
     <header className="relative z-40 flex h-14 w-full shrink-0 items-center border-b border-border bg-[var(--surface-1)]">
       {/* Слева — бренд, ширина совпадает с сайдбаром */}
@@ -193,15 +210,37 @@ export function AppTopBar({ activeTab }: { activeTab?: string }) {
         </div>
       </div>
 
-      {/* Центр — сводка текущей генерации */}
-      <div className="flex min-w-0 flex-1 items-center px-4">
-        <GenerationInfo />
+      {/* Центр — (правка 1242) подвкладки раздела «Видео»; раньше здесь жил
+          прогресс генерации, он уехал в AppBottomBar. На остальных разделах
+          центр пуст: у них своих подвкладок нет */}
+      <div className="flex min-w-0 flex-1 items-center">
+        {activeTab === 'video' && videoSub && onVideoSub ? (
+          <VideoSubTabs active={videoSub} onChange={onVideoSub} />
+        ) : null}
       </div>
 
       {/* Справа — очередь задач */}
       <div className="flex h-full shrink-0 items-center border-l border-border px-3">
-        <QueueIndicator activeTab={activeTab} embedded />
+        <QueueIndicator activeTab={effectiveTab} embedded />
       </div>
     </header>
+  )
+}
+
+/**
+ * (правка 1242) Нижняя панель: сводка текущей генерации с полосой прогресса —
+ * то, что раньше занимало центр верхней панели. Показывается только пока есть
+ * активная задача, иначе нижняя кромка окна свободна.
+ */
+export function AppBottomBar() {
+  const items = useGenQueue((s) => s.items)
+  const any = items.some(
+    (i) => i.status === 'running' || i.status === 'submitting' || i.status === 'queued',
+  )
+  if (!any) return null
+  return (
+    <footer className="relative z-40 flex w-full shrink-0 items-center border-t border-border bg-[var(--surface-1)] px-4 py-2">
+      <GenerationInfo />
+    </footer>
   )
 }

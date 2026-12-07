@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { StudioSidebar, TabType } from '@/components/h3/sidebar'
-import { AppTopBar } from '@/components/h3/app-top-bar' // (правка 987)
+import { StudioSidebar, type TabType, type VideoSubType } from '@/components/h3/sidebar'
+import { AppTopBar, AppBottomBar } from '@/components/h3/app-top-bar' // (правка 987) (правка 1242: низ — прогресс)
 import { GenerateView } from '@/components/h3/generate-view'
 import { PhotoView } from '@/components/h3/photo-view' // (правка 1181)
 import { ExtendView } from '@/components/h3/extend-view'
@@ -50,16 +50,12 @@ import { useAssistantPanel } from '@/lib/assistant-panel-store'
 import { toast } from 'sonner' // (правка 790) тосты проверки обновлений
 import { useTranslation } from 'react-i18next' // (правка 955) // (правка 891)
 
+/* (правка 1242) Верхние разделы сайдбара. Восемь видеоредакторов больше НЕ
+   соседствуют в сайдбаре — они собраны в раздел «Видео» и открываются
+   подвкладками сверху (VIDEO_SUB_CONTENT + VideoSubTabs в AppTopBar). */
 const TAB_CONTENT = {
-  generate: GenerateView,
+  video: GenerateView, // подвкладка по умолчанию; реальная выбирается по videoSub
   photo: PhotoView, // (правка 1181)
-  extend: ExtendView,
-  refine: RefineView,
-  upscale: UpscaleView,
-  'tile-upscale': TileUpscaleView,
-  controlnet: ControlNetView, // (правка 497)
-  fps: FpsView,
-  'face-refine': FaceRefineView,
   assets: AssetsView, // (правка 1175)
   gallery: GalleryView,
   montage: MontageView, // (правка 720)
@@ -67,10 +63,24 @@ const TAB_CONTENT = {
   learn: LearnView,
 }
 
+/** Подвкладки раздела «Видео» — содержимое ровно то же, что было раньше. */
+const VIDEO_SUB_CONTENT: Record<VideoSubType, () => React.JSX.Element> = {
+  generate: GenerateView,
+  extend: ExtendView,
+  refine: RefineView,
+  upscale: UpscaleView,
+  controlnet: ControlNetView,
+  'tile-upscale': TileUpscaleView,
+  fps: FpsView,
+  'face-refine': FaceRefineView,
+}
+
 export default function Home() {
   const { t: tt } = useTranslation() // (правка 955)
 
-  const [activeTab, setActiveTab] = useState<TabType>('generate')
+  const [activeTab, setActiveTab] = useState<TabType>('video')
+  // (правка 1242) активная подвкладка раздела «Видео»; по умолчанию «Генерация»
+  const [videoSub, setVideoSub] = useState<VideoSubType>('generate')
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   // (правка 112) Приветственное окно при первом запуске.
@@ -105,15 +115,18 @@ export default function Home() {
   // Cross-component navigation (e.g. MetaDialog's "→ В редактор" button,
   // or the prompt editor's "Улучшить промпт" → assistant panel)
   useEffect(() => {
-    const gotoGenerate = () => setActiveTab('generate')
-    const gotoExtend = () => setActiveTab('extend')
-    const gotoRefine = () => setActiveTab('refine')
-    const gotoUpscale = () => setActiveTab('upscale')
-    const gotoTileUpscale = () => setActiveTab('tile-upscale')
-    const gotoControlNet = () => setActiveTab('controlnet') // (правка 497)
+    // (правка 1242) видеоредакторы — теперь подвкладки раздела «Видео»:
+    // переход по событию ставит раздел И подвкладку.
+    const goVideo = (sub: VideoSubType) => { setActiveTab('video'); setVideoSub(sub) }
+    const gotoGenerate = () => goVideo('generate')
+    const gotoExtend = () => goVideo('extend')
+    const gotoRefine = () => goVideo('refine')
+    const gotoUpscale = () => goVideo('upscale')
+    const gotoTileUpscale = () => goVideo('tile-upscale')
+    const gotoControlNet = () => goVideo('controlnet') // (правка 497)
     const gotoPhoto = () => setActiveTab('photo') // (правка 1181) вставка из photo-чата
-    const gotoFps = () => setActiveTab('fps')
-    const gotoFaceRefine = () => setActiveTab('face-refine')
+    const gotoFps = () => goVideo('fps')
+    const gotoFaceRefine = () => goVideo('face-refine')
     const gotoAssets = () => setActiveTab('assets') // (правка 1175)
     const gotoMontage = () => setActiveTab('montage') // (правка 720)
     // (правка 1239) «Показать» в тосте «Отправлено на „Доску“»
@@ -125,12 +138,9 @@ export default function Home() {
       const mode = (e as CustomEvent<{ mode?: 'generate' | 'extend' | 'controlnet' | 'photo' }>).detail?.mode
       // (правка 502) 'controlnet' → вкладка «ControlNet».
       // (правка 1181) 'photo' → вкладка «Изображения».
-      setActiveTab(
-        mode === 'extend' ? 'extend'
-          : mode === 'controlnet' ? 'controlnet'
-            : mode === 'photo' ? 'photo'
-              : 'generate',
-      )
+      // (правка 1242) режимы генерации/продления/ControlNet — подвкладки «Видео».
+      if (mode === 'photo') setActiveTab('photo')
+      else goVideo(mode === 'extend' ? 'extend' : mode === 'controlnet' ? 'controlnet' : 'generate')
       useAssistantPanel.getState().setCollapsed(false)
     }
     window.addEventListener('h3:goto-generate', gotoGenerate)
@@ -233,12 +243,21 @@ export default function Home() {
     return () => clearTimeout(t)
   }, [])
 
-  const ContentComponent = TAB_CONTENT[activeTab]
+  // (правка 1242) в разделе «Видео» контент выбирается по подвкладке; остальные
+  // разделы — по верхнему табу. Размонтирование/смена ключа при смене подвкладки
+  // даёт тот же fresh-mount, что был у прежних отдельных вкладок.
+  const contentKey = activeTab === 'video' ? `video:${videoSub}` : activeTab
+  const ContentComponent = activeTab === 'video' ? VIDEO_SUB_CONTENT[videoSub] : TAB_CONTENT[activeTab]
 
   return (
     <div className="h-full w-full flex flex-col overflow-hidden">
-      {/* (правка 987) Верхняя панель на всю ширину — на всех вкладках */}
-      <AppTopBar activeTab={activeTab} />
+      {/* (правка 987) Верхняя панель на всю ширину — на всех вкладках.
+          (правка 1242) в центре — подвкладки раздела «Видео» (прогресс ушёл вниз) */}
+      <AppTopBar
+        activeTab={activeTab}
+        videoSub={videoSub}
+        onVideoSub={setVideoSub}
+      />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">
         {/* Sidebar */}
@@ -258,7 +277,7 @@ export default function Home() {
           <div className="flex-1 min-h-0 relative">
           <AnimatePresence mode="wait">
             <motion.div
-              key={activeTab}
+              key={contentKey}
               initial={{ opacity: 0, y: 8 }}
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -8 }}
@@ -271,6 +290,10 @@ export default function Home() {
           </div>
         </main>
       </div>
+
+      {/* (правка 1242) сводка генерации с полосой прогресса — внизу окна, она
+          была в центре верхней панели, пока там не появились подвкладки */}
+      <AppBottomBar />
 
       {/* Settings dialog (connection, GPU memory) — opened from the sidebar */}
       <PrefsSync />

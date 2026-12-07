@@ -22,6 +22,8 @@ import {
   BoxesIcon,
   // (правка 1181) иконка вкладки «Изображения»
   ImageIcon,
+  // (правка 1242) иконка группы «Видео» (FilmIcon занят подвкладкой «Продление»)
+  VideoIcon,
   // (правка 1221) иконка вкладки «Доска»
   LayersIcon,
 } from 'lucide-react'
@@ -39,7 +41,14 @@ import {
 
 // (правка 442) Вкладки «Ассистент» больше нет: ассистент — правая панель
 // на вкладках «Генерация» и «Продление».
-export type TabType = 'generate' | 'photo' | 'extend' | 'refine' | 'upscale' | 'tile-upscale' | 'controlnet' | 'fps' | 'face-refine' | 'assets' | 'gallery' | 'montage' | 'board' | 'learn' // (правка 1181) 'photo', (правка 1221) 'board'
+// (правка 1242) ГРУППИРОВКА: восемь видеоредакторов свёрнуты в один раздел
+// «Видео» с ПОДВКЛАДКАМИ сверху (там, где раньше был прогресс генерации —
+// он уехал в нижний бар AppBottomBar). Сайдбар теперь короткий:
+// Видео · Изображения · Ассеты · Галерея · Монтаж · Доска · Обучение.
+export type TabType = 'video' | 'photo' | 'assets' | 'gallery' | 'montage' | 'board' | 'learn'
+/** Подраздел вкладки «Видео»; ключи — прежние id вкладок, они же id режимов
+ *  в MODE_COLOR, чтобы цветовой код правки 1197 не менялся. */
+export type VideoSubType = 'generate' | 'extend' | 'refine' | 'upscale' | 'controlnet' | 'tile-upscale' | 'fps' | 'face-refine'
 
 interface SidebarProps {
   activeTab: TabType
@@ -51,17 +60,12 @@ interface SidebarProps {
 // (правка 955) Подписи вкладов строятся при рендере: модульный const зафиксировал бы
 // язык на моменте импорта, и переключение языка в настройках не подействовало бы.
 const navItems = (t: (key: string) => string) => [
-  { id: 'generate' as TabType, label: t('Генерация'), icon: ClapperboardIcon, color: MODE_COLOR.generate },
+  // (правка 1242) «Видео» — группа всех восьми видеоредакторов; цвет группы —
+  // цвет главного режима «Генерация», подвкладки красятся каждый своим.
+  { id: 'video' as TabType, label: t('Видео'), icon: VideoIcon, color: MODE_COLOR.generate },
   // (правка 1181) «Изображения» — картинка той же цепочкой, что и «Генерация»
   // (5 кадров, первый сохраняется PNG), поэтому стоит сразу за ней.
   { id: 'photo' as TabType, label: t('Изображения'), icon: ImageIcon, color: MODE_COLOR.photo },
-  { id: 'extend' as TabType, label: t('Продление'), icon: FilmIcon, color: MODE_COLOR.extend },
-  { id: 'refine' as TabType, label: 'Refine', icon: Wand2Icon, color: MODE_COLOR.refine },
-  { id: 'controlnet' as TabType, label: 'ControlNet', icon: WaypointsIcon, color: MODE_COLOR.controlnet },
-  { id: 'tile-upscale' as TabType, label: 'Tile Upscale', icon: Grid3x3Icon, color: MODE_COLOR['tile-upscale'] },
-  { id: 'fps' as TabType, label: 'FPS', icon: GaugeIcon, color: MODE_COLOR.fps },
-  { id: 'face-refine' as TabType, label: 'Face Refine', icon: ScanFaceIcon, color: MODE_COLOR['face-refine'] },
-  { id: 'upscale' as TabType, label: 'DLSS', icon: SparklesIcon, color: MODE_COLOR.upscale },
   // (правка 1175) «Ассеты» — библиотека закреплённых референсов (RefMod).
   // Стоит перед «Галереей»: это вход в генерацию, а не результат.
   { id: 'assets' as TabType, label: t('Ассеты'), icon: BoxesIcon, color: MODE_COLOR.assets },
@@ -72,6 +76,62 @@ const navItems = (t: (key: string) => string) => [
   { id: 'board' as TabType, label: t('Доска'), icon: LayersIcon, color: MODE_COLOR.board },
   { id: 'learn' as TabType, label: t('Обучение'), icon: GraduationCapIcon, color: MODE_COLOR.learn },
 ]
+
+/**
+ * (правка 1242) Подвкладки раздела «Видео» — порядок по смыслу: создать
+ * (Генерация) → дотянуть (Продление, Refine) → улучшить картинку (DLSS,
+ * ControlNet, Tile Upscale, FPS) → лица (Face Refine).
+ */
+export const videoSubItems = (t: (key: string) => string) => [
+  { id: 'generate' as VideoSubType, label: t('Генерация'), icon: ClapperboardIcon, color: MODE_COLOR.generate },
+  { id: 'extend' as VideoSubType, label: t('Продление'), icon: FilmIcon, color: MODE_COLOR.extend },
+  { id: 'refine' as VideoSubType, label: 'Refine', icon: Wand2Icon, color: MODE_COLOR.refine },
+  { id: 'upscale' as VideoSubType, label: 'DLSS', icon: SparklesIcon, color: MODE_COLOR.upscale },
+  { id: 'controlnet' as VideoSubType, label: 'ControlNet', icon: WaypointsIcon, color: MODE_COLOR.controlnet },
+  { id: 'tile-upscale' as VideoSubType, label: 'Tile Upscale', icon: Grid3x3Icon, color: MODE_COLOR['tile-upscale'] },
+  { id: 'fps' as VideoSubType, label: 'FPS', icon: GaugeIcon, color: MODE_COLOR.fps },
+  { id: 'face-refine' as VideoSubType, label: 'Face Refine', icon: ScanFaceIcon, color: MODE_COLOR['face-refine'] },
+]
+
+/**
+ * (правка 1242) Полоса подвкладок «Видео» — живёт в верхней панели окна
+ * (AppTopBar) вместо уехавшего вниз прогресса. Та же цветовая кодировка,
+ * что у сайдбара: активная подвкладка — своим цветом режима и полоской снизу.
+ */
+export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onChange: (sub: VideoSubType) => void }) {
+  const { t } = useTranslation()
+  return (
+    <nav className="flex h-full min-w-0 items-stretch gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Видео»')}>
+      {videoSubItems(t).map((item) => {
+        const isActive = active === item.id
+        const Icon = item.icon
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onChange(item.id)}
+            aria-current={isActive ? 'page' : undefined}
+            className={cn(
+              'relative flex shrink-0 items-center gap-2 rounded-t-md px-3 text-sm transition-colors',
+              isActive ? 'bg-[var(--surface-2)] text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
+            )}
+          >
+            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
+            <span className="truncate font-medium">{t(item.label)}</span>
+            {isActive && (
+              <motion.span
+                layoutId="video-sub-active"
+                className="absolute inset-x-2 bottom-0 h-[3px] rounded-t-full"
+                style={{ backgroundColor: item.color }}
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
 
 /* ────────────────────────────────────────────────────────────────
  * ComfyUI connection indicator — polls /api/comfy/health.
