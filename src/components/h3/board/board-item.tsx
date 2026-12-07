@@ -547,9 +547,11 @@ function MediaBody({
     const uiScale = Math.max(0.75, Math.min(2.6, item.width / 380))
     return (
       <div className="board-card" style={{ '--regen-k': uiScale.toFixed(3) } as React.CSSProperties}>
-        {/* (правка 1241) onNatural — карточка подстраивается под пропорцию
-            кадра прогона, пустых полей по бокам оставаться не должно */}
-        <BoardRegenOverlay token={item.regen.token} onNatural={onNatural} />
+        {/* (правка 1250) кадр прогона заполняет карточку (object-fit: cover),
+            поэтому пустых полей по бокам нет, а proportion и размер карточки
+            остаются от РАБОТЫ — правка 1241 пыталась тянуть размер под превью,
+            из-за чего карточка прыгала, а поля всё равно оставались */}
+        <BoardRegenOverlay token={item.regen.token} />
       </div>
     )
   }

@@ -63,3 +63,23 @@ export function savePreviewSize(size: PreviewSize): void {
     if (typeof localStorage !== 'undefined') localStorage.setItem(PREVIEW_SIZE_KEY, size)
   } catch { /* localStorage недоступен (приватный режим) — только сессия */ }
 }
+
+/**
+ * (правка 1253) Высота ряда сетки превью — для случаев, когда ячейка держит
+ * пропорцию через `aspect-ratio` (узкая рейка «Источники» на «Доске»).
+ *
+ * Причина, по которой ряд задают явно: auto-строка грида считается по
+ * СОДЕРЖИМОМУ ячейки, а не по её aspect-ratio. Замер в браузере: карточка
+ * шириной 256 px по пропорции 16/10 имеет высоту 160 px, а строка вышла 68 px —
+ * карточки налазили друг на друга на 84 px (тем сильнее, чем крупнее
+ * масштаб превью).
+ *
+ * Формула повторяет `repeat(auto-fill, minmax(min, 1fr))`: сколько колонок
+ * влезает — такая и ширина, а ряд = ширина × пропорция.
+ */
+export function previewGridRowHeight(containerW: number, minCol: number, gap: number, ratioH = 10 / 16): number {
+  if (!(containerW > 0) || !(minCol > 0) || !(ratioH > 0)) return 0
+  const cols = Math.max(1, Math.floor((containerW + gap) / (minCol + gap)))
+  const colW = (containerW - (cols - 1) * gap) / cols
+  return Math.max(1, Math.round(colW * ratioH))
+}

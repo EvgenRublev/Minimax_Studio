@@ -31,7 +31,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeftIcon, ChevronRightIcon, FilmIcon, ImageIcon, PlusIcon, UploadIcon } from 'lucide-react'
 import { GalleryRefreshButton, PreviewSizeSegment } from '../preview-size-segment'
-import { readPreviewSize, savePreviewSize, type PreviewSize } from '@/lib/preview-size'
+import { previewGridRowHeight, readPreviewSize, savePreviewSize, type PreviewSize } from '@/lib/preview-size'
 import { Segmented } from '../kit/view'
 import { PHOTO_DND_MIME } from '../photo-view'
 import { H3_VIDEO_DND_MIME } from '../video-gallery-grid'
@@ -73,6 +73,30 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
     setPreviewSize(size)
     savePreviewSize(size)
   }
+
+  /* (правка 1253) высота ряда сетки — ЯВНАЯ, а не auto. Auto-строка грида
+     считается по содержимому ячейки, а карточка держит пропорцию через
+     aspect-ratio: замер в браузере дал строку 68 px при карточке 160 px, и
+     превью налазили друг на друга (тем сильнее, чем крупнее масштаб).
+     Считаем как auto-fill: сколько колонок влезает → такая ширина → ряд =
+     ширина × 10/16. Пересчёт на ResizeObserver, если рейка станет шире. */
+  const listRef = useRef<HTMLDivElement>(null)
+  const [rowHeight, setRowHeight] = useState(0)
+  useEffect(() => {
+    const el = listRef.current
+    if (!el) return
+    const measure = () => {
+      const cs = getComputedStyle(el)
+      const gap = parseFloat(cs.rowGap) || 8
+      const w = el.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
+      setRowHeight(previewGridRowHeight(w, RAIL_MIN_COL[previewSize], gap))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver(measure)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [previewSize, railOpen])
 
   const photos = usePhotoGallery((s) => s.photos)
   const loadPhotos = usePhotoGallery((s) => s.load)
@@ -183,8 +207,17 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
       </div>
 
       {/* (правка 1240) число колонок — от выбранного масштаба (свои числа для
-          узкой рейки, общий выбор с галереями) */}
-      <div className="board-rail__list" style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${RAIL_MIN_COL[previewSize]}px, 1fr))` }}>
+          узкой рейки, общий выбор с галереями).
+          (правка 1253) grid-auto-rows — явная высота карточки: без неё строка
+          короче карточки, и превью налазят друг на друга */}
+      <div
+        ref={listRef}
+        className="board-rail__list"
+        style={{
+          gridTemplateColumns: `repeat(auto-fill, minmax(${RAIL_MIN_COL[previewSize]}px, 1fr))`,
+          ...(rowHeight ? { gridAutoRows: `${rowHeight}px` } : null),
+        }}
+      >
         {items.length === 0 ? (
           <p className="col-span-full ui-hint">
             {kind === 'photo' ? tt('Картинки ещё не генерировались') : tt('Видео ещё не генерировались')}

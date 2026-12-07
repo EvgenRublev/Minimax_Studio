@@ -12,19 +12,7 @@ import { Loader2Icon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useGenQueue } from '@/lib/gen-queue-store'
 
-export function BoardRegenOverlay({
-  token,
-  onNatural,
-}: {
-  token: string
-  /**
-   * (правка 1241) когда кадр прогона раскодирован — карточка подгоняется под
-   * ЕГО настоящую пропорцию тем же механизмом, что у обычного кадра
-   * (applyNatural из правки 1223). Иначе карточка остаётся в пропорции старого
-   * файла, а `object-fit: contain` рисует по бокам пустые поля.
-   */
-  onNatural?: (w: number, h: number) => void
-}) {
+export function BoardRegenOverlay({ token }: { token: string }) {
   const { t: tt } = useTranslation()
   const q = useGenQueue((s) => s.items.find((i) => i.clientToken === token))
   const promptId = q?.promptId ?? null
@@ -73,30 +61,15 @@ export function BoardRegenOverlay({
   return (
     <div className="board-card__regen">
       {preview ? (
+        /* (правка 1250) карточка НЕ подгоняется под пропорцию превью прогона
+           (как делала правка 1241): холст прогона и готовый файл имеют разную
+           пропорцию, поэтому карточка скакала, а по бокам всё равно оставались
+           пустые поля. Теперь кадр просто заполняет карточку (object-fit:
+           cover) — пустоты нет, а размер карточки = размер работы. */
         isVideo ? (
-          <video
-            src={preview.url}
-            autoPlay
-            loop
-            muted
-            playsInline
-            className="board-card__regen-media"
-            onLoadedMetadata={(e) => {
-              const v = e.currentTarget
-              if (v.videoWidth > 0 && v.videoHeight > 0) onNatural?.(v.videoWidth, v.videoHeight)
-            }}
-          />
+          <video src={preview.url} autoPlay loop muted playsInline className="board-card__regen-media" />
         ) : (
-          <img
-            src={preview.url}
-            alt={tt('Превью генерации')}
-            className="board-card__regen-media"
-            draggable={false}
-            onLoad={(e) => {
-              const el = e.currentTarget
-              if (el.naturalWidth > 0 && el.naturalHeight > 0) onNatural?.(el.naturalWidth, el.naturalHeight)
-            }}
-          />
+          <img src={preview.url} alt={tt('Превью генерации')} className="board-card__regen-media" draggable={false} />
         )
       ) : (
         <div className="board-card__regen-wait">
