@@ -1026,14 +1026,19 @@ input[type="checkbox"]:disabled {
 }
 /* (правка 1236) оверлей «Перегенерации»: карточка показывает живой прогон
    вместо старого кадра. Кадр — object-fit contain, чтобы не обрезать ещё не
-   готовое превью. */
+   готовое превью.
+   (правка 1238) пока превью-кадров ещё нет, оверлей был сплошным тёмным
+   пятном без контура — карточка терялась на фоне доски. Фон на ступень
+   светлее доски, по краю — тонкая рамка цветом вкладки: граница читается
+   всегда, и видно, что это именно перегенерация. */
 .board-card__regen {
   position: absolute;
   inset: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  background: var(--surface-0);
+  background: var(--surface-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mode) 45%, transparent);
 }
 .board-card__regen-media {
   position: absolute;
@@ -1041,6 +1046,17 @@ input[type="checkbox"]:disabled {
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+/* (правка 1238) крупный индикатор процесса: цвет вкладки, ход плавный —
+   на 56 px стандартный spin в 1 оборот/сек выглядит дёргано */
+.board-card__regen-spin {
+  color: var(--mode);
+  animation: board-regen-spin 1.6s linear infinite;
+}
+@keyframes board-regen-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 .board-card__regen-wait {
   display: flex;

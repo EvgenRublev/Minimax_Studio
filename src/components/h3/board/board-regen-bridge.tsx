@@ -209,17 +209,36 @@ export function BoardRegenBridge() {
     return unsub
   }, [tt])
 
-  /* ── зачистка осиротевших отметок (задача исчезла из очереди, пока мы спали) ── */
+  /* ── зачистка осиротевших отметок (задача исчезла из очереди, пока мы спали) ──
+     (правка 1238) WAIT hydration: zustand persist восстанавливает оба стора
+     асинхронно. Если прогнать зачистку сразу после mount, очередь ещё пустая,
+     любая отметка с перегенерацией считалась бы осиротевшей и снималась — на
+     деле же перезагрузка посреди прогона должна ПРОДОЛЖАТЬ показ прогона
+     (элемент очереди персистится вместе с clientToken). */
   useEffect(() => {
-    const bs = useBoardStore.getState()
-    for (const it of Object.values(bs.items)) {
-      if (!isMedia(it) || !it.regen) continue
-      if (!findQueueItemByToken(it.regen.token)) {
-        // ни живой, ни терминальной задачи больше нет (например, приложение
-        // перезапустили уже после done) — картка возвращается к своему кадру
-        bs.patchItem(it.id, { regen: null })
+    const run = () => {
+      const bs = useBoardStore.getState()
+      for (const it of Object.values(bs.items)) {
+        if (!isMedia(it) || !it.regen) continue
+        if (!findQueueItemByToken(it.regen.token)) {
+          // ни живой, ни терминальной задачи в очереди больше нет — карточка
+          // возвращается к своему кадру
+          bs.patchItem(it.id, { regen: null })
+        }
       }
     }
+    const ready = () => useBoardStore.persist.hasHydrated() && useGenQueue.persist.hasHydrated()
+    if (ready()) {
+      run()
+      return
+    }
+    const offs: Array<() => void> = []
+    for (const st of [useBoardStore, useGenQueue] as const) {
+      offs.push(st.persist.onFinishHydration(() => {
+        if (ready()) { offs.forEach((f) => f()); run() }
+      }))
+    }
+    return () => offs.forEach((f) => f())
   }, [])
 
   return null

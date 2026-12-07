@@ -49,7 +49,7 @@ export function BoardRegenOverlay({ token }: { token: string }) {
     // элемент очереди ещё не появился (или уже удалён до финала) — ждём молча
     return (
       <div className="board-card__regen">
-        <Loader2Icon className="h-7 w-7 animate-spin text-mode" />
+        <Loader2Icon className="board-card__regen-spin h-14 w-14" />
       </div>
     )
   }
@@ -67,8 +67,10 @@ export function BoardRegenOverlay({ token }: { token: string }) {
         )
       ) : (
         <div className="board-card__regen-wait">
-          <Loader2Icon className="h-7 w-7 animate-spin text-mode" />
-          <span className="text-[11px] text-muted-foreground">
+          {/* (правка 1238) колёсико процесса было 28 px — на большой карточке
+              оно терялось. Крутящийся индикатор крупный, статус под ним читаем */}
+          <Loader2Icon className="board-card__regen-spin h-14 w-14" />
+          <span className="text-[13px] font-medium text-foreground/85">
             {q.status === 'submitting' ? tt('Отправка…') : q.status === 'queued' ? tt('В очереди') : tt('Генерация…')}
           </span>
         </div>

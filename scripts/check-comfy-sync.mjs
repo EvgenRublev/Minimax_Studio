@@ -1959,6 +1959,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /pickRegenOutput\(s\?\.outputs, photo\)/.test(bridge)
         && /regen: null/.test(bridge),
         'board-regen: по терминальному статусу мост берёт outputs джоба и подменяет/возвращает карточку')
+      expect(/onFinishHydration/.test(bridge) && /persist\.hasHydrated\(\)/.test(bridge),
+        'board-regen: зачистка осиротевших отметок ждёт hydration обоих сторов (reload посреди прогона сохраняет превью)')
       const itemSrc = strip(read('src/components/h3/board/board-item.tsx'))
       expect(/new CustomEvent\('h3:board-regen', \{ detail: \{ itemId: id \} \}\)/.test(itemSrc)
         && /RotateCcwIcon/.test(itemSrc)
@@ -1971,6 +1973,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       const overlay = read('src/components/h3/board/board-regen-overlay.tsx')
       expect(/\/api\/comfy\/preview\?prompt_id=/.test(overlay) && /i\.clientToken === token/.test(overlay),
         'board-regen: оверлей карточки поллит живое превью своей задачи')
+      // (правка 1238) карточка прогона не должна теряться на фоне доски,
+      // а индикатор процесса — быть с ноготок (жалоба пользователя со скрина)
+      const regenCss = read('src/app/globals.css')
+      expect(/\.board-card__regen \{[\s\S]{0,400}background: var\(--surface-2\)/.test(regenCss)
+        && /\.board-card__regen \{[\s\S]{0,400}box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--mode\) 45%/.test(regenCss),
+        'board-regen: у оверлея фон светлее доски и видимый контур цветом вкладки')
+      expect(/board-card__regen-spin h-14 w-14/.test(overlay)
+        && /\.board-card__regen-spin \{[\s\S]{0,120}color: var\(--mode\)/.test(regenCss),
+        'board-regen: индикатор процесса крупный (56 px) и окрашен кодом вкладки')
       const hook = strip(read('src/hooks/use-video-gen.ts'))
       expect(/params\.clientToken/.test(hook) && /return queueId/.test(hook),
         'use-video-gen: generate() принимает чужой clientToken и возвращает queueId')
