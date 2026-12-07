@@ -37,7 +37,7 @@
  * учитывает скорость клипа.
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   ClapperboardIcon,
@@ -89,7 +89,7 @@ import { useMontageReturn } from '@/lib/montage-return-store' // (правка 8
 import { useRefineTarget } from '@/lib/refine-target-store' // (правка 856)
 import { useFsFullscreen } from '@/lib/use-fs-fullscreen' // (правка 869)
 import { dispersionCoeffs, dispersionMaxShift } from '@/lib/montage-dispersion' // (правка 898)
-import { collectGrainOverlays, grainOverlayOpacity, timelineHasGrain } from '@/lib/montage-grain' // (правка 910, 1235)
+import { collectGrainOverlays, grainOverlayOpacity, grainOverlaySoftOpacity, timelineHasGrain } from '@/lib/montage-grain' // (правка 910, 1235, 1252)
 import { tempShifts } from '@/lib/montage-temp' // (правка 966)
 import { useVideoGallery } from './use-video-gallery'
 import { notifyGenerationDone } from '@/lib/sound' // (правка 1113)
@@ -5693,25 +5693,48 @@ export function MontageView() {
           {grainOverlays.length > 0 && grainTile && (
             <div ref={grainOverlayRef} className="pointer-events-none absolute inset-0">
               {grainOverlays.map((g) => (
-                <div
-                  key={g.key}
-                  className="pointer-events-none absolute"
-                  style={{
-                    left: '50%',
-                    top: '50%',
-                    transform: 'translate(-50%, -50%)',
-                    width: `${Math.round(vScale * 100)}%`,
-                    height: `${Math.round(vScale * 100)}%`,
-                    backgroundImage: `url(${grainTile})`,
-                    backgroundRepeat: 'repeat',
-                    mixBlendMode: 'overlay',
-                    // (правка 1235) формула силы — общая с рендером: из неё же
-                    // считается noise= в ffmpeg, поэтому превью и файл совпадают
-                    opacity: grainOverlayOpacity(g.grain),
-                    // (правка 910) порядок как у видео: база 1, слой 5+track
-                    zIndex: g.z,
-                  }}
-                />
+                /* (правка 1252) на каждый клип ДВА слоя зерна: overlay (как
+                   было) плюс компаньон soft-light. Одиночный overlay давит
+                   зерно в тенях и на светах (σ 9.4 на базе 32 против 37.6 на
+                   128), а ffmpeg в файле добавляет постоянное σ по всему
+                   кадру — из-за этого файл выглядел шумнее превью. Второй
+                   слой лежит ПОСЛЕ первого в DOM, поэтому при равном z-index
+                   он рисуется поверх него. */
+                <Fragment key={g.key}>
+                  <div
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: '50%',
+                      top: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: `${Math.round(vScale * 100)}%`,
+                      height: `${Math.round(vScale * 100)}%`,
+                      backgroundImage: `url(${grainTile})`,
+                      backgroundRepeat: 'repeat',
+                      mixBlendMode: 'overlay',
+                      // (правка 1235) формула силы — общая с рендером: из неё же
+                      // считается noise= в ffmpeg, поэтому превью и файл совпадают
+                      opacity: grainOverlayOpacity(g.grain),
+                      // (правка 910) порядок как у видео: база 1, слой 5+track
+                      zIndex: g.z,
+                    }}
+                  />
+                  <div
+                    className="pointer-events-none absolute"
+                    style={{
+                      left: '50%',
+                      top: '50%',
+                      transform: 'translate(-50%, -50%)',
+                      width: `${Math.round(vScale * 100)}%`,
+                      height: `${Math.round(vScale * 100)}%`,
+                      backgroundImage: `url(${grainTile})`,
+                      backgroundRepeat: 'repeat',
+                      mixBlendMode: 'soft-light',
+                      opacity: grainOverlaySoftOpacity(g.grain),
+                      zIndex: g.z,
+                    }}
+                  />
+                </Fragment>
               ))}
             </div>
           )}

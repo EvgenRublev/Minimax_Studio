@@ -1070,6 +1070,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         expect(mg.timelineHasGrain([{ grain: 0 }], [{ grain: null }, { grain: 35 }]) === true
           && mg.timelineHasGrain([{ grain: 0 }], [{ grain: null }]) === false,
           'montage-grain: timelineHasGrain видит зерно и в базе, и в слоях')
+        /* ── правка 1252: превью догоняет файл по зерну ──
+           Замер: overlay@0.72 даёт σ(Y) 9.4 на базе 32 и 37.6 на базе 128, то
+           есть в тенях зерно задавлено вчетверо, а ffmpeg в файле добавляет
+           постоянное σ по всему кадру. Поэтому у клипа ДВА слоя: overlay плюс
+           soft-light-компаньон (он плоский по σ и почти не трогает среднее). */
+        expect(mg.grainOverlaySoftOpacity(0) === 0 && mg.grainOverlaySoftOpacity(100) === 0.9
+          && mg.grainOverlaySoftOpacity(50) > 0.4 && mg.grainOverlaySoftOpacity(1000) === 0.9,
+          'montage-grain: у превью есть слой-компаньон soft-light со своей кривой силы')
+        {
+          const msrc = read('src/components/h3/montage-view.tsx')
+          expect(/mixBlendMode: 'overlay'/.test(msrc) && /mixBlendMode: 'soft-light'/.test(msrc)
+            && /grainOverlaySoftOpacity\(g\.grain\)/.test(msrc),
+            'montage: превью рисует оба слоя зерна на один клип — иначе файл шумнее превью')
+        }
       } catch (e) {
         expect(false, `montage-grain.ts не импортируется — ${e instanceof Error ? e.message : e}`)
       }
@@ -1399,6 +1413,26 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && sheet.includes('neutral medium gray studio backdrop')
       && sheet.includes('85mm lens'),
       'photo: есть фиксированный шаблон листа персонажа (4 колонки, серый фон, анкоры)')
+    /* ── правка 1254: ассистент не должен превращать киберпанк-девушку в эльфа ──
+       В инструкции был пример анкоров «long pointed ears, leaf-green leather
+       armor…, silver-gray cloak» — локальная модель переносила его в лист
+       дословно, и карточка персонажа уезжала эльфийкой в фэнтези-доспехах.
+       Вторая жалоба: кожа на листе выходит полумокрой и пластиковой. */
+    expect(!/pointed ears/.test(recipe) && !/leaf-green/.test(recipe)
+      && !/silver-gray cloak/.test(recipe),
+      'photo: из инструкции про анкоры убран эльфийский пример — модель копировала его в лист')
+    expect(/ЛИСТ — КОПИЯ источника, а не редизайн/.test(recipe)
+      && /заострённые \(эльфийские\) уши/.test(recipe)
+      && /Кожа на листе — сухая, матовая, реалистичная/.test(recipe),
+      'photo: рецепт листа запрещает добавлять признаки, которых нет на источнике')
+    expect(sheet.includes('normal human ears and human anatomy exactly as shown')
+      && sheet.includes('no pointed or prosthetic ears, no horns, no fangs, no tail, no wings')
+      && sheet.includes('no costume, armor, cloak or props that the reference does not show'),
+      'photo: шаблон листа персонажа держит анатомию и одежду источника')
+    expect(sheet.includes('clean DRY matte human skin')
+      && /no wet, sweaty, oiled, glossy or shiny-plastic look/.test(sheet)
+      && /no airbrushed CGI skin/.test(sheet),
+      'photo: кожа на листе сухая матовая, без мокрого блеска и пластика')
     const loc = String(spec.PHOTO_LOCATION_SHEET || '')
     expect(loc.includes('location reference sheet reproducing exactly the same place')
       && loc.includes('Four clean views of the SAME location')
@@ -2010,6 +2044,34 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const allRailHooksBeforeReturn = railSrc.indexOf('if (!mounted || !railOpen)') > railSrc.indexOf('useCallback(')
     expect(allRailHooksBeforeReturn,
       'board-rail: все хуки стоят ДО раннего return свёрнутого состояния (иначе React #310)')
+    /* ── правка 1253: карточки рейки не налазят друг на друга ──
+       Превью с height:100% участвовало в расчёте высоты СТРОКИ сетки, а сама
+       карточка считалась по aspect-ratio: на крупном масштабе карточка
+       оказывалась выше строки и лезла на соседнюю (чужие лица обрезаны
+       поперёк). Кадр теперь абсолютный — ряд ровно высоты карточки. */
+    expect(/\.board-rail__item img,\s*\.board-rail__item video \{[^}]*position: absolute;[^}]*inset: 0;/.test(read('src/app/globals.css')),
+      'board-rail: превью в карточке рейки абсолютное — ряд сетки не ниже карточки')
+    expect(/\.board-rail__item \{[^}]*aspect-ratio: 16 \/ 10/.test(read('src/app/globals.css'))
+      && /\.board-rail__item \{[^}]*overflow: hidden/.test(read('src/app/globals.css')),
+      'board-rail: у карточки рейки осталась своя пропорция 16/10 и обрезка — кадр не меняет геометрию списка')
+    // главный фикс: ряд сетки задан ЯВНО (auto-строка короче карточки по aspect-ratio)
+    {
+      const ps = read('src/lib/preview-size.ts')
+      expect(/export function previewGridRowHeight/.test(ps),
+        'preview-size: есть расчёт высоты ряда сетки превью')
+      const railCss = read('src/components/h3/board/board-rail.tsx')
+      expect(/ref=\{listRef\}/.test(railCss) && /gridAutoRows: `\$\{rowHeight\}px`/.test(railCss)
+        && /new ResizeObserver\(measure\)/.test(railCss),
+        'board-rail: рейка меряет ширину списка и задаёт grid-auto-rows — карточки не налазят')
+      const rail1253 = await import('../src/lib/preview-size.ts')
+      // рейка 292 px минус паддинги 10+10 = 272; gap 8 — числа из globals.css
+      expect(rail1253.previewGridRowHeight(272, 168, 8) === 170
+        && rail1253.previewGridRowHeight(272, 126, 8) === 83
+        && rail1253.previewGridRowHeight(272, 84, 8) === 53,
+        `preview-size: ряд = ширина колонки × 10/16 (получено ${rail1253.previewGridRowHeight(272, 168, 8)}/${rail1253.previewGridRowHeight(272, 126, 8)}/${rail1253.previewGridRowHeight(272, 84, 8)})`)
+      expect(rail1253.previewGridRowHeight(0, 84, 8) === 0 && rail1253.previewGridRowHeight(272, 0, 8) === 0,
+        'preview-size: мусорные размеры не дают ряда нулевой высоты')
+    }
 
     /* ── правка 1243: рейка «Источники» обновляется сама по завершении джоба ──
        Раньше человек видел старый список, пока не нажмёт «Обновить»: у
@@ -2143,19 +2205,25 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       // (правка 1238) карточка прогона не должна теряться на фоне доски,
       // а индикатор процесса — быть с ноготок (жалоба пользователя со скрина)
       const regenCss = read('src/app/globals.css')
-      expect(/\.board-card__regen \{[\s\S]{0,400}background: var\(--surface-2\)/.test(regenCss)
-        && /\.board-card__regen \{[\s\S]{0,400}box-shadow: inset 0 0 0 1px color-mix\(in srgb, var\(--mode\) 45%/.test(regenCss),
-        'board-regen: у оверлея фон светлее доски и видимый контур цветом вкладки')
+      expect(/\.board-card__regen \{[^}]*background: var\(--surface-2\)/.test(regenCss)
+        && !/\.board-card__regen \{[^}]*box-shadow/.test(regenCss),
+        'board-regen: фон оверлея светлее доски, но РАМКИ нет — карточка прогона выглядит как остальные (1234, 1251)')
       expect(/className="board-card__regen-spin"/.test(overlay)
         && /\.board-card__regen-spin \{[\s\S]{0,200}color: var\(--mode\)/.test(regenCss)
         && /width: calc\(56px \* var\(--regen-k, 1\)\)/.test(regenCss),
         'board-regen: индикатор процесса крупный (56 px) и окрашен кодом вкладки')
-      // (правка 1241) карточка подстраивается под кадр прогона, а не обременяется
-      // пустыми полями; прогресс и подписи — крупные
-      expect(/onNatural=\{onNatural\}/.test(itemSrc)
-        && /onLoad=\{\(e\) => \{/.test(overlay) && /onLoadedMetadata=/.test(overlay)
-        && /naturalWidth > 0 && el\.naturalHeight > 0\) onNatural/.test(overlay),
-        'board-regen: кадр прогона гонит карточку к своей пропорции через applyNatural')
+      /* ── правка 1250: кадр прогона ЗАПОЛНЯЕТ карточку, пустых полей нет ──
+         Правка 1241 тянула размер карточки под пропорцию превью, но холст
+         прогона и готовый файл имеют РАЗНУЮ пропорцию: карточка прыгала, а
+         чёрные полосы по бокам всё равно оставались. Теперь cover, а размер
+         карточки остаётся размером работы. */
+      expect(/\.board-card__regen-media \{[\s\S]{0,900}object-fit: cover/.test(regenCss)
+        && /\.board-card__regen-media \{[\s\S]{0,1100}object-position: center/.test(regenCss),
+        'board-regen: кадр прогона заполняет карточку — пустых полей по бокам быть не может')
+      expect(!/<BoardRegenOverlay[^>]*onNatural/.test(itemSrc) && !/onNatural/.test(overlay),
+        'board-regen: карточку больше не тянет под пропорцию превью (прыжок в финале)')
+      expect(/onNatural=\{applyNatural\}/.test(itemSrc),
+        'board: обычная карточка работы по-прежнему приводит размер к настоящим пикселям файла')
       expect(/\.board-card__regen-foot \{[\s\S]{0,600}font-size: calc\(16px \* var\(--regen-k, 1\)\)/.test(regenCss)
         && /\.board-card__regen-bar \{[\s\S]{0,200}height: calc\(7px \* var\(--regen-k, 1\)\)/.test(regenCss),
         'board-regen: шаги/проценты и полоса крупные и растут вместе с карточкой')

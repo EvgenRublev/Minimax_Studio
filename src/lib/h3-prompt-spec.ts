@@ -206,6 +206,15 @@ export const PHOTO_SHEET_RECIPE = `
 кадр, статичная камера» сохраняется, просто в кадре несколько колонок или
 плиток.
 
+ЛИСТ — КОПИЯ источника, а не редизайн. Персонаж (или предмет, или место)
+остаётся ровно тем, что на источнике: та же анатомия, те же черты, та же одежда,
+те же материалы, тот же стиль и эпоха. Запрещено добавлять признаки, которых на
+источнике нет, — заострённые (эльфийские) уши, рога, клыки, хвост, крылья,
+доспехи, плащи, импланты, тату, шрамы, — и «улучшать» внешность: пользователь
+просит ВИДЫ, а не новый образ. Кожа на листе — сухая, матовая, реалистичная,
+без мокрого блеска и пластика. Общее правило «додумывай окружение, свет и звук»
+на сам объект листа НЕ распространяется.
+
 ЭТА ЗАДАЧА ВЫПОЛНИМА В РЕЖИМЕ «ИЗОБРАЖЕНИЯ». Отказываться, «объяснять
 ограничения режима» и пересылать пользователя в другой инструмент здесь
 ЗАПРЕЩЕНО. На время этой задачи рецепт ИМЕЕТ ПРИОРИТЕТ над двумя общими
@@ -220,9 +229,10 @@ FORMAT ответа и то, чем держится идентичность, �
    фраза 2–6 слов, через запятую. Бери их из визуального описания (digest) того
    источника, который назван в «ИСТОЧНИК ЛИСТА», и по сути они про ВИД ЛИСТА:
    • персонаж — причёска и цвет волос, черты и возраст лица, приметы (форма ушей,
-     шрамы, тату), одежда с материалом и цветом, снаряжение. Пример: silver-blond
-     shoulder-length hair with two temple braids, long pointed ears, leaf-green
-     leather armor with vine engraving, silver-gray cloak.
+     шрамы, тату), одежда с материалом и цветом, снаряжение. Пример — это ТОЛЬКО
+     форма записи (2–6 слов через запятую), его признаки переносить нельзя:
+     dark brown hair in two long braids, straight dark brows and brown eyes,
+     black quilted leather jacket with a stand collar, small silver hoop earrings.
    • локация — архитектурный стиль и материал (red brick, raw concrete, weathered
      wood), планировка и ключевые объекты, палитра, время суток, характерный свет
      и погода, износ. Пример: cracked asphalt courtyard with a single dry tree,
@@ -232,8 +242,13 @@ FORMAT ответа и то, чем держится идентичность, �
      camera with a black leather bellows, brass lens rim, worn leather strap.
    Сами скобки и пример из них в промпте не остаются.
    Признаки не выдумывай: бери их из визуального описания (digest) того
-   источника, который назван в «ИСТОЧНИК ЛИСТА». Визуального источника нет —
-   НЕ отказывай: собери признаки из слов пользователя (если их меньше трёх,
+   источника, который назван в «ИСТОЧНИК ЛИСТА». Примеры выше — образец ТОЛЬКО
+   для ФОРМЫ записи: причёску, одежду, материал и анатомию из них переносить
+   нельзя. Если на источнике обычный человек — не добавляй жанровых признаков и
+   не меняй анатомию: ни заострённых (эльфийских) ушей, ни рогов, ни клыков, ни
+   хвоста, ни крыльев, ни доспехов, ни эльфийских плащей, ни имплантов; одежда,
+   материал и эпоха — ровно те, что видно на источнике. Визуального источника
+   нет — НЕ отказывай: собери признаки из слов пользователя (если их меньше трёх,
    добавь нейтральные: один и тот же силуэт, один и тот же материал, один масштаб
    во всех колонках), одной строкой по-русски перед fence отметь, что лист собран
    по описанию словами, и выдавай готовый промпт.
@@ -256,7 +271,7 @@ overall_soundscape → ambient; non_diegetic_music → N/A.
 export const PHOTO_CHARACTER_SHEET = `
 === ШАБЛОН ЛИСТА: ПЕРСОНАЖ (this sheet kind = character) ===
 Первая строка после «[Shot 1]»:
-Ultra-realistic character turnaround reference sheet reproducing exactly the same character as in the attached reference image, with identical face, hairstyle, body proportions, costume design, colors and materials: [IDENTITY ANCHORS — 3–5 ключевых признака, считанных с входной картинки]. Four clean isolated views arranged in a single horizontal row of four equal-width columns from left to right on a plain seamless neutral medium gray studio backdrop with generous empty space between and around each view: first column on the far left — extreme close-up frontal face portrait cropped at the shoulders, second column — extreme close-up strict side profile face portrait cropped at the shoulders, third column — full-body front view standing in a neutral relaxed A-pose, fourth column on the far right — full-body rear view showing the back of the costume, hair and any strapped gear. Both full-body views share identical scale and a common ground line. Consistent identical character identity, face, hair, costume and color palette across all four views, matching the reference image exactly. Hyper-detailed material realism: visible skin pores and subsurface scattering, individual hair strands with flyaways, fabric weave with natural drape folds, leather grain with creases, metal micro-scratches and wear on edges, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where surfaces meet, neutral 5500K white balance, consistent flat exposure across all four views. Photorealistic medium-format studio capture quality, physical material properties, subtle fine film grain, low dynamic range. Straight-on eye-level angles, 85mm lens for the face close-ups and 50mm lens for the full-body views, deep depth of field, sharp focus throughout all four views, clean character reference masterpiece.
+Ultra-realistic character turnaround reference sheet reproducing exactly the same character as in the attached reference image, with identical face, hairstyle, body proportions, costume design, colors and materials: [IDENTITY ANCHORS — 3–5 ключевых признака, считанных с входной картинки]. The subject is the same real human being as in the reference: normal human ears and human anatomy exactly as shown, no pointed or prosthetic ears, no horns, no fangs, no tail, no wings, no implants, no invented tattoos, scars or facial hair, and no costume, armor, cloak or props that the reference does not show — keep the reference clothing, materials and era unchanged. Four clean isolated views arranged in a single horizontal row of four equal-width columns from left to right on a plain seamless neutral medium gray studio backdrop with generous empty space between and around each view: first column on the far left — extreme close-up frontal face portrait cropped at the shoulders, second column — extreme close-up strict side profile face portrait cropped at the shoulders, third column — full-body front view standing in a neutral relaxed A-pose, fourth column on the far right — full-body rear view showing the back of the costume, hair and any strapped gear. Both full-body views share identical scale and a common ground line. Consistent identical character identity, face, hair, costume and color palette across all four views, matching the reference image exactly. Hyper-detailed material realism: clean DRY matte human skin with visible pores, natural even texture and normal subtle sheen only — no wet, sweaty, oiled, glossy or shiny-plastic look and no airbrushed CGI skin, individual hair strands with flyaways, fabric weave with natural drape folds, leather grain with creases, metal micro-scratches and wear on edges, true-to-life material color response. Neutral balanced diffuse studio lighting from large overhead and frontal softboxes, even shadowless illumination with soft contact shadows only where surfaces meet, neutral 5500K white balance, consistent flat exposure across all four views. Photorealistic medium-format studio capture quality, physical material properties, subtle fine film grain, low dynamic range. Straight-on eye-level angles, 85mm lens for the face close-ups and 50mm lens for the full-body views, deep depth of field, sharp focus throughout all four views, clean character reference masterpiece.
 `
 
 /** Шаблон листа ЛОКАЦИИ: четыре разных ракурса одного и того же места. */
