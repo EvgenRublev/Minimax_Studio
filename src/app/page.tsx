@@ -20,6 +20,9 @@ import { GalleryView } from '@/components/h3/gallery-view'
 import { MontageView } from '@/components/h3/montage-view' // (правка 720)
 // (правка 1221) Вкладка «Доска»: рабочее пространство готовых работ
 import { BoardView } from '@/components/h3/board-view'
+// (правка 1236) Мост «Перегенерации» с Доски: живёт вне вкладок, чтобы прогон,
+// запущенный с карточки, не осиротел при переключении вкладки (см. компонент)
+import { BoardRegenBridge } from '@/components/h3/board/board-regen-bridge'
 import { LearnView } from '@/components/h3/learn/learn-view'
 import { SettingsDialog } from '@/components/h3/settings-dialog'
 import { PrefsSync } from '@/components/h3/prefs-sync' // (правка 804)
@@ -267,6 +270,8 @@ export default function Home() {
 
       {/* Settings dialog (connection, GPU memory) — opened from the sidebar */}
       <PrefsSync />
+      {/* (правка 1236) мост перегенерации карточек Доски — рендерит null */}
+      <BoardRegenBridge />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       {/* (правка 112) Приветствие при первом запуске — поверх всего */}

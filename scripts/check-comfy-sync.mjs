@@ -1938,6 +1938,114 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'sidebar: вкладка «Доска» зарегистрирована')
     expect(/board: BoardView/.test(read('src/app/page.tsx')),
       'page: «Доска» подключена к TAB_CONTENT')
+
+    /* ── правка 1236: «Перегенерация» карточки Доски ──
+       Карточка ссылается на файл галереи; у работ студии рядом лежит сайдкар
+       .meta.json. Кнопка читает сайдкар, ставит в общую очередь НОВУЮ генерацию
+       (тот же тракт useVideoGen + шлюз + сайдкары) и подменяет карточку по done.
+       Разрыв любой из связок ниже = «кнопка есть, а перегенерация нет». */
+    {
+      const page = read('src/app/page.tsx')
+      expect(/import \{ BoardRegenBridge \} from '@\/components\/h3\/board\/board-regen-bridge'/.test(page)
+        && /<BoardRegenBridge \/>/.test(page),
+        'page: мост перегенерации Доски смонтирован глобально (поллинг живёт вне вкладок)')
+      const bridge = read('src/components/h3/board/board-regen-bridge.tsx')
+      expect(/h3:board-regen/.test(bridge) && /\/api\/comfy\/meta\?path=/.test(bridge),
+        'board-regen: мост слушает событие карточки и читает сайдкар')
+      expect(/clientToken: token/.test(bridge) && /regen: \{ token, startedAt/.test(bridge),
+        'board-regen: задача вяжется с карточкой по clientToken (элемент очереди появляется сразу)')
+      expect(/useGenQueue\.subscribe/.test(bridge)
+        && /\/api\/comfy\/status\?prompt_id=/.test(bridge)
+        && /pickRegenOutput\(s\?\.outputs, photo\)/.test(bridge)
+        && /regen: null/.test(bridge),
+        'board-regen: по терминальному статусу мост берёт outputs джоба и подменяет/возвращает карточку')
+      const itemSrc = strip(read('src/components/h3/board/board-item.tsx'))
+      expect(/new CustomEvent\('h3:board-regen', \{ detail: \{ itemId: id \} \}\)/.test(itemSrc)
+        && /RotateCcwIcon/.test(itemSrc)
+        && /mediaItem\.media\.source === 'output' && !mediaItem\.regen/.test(itemSrc),
+        'board-item: кнопка «Перегенерировать» есть только у работ студии и гаснет на время прогона')
+      const regenAt = itemSrc.indexOf('if (item.regen)')
+      const probeAt = itemSrc.indexOf('}, [item.type, thumb, onNatural])')
+      expect(regenAt > 0 && probeAt > 0 && regenAt > probeAt,
+        'board-item: оверлей прогона идёт ПОСЛЕ всех хуков MediaBody (иначе React #310)')
+      const overlay = read('src/components/h3/board/board-regen-overlay.tsx')
+      expect(/\/api\/comfy\/preview\?prompt_id=/.test(overlay) && /i\.clientToken === token/.test(overlay),
+        'board-regen: оверлей карточки поллит живое превью своей задачи')
+      const hook = strip(read('src/hooks/use-video-gen.ts'))
+      expect(/params\.clientToken/.test(hook) && /return queueId/.test(hook),
+        'use-video-gen: generate() принимает чужой clientToken и возвращает queueId')
+      expect(/modsOverride \?\? \(selectedMods/.test(hook) && /params\.refModHint/.test(hook),
+        'use-video-gen: снимок ассетов из params важнее текущего выбора UI (повтор с доски)')
+      expect(/clientToken\?: string/.test(read('src/lib/comfy/video-config.ts'))
+        && /refMods\?: Array<\{ id: string; strength: number \}>/.test(read('src/lib/comfy/video-config.ts')),
+        'video-config: поля снимка для перегенерации описаны в типе, а не кастом')
+      expect(/regen\?: \{ token: string; startedAt: number \} \| null/.test(read('src/lib/board-store.ts')),
+        'board-store: у медиа-элемента есть отметка о прогоне (переживает перезагрузку)')
+
+      try {
+        const br = await import('../src/lib/board-regen.ts')
+        const PRESETS = new Set(['1920x1080', '854x480'])
+        const map = br.mapSidecarToRegenParams
+        expect(typeof map === 'function' && typeof br.pickRegenOutput === 'function',
+          'board-regen: модуль экспортирует маппер и выбор файла результата')
+        const ok = map({
+          prompt: 'кошка бежит', seed: 111, generation_mode: 'ref',
+          resolution: '1920x1080', final_resolution_mp: 2.07, video_length: 129,
+          pipeline: 'full', pass1_steps: 6, sigma_variant: '3step',
+          references: [{ type: 'image', path: 'a.png', role: 'identity' }],
+          applied_refmods: [{ id: 'm1', strength: 0.5 }],
+          loop: true, loop_pad_clips: 2, output_subfolder: 'proj',
+        }, { presetResolutions: PRESETS, mods: [{ id: 'm1', strength: 0.5 }], cardAspect: 16 / 9 })
+        expect(ok.ok === true && ok.photo === false,
+          `board-regen: обычный ref-сайдкар должен маппиться — ${JSON.stringify(ok.reason ?? '')}`)
+        expect(ok.params.seed === -1,
+          'board-regen: перегенерация ВСЕГДА берёт новый сид (иначе это повтор один в один)')
+        expect(ok.params.mode === 'ref' && ok.params.pipeline === 'full'
+          && ok.params.videoLength === 129 && ok.params.firstSamplerSteps === 6,
+          'board-regen: режим/пайплайн/длины уходят как в оригинале')
+        expect(ok.params.resolution === '1920x1080' && ok.params.finalResolution === undefined,
+          'board-regen: известный пресет остаётся пресетом (targetDimensions), а не MP-путём')
+        expect(ok.params.outputSubfolder === 'proj',
+          'board-regen: результат кладётся в ту же папку проекта, что оригинал')
+        expect(JSON.stringify(ok.params.refMods) === JSON.stringify([{ id: 'm1', strength: 0.5 }])
+          && ok.params.loop === true && ok.params.loopPadClips === 2,
+          'board-regen: ассеты и «Зациклено» берутся из сайдкара')
+        const ref1 = (ok.params.references ?? [])[0]
+        expect(ref1 && ref1.kind === 'image' && ref1.path === 'a.png' && ref1.imageIntent === 'identity',
+          'board-regen: референсы маппятся с ролью внешности')
+        expect(map({ generation_mode: 'extend', prompt: 'x' }, { presetResolutions: PRESETS, mods: [] }).reason === 'extend',
+          'board-regen: продление отказывает явно (у него своя цепочка клипов)')
+        expect(map({ prompt: '   ', generation_mode: 'ref' }, { presetResolutions: PRESETS, mods: [] }).reason === 'no-prompt',
+          'board-regen: пустой промпт — отказ, а не пустой граф')
+        expect(map({ prompt: 'x', generation_mode: 'upscale' }, { presetResolutions: PRESETS, mods: [] }).reason === 'bad-mode',
+          'board-regen: не-генерационный сайдкар (апскейл/рефайн/монтаж) — отказ')
+        const ph = map({ prompt: 'x', generation_mode: 't2v', photo: 'true' }, { presetResolutions: PRESETS, mods: [] })
+        expect(ph.ok === true && ph.photo === true && ph.params.photoMode === true && ph.params.outputSubfolder === '',
+          'board-regen: строковый photo:true (старые сайдкары) тоже узнаётся')
+        const free = map({ prompt: 'x', generation_mode: 'ref', resolution: '1337x747', final_resolution_mp: 1 }, { presetResolutions: PRESETS, mods: [] })
+        expect(free.ok === true && free.params.finalResolution === 1,
+          'board-regen: неизвестный размер идёт свободным MP-путём, как «Повторить»')
+        const flf = map({ prompt: 'x', generation_mode: 'flf', resolution: '864x480', flf_resolution: '854x480', first_frame: 'f.png', first_frame_width: 1920, first_frame_height: 1080 }, { presetResolutions: PRESETS, mods: [] })
+        expect(flf.ok === true && flf.params.resolution === '854x480' && flf.params.firstFrame === 'f.png'
+          && flf.params.firstFrameWidth === 1920,
+          'board-regen: flf берёт точный номинал и кадры (правка 158)')
+        const nested = map({ params: { prompt: 'x', generation_mode: 't2v' } }, { presetResolutions: PRESETS, mods: [] })
+        expect(nested.ok === true && nested.params.mode === 't2v',
+          'board-regen: старый вложенный формат params:{} тоже раскладывается')
+        const out = br.pickRegenOutput([
+          { filename: 'Minimax_Studio_extclip_1_a.mp4' },
+          { filename: 'a.latent' },
+          { filename: 'Minimax_Studio_00002.mp4', subfolder: 'proj' },
+        ], false)
+        expect(out && out.filename === 'Minimax_Studio_00002.mp4' && out.subfolder === 'proj',
+          'board-regen: в карточку берётся итоговое видео, а не extclip-клип и не латент')
+        expect(br.pickRegenOutput([{ filename: 'p.png', subfolder: 'photos' }], true)?.filename === 'p.png'
+          && br.pickRegenOutput([], false) === null,
+          'board-regen: картинка берёт PNG; пустые outputs — null (мост честно скажет про галерею)')
+      } catch (e) {
+        expect(false, `board-regen.ts не импортируется — ${e instanceof Error ? e.message : e}`)
+      }
+    }
   }
   // (правка 1224) во вкладке «О программе» настройках сначала сама программа,
   // потом блок обновлений (просьба пользователя)

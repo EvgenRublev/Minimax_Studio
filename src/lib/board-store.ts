@@ -75,6 +75,15 @@ export interface BoardMediaItem extends Boxed {
   media: BoardMediaRef
   /** подпись под карточкой (имя файла без расширения, правится пользователем) */
   label?: string
+  /**
+   * (правка 1236) «Перегенерация» с этой карточки: задача поставлена в общую
+   * очередь генерации, а карточка показывает живой прогон вместо файла.
+   * `token` — clientToken, переданный в useVideoGen.generate(): по нему
+   * карточка находит СВОЙ элемент очереди (элемент появляется синхронно,
+   * ещё до того как generate() дождётся хода в шлюзе). Переживает перезагрузку
+   * доски — элемент очереди тоже персистится и восстанавливается по token'у.
+   */
+  regen?: { token: string; startedAt: number } | null
 }
 
 export interface BoardNoteItem extends Boxed {

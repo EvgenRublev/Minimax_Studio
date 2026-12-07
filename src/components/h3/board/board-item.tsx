@@ -35,6 +35,7 @@ import {
   GripVerticalIcon,
   ImageIcon,
   MoreHorizontalIcon,
+  RotateCcwIcon,
   Trash2Icon,
   VideoIcon,
 } from 'lucide-react'
@@ -56,6 +57,7 @@ import {
 } from './board-tone'
 import { boardMediaUrl } from './board-media'
 import { BoardVideoPlayer } from './board-video'
+import { BoardRegenOverlay } from './board-regen-overlay'
 
 type ResizeDir = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w'
 
@@ -158,6 +160,12 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   const isArrow = item.type === 'arrow'
   const tone: BoardTone = 'tone' in item ? item.tone : 'accent'
   const showBar = selected && selectedCount === 1
+  /* (правка 1236) «Перегенерация» есть только у карточек, ссылающихся на работы
+     студии (source 'output' — рядом с файром лежит сайдкар .meta.json). Пока
+     прогон идёт, кнопку не показываем: карточка уже рисует прогресс, а отмена —
+     в виджете очереди. */
+  const mediaItem = item.type === 'image' || item.type === 'video' ? item : null
+  const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen
   // (правка 1227) обратный множитель для системной графики элемента: без uiScale
   // (правка 1225) в веб-превью рамка при отдалении всё равно оставалась ~0.5
   // экранного пикселя — Chromium снапает толщину к кванту CSS-zoom (1/0.8 px)
@@ -409,6 +417,12 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
             onLower={() => lower([id])}
             onDuplicate={() => duplicate([id])}
             onDelete={() => removeItems([id])}
+            // (правка 1236) запуск делает глобальный BoardRegenBridge (page.tsx):
+            // у доски нет своего тракта генерации, а хук useVideoGen живёт в мосте
+            // даже когда вкладка «Доска» свёрнута
+            onRegen={canRegen
+              ? () => window.dispatchEvent(new CustomEvent('h3:board-regen', { detail: { itemId: id } }))
+              : undefined}
           />
         </div>
       ) : null}
@@ -462,6 +476,17 @@ function MediaBody({
       probe.onload = null
     }
   }, [item.type, thumb, onNatural])
+  /* (правка 1236) пока с этой карточки идёт «Перегенерация», вместо старого
+     кадра показываем живой прогон (спиннер/процент/превью из /api/comfy/preview);
+     по done мост BoardRegenBridge подменит media на новый файл.
+     Ветка стоит ПОСЛЕ всех хуков — ранний return выше уронил бы React (#310). */
+  if (item.regen) {
+    return (
+      <div className="board-card">
+        <BoardRegenOverlay token={item.regen.token} />
+      </div>
+    )
+  }
   if (broken) {
     return (
       <div className="board-card">
@@ -719,6 +744,7 @@ function ItemBar({
   onLower,
   onDuplicate,
   onDelete,
+  onRegen,
 }: {
   tone: BoardTone
   /** (правка 1225) у картинок и видео тон ни на что не влияет — свотчи не показываем */
@@ -739,6 +765,8 @@ function ItemBar({
   onLower: () => void
   onDuplicate: () => void
   onDelete: () => void
+  /** (правка 1236) «Перегенерировать»: есть только у медиа-карточек работ студии */
+  onRegen?: () => void
 }) {
   const { t: tt } = useTranslation()
   const ALIGN_ICON = { left: AlignLeftIcon, center: AlignCenterIcon, right: AlignRightIcon } as const
@@ -837,6 +865,13 @@ function ItemBar({
         </div>
       ) : null}
       <div className="ui-icon-seg" data-nogesture>
+        {/* (правка 1236) перегенерация — действие над СОДЕРЖИМЫМ карточки,
+            поэтому стоит первым в сегменте, до порядка и дубликата */}
+        {onRegen ? (
+          <button type="button" className="ui-icon-seg__item" title={tt('Перегенерировать')} onClick={onRegen}>
+            <RotateCcwIcon className="h-3.5 w-3.5" />
+          </button>
+        ) : null}
         <button type="button" className="ui-icon-seg__item" title={tt('На передний план')} onClick={onRaise}>
           <ArrowUpToLineIcon className="h-3.5 w-3.5" />
         </button>

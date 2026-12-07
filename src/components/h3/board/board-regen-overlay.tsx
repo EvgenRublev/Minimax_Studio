@@ -1,0 +1,88 @@
+'use client'
+/**
+ * (правка 1236) Оверлей перегенерации на медиа-карточке Доски.
+ *
+ * Пока «свой» прогон (элемент общей очереди с нашим clientToken) жив, карточка
+ * показывает НЕ старый кадр, а текущий прогон: спиннер/процент/живой кадр с
+ * того же `/api/comfy/preview`, что использует живая карточка в галерее. Так
+ * пользователь видит прогресс прямо там, где нажал кнопку.
+ */
+import { useEffect, useState } from 'react'
+import { Loader2Icon } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { useGenQueue } from '@/lib/gen-queue-store'
+
+export function BoardRegenOverlay({ token }: { token: string }) {
+  const { t: tt } = useTranslation()
+  const q = useGenQueue((s) => s.items.find((i) => i.clientToken === token))
+  const promptId = q?.promptId ?? null
+
+  const [preview, setPreview] = useState<{ url: string; mime: string; step: number; total: number } | null>(null)
+  useEffect(() => {
+    setPreview(null)
+    if (!promptId) return
+    let cancelled = false
+    const poll = async () => {
+      try {
+        const res = await fetch(`/api/comfy/preview?prompt_id=${encodeURIComponent(promptId)}&_t=${Date.now()}`)
+        if (!res.ok) return
+        const data = await res.json() as {
+          preview?: { image?: string; mime?: string; step?: number; total?: number }
+        }
+        const img = data.preview?.image
+        if (!cancelled && img) {
+          setPreview({
+            url: img,
+            mime: typeof data.preview?.mime === 'string' ? data.preview.mime : 'image/webp',
+            step: typeof data.preview?.step === 'number' ? data.preview.step : 0,
+            total: typeof data.preview?.total === 'number' ? data.preview.total : 0,
+          })
+        }
+      } catch { /* превью ещё не готово */ }
+    }
+    void poll()
+    const timer = setInterval(() => void poll(), 1200)
+    return () => { cancelled = true; clearInterval(timer) }
+  }, [promptId])
+
+  if (!q) {
+    // элемент очереди ещё не появился (или уже удалён до финала) — ждём молча
+    return (
+      <div className="board-card__regen">
+        <Loader2Icon className="h-7 w-7 animate-spin text-mode" />
+      </div>
+    )
+  }
+
+  const pct = q.progressMax > 0 ? Math.min(100, Math.round((q.progressValue / q.progressMax) * 100)) : 0
+  const isVideo = preview?.mime.startsWith('video/')
+
+  return (
+    <div className="board-card__regen">
+      {preview ? (
+        isVideo ? (
+          <video src={preview.url} autoPlay loop muted playsInline className="board-card__regen-media" />
+        ) : (
+          <img src={preview.url} alt={tt('Превью генерации')} className="board-card__regen-media" draggable={false} />
+        )
+      ) : (
+        <div className="board-card__regen-wait">
+          <Loader2Icon className="h-7 w-7 animate-spin text-mode" />
+          <span className="text-[11px] text-muted-foreground">
+            {q.status === 'submitting' ? tt('Отправка…') : q.status === 'queued' ? tt('В очереди') : tt('Генерация…')}
+          </span>
+        </div>
+      )}
+
+      <div className="board-card__regen-badge">
+        <Loader2Icon className="h-2.5 w-2.5 animate-spin" />
+        {tt('Перегенерация')}
+      </div>
+      <div className="board-card__regen-foot">
+        <span>{preview && preview.total > 0 ? tt('шаг {{p1}}/{{p2}}', { p1: preview.step, p2: preview.total }) : '…'}</span>
+        <span>{pct}%</span>
+      </div>
+      <div className="board-card__regen-bar" style={{ width: `${pct}%` }} />
+    </div>
+  )
+}

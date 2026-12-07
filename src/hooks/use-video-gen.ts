@@ -1075,10 +1075,14 @@ export function useVideoGen() {
       // перезагрузят, пока POST /generate в полёте, сервер всё равно поставит
       // задачу и журналирует token → prompt_id; rehydrate-эффект найдёт его
       // через GET /api/comfy/inflight вместо «Отправка прервана».
+      // (правка 1236) Токен можно передать СВОИМ: тогда вызывающий (например,
+      // «Перегенерация» с Доски) находит элемент очереди сразу, не дожидаясь
+      // resolve() — enqueue синхронный, а generate() ещё ждёт свой ход в шлюзе.
       const clientToken =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        (typeof params.clientToken === 'string' && params.clientToken)
+        || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
-          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`
+          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`)
       queue.setClientToken(queueId, clientToken)
 
       // (правка 1201) СНИМОК выбора ассетов на момент нажатия «Генерировать».
@@ -1091,13 +1095,21 @@ export function useVideoGen() {
       const genMode = params.mode ?? 'ref'
       const photoMode = params.photoMode === true
       const modsSkipped = genMode === 'extend' || (photoMode && genMode === 't2v')
+      // (правка 1236) «Перегенерация» с Доски приносит ассеты из сайдкара в
+      // самих params: их снимок из UI-выбора в этот момент показывал бы чужой
+      // набор (пользователь мог сменить полосу ассетов, не трогая доску).
+      const modsOverride = Array.isArray(params.refMods) ? params.refMods : null
       const selectedMods = modsSkipped ? undefined : refModsForSubmit(photoMode ? 'photo' : 'generate')
-      const refModsSnapshot = selectedMods
-        ? selectedMods.map((m) => ({ id: m.id, strength: m.strength }))
-        : undefined
-      const refModHintSnapshot = modsSkipped
+      const refModsSnapshot = modsSkipped
         ? undefined
-        : useRefModSelection.getState().hint
+        : (modsOverride ?? (selectedMods
+          ? selectedMods.map((m) => ({ id: m.id, strength: m.strength }))
+          : undefined))
+      const refModHintSnapshot = typeof params.refModHint === 'boolean'
+        ? params.refModHint
+        : modsSkipped
+          ? undefined
+          : useRefModSelection.getState().hint
       // (правка 1201) extend: имя исходника для авто-склейки — тоже снимок.
       // Фолбэк читался из стора уже после получения хода и мог подставить то
       // видео, которое выбрали, пока задача стояла в очереди.
@@ -1684,6 +1696,9 @@ export function useVideoGen() {
 
         pollUntilDone(promptId, queueId, Date.now())
         useGenProgress.getState().startVideoGen(promptId)
+        // (правка 1236) идентификатор элемента очереди — вызывающему (Доска);
+        // задачи «в очереди» тот отслеживает по clientToken, см. выше.
+        return queueId
       } catch (err) {
         // (фикс Phase 4) Детальная диагностика: логируем ТОЧНУЮ ошибку,
         // включая HTTP-статус и тело ответа. Это видно в DevTools console.

@@ -940,5 +940,18 @@
   "Тоньше": "Thinner",
   "Толще": "Thicker",
   "колесо — зум к курсору · Shift + колесо — пан по горизонтали · средняя кнопка, Alt или пробел — пан, где бы курсор ни был · двойной клик по пустому месту — заметка · двойной клик по надписи или заметке — правка текста · Delete — убрать выделенное · G — точки фона": "wheel zooms to the cursor · Shift + wheel pans horizontally · middle button, Alt or Space pans wherever the cursor is · double-click empty space adds a note · double-click a caption or note edits its text · Delete removes the selection · G toggles the background dots",
-  "На таймлайне есть киношный шум: он накладывается уже на кадр нужного размера и только по яркости — как в превью. Файл с зерном весит заметно больше — так и должно быть; видеокарта держит зерно чуть хуже процессора.": "The timeline has film grain: it is applied to the already-resized frame and to the luma plane only — just like the preview. A file with grain is noticeably larger — that is expected; the GPU preserves grain slightly worse than the CPU."
+  "На таймлайне есть киношный шум: он накладывается уже на кадр нужного размера и только по яркости — как в превью. Файл с зерном весит заметно больше — так и должно быть; видеокарта держит зерно чуть хуже процессора.": "The timeline has film grain: it is applied to the already-resized frame and to the luma plane only — just like the preview. A file with grain is noticeably larger — that is expected; the GPU preserves grain slightly worse than the CPU.",
+  "Перегенерировать": "Regenerate",
+  "Перегенерация": "Regenerating",
+  "Перегенерация невозможна": "Regeneration not possible",
+  "У файла «{{p1}}» нет метаданных генерации — студия не снимала его.": "The file “{{p1}}” has no generation metadata — the studio did not capture it.",
+  "Сервер не ответил.": "The server did not respond.",
+  "Ролики, собранные Продлением, повторяются через «Продлить ещё» — у них своя цепочка клипов.": "Videos assembled by Extend are repeated via “Extend more” — they have their own clip chain.",
+  "В метаданных файла нет промпта — повторить генерацию нельзя.": "The file's metadata has no prompt — the generation cannot be repeated.",
+  "Повторить можно только исходную генерацию («Референсы», «Текст», «Кадры», «Изображения»); эта работа — результат другой обработки.": "Only an original generation can be repeated (“References”, “Text”, “Frames”, “Images”); this work is the result of other processing.",
+  "Перегенерация завершена": "Regeneration finished",
+  "Перегенерация завершена, но файл результата не найден": "Regeneration finished, but the result file was not found",
+  "Работа появилась в галерее — перетащите её на доску.": "The work appeared in the gallery — drag it onto the board.",
+  "Перегенерация не удалась": "Regeneration failed",
+  "Исходные файлы удалены из ComfyUI input/: {{p1}}. Без них это будет уже не тот кадр.": "The source files were deleted from ComfyUI input/: {{p1}}. Without them this would no longer be the same shot."
 }

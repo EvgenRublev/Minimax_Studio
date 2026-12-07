@@ -81,6 +81,21 @@ export interface VideoGenerateParams {
   prompt: string
   /** Random seed (-1 = random, default: -1). */
   seed?: number
+  /**
+   * (правка 1236) Свой inflight-токен: его принимает useVideoGen вместо
+   * генерации нового. Нужен «Перегенерации» с Доски, чтобы найти элемент
+   * очереди СРАЗУ (enqueue внутри generate() синхронный, а сам resolve()
+   * ждёт хода в шлюзе).
+   */
+  clientToken?: string
+  /**
+   * (правка 1236) Снимок ассетов (RefMod) из сайдкара перегенерируемой работы.
+   * Без него generate() берёт текущий выбор из UI-полосы ассетов — для повтора
+   * с доски это чужой набор, если выбор успели сменить.
+   */
+  refMods?: Array<{ id: string; strength: number }>
+  /** (правка 1236) «дописывать описания ассетов в промпт» тем же снимком. */
+  refModHint?: boolean
   /** Sampling steps (default 20). */
   steps?: number
   /** Resolution string — ТОЧНЫЙ номинал (правка 124), e.g. "1280x720", "1920x1080". */
