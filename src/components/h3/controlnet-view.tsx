@@ -199,6 +199,9 @@ export function ControlNetView() {
                 'diffusion',
                 'text_encoder',
                 'vae_video',
+                // (правка 1263) Список проверяет 3D-вес, а не выбранный бэкенд:
+                // при отсутствующем 2D-чекпоинте роуты откатываются на 3D, и
+                // прогон всё равно состоится — блокировать кнопку было бы враньём.
                 ...(params.pipeline === 'full' ? ['upscaler'] : []),
               ]
           setMissingModels(

@@ -175,8 +175,8 @@ export interface RefineParams {
   /** (правка 1057) 3D-апскейлер латента для пластинки в тайловом режиме
    *  (и общий выключатель настройки «Latent Upscaler 3D»). undefined = вкл. */
   latentUpscaler3D?: boolean
-  /** (правка 1262) чем апскейлить латент: '3d' (default) или '2d' — приходит из
-   *  настроек («Оптимизация»), плюс резкость 2D 1–6. */
+  /** (правка 1262) чем апскейлить латент: '2d' (default, правка 1263) или '3d' —
+   *  приходит из настроек («Оптимизация»), плюс резкость 2D 1–6. */
   latentUpscalerBackend?: LatentUpscalerBackend
   latentUpscalerSharpness?: number
   /** MiniMaxLowVRAMAttention (default true). */
@@ -1386,8 +1386,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
  */
 export interface ChunkedRefineParams {
   sourceVideo: string
-  /** (правка 1262) бэкенд латентного апскейлера ('3d' default | '2d') и
-   *  резкость 2D 1–6 — из настроек программы. */
+  /** (правка 1262) бэкенд латентного апскейлера ('2d' default по правке 1263 |
+   *  '3d') и резкость 2D 1–6 — из настроек программы. */
   latentUpscalerBackend?: LatentUpscalerBackend
   latentUpscalerSharpness?: number
   /** (правка 1076) см. RefineParams.lowVram — превью в 256 px вместо 1024. */

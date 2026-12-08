@@ -15,7 +15,7 @@ import { MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template' // (пр�
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 // (правка 1262) бэкенд латентного апскейлера и пределы резкости — из общего модуля
 import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
-import { SHARPNESS_DEFAULT, SHARPNESS_MAX, SHARPNESS_MIN } from '@/lib/comfy/latent-upscaler'
+import { DEFAULT_BACKEND, SHARPNESS_DEFAULT, SHARPNESS_MAX, SHARPNESS_MIN } from '@/lib/comfy/latent-upscaler'
 
 /* ──────────────────────────── Video Gen ──────────────────────────── */
 
@@ -229,11 +229,11 @@ export interface VideoGenState {
    *  растягивание латента (LatentUpscale): быстрее, легче по VRAM, хуже качество. */
   latentUpscaler3D: boolean
   /**
-   * (правка 1262) Чем апскейлить латент между проходами: '3d' (default) —
-   * MinimaxH3LatentUpscaler3D, '2d' — MinimaxH3LatentUpscalerNode2D со своим
-   * чекпоинтом. Меняется ТОЛЬКО в настройках («Оптимизация»): на вкладках
-   * генерации переключателя нет, потому что выбор относится к качеству тракта,
-   * а не к конкретной сцене.
+   * (правка 1262) Чем апскейлить латент между проходами: '2d' (default,
+   * правка 1263) — MinimaxH3LatentUpscalerNode2D со своим чекпоинтом, '3d' —
+   * MinimaxH3LatentUpscaler3D. Меняется ТОЛЬКО в настройках («Оптимизация»): на
+   * вкладках генерации переключателя нет, потому что выбор относится к качеству
+   * тракта, а не к конкретной сцене.
    */
   latentUpscalerBackend: LatentUpscalerBackend
   /** (правка 1262) Резкость 2D-апскейлера, 1–6 (1 = ближе всего к эталону).
@@ -312,8 +312,10 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   boundedTokenChunk: 0, // (правка 1095) 0 = авторазмер по VRAM карты
   autoContextWindows: true, // (правка 1131) длинный клип сам режется на окна
   latentUpscaler3D: true, // (правка 806)
-  // (правка 1262) по умолчанию — прежний 3D-апскейлер; 2D включают в настройках
-  latentUpscalerBackend: '3d' as LatentUpscalerBackend,
+  // (правка 1263) по умолчанию — 2D-апскейлер (DEFAULT_BACKEND); 3D остаётся
+  // в настройках и обязателен в реестре: он fallback когда 2D-весов нет на
+  // диске, и им же повторяются прежние работы (их бэкенд лежит в сайдкаре)
+  latentUpscalerBackend: DEFAULT_BACKEND,
   latentUpscalerSharpness: SHARPNESS_DEFAULT,
   outputFolder: '',
   // (правка 829) «Зациклено» — по умолчанию выкл.
@@ -474,7 +476,10 @@ export const useGenStore = create<GenStoreState>()(
       // latentUpscalerBackend ('3d'|'2d') и latentUpscalerSharpness (1–6).
       // Старый персист получает заводской '3d': поведение прежних установок не
       // меняется, 2D человек включает сам в настройках.
-      version: 16,
+      // (правка 1263) version 17: заводской апскейлер — 2D. Значение '3d' у
+      // кого его не трогали (версия 16 жила только в неопубликованной сборке)
+      // поднимается до 2D; осознанный выбор 3D после включения опции сохраняется.
+      version: 17,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -564,6 +569,16 @@ export const useGenStore = create<GenStoreState>()(
         // не трогали»; всё, что пользователь выбрал сам, остаётся.
         if (oldVersion < 15 && state?.video && state.video.refinerDetail === 0.5) {
           state.video = { ...state.video, refinerDetail: REFINER_LORA_STRENGTH_DEFAULT }
+        }
+        /* (правка 1263) version 17: заводским стал 2D-апскейлер латента. Снимается
+           ТОЛЬКО значение, равное прошлому дефолту ('3d'): версия 16 прожила только
+           в неопубликованной сборке с правкой 1262, поэтому '3d' в персисте может
+           означать лишь «переключатель не трогали». Кто успел выбрать 3D осознанно
+           на более новой версии — остаётся на 3D (миграция однократная).
+           Персисты до 16 поля не имели: там значение подставляет merge из
+           DEFAULT_VIDEO_STATE, а оно уже 2D. */
+        if (oldVersion < 17 && state?.video && state.video.latentUpscalerBackend === '3d') {
+          state.video = { ...state.video, latentUpscalerBackend: DEFAULT_BACKEND }
         }
         return state
       },

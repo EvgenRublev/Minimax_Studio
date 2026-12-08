@@ -118,8 +118,9 @@ export interface ControlNetGenParams {
   vramTotalGb?: number | null
   /** (правка 806) 3D-апскейлер латентов между проходами (default true). */
   latentUpscaler3D?: boolean
-  /** (правка 1262) чем апскейлить латент ('3d' default | '2d') и резкость 2D —
-   *  приходят из настроек программы, отдельного переключателя во вкладке нет. */
+  /** (правка 1262) чем апскейлить латент ('2d' default по правке 1263 | '3d') и
+   *  резкость 2D — приходят из настроек программы, отдельного переключателя
+   *  во вкладке нет. */
   latentUpscalerBackend?: LatentUpscalerBackend
   latentUpscalerSharpness?: number
   /** Sigma variant (pass 2). */

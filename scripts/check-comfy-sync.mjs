@@ -2944,7 +2944,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
   expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
     'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
-  expect(/version: 16,/.test(genStore), 'gen-store: версия стора не поднята до 16 (правка 1262)')
+  expect(/version: 17,/.test(genStore), 'gen-store: версия стора не поднята до 17 (правка 1263)')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -3088,8 +3088,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
 
   const node3d = UP.latentUpscalerNode({ backend: undefined, latent: ['x', 0], width: 1920, height: 1080 })
   const node2d = UP.latentUpscalerNode({ backend: '2d', sharpness: 4, latent: ['x', 0], width: 1920, height: 1080 })
+  // (правка 1263) заводской выбор — 2D, но НЕизвестное/отсутствующее значение
+  // обязано остаться на 3D: его чекпоинт лежит в любой установленной студии,
+  // 2D-вес скачивается отдельно.
+  expect(UP.DEFAULT_BACKEND === '2d',
+    'upscaler: DEFAULT_BACKEND не 2d (правка 1263: апскейлер по умолчанию — 2D)')
+  expect(UP.normalizeLatentUpscalerBackend(undefined) === '3d' && UP.normalizeLatentUpscalerBackend('') === '3d',
+    'upscaler: отсутствующее значение бэкенда обязано давать 3D (его вес есть всегда), а не заводской 2D')
   expect(node3d.class_type === UP.UPSCALER_3D_NODE,
-    'upscaler: выбор по умолчанию обязан остаться 3D (прежние работы студии собраны на нём)')
+    'upscaler: вызов без бэкенда обязан даватть прежний 3D-узел (безопасный путь)')
   expect(node2d.class_type === UP.UPSCALER_2D_NODE,
     'upscaler: backend 2d не даёт класс 2D-ноды')
   expect(node3d.inputs.model_name === UP.UPSCALER_3D_MODEL && node2d.inputs.model_name === UP.UPSCALER_2D_MODEL,
@@ -3123,12 +3130,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(UP.normalizeLatentUpscalerBackend('что угодно') === '3d',
     'upscaler: неизвестное значение бэкенда обязано схлопываться в 3D, иначе в граф уйдёт неизвестный class_type')
 
-  // ── реестр моделей: 2D-чекпоинт опционален и лежит там, где его ищет нода ──
+  // ── реестр моделей: 2D-чекпоинт обязателен и лежит там, где его ищет нода ──
   const reg = read('src/lib/models-config.ts')
-  expect(new RegExp(`id: 'upscaler2d'[\\s\\S]{0,600}latent_upscale_models/${UP.UPSCALER_2D_MODEL}[\\s\\S]{0,400}optional: true`).test(reg),
-    'models-config: 2D-чекпоинт не в реестре (или не помечен optional: true — его начнут качать все)')
+  expect(new RegExp(`id: 'upscaler2d'[\\s\\S]{0,700}latent_upscale_models/${UP.UPSCALER_2D_MODEL}`).test(reg),
+    'models-config: 2D-чекпоинт не в реестре или путь не совпадает с именем, которое подставляет узел')
+  expect(!new RegExp(`id: 'upscaler2d'[\\s\\S]{0,900}optional: true`).test(reg),
+    'models-config: upscaler2d снова помечен optional: true — при заводском 2D «Скачать всё» не тянет нужный вес')
   expect(new RegExp(`id: 'upscaler'[\\s\\S]{0,600}latent_upscale_models/${UP.UPSCALER_3D_MODEL}`).test(reg),
     'models-config: имя 3D-чекпоинта в реестре разошлось с константой узла')
+  expect(!new RegExp(`id: 'upscaler'[\\s\\S]{0,900}optional: true`).test(reg),
+    'models-config: 3D-чекпоинт помечен optional — а он запасной путь и вес прежних работ')
 
   // ── шаблоны: ни один граф не имеет права зашивать узел в обход конструктора ──
   for (const f of ['src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts',
@@ -3151,9 +3162,13 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   const store = read('src/lib/gen-store.ts')
   expect(/latentUpscalerBackend: LatentUpscalerBackend/.test(store) && /latentUpscalerSharpness: number/.test(store),
     'gen-store: поля бэкенда апскейлера и резкости нет в типе стора')
-  expect(/latentUpscalerBackend: '3d' as LatentUpscalerBackend/.test(store) && /latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
-    'gen-store: дефолты апскейлера не заводские (3D + резкость по умолчанию)')
-  expect(/version: 16,/.test(store), 'gen-store: версия персиста не поднята до 16 (правка 1262)')
+  expect(/latentUpscalerBackend: DEFAULT_BACKEND,/.test(store),
+    'gen-store: дефолт бэкенда апскейлера не из общего модуля (правка 1263 — заводской 2D)')
+  expect(/latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
+    'gen-store: дефолт резкости апскейлера не заводской')
+  expect(/version: 17,/.test(store), 'gen-store: версия персиста не поднята до 17 (правка 1263)')
+  expect(/if \(oldVersion < 17 && state\?\.video && state\.video\.latentUpscalerBackend === '3d'\)/.test(store),
+    'gen-store: нет миграции 17 — старый персист с заводским 3D навсегда останется на 3D')
   expect(/result\.video\.latentUpscalerBackend !== '2d' && result\.video\.latentUpscalerBackend !== '3d'/.test(store),
     'gen-store: миграция не чистит неизвестное значение бэкенда — в граф уедет мусор')
   const settings = read('src/components/h3/settings-dialog.tsx')
