@@ -28,12 +28,17 @@
  *
  * Про имена входов (важно при обновлении ноды):
  *  • `mode` и `temporal_chunking` — DynamicCombo: в запросе это имя опции плюс
- *    РАСПАКОВАННЫЕ входы опции (`mode.width`, `mode.height`, `chunk_frames`);
+ *    РАСПАКОВАННЫЕ входы опции, ИМЕНОВАННЫЕ С ПРЕФИКСОМ РОДИТЕЛЯ:
+ *    `mode.width`, `mode.height`, `temporal_chunking.chunk_frames`. Голым
+ *    `chunk_frames` отправлять нельзя: ядро разворачивает DynamicCombo через
+ *    `parse_class_inputs`/`finalize_prefix` (comfy_api/latest/_io.py) и на
+ *    голым имя отвечает HTTP 400 required_input_missing;
  *  • у 3D-узла время-чанкинг — булевы `enable_temporal_chunking` (и устаревшее
  *    `enable_chunking`, которое новые версии игнорируют: отправляем оба имени,
  *    чтобы воркфлоу жил с любой версией ноды);
  *  • у 2D-узла — `temporal_chunking: 'chunked' | 'single pass'`, опций у
- *    'single pass' нет, поэтому `chunk_frames` при нём не отправляем;
+ *    'single pass' нет, поэтому `temporal_chunking.chunk_frames` при нём не
+ *    отправляем;
  *  • лишний вход ComfyUI не ломает, недостающий — ломает.
  */
 
@@ -124,8 +129,14 @@ export function latentUpscalerNode(o: {
         // обучен; старые веса без канала просто игнорируют вход
         sharpness: clampSharpness(o.sharpness),
         align,
+        // Динамические входы ядро разворачивает ПЛОСКИМИ именами с префиксом
+        // родителя (comfy_api/latest/_io.py: parse_class_inputs + finalize_prefix),
+        // поэтому «чанковые» опции обязаны идти как `temporal_chunking.chunk_frames`,
+        // а не голым `chunk_frames`. Голым именем ComfyUI отвечает
+        // HTTP 400 required_input_missing («chunk_frames») — ровно то, что
+        // поймал живой прогон правки 1262 на целевой сборке.
         temporal_chunking: 'chunked',
-        chunk_frames: UPSCALER_2D_CHUNK_FRAMES,
+        'temporal_chunking.chunk_frames': UPSCALER_2D_CHUNK_FRAMES,
         force_unload: true,
         device,
         precision,

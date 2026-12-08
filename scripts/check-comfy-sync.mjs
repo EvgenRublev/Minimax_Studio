@@ -3062,16 +3062,56 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/_LATENT_UPSCALE_FOLDER = "latent_upscale_models"/.test(py2d),
     'upscaler: 2D-нода читает веса не из latent_upscale_models/ — путь реестра моделей неверен')
 
-  // ── разбор схемы входов 2D-ноды ──
+  // ── разбор СХЕМЫ входов 2D-ноды ──
+  // Важно: входы внутри DynamicCombo.Option ядро разворачивает плоскими именами
+  // С ПРЕФИКСОМ РОДИТЕЛЯ (`mode.width`, `temporal_chunking.chunk_frames`) —
+  // comfy_api/latest/_io.py: parse_class_inputs + finalize_prefix. Голый
+  // `chunk_frames` для этой ноды не существует: ComfyUI отвечает
+  // HTTP 400 required_input_missing. Именно это поймал живой прогон на сборке
+  // правки 1262, поэтому разбор различает верхние входы и опции комбо и требует
+  // от графа префикс.
   const start2d = py2d.search(new RegExp(`^class ${UP.UPSCALER_2D_NODE}\\b`, 'm'))
   const block2d = py2d.slice(start2d)
-  const topInputs = [...new Set([...block2d.matchAll(/io\.[A-Za-z]+(?:\([^)]*\))?\.Input\(\s*"([a-z_0-9]+)"/g)].map((m) => m[1]))]
-  const subInputs = [...new Set([...block2d.matchAll(/io\.Int\.Input\("([a-z_]+)"|io\.Float\.Input\("([a-z_]+)"/g)]
-    .map((m) => m[1] || m[2]))]
+  const schemaStart = block2d.indexOf('io.Schema(')
+  const schemaSrc = block2d.slice(schemaStart, block2d.indexOf('def execute', schemaStart))
+  const topInputs = []
+  const comboOptions = {}
+  {
+    // id входа может стоять на следующей строке после `io.X.Input(` — поэтому
+    // разбор идёт по позициям матчей и по балансу скобок, а не по строкам.
+    const found = [...schemaSrc.matchAll(/io\.[A-Za-z]+(?:\([^)]*\))?\.Input\(\s*"([a-z_0-9]+)"/g)]
+      .map((m) => ({ name: m[1], idx: m.index, combo: /^io\.DynamicCombo\.Input\(/.test(m[0]) }))
+    const bodyEnd = (idx) => {
+      let i = schemaSrc.indexOf('(', idx)
+      let depth = 0
+      for (; i < schemaSrc.length; i += 1) {
+        const c = schemaSrc[i]
+        if (c === '(' || c === '[' || c === '{') depth += 1
+        else if (c === ')' || c === ']' || c === '}') {
+          depth -= 1
+          if (depth === 0) return i
+        }
+      }
+      return schemaSrc.length
+    }
+    const combos = found.filter((f) => f.combo)
+      .map((c) => ({ name: c.name, start: c.idx, end: bodyEnd(c.idx) }))
+    const owner = (idx) => combos.find((c) => idx > c.start && idx < c.end)
+    for (const f of found) {
+      const c = owner(f.idx)
+      if (!c) topInputs.push(f.name)
+    }
+    for (const c of combos) {
+      comboOptions[c.name] = found.filter((f) => f.idx > c.start && f.idx < c.end).map((f) => f.name)
+    }
+  }
   expect(topInputs.length >= 9,
-    `upscaler: у 2D-ноды разобрано входов ${topInputs.length} (ожидалось >= 9) — разбор схемы сломался`)
+    `upscaler: у 2D-ноды разобрано верхних входов ${topInputs.length} (ожидалось >= 9) — разбор схемы сломался`)
   expect(topInputs.includes('sharpness') && topInputs.includes('temporal_chunking'),
     'upscaler: у 2D-ноды не найдены sharpness / temporal_chunking')
+  expect((comboOptions.temporal_chunking || []).includes('chunk_frames')
+    && (comboOptions.mode || []).includes('width') && (comboOptions.mode || []).includes('height'),
+    `upscaler: опции DynamicCombo не разобраны (mode: ${(comboOptions.mode || []).join(',')}; temporal_chunking: ${(comboOptions.temporal_chunking || []).join(',')})`)
   const shDef = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[1])
   const shMin = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[2])
   const shMax = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[3])
@@ -3105,23 +3145,36 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(node3d.inputs.enable_chunking === true && node3d.inputs.enable_temporal_chunking === true
     && node3d.inputs.force_unload === true,
     'upscaler: 3D-узел обязан слать и enable_chunking, и enable_temporal_chunking (воркфлоу живёт с любой версией ноды)')
-  expect(!('sharpness' in node3d.inputs) && !('chunk_frames' in node3d.inputs),
+  expect(!('sharpness' in node3d.inputs) && !('temporal_chunking' in node3d.inputs)
+    && !('temporal_chunking.chunk_frames' in node3d.inputs),
     'upscaler: в 3D-узел ушли входы 2D-ноды — у неё их нет')
   // 2D: обязательные входы + резкость внутри пределов
   for (const k of required) {
     expect(k in node2d.inputs, `upscaler: 2D-узел не пишет обязательный вход ноды ${k} → HTTP 400 required input is missing`)
   }
+  const allowedKeys = new Set(topInputs)
+  for (const [combo, opts] of Object.entries(comboOptions)) {
+    for (const o of opts) allowedKeys.add(`${combo}.${o}`)
+  }
   for (const k of Object.keys(node2d.inputs)) {
-    if (topInputs.includes(k)) continue
-    const dyn = k.match(/^(mode|temporal_chunking)\.([a-z_]+)$/)
-    expect(dyn && subInputs.includes(dyn[2]),
-      `upscaler: 2D-узел пишет вход ${k}, которого нет в схеме ноды — ComfyUI отвергнет граф`)
+    expect(allowedKeys.has(k),
+      `upscaler: 2D-узел пишет вход ${k}, которого нет в схеме ноды — ComfyUI отвергнет граф (опции DynamicCombo шлются как «комбо.опция»)`
+    )
+  }
+  // Отдельно и прямо: опцию DynamicCombo нельзя слать голым именем. Это и есть
+  // регресс правки 1262 (HTTP 400 required_input_missing «chunk_frames»).
+  for (const [combo, opts] of Object.entries(comboOptions)) {
+    for (const o of opts) {
+      expect(!(o in node2d.inputs),
+        `upscaler: вход ${o} отправлен без префикса комбо ${combo}. — ядро такого имени не знает, нужен ключ "${combo}.${o}"`)
+    }
   }
   expect(node2d.inputs.mode === 'target dimensions' && node2d.inputs['mode.width'] === 1920
     && node2d.inputs['mode.height'] === 1080,
     'upscaler: 2D-узел обязан апскейлить к целевым ПИКСЕЛЬНЫМ размерам (mode.width/height, не латентные единицы)')
-  expect(node2d.inputs.temporal_chunking === 'chunked' && node2d.inputs.chunk_frames === UP.UPSCALER_2D_CHUNK_FRAMES,
-    'upscaler: 2D-узел не включает время-чанкинг — на длинных клипах модель заберёт всю VRAM')
+  expect(node2d.inputs.temporal_chunking === 'chunked'
+    && node2d.inputs['temporal_chunking.chunk_frames'] === UP.UPSCALER_2D_CHUNK_FRAMES,
+    'upscaler: 2D-узел не включает время-чанкинг (`temporal_chunking: chunked` + `temporal_chunking.chunk_frames`) — на длинных клипах модель заберёт всю VRAM')
   for (const [bad, good] of [[0, 1], [7, 6], [4.4, 4], ['abc', UP.SHARPNESS_DEFAULT], [undefined, UP.SHARPNESS_DEFAULT]]) {
     const v = UP.clampSharpness(bad)
     expect(v === good, `upscaler: clampSharpness(${String(bad)}) = ${v}, ожидалось ${good}`)
