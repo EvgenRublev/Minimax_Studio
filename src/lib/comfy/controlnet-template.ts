@@ -1,5 +1,7 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format'
 import { buildMiniMaxH3Workflow, selectResolution, type MiniMaxH3Params } from './minimax-h3-template'
+// (правка 1262) тип бэкенда латентного апскейлера (настройка программы)
+import type { LatentUpscalerBackend } from './latent-upscaler'
 
 /**
  * ControlNet вкладка — препроцессинг (depth/canny) + стандартный
@@ -116,6 +118,10 @@ export interface ControlNetGenParams {
   vramTotalGb?: number | null
   /** (правка 806) 3D-апскейлер латентов между проходами (default true). */
   latentUpscaler3D?: boolean
+  /** (правка 1262) чем апскейлить латент ('3d' default | '2d') и резкость 2D —
+   *  приходят из настроек программы, отдельного переключателя во вкладке нет. */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  latentUpscalerSharpness?: number
   /** Sigma variant (pass 2). */
   sigmaVariant?: string
   /** Pass 1 sampler. */
@@ -521,6 +527,9 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     boundedTokenChunk: p.boundedTokenChunk,
     vramTotalGb: p.vramTotalGb,
     latentUpscaler3D: p.latentUpscaler3D, // (правка 806)
+    // (правка 1262) бэкенд апскейлера и резкость — в стандартный H3-граф
+    latentUpscalerBackend: p.latentUpscalerBackend,
+    latentUpscalerSharpness: p.latentUpscalerSharpness,
     sigmaVariant: p.sigmaVariant,
     pass1Sampler: p.pass1Sampler,
     pass1Scheduler: p.pass1Scheduler,

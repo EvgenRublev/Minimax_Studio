@@ -5,6 +5,7 @@ import path from 'path'
 import { submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
+import { modelExists } from '@/lib/model-downloader' // (правка 1262) проверка чекпоинта 2D-апскейлера
 import { sanitizeFolderPath } from '@/lib/gallery-folders'
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import {
@@ -21,6 +22,8 @@ import { compressRefVideo480 } from '@/lib/ref-video-compress'
 import { getVideoFormatSettings } from '@/lib/video-format-server'
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { videoSamplerStages, MIN_FIRST_PASS_STEPS, h3TransientGB, type MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
+// (правка 1262) бэкенд латентного апскейлера и резкость — из настроек программы
+import { clampSharpness, normalizeLatentUpscalerBackend, type LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
 import { st } from '@/lib/i18n/server'
 
@@ -102,6 +105,8 @@ export async function POST(req: NextRequest) {
       chunkFFChunks?: number
       chunkFFThreshold?: number
       latentUpscaler3D?: boolean // (правка 806)
+      latentUpscalerBackend?: LatentUpscalerBackend // (правка 1262)
+      latentUpscalerSharpness?: number // (правка 1262)
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
       /** (правка 1095) head_chunks LowVRAM Attention и token_chunk bounded
@@ -149,6 +154,16 @@ export async function POST(req: NextRequest) {
       return base ? `${base} ${loraSuffix}` : loraSuffix
     }
 
+    /* (правка 1262) 2D-апскейлер выбирают в настройках, а его чекпоинт
+       опциональный (364 МБ). Без файла узел падал бы в середине прогона
+       ошибкой ComfyUI — возвращаемся на 3D, он есть в любой установке.
+       Правим ДО cnCommonMeta и ДО buildControlNetWorkflow: и сайдкар, и граф
+       обязаны показать фактический тракт. */
+    if (body.latentUpscalerBackend === '2d' && !modelExists('upscaler2d')) {
+      console.warn('[controlnet] 2D-апскейлер выбран, но чекпоинт «Latent Upscaler 2D» не найден — апскейлим 3D')
+      body.latentUpscalerBackend = '3d'
+    }
+
     const controlType: ControlNetType = body.controlType === 'canny' ? 'canny' : (body.controlType === 'direct' ? 'direct' : (body.controlType === 'pose' ? 'pose' : 'depth')) // (правка 512)
     const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
 
@@ -188,6 +203,10 @@ export async function POST(req: NextRequest) {
       low_vram_attention: body.lowVramAttention !== false,
       chunk_feed_forward: body.chunkFeedForward !== false,
       latent_upscaler_3d: body.latentUpscaler3D !== false, // (правка 806)
+      // (правка 1262) чем апскейлили и с какой резкостью — пишет тот же закон,
+      // что у генерации и у шаблона
+      latent_upscaler_backend: normalizeLatentUpscalerBackend(body.latentUpscalerBackend),
+      latent_upscaler_sharpness: clampSharpness(body.latentUpscalerSharpness),
       ...(body.chunkFeedForward !== false && {
         chunk_ff_chunks: body.chunkFFChunks ?? 2,
         chunk_ff_threshold: body.chunkFFThreshold ?? 4096,
@@ -342,6 +361,9 @@ export async function POST(req: NextRequest) {
           vramTotalGb: cnVramGb,
           boundedAttention: boundedFor(size.genW, size.genH, probe.frames), // (правки 1089, 1092, 1095)
           latentUpscaler3D: body.latentUpscaler3D, // (правка 806)
+          // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+          latentUpscalerBackend: body.latentUpscalerBackend,
+          latentUpscalerSharpness: body.latentUpscalerSharpness,
         })
         // Стадии прогресса — как у стандартного ref-воркфлоу
         const stdParams: MiniMaxH3Params = {

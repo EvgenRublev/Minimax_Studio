@@ -16,6 +16,8 @@ import { usePhotoStore, PHOTO_SIGMA_VARIANTS, type PhotoSettings } from './photo
 import { normalizeMetaMods, useRefModSelection } from './refmod-selection-store'
 import { FALLBACK_H3_PRESETS, collectResolutionValues } from '@/components/h3/video-shared'
 import { MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template'
+// (правка 1262) бэкенд латентного апскейлера из сайдкара → в стор настроек
+import { clampSharpness, normalizeLatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 import { t } from '@/lib/i18n' // (правка 955) // (правка 890)
 
 /** (правка 124) Все номиналы пресетов — чтобы «Повторить» вернул режим
@@ -91,6 +93,9 @@ interface MetaJson {
   low_vram_attention?: boolean
   chunk_feed_forward?: boolean
   latent_upscaler_3d?: boolean // (правка 806)
+  /** (правка 1262) чем апскейлили латент ('3d'|'2d') и резкость 2D 1–6. */
+  latent_upscaler_backend?: string
+  latent_upscaler_sharpness?: number
   chunk_ff_chunks?: number
   chunk_ff_threshold?: number
   /** (правка 1095) размеры кусков attention-цепочки: head_chunks и token_chunk
@@ -416,6 +421,15 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     }
     if (typeof params.latent_upscaler_3d === 'boolean') {
       patch.latentUpscaler3D = params.latent_upscaler_3d // (правка 806)
+    }
+    /* (правка 1262) бэкенд апскейлера и резкость: повтор обязан собрать тот же
+       тракт, что и оригинал. Старые сайдкары полей не имеют — там остаётся
+       текущий выбор пользователя (дефолт студии — 3D, как и в тех работах). */
+    if (params.latent_upscaler_backend === '2d' || params.latent_upscaler_backend === '3d') {
+      patch.latentUpscalerBackend = normalizeLatentUpscalerBackend(params.latent_upscaler_backend)
+    }
+    if (typeof params.latent_upscaler_sharpness === 'number') {
+      patch.latentUpscalerSharpness = clampSharpness(params.latent_upscaler_sharpness)
     }
     if (typeof params.chunk_ff_chunks === 'number') {
       patch.chunkFFChunks = params.chunk_ff_chunks

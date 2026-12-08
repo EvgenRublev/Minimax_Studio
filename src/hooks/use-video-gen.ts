@@ -21,6 +21,9 @@ import { refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-sto
 // (правка 1206) поля ассетов в сайдкаре собирает одна функция — её же зовёт
 // серверный писатель меты (pending-meta), иначе наборы полей расходилились
 import { metaAppliedRefMods } from '@/lib/meta-refmods'
+// (правка 1262) латентный апскейлер: выбор бэкенда (3D/2D) и резкости — из
+// настроек программы; нормализация общая, чтобы сайдкар и граф писали одно
+import { clampSharpness, normalizeLatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 
 /** (правка 158) flf: вычисляем номинал из пресета + размеров кадра —
  *  ТОЖЕ формула, что и на сервере (body.targetDimensions в route.ts).
@@ -1405,6 +1408,9 @@ export function useVideoGen() {
           // если прогноз пика VRAM выше бюджета карты.
           autoContextWindows: params.autoContextWindows !== false,
           latentUpscaler3D: params.latentUpscaler3D !== false, // (правка 806)
+          // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+          latentUpscalerBackend: normalizeLatentUpscalerBackend(params.latentUpscalerBackend),
+          latentUpscalerSharpness: clampSharpness(params.latentUpscalerSharpness),
           // (правка 829) «Зациклено»: только не в extend. Шаблон патчит модель
           // (MiniMaxStudioLoop) и декодирует через MiniMaxStudioLoopDecode.
           loop: genMode !== 'extend' && params.loop === true ? true : undefined,
@@ -1656,6 +1662,10 @@ export function useVideoGen() {
           bounded_token_chunk: params.boundedTokenChunk ?? 0,
           auto_context_windows: params.autoContextWindows !== false, // (правка 1131)
           latent_upscaler_3d: params.latentUpscaler3D !== false, // (правка 806)
+          // (правка 1262) чем апскейлили латент и с какой резкостью — чтобы
+          // «Повторить» и перегенерация с Доски собрали ТОТ ЖЕ тракт
+          latent_upscaler_backend: normalizeLatentUpscalerBackend(params.latentUpscalerBackend),
+          latent_upscaler_sharpness: clampSharpness(params.latentUpscalerSharpness),
           ...(params.chunkFeedForward !== false
             ? {
                 chunk_ff_chunks: params.chunkFFChunks ?? 2,

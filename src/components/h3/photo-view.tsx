@@ -435,6 +435,11 @@ export function PhotoView() {
         // двухпроходная цепочка (черновик на малой канве → 3D-апскейл латента
         // → проход детализации).
         pipeline: 'full',
+        // (правка 1262) цепочка та же, что в «Генерации» (черновик → апскейл
+        // латента → детализация), поэтому версия апскейлера берётся из
+        // настроек: у картинок своего переключателя нет
+        latentUpscalerBackend: useGenStore.getState().video.latentUpscalerBackend,
+        latentUpscalerSharpness: useGenStore.getState().video.latentUpscalerSharpness,
         firstSamplerSteps: s.firstSteps,
         firstSamplerTotalSteps: s.firstSteps,
         sigmaVariant: s.sigmaVariant,

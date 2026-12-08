@@ -69,6 +69,11 @@ export interface SidecarMeta {
   chunk_ff_chunks?: number
   chunk_ff_threshold?: number
   latent_upscaler_3d?: boolean
+  /** (правка 1262) чем апскейлили латент ('3d'|'2d') и резкость 2D 1–6.
+   *  Модуль без value-импортов (его исполняет гейт), поэтому нормализация
+   *  локальная и повторяет `latent-upscaler.ts` один в один. */
+  latent_upscaler_backend?: string
+  latent_upscaler_sharpness?: number
   low_vram_head_chunks?: number
   bounded_token_chunk?: number
   bounded_attention_mode?: string
@@ -76,6 +81,19 @@ export interface SidecarMeta {
   refiner_detail?: number
   output_subfolder?: string
   [key: string]: unknown
+}
+
+/* (правка 1262) нормализаторы бэкенда апскейлера и резкости — тот же закон,
+   что в src/lib/comfy/latent-upscaler.ts. Модуль намеренно без value-импортов
+   (его исполняет scripts/check-comfy-sync.mjs), поэтому закон повторяем здесь,
+   а гейт сверяет обе копии. */
+function normalizeBackend(v: unknown): '3d' | '2d' {
+  return v === '2d' ? '2d' : '3d'
+}
+function normalizeSharpness(v: unknown): number {
+  const n = Number(v)
+  if (!Number.isFinite(n)) return 1
+  return Math.min(6, Math.max(1, Math.round(n)))
 }
 
 export interface RegenMapOptions {
@@ -213,6 +231,10 @@ export function mapSidecarToRegenParams(
     chunkFFChunks: m.chunk_ff_chunks,
     chunkFFThreshold: m.chunk_ff_threshold,
     latentUpscaler3D: m.latent_upscaler_3d !== false,
+    // (правка 1262) повторяем тем же апскейлером, что и в оригинале: иначе
+    // «Перегенерировать» молча соберёт другую картинку
+    latentUpscalerBackend: normalizeBackend(m.latent_upscaler_backend),
+    latentUpscalerSharpness: normalizeSharpness(m.latent_upscaler_sharpness),
     lowVramHeadChunks: typeof m.low_vram_head_chunks === 'number' ? m.low_vram_head_chunks : 0,
     boundedTokenChunk: typeof m.bounded_token_chunk === 'number' ? m.bounded_token_chunk : 0,
     boundedAttention: m.bounded_attention_mode === 'on' || m.bounded_attention_mode === 'off'

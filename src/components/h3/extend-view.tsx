@@ -650,6 +650,9 @@ export function ExtendView() {
       chunkFFThreshold: v.chunkFFThreshold,
       boundedAttention: v.boundedAttention, // (правка 1089)
       latentUpscaler3D: v.latentUpscaler3D, // (правка 806)
+      // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+      latentUpscalerBackend: v.latentUpscalerBackend,
+      latentUpscalerSharpness: v.latentUpscalerSharpness,
       outputSubfolder: outputFolder, // (правка 997) вручную выбранная папка
       })
     } catch {

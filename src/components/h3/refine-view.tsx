@@ -465,6 +465,9 @@ export function RefineView() {
       chunkSeconds: parseInt(chunkSec, 10),
       // (правка 1057) 3D-апскейлер для пластинки тайлового тракта — общая настройка
       latentUpscaler3D: useGenStore.getState().video.latentUpscaler3D,
+      // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+      latentUpscalerBackend: useGenStore.getState().video.latentUpscalerBackend,
+      latentUpscalerSharpness: useGenStore.getState().video.latentUpscalerSharpness,
       refImageSize: refDetail, // (правка 276)
       // (правка 968) оптимизации памяти — из общих настроек, как в Generate
       lowVramAttention: useGenStore.getState().video.lowVramAttention,

@@ -13,6 +13,9 @@ import type { CropRect } from '@/lib/crop' // (правка 908)
 import { createMirrorStorage } from '@/lib/settings-storage' // (правка 804)
 import { MIN_FIRST_PASS_STEPS } from '@/lib/comfy/minimax-h3-template' // (правка 890)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
+// (правка 1262) бэкенд латентного апскейлера и пределы резкости — из общего модуля
+import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
+import { SHARPNESS_DEFAULT, SHARPNESS_MAX, SHARPNESS_MIN } from '@/lib/comfy/latent-upscaler'
 
 /* ──────────────────────────── Video Gen ──────────────────────────── */
 
@@ -225,6 +228,17 @@ export interface VideoGenState {
    *  true (default) — обученный 3D-апскейлер латентов; false — простое
    *  растягивание латента (LatentUpscale): быстрее, легче по VRAM, хуже качество. */
   latentUpscaler3D: boolean
+  /**
+   * (правка 1262) Чем апскейлить латент между проходами: '3d' (default) —
+   * MinimaxH3LatentUpscaler3D, '2d' — MinimaxH3LatentUpscalerNode2D со своим
+   * чекпоинтом. Меняется ТОЛЬКО в настройках («Оптимизация»): на вкладках
+   * генерации переключателя нет, потому что выбор относится к качеству тракта,
+   * а не к конкретной сцене.
+   */
+  latentUpscalerBackend: LatentUpscalerBackend
+  /** (правка 1262) Резкость 2D-апскейлера, 1–6 (1 = ближе всего к эталону).
+   *  У 3D такой ручки нет — поле действует только при backend '2d'. */
+  latentUpscalerSharpness: number
   /** (правка 91) Активная папка галереи: '' = общая, иначе имя подпапки output.
    *  Вкладка «Генерация» фильтрует галерею по ней и складывает новые видео в неё. */
   outputFolder: string
@@ -298,6 +312,9 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   boundedTokenChunk: 0, // (правка 1095) 0 = авторазмер по VRAM карты
   autoContextWindows: true, // (правка 1131) длинный клип сам режется на окна
   latentUpscaler3D: true, // (правка 806)
+  // (правка 1262) по умолчанию — прежний 3D-апскейлер; 2D включают в настройках
+  latentUpscalerBackend: '3d' as LatentUpscalerBackend,
+  latentUpscalerSharpness: SHARPNESS_DEFAULT,
   outputFolder: '',
   // (правка 829) «Зациклено» — по умолчанию выкл.
   loop: false,
@@ -453,7 +470,11 @@ export const useGenStore = create<GenStoreState>()(
       // больше не легла в каждый двухпроходной прогон молча, её включают
       // ползунком. Сбрасываем ТОЛЬКО значение, равное прошлому дефолту (0.5),
       // — осознанные 0.1…2.0 и явный 0 остаются как есть.
-      version: 15,
+      // (правка 1262) version 16: появились поля латентного апскейлера —
+      // latentUpscalerBackend ('3d'|'2d') и latentUpscalerSharpness (1–6).
+      // Старый персист получает заводской '3d': поведение прежних установок не
+      // меняется, 2D человек включает сам в настройках.
+      version: 16,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -656,6 +677,20 @@ export const useGenStore = create<GenStoreState>()(
           }
           if (typeof result.video.latentUpscaler3D !== 'boolean') {
             result.video.latentUpscaler3D = DEFAULT_VIDEO_STATE.latentUpscaler3D
+          }
+          /* (правка 1262) бэкенд латентного апскейлера и резкость: старых
+             персистов поля не имели — остаётся прежний 3D. Значение вне
+             списка (ручная правка, кривое зеркало настроек) тоже сводим к 3D,
+             иначе в граф уйдёт неизвестный class_type. */
+          if (result.video.latentUpscalerBackend !== '2d' && result.video.latentUpscalerBackend !== '3d') {
+            result.video.latentUpscalerBackend = DEFAULT_VIDEO_STATE.latentUpscalerBackend
+          }
+          if (typeof result.video.latentUpscalerSharpness !== 'number'
+            || !Number.isFinite(result.video.latentUpscalerSharpness)) {
+            result.video.latentUpscalerSharpness = DEFAULT_VIDEO_STATE.latentUpscalerSharpness
+          } else {
+            result.video.latentUpscalerSharpness = Math.min(
+              SHARPNESS_MAX, Math.max(SHARPNESS_MIN, Math.round(result.video.latentUpscalerSharpness)))
           }
           // (правка 829) Регидрация старых снимков без полей цикла.
           if (typeof result.video.loop !== 'boolean') {

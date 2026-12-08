@@ -18,6 +18,8 @@ import { getVideoFormatSettings } from '@/lib/video-format-server' // (прав�
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists } from '@/lib/model-downloader'
+// (правка 1262) бэкенд латентного апскейлера и резкость 2D — из настроек
+import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 // (правка 1058) Ручки тайлового режима Tessera: климпы/дефолты — и для
 // воркфлоу, и для сайдкара (по мете видно, с какими настройками считали).
 import { resolveTesseraTiles, type TesseraTileParams } from '@/lib/comfy/tessera-params'
@@ -220,6 +222,9 @@ export async function POST(req: NextRequest) {
       tesseraParams?: Partial<TesseraTileParams>
       /** (правка 1057) 3D-апскейлер для пластинки в тайловом тракте. */
       latentUpscaler3D?: boolean
+      /** (правка 1262) бэкенд латентного апскейлера ('3d'|'2d') и резкость 2D. */
+      latentUpscalerBackend?: LatentUpscalerBackend
+      latentUpscalerSharpness?: number
       /** (правка 265) Имя файла, уже лежащего в ComfyUI input/ (файл с диска,
           загруженный через /api/comfy/upload). Источником считается этот файл,
           а не копия из output. */
@@ -378,6 +383,15 @@ export async function POST(req: NextRequest) {
     const loraParams = {
       ...(customLoras ? { customLoras } : {}),
       ...(loraSuffix ? { promptSuffix: loraSuffix } : {}),
+    }
+
+    /* (правка 1262) 2D-апскейлер включается в настройках, но его чекпоинт
+       опциональный. Без файла узел падал бы на середине прогона ошибкой
+       ComfyUI — возвращаемся на 3D, он есть в любой установленной студии.
+       Правка ДО записи меты: сайдкар обязан показать фактический тракт. */
+    if (body.latentUpscalerBackend === '2d' && !modelExists('upscaler2d')) {
+      console.warn('[refine] 2D-апскейлер выбран, но чекпоинт «Latent Upscaler 2D» не найден — апскейлим 3D')
+      body.latentUpscalerBackend = '3d'
     }
 
     // (правка 317) Режим размера референсов: валидация, дефолт 'max'
@@ -677,6 +691,9 @@ export async function POST(req: NextRequest) {
           tessera: body.tessera === true,
           ...tesseraRequest, // (правка 1058) ручки тайлового режима
           latentUpscaler3D: body.latentUpscaler3D !== false,
+          // (правка 1262) бэкенд апскейлера и резкость — из настроек
+          latentUpscalerBackend: body.latentUpscalerBackend,
+          latentUpscalerSharpness: body.latentUpscalerSharpness,
           sourceWidth: srcW,
           sourceHeight: srcH,
           targetShortSide: target,
@@ -1067,6 +1084,9 @@ export async function POST(req: NextRequest) {
         tessera: body.tessera === true,
         ...tesseraRequest, // (правка 1058) ручки тайлового режима
         latentUpscaler3D: body.latentUpscaler3D !== false,
+        // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+        latentUpscalerBackend: body.latentUpscalerBackend,
+        latentUpscalerSharpness: body.latentUpscalerSharpness,
         // (правка 376) lossless-ветка: первозданный латент генерации;
         // (правка 382) размеры = канва латента (геометрия всей ветки от неё)
         ...(sourceLatent && { sourceLatent, sourceFrames: probe.frames }),

@@ -1,0 +1,12 @@
+Partial OVERRIDE of https://github.com/LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler
+pin: f34cadb19f10fee7e36091b690cac39b4eb40573 (HEAD main на 10.11.2026, тегов/релизов у репозитория нет)
+
+Это НЕ пакет, а только изменённые файлы: syncStudioNodes() копирует их ПОСЛЕГО
+файлов, скачанных установщиком (install/nodes.json), и перекрывает их. Здесь
+лежит один файл — nodes/minimax_h3_latent_upscaler_2d.py (правка 1262, новый
+2D-чекпоинт minimax_h3_latent_upscaler_2d_conv_v1 + ступени резкости 1–6).
+
+__init__.py (и пакета, и nodes/) сюда НЕ кладётся намеренно: он берётся из
+архива пина. Положить его сюда — значит перезатереть регистрацию нод у
+пользователя, если upstream поменяет список нод позже, а пин мы не поднимем.
+Файлы пакета сверяются гейтом scripts/check-comfy-sync.mjs (блок 13и).

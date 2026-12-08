@@ -6,6 +6,8 @@ import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
 import { insertRefMods, type RefModSelection } from './refmod-graph'
 // (правка 1164) Тиры разрешений и границы по VRAM — общий справочник API и UI.
 import { FREE_MAX_MP_4K } from './resolution-tiers'
+// (правка 1262) форма узла латентного апскейлера (3D/2D) — одна на все графы
+import { latentUpscalerNode, latentUpscalerTitle, type LatentUpscalerBackend } from './latent-upscaler'
 /**
  * MiniMax H3 Reference-to-Video — Two-Pass Latent Upscaler workflow.
  *
@@ -365,6 +367,12 @@ export interface MiniMaxH3Params {
    *  false — простое растягивание латента (core LatentUpscale) вместо обученного
    *  3D-апскейлера: быстрее и без загрузки модели в VRAM, но качество хуже. */
   latentUpscaler3D?: boolean
+  /** (правка 1262) Чем апскейлить латент: '3d' (default) или '2d'. Приходит из
+   *  настроек («Оптимизация»), на вкладках генерации переключателя нет. */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  /** (правка 1262) Резкость 2D-апскейлера 1–6 (1 = ближе к эталону). У 3D
+   *  такой ручки нет, поле игнорируется при backend '3d'. */
+  latentUpscalerSharpness?: number
 
   /* ── Video references (max 3) ── */
   /** Video filenames in ComfyUI input/. Each produces IMAGE frames for ref_video_N. */
@@ -1989,25 +1997,18 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
           class_type: 'LatentUpscale',
           _meta: { title: `Растяжка латента → ${final.genW}×${final.genH}` },
         } : {
-          inputs: {
-            model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-            mode: 'target dimensions',
-            'mode.width': final.genW,
-            'mode.height': final.genH,
-            align: 32,
-            // enable_chunking — вход старых версий ноды; новые версии (pinned
-            // 40316cf) переименовали его в enable_temporal_chunking и добавили
-            // обязательный force_unload. ComfyUI игнорирует лишние входы, поэтому
-            // отправляем оба имени — воркфлоу работает с любой версией ноды.
-            enable_chunking: true, // (правка 68) было false — по запросу юзера
-            enable_temporal_chunking: true,
-            force_unload: true,
-            device: 'cuda',
-            precision: 'fp16',
+          /* (правка 1262) форма узла — из общего конструктора: в «Настройках»
+             можно переключить апскейлер на 2D-версию (MinimaxH3LatentUpscalerNode2D,
+             свой чекпоинт, ручка резкости). Дефолт — прежний 3D. */
+          ...latentUpscalerNode({
+            backend: p.latentUpscalerBackend,
+            sharpness: p.latentUpscalerSharpness,
             latent: ['46:35', 0],
-          },
-          class_type: 'MinimaxH3LatentUpscaler3D',
-          _meta: { title: `Latent Upscaler (3D) → ${final.genW}×${final.genH}` },
+            width: final.genW,
+            height: final.genH,
+            align: 32,
+          }),
+          _meta: { title: latentUpscalerTitle(p.latentUpscalerBackend, final.genW, final.genH) },
         },
       }),
       // Re-combine upscaled video + audio latent
@@ -3427,22 +3428,18 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
             class_type: 'LatentUpscale',
             _meta: { title: `Растяжка клипа ${i + 1} → ${final.genW}×${final.genH}` },
           } : {
-            inputs: {
-              model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-              mode: 'target dimensions',
-              'mode.width': final.genW,
-              'mode.height': final.genH,
+            // (правка 1262) форма узла — из общего конструктора, как в основной
+            // цепочке: апскейлер переключается в настройках («Оптимизация»)
+            ...latentUpscalerNode({
+              backend: p.latentUpscalerBackend,
+              sharpness: p.latentUpscalerSharpness,
+              latent: [`ext_ssep_${i}`, 0],
+              width: final.genW,
+              height: final.genH,
               // align 16 достаточно: цель (канва final) кратна 32 (правка
               // 431) — выход апскейлера получает чётный латент
               align: 16,
-              enable_chunking: true,
-              enable_temporal_chunking: true,
-              force_unload: true,
-              device: 'cuda',
-              precision: 'fp16',
-              latent: [`ext_ssep_${i}`, 0],
-            },
-            class_type: 'MinimaxH3LatentUpscaler3D',
+            }),
             _meta: { title: `Апскейл клип ${i + 1} → ${final.genW}×${final.genH}` },
           }
           if (useOld) Object.assign(nodes, {

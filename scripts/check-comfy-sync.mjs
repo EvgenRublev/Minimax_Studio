@@ -98,7 +98,20 @@ expect(existsSync(cnDir), 'есть папка «custom nodes»')
 if (existsSync(cnDir)) {
   const dirs = readdirSync(cnDir).filter((n) => statSync(join(cnDir, n)).isDirectory())
   expect(dirs.length > 0, 'в «custom nodes» есть хотя бы одна нода')
+  // (правка 1262) Папка-ОВЕРРЕЙД чужой ноды — НЕ пакет целиком, а только
+  // изменённые файлы: syncStudioNodes() кладёт их ПОСЛЕГО того, что скачал
+  // установщик (install/nodes.json). Кладать сюда __init__.py нельзя: он
+  // перезатрёт регистрацию нод у пользователя, если upstream позже поменяет
+  // список нод, а пин мы не поднимем. Значит требование «валидный пакет» к
+  // такой папке неприменимо, но она обязана сама себя назвать: OVERRIDE.txt с
+  // пином и объяснением, откуда файл и почему он локальный.
+  const noInit = dirs.filter((d) => !existsSync(join(cnDir, d, '__init__.py')))
+  for (const d of noInit) {
+    expect(existsSync(join(cnDir, d, 'OVERRIDE.txt')),
+      `нода ${d}: нет __init__.py и нет OVERRIDE.txt — непонятно, оверрайд это или битый пакет`)
+  }
   for (const d of dirs) {
+    if (noInit.includes(d)) continue
     expect(existsSync(join(cnDir, d, '__init__.py')), `нода ${d}: есть __init__.py`)
   }
   // (правка 1013) Патч FaceRefine: точка и identity_reference должны работать
@@ -2931,7 +2944,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
   expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
     'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
-  expect(/version: 15,/.test(genStore), 'gen-store: версия стора не поднята до 15')
+  expect(/version: 16,/.test(genStore), 'gen-store: версия стора не поднята до 16 (правка 1262)')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -3021,6 +3034,176 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect((lorasCfg.match(/isRefinerLoraName/g) || []).length >= 2,
       'loras-config: refiner-LoRA фильтруется только в одном месте — она протечёт в Tile/Face/ControlNet')
   }
+}
+
+// ── 13и) (правка 1262) 2D-апскейлер латента MiniMax H3 ────────────────────
+//      Выбор «3D или 2D» живёт ТОЛЬКО в настройках («Оптимизация»), а узел
+//      обязано собирать одно место — общий конструктор latent-upscaler.ts.
+//      Класс рассинхрона правок 866/901: у пользователя нет новой версии ноды
+//      (апдейт-зип ComfyUI не трогает) или граф пишет вход, которого у ноды нет
+//      (ComfyUI 0.44 отвечает HTTP 400 «required input is missing» / IndexError).
+//      Поэтому проверки поведенческие: конструктор ИСПОЛНЯЕТСЯ, а схема ноды
+//      парсится из вендорного python-файла.
+{
+  const [UP] = await loadTs('src/lib/comfy/latent-upscaler.ts')
+  const PY2D = 'custom nodes/Comfyui_Minimax_h3_latent_Upscaler/nodes/minimax_h3_latent_upscaler_2d.py'
+  expect(existsSync(join(ROOT, PY2D)),
+    'upscaler: 2D-нода вендорится в «custom nodes» (иначе новый код не доедет через апдейт-зип)')
+  const tracked2d = (spawnSync('git', ['ls-files', '--', 'custom nodes/Comfyui_Minimax_h3_latent_Upscaler'],
+    { cwd: ROOT, encoding: 'utf8' }).stdout || '').trim()
+  expect(tracked2d.length > 0, 'upscaler: вендорная 2D-нода не в git — она не попадёт ни в update.zip, ни в setup.exe')
+  const py2d = read(PY2D)
+
+  // имена и пределы из самой ноды
+  expect(new RegExp(`class ${UP.UPSCALER_2D_NODE}\\(io\\.ComfyNode\\)`).test(py2d),
+    `upscaler: в вендорном файле нет класса ${UP.UPSCALER_2D_NODE} (io.ComfyNode) — конструктор пишет несуществующий class_type`)
+  expect(new RegExp(`node_id="${UP.UPSCALER_2D_NODE}"`).test(py2d),
+    'upscaler: node_id 2D-ноды не совпадает с тем, что пишет конструктор')
+  expect(/_LATENT_UPSCALE_FOLDER = "latent_upscale_models"/.test(py2d),
+    'upscaler: 2D-нода читает веса не из latent_upscale_models/ — путь реестра моделей неверен')
+
+  // ── разбор схемы входов 2D-ноды ──
+  const start2d = py2d.search(new RegExp(`^class ${UP.UPSCALER_2D_NODE}\\b`, 'm'))
+  const block2d = py2d.slice(start2d)
+  const topInputs = [...new Set([...block2d.matchAll(/io\.[A-Za-z]+(?:\([^)]*\))?\.Input\(\s*"([a-z_0-9]+)"/g)].map((m) => m[1]))]
+  const subInputs = [...new Set([...block2d.matchAll(/io\.Int\.Input\("([a-z_]+)"|io\.Float\.Input\("([a-z_]+)"/g)]
+    .map((m) => m[1] || m[2]))]
+  expect(topInputs.length >= 9,
+    `upscaler: у 2D-ноды разобрано входов ${topInputs.length} (ожидалось >= 9) — разбор схемы сломался`)
+  expect(topInputs.includes('sharpness') && topInputs.includes('temporal_chunking'),
+    'upscaler: у 2D-ноды не найдены sharpness / temporal_chunking')
+  const shDef = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[1])
+  const shMin = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[2])
+  const shMax = Number((block2d.match(/io\.Int\.Input\("sharpness"[\s\S]{0,200}?default=(\d+),\s*min=(\d+),\s*max=(\d+)/) || [, '', '', ''])[3])
+  expect(shMin === UP.SHARPNESS_MIN && shMax === UP.SHARPNESS_MAX && shDef === UP.SHARPNESS_DEFAULT,
+    `upscaler: пределы резкости в UI (1–6) не равны пределам ноды (default ${shDef}, ${shMin}–${shMax}) — ползунок даст значение вне схемы`)
+
+  // обязательные входы execute() — конструктор обязан писать все из них
+  const execArgs = (block2d.match(/def execute\(cls,([\s\S]*?)\)\s*->/) || [, ''])[1]
+  const required = execArgs.split(',')
+    .map((s) => s.split(':')[0].split('=')[0].trim())
+    .filter((s) => /^[a-z_]+$/.test(s))
+  expect(required.includes('latent') && required.includes('model_name') && required.includes('mode'),
+    'upscaler: не разобрана сигнатура execute 2D-ноды')
+
+  const node3d = UP.latentUpscalerNode({ backend: undefined, latent: ['x', 0], width: 1920, height: 1080 })
+  const node2d = UP.latentUpscalerNode({ backend: '2d', sharpness: 4, latent: ['x', 0], width: 1920, height: 1080 })
+  expect(node3d.class_type === UP.UPSCALER_3D_NODE,
+    'upscaler: выбор по умолчанию обязан остаться 3D (прежние работы студии собраны на нём)')
+  expect(node2d.class_type === UP.UPSCALER_2D_NODE,
+    'upscaler: backend 2d не даёт класс 2D-ноды')
+  expect(node3d.inputs.model_name === UP.UPSCALER_3D_MODEL && node2d.inputs.model_name === UP.UPSCALER_2D_MODEL,
+    'upscaler: имена чекпоинтов в узле не равны константам модуля')
+  // 3D: старые и новые версии ноды живут одновременно (переименованный вход)
+  expect(node3d.inputs.enable_chunking === true && node3d.inputs.enable_temporal_chunking === true
+    && node3d.inputs.force_unload === true,
+    'upscaler: 3D-узел обязан слать и enable_chunking, и enable_temporal_chunking (воркфлоу живёт с любой версией ноды)')
+  expect(!('sharpness' in node3d.inputs) && !('chunk_frames' in node3d.inputs),
+    'upscaler: в 3D-узел ушли входы 2D-ноды — у неё их нет')
+  // 2D: обязательные входы + резкость внутри пределов
+  for (const k of required) {
+    expect(k in node2d.inputs, `upscaler: 2D-узел не пишет обязательный вход ноды ${k} → HTTP 400 required input is missing`)
+  }
+  for (const k of Object.keys(node2d.inputs)) {
+    if (topInputs.includes(k)) continue
+    const dyn = k.match(/^(mode|temporal_chunking)\.([a-z_]+)$/)
+    expect(dyn && subInputs.includes(dyn[2]),
+      `upscaler: 2D-узел пишет вход ${k}, которого нет в схеме ноды — ComfyUI отвергнет граф`)
+  }
+  expect(node2d.inputs.mode === 'target dimensions' && node2d.inputs['mode.width'] === 1920
+    && node2d.inputs['mode.height'] === 1080,
+    'upscaler: 2D-узел обязан апскейлить к целевым ПИКСЕЛЬНЫМ размерам (mode.width/height, не латентные единицы)')
+  expect(node2d.inputs.temporal_chunking === 'chunked' && node2d.inputs.chunk_frames === UP.UPSCALER_2D_CHUNK_FRAMES,
+    'upscaler: 2D-узел не включает время-чанкинг — на длинных клипах модель заберёт всю VRAM')
+  for (const [bad, good] of [[0, 1], [7, 6], [4.4, 4], ['abc', UP.SHARPNESS_DEFAULT], [undefined, UP.SHARPNESS_DEFAULT]]) {
+    const v = UP.clampSharpness(bad)
+    expect(v === good, `upscaler: clampSharpness(${String(bad)}) = ${v}, ожидалось ${good}`)
+  }
+  expect(node2d.inputs.sharpness === 4, 'upscaler: sharpness не доходит до узла')
+  expect(UP.normalizeLatentUpscalerBackend('что угодно') === '3d',
+    'upscaler: неизвестное значение бэкенда обязано схлопываться в 3D, иначе в граф уйдёт неизвестный class_type')
+
+  // ── реестр моделей: 2D-чекпоинт опционален и лежит там, где его ищет нода ──
+  const reg = read('src/lib/models-config.ts')
+  expect(new RegExp(`id: 'upscaler2d'[\\s\\S]{0,600}latent_upscale_models/${UP.UPSCALER_2D_MODEL}[\\s\\S]{0,400}optional: true`).test(reg),
+    'models-config: 2D-чекпоинт не в реестре (или не помечен optional: true — его начнут качать все)')
+  expect(new RegExp(`id: 'upscaler'[\\s\\S]{0,600}latent_upscale_models/${UP.UPSCALER_3D_MODEL}`).test(reg),
+    'models-config: имя 3D-чекпоинта в реестре разошлось с константой узла')
+
+  // ── шаблоны: ни один граф не имеет права зашивать узел в обход конструктора ──
+  for (const f of ['src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts',
+    'src/lib/comfy/controlnet-template.ts']) {
+    const src = read(f)
+    expect(!/class_type: 'MinimaxH3LatentUpscaler/.test(src),
+      `${f}: в шаблоне снова зашит class_type апскейлера — правка 1262 вынесла форму узла в latent-upscaler.ts`)
+    expect(!/minimax_h3_latent_upscaler_3d_fp16\.safetensors/.test(src),
+      `${f}: в шаблоне зашито имя чекпоинта 3D — при переключении на 2D граф уедет со старым весом`)
+  }
+  expect((read('src/lib/comfy/minimax-h3-template.ts').match(/\.\.\.latentUpscalerNode\(\{/g) || []).length >= 2,
+    'minimax-h3-template: апскейлер обязан строиться конструктором и в «Генерации», и в «Продлении»')
+  expect((read('src/lib/comfy/refine-template.ts').match(/\.\.\.latentUpscalerNode\(\{/g) || []).length >= 6,
+    'refine-template: конструктор апскейлера должен стоять во всех шести местах (целиком / «Частями» / тайлы)')
+  // Tile Upscale — ЧУЖОЙ узел (Ultimate/MultiScale, свой тракт), его не трогаем
+  expect(/MMH3\w*Upscale\w*|MinimaxH3MultiScaleLatentUpscaler/.test(read('src/lib/comfy/tile-upscale-template.ts')),
+    'tile-upscale-template: тайловый тракт обязан остаться на своей ноде (правка 1262 его не касается)')
+
+  // ── проводка: настройка → запрос → граф → сайдкар → повтор ──
+  const store = read('src/lib/gen-store.ts')
+  expect(/latentUpscalerBackend: LatentUpscalerBackend/.test(store) && /latentUpscalerSharpness: number/.test(store),
+    'gen-store: поля бэкенда апскейлера и резкости нет в типе стора')
+  expect(/latentUpscalerBackend: '3d' as LatentUpscalerBackend/.test(store) && /latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
+    'gen-store: дефолты апскейлера не заводские (3D + резкость по умолчанию)')
+  expect(/version: 16,/.test(store), 'gen-store: версия персиста не поднята до 16 (правка 1262)')
+  expect(/result\.video\.latentUpscalerBackend !== '2d' && result\.video\.latentUpscalerBackend !== '3d'/.test(store),
+    'gen-store: миграция не чистит неизвестное значение бэкенда — в граф уедет мусор')
+  const settings = read('src/components/h3/settings-dialog.tsx')
+  expect(/latentUpscalerBackend: next as LatentUpscalerBackend/.test(settings),
+    'settings-dialog: переключатель 3D/2D пропал из «Оптимизации» (по задаче он должен быть ТОЛЬКО там)')
+  expect(/min=\{SHARPNESS_MIN\}[\s\S]{0,200}max=\{SHARPNESS_MAX\}/.test(settings),
+    'settings-dialog: ползунок резкости 1–6 пропал из «Оптимизации»')
+  // во вкладках генерации переключателя быть не должно (требование пользователя)
+  for (const f of ['src/components/h3/generate-view.tsx', 'src/components/h3/refine-view.tsx',
+    'src/components/h3/extend-view.tsx', 'src/components/h3/controlnet-view.tsx',
+    'src/components/h3/photo-view.tsx']) {
+    const src = read(f)
+    expect(!/patchVideo\(\{ latentUpscaler(Backend|Sharpness)/.test(src),
+      `${f}: во вкладке генерации появился переключатель апскейлера — по задаче он только в настройках`)
+    expect(/latentUpscalerBackend: v\.latentUpscalerBackend|latentUpscalerBackend: useGenStore/.test(src),
+      `${f}: вкладка не читает выбор апскейлера из настроек`)
+  }
+  for (const f of ['src/hooks/use-video-gen.ts', 'src/lib/pending-meta.ts',
+    'src/app/api/comfy/controlnet/route.ts']) {
+    const src = read(f)
+    expect(/latent_upscaler_backend: normalizeLatentUpscalerBackend\(/.test(src) && /latent_upscaler_sharpness: clampSharpness\(/.test(src),
+      `${f}: сайдкар не пишет бэкенд/резкость — «Повторить» соберёт другой тракт молча`)
+  }
+  expect(read('src/lib/restore-from-meta.ts').includes('latent_upscaler_backend')
+    && read('src/lib/board-regen.ts').includes('latent_upscaler_backend'),
+    'restore-from-meta / board-regen: повтор не восстанавливает бэкенд апскейлера из сайдкара')
+  // битый/отсутствующий чекпоинт 2D не должен ронять прогон: роуты откатываются на 3D
+  for (const f of ['src/app/api/comfy/generate/route.ts', 'src/app/api/comfy/refine/route.ts',
+    'src/app/api/comfy/controlnet/route.ts']) {
+    expect(/modelExists\('upscaler2d'\)/.test(read(f)),
+      `${f}: роут не проверяет наличие 2D-чекпоинта — прогон упадёт в середине с ошибкой ComfyUI`)
+  }
+
+  // пин ноды: апдейт кода ноды обязан доезжать и до установщика (бандл + суммы)
+  const nodesJson = JSON.parse(read('install/nodes.json'))
+  const packs = Array.isArray(nodesJson) ? nodesJson : (nodesJson.nodes || [])
+  const upPack = packs.find((p) => p.name === 'Comfyui_Minimax_h3_latent_Upscaler')
+  expect(upPack && /^[0-9a-f]{40}$/.test(upPack.sha || ''),
+    'install/nodes.json: пин Comfyui_Minimax_h3_latent_Upscaler потерян — установщик поставит старую версию ноды')
+  const sum = JSON.parse(read('install/checksums.json'))
+  expect(sum.files && sum.files['nodes/Comfyui_Minimax_h3_latent_Upscaler.zip'],
+    'install/checksums.json: нет суммы зипа ноды апскейлера — check-installer не проверит бандл')
+  // Пин в OVERRIDE.txt обязан равняться пинов установщика: вендорный файл и
+  // остальная часть паки (её ставит установщик) должны быть ОДНОЙ версии,
+  // иначе схема входов и регистрация нод разъедутся на пинах.
+  const marker = read('custom nodes/Comfyui_Minimax_h3_latent_Upscaler/OVERRIDE.txt')
+  expect(upPack && marker.includes(upPack.sha),
+    'upscaler: пин в OVERRIDE.txt не равен install/nodes.json — вендорный файл и остальная часть пака разные версии')
+  expect(/## Оверрайд чужой ноды: `Comfyui_Minimax_h3_latent_Upscaler`/.test(read('custom nodes/README.md')),
+    'custom nodes/README.md: про оверрайд ноды апскейлера ни слова — правку никто не найдёт')
 }
 
 // ── 13j) (правка 1172) апдейтер: подмена .update\\staging обязана блокировать

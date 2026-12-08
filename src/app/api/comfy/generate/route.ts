@@ -688,6 +688,16 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    /* (правка 1262) 2D-апскейлер включается в настройках, но его чекпоинт
+       опциональный (364 МБ, скачивается вручную). Без весов узел падал бы в
+       середине прогона ошибкой ComfyUI, поэтому если файла нет — возвращаемся
+       на 3D: он есть в любой установленной студии. Правим ДО submitVideo и ДО
+       recordPendingMeta, чтобы сайдкар писал честно — 3d. */
+    if (body.latentUpscalerBackend === '2d' && !modelExists('upscaler2d')) {
+      console.warn('[upscaler] 2D выбран в настройках, но чекпоинт «Latent Upscaler 2D» не найден — апскейлим 3D')
+      body.latentUpscalerBackend = '3d'
+    }
+
     // VRAM arbitration: LLM должен ПОЛНОСТЬЮ покинуть VRAM до загрузки MiniMax.
     // Mutex держится и на submit — окно для гонки с чатом исключено.
     // (правка 493) refVideosForSubmit — с подменёнными путями сжатых копий.

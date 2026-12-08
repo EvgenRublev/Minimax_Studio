@@ -22,6 +22,9 @@ import { getAppConfig } from '@/lib/app-config'
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { probeVideoFile } from '@/lib/video-probe' // (правка 410)
 import { resolveGenerationFinalDims, framesForDuration, clampLowResMP, computePass1Canvas, MIN_FIRST_PASS_STEPS, type MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
+// (правка 1262) бэкенд латентного апскейлера и резкость — те же нормализаторы,
+// что у клиента: сайдкар и граф обязаны писать одинаковые значения
+import { clampSharpness, normalizeLatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 import { replaceVideoAudio, resolveOriginalAudioReplacement } from '@/lib/replace-video-audio' // (правка 699)
 import { loadLoras } from '@/lib/loras-config' // (правка 1110) триггеры/силы LoRA в сайдкар
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1161)
@@ -568,6 +571,10 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
       ? { context_window_frames: body.contextWindow.length, context_window_overlap: body.contextWindow.overlap }
       : {}),
     latent_upscaler_3d: body.latentUpscaler3D !== false, // (правка 806)
+    // (правка 1262) бэкенд апскейлера и резкость — те же нормализаторы, что у
+    // клиента и у шаблона, чтобы мету и граф не разъезжались
+    latent_upscaler_backend: normalizeLatentUpscalerBackend(body.latentUpscalerBackend),
+    latent_upscaler_sharpness: clampSharpness(body.latentUpscalerSharpness),
     ...(body.chunkFeedForward !== false
       ? {
           chunk_ff_chunks: body.chunkFFChunks ?? 2,

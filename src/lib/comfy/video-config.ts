@@ -3,6 +3,8 @@
  * The UI component passes VideoGenerateParams to useVideoGen,
  * which maps them to the ComfyUI workflow (MiniMax H3 Ref2VA).
  */
+// (правка 1262) тип бэкенда латентного апскейлера — общий с шаблонами и настройками
+import type { LatentUpscalerBackend } from './latent-upscaler'
 
 /** One ref2va reference. `path` is the ComfyUI input/ filename. */
 export interface VideoReferenceParam {
@@ -38,6 +40,13 @@ export interface VideoGenerateParams {
    * outputSubfolder (правка 1257), как у роликов.
    */
   photoMode?: boolean
+  /**
+   * (правка 1262) Чем апскейлить латент между проходами: '3d' (default) или
+   * '2d' + резкость 2D 1–6. Приходят из настроек («Оптимизация»), на вкладках
+   * генерации переключателя нет.
+   */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  latentUpscalerSharpness?: number
   /** (правка 1202) Пропорция канвы (w/h), снятая В МОМЕНТ НАЖАТИЯ
    *  «Генерировать». Нужна только живой карточке превью: она обязана держать
    *  форму того прогона, который сейчас идёт, а не форму текущего выбора в

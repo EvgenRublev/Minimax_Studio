@@ -396,6 +396,9 @@ export function ControlNetView() {
           lowVramHeadChunks: v.lowVramHeadChunks,
           boundedTokenChunk: v.boundedTokenChunk,
           latentUpscaler3D: v.latentUpscaler3D, // (правка 806)
+      // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
+      latentUpscalerBackend: v.latentUpscalerBackend,
+      latentUpscalerSharpness: v.latentUpscalerSharpness,
         }
       })(),
     }

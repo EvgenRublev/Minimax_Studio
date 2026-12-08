@@ -14,7 +14,7 @@
   { "name": "ComfyUI-WanVideoWrapper", "repo": "kijai/ComfyUI-WanVideoWrapper", "sha": "088128b224242e110d3906c6750e9a3a348a659b" },
   { "name": "comfyui_controlnet_aux", "repo": "Fannovel16/comfyui_controlnet_aux", "sha": "e8b689a513c3e6b63edc44066560ca5919c0576e" },
   { "name": "ComfyUI_MiniMax_H3_Extender", "repo": "tritant/ComfyUI_MiniMax_H3_Extender", "sha": "939f773d55006f2200063696cd6e221cd82b4771" },
-  { "name": "Comfyui_Minimax_h3_latent_Upscaler", "repo": "LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler", "sha": "40316cf008b2fd8663263270669eb4da23f89d2c" },
+  { "name": "Comfyui_Minimax_h3_latent_Upscaler", "repo": "LBH-123-AI/Comfyui_Minimax_h3_latent_Upscaler", "sha": "f34cadb19f10fee7e36091b690cac39b4eb40573" },
   { "name": "ComfyUI_Text_Translation", "repo": "TFL-TFL/ComfyUI_Text_Translation", "sha": "495f9773dd3651a366ebac664fc4b0f301e9b1b3" },
   { "name": "ComfyUI_UltimateSDUpscaleGuider_H3", "repo": "lisitskyaa/ComfyUI_UltimateSDUpscaleGuider_H3", "sha": "6836cf365d1b84ef2cb605a8e92a0901a6d2c81f" },
   { "name": "rgthree-comfy", "repo": "rgthree/rgthree-comfy", "sha": "13b4399c00b5ef5a97b1b6800fc1185874740f5d" },

@@ -1,6 +1,8 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { chainLatentCut } from './latent-cut' // (правка 392)
+// (правка 1262) форма узла латентного апскейлера (3D/2D) — общая с «Генерацией»
+import { latentUpscalerLabel, latentUpscalerNode, type LatentUpscalerBackend } from './latent-upscaler'
 import {
   autoChunkFFChunks,
   autoHeadChunks,
@@ -173,6 +175,10 @@ export interface RefineParams {
   /** (правка 1057) 3D-апскейлер латента для пластинки в тайловом режиме
    *  (и общий выключатель настройки «Latent Upscaler 3D»). undefined = вкл. */
   latentUpscaler3D?: boolean
+  /** (правка 1262) чем апскейлить латент: '3d' (default) или '2d' — приходит из
+   *  настроек («Оптимизация»), плюс резкость 2D 1–6. */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  latentUpscalerSharpness?: number
   /** MiniMaxLowVRAMAttention (default true). */
   lowVramAttention?: boolean
   /** (правка 1088) Bounded attention: QKV/attention/out_proj блоками по токенам.
@@ -680,23 +686,17 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       ...(needsUpscale && {
         // Тот же узел/параметры, что Pass 1→2 вкладки «Генерация» ('46:26').
         'r_up': {
-          inputs: {
-            model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-            mode: 'target dimensions',
-            'mode.width': final.genW,
-            'mode.height': final.genH,
-            align: 32,
-            // enable_chunking — старое имя входа; новые версии ноды (pinned
-            // 40316cf) требуют enable_temporal_chunking + force_unload.
-            enable_chunking: true,
-            enable_temporal_chunking: true,
-            force_unload: true,
-            device: 'cuda',
-            precision: 'fp16',
+          // (правка 1262) форма узла — из общего конструктора: апскейлер
+          // переключается в настройках («Оптимизация»), по умолчанию 3D
+          ...latentUpscalerNode({
+            backend: p.latentUpscalerBackend,
+            sharpness: p.latentUpscalerSharpness,
             latent: ['r_lsep', 0],
-          },
-          class_type: 'MinimaxH3LatentUpscaler3D',
-          _meta: { title: `Latent Upscaler (3D) → ${final.genW}×${final.genH}` },
+            width: final.genW,
+            height: final.genH,
+            align: 32,
+          }),
+          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${final.genW}×${final.genH}` },
         },
         'r_cat': {
           inputs: {
@@ -850,21 +850,17 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       ...(needsUpscale && !tesseraOn && {
         // Тот же узел/параметры, что Pass 1→2 вкладки «Генерация» ('46:26').
         'r_up': {
-          inputs: {
-            model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-            mode: 'target dimensions',
-            'mode.width': final.genW,
-            'mode.height': final.genH,
-            align: 32,
-            enable_chunking: true,
-            enable_temporal_chunking: true,
-            force_unload: true,
-            device: 'cuda',
-            precision: 'fp16',
+          // (правка 1262) форма узла — из общего конструктора: апскейлер
+          // переключается в настройках («Оптимизация»), по умолчанию 3D
+          ...latentUpscalerNode({
+            backend: p.latentUpscalerBackend,
+            sharpness: p.latentUpscalerSharpness,
             latent: ['r_enc', 0],
-          },
-          class_type: 'MinimaxH3LatentUpscaler3D',
-          _meta: { title: `Latent Upscaler (3D) → ${final.genW}×${final.genH}` },
+            width: final.genW,
+            height: final.genH,
+            align: 32,
+          }),
+          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${final.genW}×${final.genH}` },
         },
       }),
       ...(tesseraOn ? {
@@ -927,21 +923,17 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
             _meta: { title: 'VAE-кодирование (сетка источника)' },
           },
           's_up': {
-            inputs: {
-              model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-              mode: 'target dimensions',
-              'mode.width': tess!.Wt,
-              'mode.height': tess!.Ht,
-              align: 32,
-              enable_chunking: true,
-              enable_temporal_chunking: true,
-              force_unload: true,
-              device: 'cuda',
-              precision: 'fp16',
+            // (правка 1262) форма узла — из общего конструктора: апскейлер
+            // переключается в настройках («Оптимизация»), по умолчанию 3D
+            ...latentUpscalerNode({
+              backend: p.latentUpscalerBackend,
+              sharpness: p.latentUpscalerSharpness,
               latent: ['s_enc', 0],
-            },
-            class_type: 'MinimaxH3LatentUpscaler3D',
-            _meta: { title: `Latent Upscaler (3D) → ${tess!.Wt}×${tess!.Ht} (пластинка)` },
+              width: tess!.Wt,
+              height: tess!.Ht,
+              align: 32,
+            }),
+            _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${tess!.Wt}×${tess!.Ht} (пластинка)` },
           },
         } : {}),
         't_cat': {
@@ -1394,6 +1386,10 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
  */
 export interface ChunkedRefineParams {
   sourceVideo: string
+  /** (правка 1262) бэкенд латентного апскейлера ('3d' default | '2d') и
+   *  резкость 2D 1–6 — из настроек программы. */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  latentUpscalerSharpness?: number
   /** (правка 1076) см. RefineParams.lowVram — превью в 256 px вместо 1024. */
   lowVram?: boolean
   /** (правка 382) Путь к сохранённому AV-латенту исходника (относительно
@@ -1912,21 +1908,17 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       // Окна ниже режутся уже из r_up, а не апскейлятся по отдельности.
       ...(needsUpscale ? {
         'r_up': {
-          inputs: {
-            model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-            mode: 'target dimensions',
-            'mode.width': final.genW,
-            'mode.height': final.genH,
-            align: 32,
-            enable_chunking: true,
-            enable_temporal_chunking: true,
-            force_unload: true,
-            device: 'cuda',
-            precision: 'fp16',
+          // (правка 1262) форма узла — из общего конструктора: апскейлер
+          // переключается в настройках («Оптимизация»), по умолчанию 3D
+          ...latentUpscalerNode({
+            backend: p.latentUpscalerBackend,
+            sharpness: p.latentUpscalerSharpness,
             latent: ['r_lsep', 0],
-          },
-          class_type: 'MinimaxH3LatentUpscaler3D',
-          _meta: { title: `Latent Upscaler (3D) → ${final.genW}×${final.genH}` },
+            width: final.genW,
+            height: final.genH,
+            align: 32,
+          }),
+          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${final.genW}×${final.genH}` },
         },
       } : {}),
       'r_f0src': {
@@ -1980,21 +1972,17 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
           _meta: { title: 'VAE-кодирование исходника целиком (один раз)' },
         },
         'r_wup': {
-          inputs: {
-            model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-            mode: 'target dimensions',
-            'mode.width': final.genW,
-            'mode.height': final.genH,
-            align: 32,
-            enable_chunking: true,
-            enable_temporal_chunking: true,
-            force_unload: true,
-            device: 'cuda',
-            precision: 'fp16',
+          // (правка 1262) форма узла — из общего конструктора: апскейлер
+          // переключается в настройках («Оптимизация»), по умолчанию 3D
+          ...latentUpscalerNode({
+            backend: p.latentUpscalerBackend,
+            sharpness: p.latentUpscalerSharpness,
             latent: ['r_wenc', 0],
-          },
-          class_type: 'MinimaxH3LatentUpscaler3D',
-          _meta: { title: `Latent Upscaler (3D) целиком → ${final.genW}×${final.genH}` },
+            width: final.genW,
+            height: final.genH,
+            align: 32,
+          }),
+          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) целиком → ${final.genW}×${final.genH}` },
         },
       } : {}),
     }),
@@ -2078,20 +2066,16 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         const genLatent: [string, number] = (needsUpscale && !tokenGeom)
           ? (() => {
               nodes[`cu_${k}`] = {
-                inputs: {
-                  model_name: 'minimax_h3_latent_upscaler_3d_fp16.safetensors',
-                  mode: 'target dimensions',
-                  'mode.width': final.genW,
-                  'mode.height': final.genH,
-                  align: 32,
-                  enable_chunking: true,
-                  enable_temporal_chunking: true,
-                  force_unload: true,
-                  device: 'cuda',
-                  precision: 'fp16',
+                // (правка 1262) форма узла — из общего конструктора: апскейлер
+                // переключается в настройках («Оптимизация»), по умолчанию 3D
+                ...latentUpscalerNode({
+                  backend: p.latentUpscalerBackend,
+                  sharpness: p.latentUpscalerSharpness,
                   latent: encLatent,
-                },
-                class_type: 'MinimaxH3LatentUpscaler3D',
+                  width: final.genW,
+                  height: final.genH,
+                  align: 32,
+                }),
                 _meta: { title: `Latent Upscaler окна ${k + 1}` },
               }
               return [`cu_${k}`, 0]

@@ -855,6 +855,10 @@ export function GenerateView() {
       loopPadClips: v.loopPadClips,
       loopViews: v.loopViews,
       latentUpscaler3D: v.latentUpscaler3D, // (правка 806)
+      // (правка 1262) бэкенд апскейлера и резкость берутся из настроек — здесь
+      // только чтение, переключателя во вкладке нет
+      latentUpscalerBackend: v.latentUpscalerBackend,
+      latentUpscalerSharpness: v.latentUpscalerSharpness,
       outputSubfolder: v.outputFolder || '', // (правка 91) папка проекта
       })
     } catch {

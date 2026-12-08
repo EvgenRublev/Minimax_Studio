@@ -135,6 +135,22 @@ export const MODELS: ModelDef[] = [
     category: 'upscaler',
   },
   {
+    /* (правка 1262) 2D-версия того же апскейлера (LBH-123-AI, релиз 10.11.2026):
+       182M параметров, вдвое меньше весов, по замерам автора точнее 3D на
+       большинстве масштабов и имеет ступени резкости. Опциональная: «Скачать
+       всё» её не тянет, чтобы не грузить 364 МБ тем, кто пользуется 3D.
+       На диске — без `_conv`, как принято у студии (узел выбирает модель по
+       имени из latent_upscale_models/, см. UPSCALER_2D_MODEL). */
+    id: 'upscaler2d',
+    label: 'Latent Upscaler 2D (FP16)',
+    relPath: 'latent_upscale_models/minimax_h3_latent_upscaler_2d_fp16.safetensors',
+    url: 'https://huggingface.co/LBH-123-AI/Minimax_h3_latent_Upscaler/resolve/main/minimax_h3_latent_upscaler_2d_conv_v1/minimax_h3_latent_upscaler_2d_conv_v1_fp16.safetensors?download=true',
+    sizeBytes: 364308928,
+    sizeLabel: '~364 MB',
+    category: 'upscaler',
+    optional: true,
+  },
+  {
     id: 'tae_preview',
     label: 'TAE Preview Decoder (taeh3)',
     relPath: 'vae_approx/taeh3.safetensors',

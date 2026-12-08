@@ -18,6 +18,8 @@ import { useGenQueue, type QueueItem } from './gen-queue-store'
 import { notifyGenerationDone } from './sound' // (правка 1113)
 // (правка 1058) Тип ручек тайлового режима — модуль без импортов.
 import type { TesseraTileParams } from './comfy/tessera-params'
+// (правка 1262) бэкенд латентного апскейлера ('3d'|'2d') — тип из общего модуля
+import type { LatentUpscalerBackend } from './comfy/latent-upscaler'
 import { acquireComfyTurn, isComfyTurnActive, stallLabel } from './comfy-turn'
 import { useGalleryRefresh } from './gallery-refresh-store'
 import { useMontageReturn } from './montage-return-store' // (правка 857)
@@ -53,6 +55,9 @@ export interface RefineTask {
   tesseraParams?: TesseraTileParams
   /** (правка 1057) 3D-апскейлер для пластинки в тайловом тракте. */
   latentUpscaler3D?: boolean
+  /** (правка 1262) бэкенд латентного апскейлера ('3d'|'2d') и резкость 2D. */
+  latentUpscalerBackend?: LatentUpscalerBackend
+  latentUpscalerSharpness?: number
   /** (правка 315) Режим размера референсов ('match' | 'max', дефолт 'max'
    *  на сервере) — переключатель вкладки Refine. */
   refImageSize?: 'match' | 'max'
@@ -291,6 +296,9 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
         ? { tesseraParams: task.tesseraParams }
         : {}),
       ...(task.latentUpscaler3D !== undefined && { latentUpscaler3D: task.latentUpscaler3D }),
+      // (правка 1262) бэкенд апскейлера и резкость — та же прокидка, что у флага
+      ...(task.latentUpscalerBackend !== undefined && { latentUpscalerBackend: task.latentUpscalerBackend }),
+      ...(task.latentUpscalerSharpness !== undefined && { latentUpscalerSharpness: task.latentUpscalerSharpness }),
       // (правка 1175) ассеты (RefMod) — только когда реально выбраны
       ...(task.refMods && task.refMods.length > 0 ? { refMods: task.refMods } : {}),
       // (правка 1176) флаг подсказки из описаний ассетов

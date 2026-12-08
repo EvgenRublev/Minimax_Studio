@@ -67,6 +67,11 @@ const MUST_HAVE = [
   'src/instrumentation.ts',
   'src/lib/i18n/messages/en/views.json',
   'src/lib/i18n/messages/en/api.json',
+  // (правка 1262) обновлённая 2D-нода апскейлера обязана доезжать: апдейт-зип
+  // папку ComfyUI не трогает, её везёт синк при запуске — но только если файл
+  // есть в дереве апдейта.
+  'custom nodes/Comfyui_Minimax_h3_latent_Upscaler/nodes/minimax_h3_latent_upscaler_2d.py',
+  'custom nodes/Comfyui_Minimax_h3_latent_Upscaler/OVERRIDE.txt',
 ]
 
 if (!existsSync(join(ROOT, '.next', 'BUILD_ID'))) {

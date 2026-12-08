@@ -1,6 +1,6 @@
 {
   "note": "Контрольные суммы офлайн-бандла установщика (install/cache). Нужны, чтобы битый архив в кэше или в самом установщике обнаруживался до распаковки. Заполняется скриптом scripts/make-installer-cache.mjs.",
-  "generatedAt": "2026-11-25T15:42:39Z",
+  "generatedAt": "2026-12-08T03:26:12Z",
   "pinnedMeaning": "pinned=true — артефакт неизменяем (nodejs.org, python.org, релизный ассет GitHub), сумму сверяем и для скачанного из сети; pinned=false — архив тега GitHub, сумма проверяется только для бандла.",
   "files": {
     "ComfyUI-v0.33.0.zip": {
@@ -106,8 +106,8 @@
       "pinned": false
     },
     "nodes/Comfyui_Minimax_h3_latent_Upscaler.zip": {
-      "size": 8897912,
-      "sha256": "2e8bb5f235bf1f6b80e95345fd365812242e139653b1d6eacaf5f0fe86822883",
+      "size": 8939153,
+      "sha256": "26751e9c6eeedbd63e7ea6cc6383654b3e36bc74a29da5916f2e0c6cf838dd53",
       "kind": "zip",
       "pinned": false
     },

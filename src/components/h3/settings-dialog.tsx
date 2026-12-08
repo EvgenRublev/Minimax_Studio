@@ -69,6 +69,15 @@ import { useControlNetJob } from '@/lib/controlnet-job-store'
 import { useFpsJob } from '@/lib/fps-job-store'
 import { applyUiScale, UI_SCALE_KEY, UI_SCALE_DEFAULT } from '@/lib/ui-scale'
 import { SettingSlider } from './setting-slider'
+/* (правка 1262) общий закон латентного апскейлера (3D/2D + резкость 1–6):
+   те же нормализаторы, что у шаблонов, меты и роутов. */
+import {
+  SHARPNESS_MAX,
+  SHARPNESS_MIN,
+  clampSharpness,
+  normalizeLatentUpscalerBackend,
+  type LatentUpscalerBackend,
+} from '@/lib/comfy/latent-upscaler'
 import { LanguageSwitcher } from './language-switcher' // (правка 955)
 import { UpdatePanel } from './update-panel' // (правка 790)
 // (правка 1067) Единый визуальный язык настроек: карточки групп, строки,
@@ -1520,6 +1529,49 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   />
                 }
               />
+
+              {/* (правка 1262) Каким именно апскейлером работать: 3D (заводской,
+                  на нём собраны прежние работы студии) или новая 2D-версия той же
+                  ноды. Переключатель ТОЛЬКО здесь, во вкладках генерации его нет:
+                  выбор относится к тракту качества, а не к конкретной сцене. */}
+              {video.latentUpscaler3D && (
+                <SettingsRow
+                  label={tt("Версия апскейлера латента")}
+                  description={tt("3D — свёртки по кадрам: чуть точнее на круглых ×2…×4, время более согласовано. 2D — новее, по замерам автора точнее на большинстве масштабов (особенно ниже ×1.5), весит вдвое меньше, легче для VRAM и регулируется по резкости.")}
+                  right={
+                    <SettingsChoice
+                      value={normalizeLatentUpscalerBackend(video.latentUpscalerBackend)}
+                      onChange={(next) => patchVideo({ latentUpscalerBackend: next as LatentUpscalerBackend })}
+                      cols={2}
+                      options={[
+                        { value: '3d', label: tt("3D"), title: tt("MinimaxH3LatentUpscaler3D — заводской выбор студии") },
+                        { value: '2d', label: tt("2D"), title: tt("MinimaxH3LatentUpscalerNode2D — нужен отдельный файл весов") },
+                      ]}
+                    />
+                  }
+                />
+              )}
+              {video.latentUpscaler3D && normalizeLatentUpscalerBackend(video.latentUpscalerBackend) === '2d' && (
+                <>
+                  <div className="bg-[var(--surface-1)] px-3.5 py-3">
+                    <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
+                      <SettingSlider
+                        label={tt("Резкость 2D-апскейлера")}
+                        labelTitle={tt("Ступень резкости 1–6. 1 — ближе всего к эталону (минимальная ошибка, самый мягкий вариант), дальше вверх — резче и быстрее, но дальше от эталона. У 3D-апскейлера такой ручки нет вовсе.")}
+                        value={clampSharpness(video.latentUpscalerSharpness)}
+                        onChange={(v) => patchVideo({ latentUpscalerSharpness: Math.round(v) })}
+                        min={SHARPNESS_MIN}
+                        max={SHARPNESS_MAX}
+                        step={1}
+                        formatValue={(v) => `${Math.round(v)}`}
+                      />
+                    </div>
+                  </div>
+                  <SettingsNote>
+                    {tt("2D-апскейлеру нужен отдельный файл весов «Latent Upscaler 2D» (~364 МБ) — скачайте его в «Общие» → «Модели». Если файла нет, студия апскейлит 3D и пишет об этом в лог ComfyUI.")}
+                  </SettingsNote>
+                </>
+              )}
             </SettingsCard>
               </div>
               )}
