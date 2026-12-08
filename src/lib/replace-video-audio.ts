@@ -4,8 +4,14 @@
  * FLF всегда подставляет оригинальную дорожку, если есть аудио-реф;
  * ref-режим — только по галочке «сохранить оригинальный звук и вести по
  * нему» (флаг keep_original_audio). По завершении генерации подставляем
- * дорожку из ComfyUI input/, ОБРЕЗАННУЮ по trim_start/trim_end рефа
- * (ffmpeg -ss/-t) и по длительности видео (ffmpeg -t).
+ * дорожку из ComfyUI input/, ОБРЕЗАННУЮ по trim_start/trim_end рефа.
+ *
+ * (правка 1269) Окно рефа ограничивает ТОЛЬКО аудио: `-ss`/`-t` стоят до `-i`,
+ * то есть это опции ВХОДА. Длительность вывода всегда равна длине видео, а
+ * короткий реф допивается тишиной (`-af apad`). Прежняя схема
+ * `-t min(видео, окно)` + `-shortest` резала и видеопоток: при 19-секундной
+ * генерации и 7-секундном аудио-рефе (трим 1.99с → конец, окно ~5 с) юзер
+ * получал 5-секундный ролик. Регресс-тест: scripts/audio-swap-length-test.mjs.
  *
  * Используется в finalizePendingMeta (pending-meta.ts).
  */
@@ -61,19 +67,23 @@ export async function replaceVideoAudio(
     const trimEnd =
       Number.isFinite(trim?.end) && (trim!.end as number) > trimStart ? (trim!.end as number) : null
     const windowSec = trimEnd !== null ? trimEnd - trimStart : null
-    const outDur = windowSec !== null ? Math.min(videoDur, windowSec) : videoDur
-    if (outDur <= 0) {
-      console.warn('[replace-audio] trim window is beyond video duration, skipping')
+    // (правка 1269) Здесь больше НЕТ `min(videoDur, windowSec)`: окно рефа —
+    // это ограничение ТОЛЬКО аудио-потока. Прежнее значение уходило в выходной
+    // `-t` (и в `-shortest`), из-за чего вместе со звуком обрезалось и ВИДЕО.
+    if (videoDur <= 0) {
+      console.warn('[replace-audio] bad video duration, skipping')
       return false
     }
 
     // 3) Build the ffmpeg command:
-    //    -i video  [-ss <trimStart>] -i audio   (-ss ДО -i — seek на входе)
+    //    -i video  [-ss <start>] [-t <окно>] -i audio  (-ss/-t ДО -i — это
+    //      опции ВХОДА, поэтому режут только аудио: на `-c:v copy` не влияют)
     //    -map 0:v:0  (video stream from input 0, copy)
     //    -map 1:a:0  (audio stream from input 1)
     //    -c:v copy   (don't re-encode video)
     //    -c:a aac -b:a 192k  (re-encode audio to AAC 192k — safe container)
-    //    -t <min(videoDur, окно)>  (trim audio; applied to output)
+    //    -af apad    (хвост короткого рефа — тишина, дорожка покрывает видео)
+    //    -t <videoDur>  (длительность ВЫВОДА = длина видео)
     //    -movflags +faststart  (web-friendly)
     //    -y  (overwrite)
     //    <tmpPath>
@@ -92,14 +102,18 @@ export async function replaceVideoAudio(
       '-hide_banner', '-loglevel', 'error',
       '-i', videoPath,
       ...(trimStart > 0 ? ['-ss', String(Number(trimStart.toFixed(3)))] : []),
+      // (правка 1269) `-t` ДО `-i` = длительность ВХОДА: окно рефа режет только
+      // аудио. Поставь его в выход — вместе со звуком обрежется и видео.
+      ...(windowSec !== null ? ['-t', String(Number(windowSec.toFixed(3)))] : []),
       '-i', audioPath,
       '-map', '0:v:0',
       '-map', '1:a:0',
       '-c:v', 'copy',
       '-c:a', 'aac', '-b:a', '192k',
-      '-t', String(Number(outDur.toFixed(3))),
+      // короткий реф допеваем тишиной, вывод ограничиваем длиной ВИДЕО
+      '-af', 'apad',
+      '-t', String(Number(videoDur.toFixed(3))),
       '-movflags', '+faststart',
-      '-shortest',  // safety: stop when the shorter stream ends
       '-y',
       tmpPath,
     ]

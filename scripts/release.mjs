@@ -139,6 +139,12 @@ for (const t of ['scripts/installer-integrity-test.ps1', 'scripts/installer-hear
 // тест сам печатает SKIP и не валит релиз.
 if (!run('installer install-path test', process.execPath, ['scripts/installer-dir-test.mjs'])) process.exit(1);
 
+// (правка 1269) Подмена аудиодорожки: окно короткого аудио-рефа не должно резать
+// ВИДЕО (юзер с 19 с получал 5 с). Тест вытаскивает блок аргументов из
+// src/lib/replace-video-audio.ts и прогоняет его на реальном ffmpeg; сам ffmpeg
+// берётся из upscale/bin, ГПУ и модели не нужны.
+if (!run('audio swap length test', process.execPath, ['scripts/audio-swap-length-test.mjs'])) process.exit(1);
+
 const checks = [];
 const check = (ok, label, hint) => checks.push({ ok, label, hint });
 
