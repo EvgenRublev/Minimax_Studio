@@ -34,6 +34,11 @@ export type { CropRect } from '@/lib/crop'
 // миниатюру (`...&width=200`) — во весь экран открывалась она же, крошечная.
 import { fullSizeRefUrl } from '@/lib/ref-url'
 import { pixelFitSize } from '@/lib/pixel-fit' // (правка 1191) реальный масштаб просмотрщика
+// (правка 1265) Ctrl+C — копия картинки/текущего кадра в буфер обмена. Тот же
+// общий хендлер, что у видео-плеера галереи: картинка галереи открывается этим
+// просмотрщиком, поэтому без него Ctrl+C в «Изображениях» просто не работал.
+import { isCopyHotkey, isTextEntryTarget } from '@/lib/copy-frame-keys'
+import { useCopyFrame } from '@/lib/use-copy-frame'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
 export interface RefViewerData {
@@ -469,6 +474,21 @@ export function RefViewerDialog({
   const [cropRect, setCropRect] = useState<CropRect>(FULL_CROP)
   const lastKeyRef = useRef<string>('')
 
+  /* (правка 1265) Ctrl+C — копия картинки или ТЕКУЩЕГО КАДРА видео в буфер
+   * обмена (тот же общий хендлер, что у видеоплеера галереи). Ref'ы нужны
+   * именно потому, что снимок берётся из самого элемента: просмотрщик показывает
+   * медиа «пиксел в пиксел», но файл бывает больше окна, и копировать надо
+   * родные пиксели, а не то, что видно. */
+  const viewerImgRef = useRef<HTMLImageElement | null>(null)
+  const viewerVideoRef = useRef<HTMLVideoElement | null>(null)
+  const copyFrame = useCopyFrame()
+  const copyCurrentMedia = () => {
+    // Аудио копировать нечего, а в режиме кропа Ctrl+C не должен копировать
+    // исходник, пока пользователь тянет рамку.
+    if (!data || data.kind === 'audio' || cropMode) return
+    return copyFrame(data.kind === 'image' ? viewerImgRef.current : viewerVideoRef.current)
+  }
+
   /* ─── (правка 1191) показ медиа «пиксел в пиксел», как в видеоплеере ───
    * Раньше картинка шла с `max-w-full max-h-full object-contain`, т.е.
    * вписывалась в окно И уменьшалась масштабом UI (80% по умолчанию): 1080p
@@ -538,6 +558,15 @@ export function RefViewerDialog({
   useEffect(() => {
     if (!data) return
     const onKey = (e: KeyboardEvent) => {
+      /* (правка 1265) Ctrl+C (он же ⌘+C) — копия в буфер обмена. Отдельно до
+         остальной обработки: с модификатором e.key остаётся буквенным. В
+         текстовом поле под курсором Ctrl+C остаётся копированием текста. */
+      if (isCopyHotkey(e)) {
+        if (isTextEntryTarget(e.target)) return
+        e.preventDefault()
+        void copyCurrentMedia()
+        return
+      }
       if (e.key === 'Escape') {
         // (правка 895) В режиме кропа Esc отменяет рамку, а не закрывает.
         if (cropMode) setCropMode(false)
@@ -553,7 +582,7 @@ export function RefViewerDialog({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [data, onOpenChange, cropMode, nav])
+  }, [data, onOpenChange, cropMode, nav, copyCurrentMedia])
 
   // Таймер автоскрытия гасим при unmount (иначе колбэк стрелял бы по
   // размонтированному компоненту).
@@ -628,6 +657,7 @@ export function RefViewerDialog({
                 />
               ) : (
                 <img
+                  ref={viewerImgRef} // (правка 1265) снимок для Ctrl+C
                   src={croppedSrc || src}
                   alt={data.name}
                   // (правка 1191) реальный масштаб: width/height из настоящих
@@ -647,6 +677,7 @@ export function RefViewerDialog({
             )}
             {data.kind === 'video' && (
               <video
+                ref={viewerVideoRef} // (правка 1265) снимок кадра для Ctrl+C
                 src={src}
                 controls
                 autoPlay
@@ -706,6 +737,14 @@ export function RefViewerDialog({
                 {nav.index + 1}/{nav.total}
               </span>
             </>
+          )}
+
+          {/* (правка 1265) Подсказка про Ctrl+C — у картинок и видео (аудио
+              копировать нечего). В режиме кропа не показываем: там рамка. */}
+          {showControls && !cropMode && data.kind !== 'audio' && (
+            <span className="pointer-events-none absolute bottom-3 left-3 z-20 text-[10px] text-white/30">
+              {t('Ctrl+C — копия в буфер')}
+            </span>
           )}
 
           {/* Верхняя панель — как в видео-плеере: градиент, имя слева,

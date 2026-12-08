@@ -19,7 +19,8 @@
  * Запуск: node_modules\.bin\electron electron\main.js (скрипт `npm run desktop`,
  * либо автоматически из start.bat — там же фолбэк на старый браузерный режим).
  */
-const { app, BrowserWindow, Menu, MenuItem, dialog, shell, ipcMain, session } = require('electron')
+// (правка 1265) clipboard/nativeImage — копия кадра в системный буфер обмена
+const { app, BrowserWindow, Menu, MenuItem, dialog, shell, ipcMain, session, clipboard, nativeImage } = require('electron')
 const { spawn, spawnSync } = require('node:child_process')
 const { existsSync, readFileSync, mkdirSync, writeFileSync, appendFileSync, statSync } = require('node:fs')
 const fsPromises = require('node:fs').promises
@@ -684,6 +685,34 @@ ipcMain.handle('h3:save-image', async (_e, payload) => {
     await fsPromises.writeFile(r.filePath, buf)
     console.log(`[desktop] стоп-кадр сохранён: ${r.filePath} (${buf.length} байт)`)
     return { ok: true, path: r.filePath }
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) }
+  }
+})
+
+/* (правка 1265) «Копировать кадр/картинку» — Ctrl+C в просмотрщике. Рендерер
+ * снимает кадр <video> или <img> в canvas и присылает PNG data URL; мы кладём
+ * его в СИСТЕМНЫЙ буфер обмена. Именно через clipboard.writeImage, а не через
+ * буфер рендерера: так картинка уходит в Telegram/Paint/проводник как настоящий
+ * образ, а не как файл или HTML-текст.
+ * PNG, а не JPEG: это единственный формат, который стабильно принимают
+ * потребители буфера на Windows, и он без потерь качества. */
+ipcMain.handle('h3:copy-image', async (_e, payload) => {
+  const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
+  const PREFIX = 'data:image/png;base64,'
+  if (!dataUrl.startsWith(PREFIX)) return { ok: false, error: 'нет данных кадра (PNG)' }
+  // 64 МБ base64 ≈ 48 МБ PNG: хватает и кадра 4K с шумом (10–15 МБ), и
+  // апскейлнутого в 4K+ изображения; больше считаем мусором.
+  if (dataUrl.length > 64 * 1024 * 1024) return { ok: false, error: 'кадр слишком большой' }
+  try {
+    const image = nativeImage.createFromDataURL(dataUrl)
+    // Битый/пустой base64 nativeImage превращает в пустое изображение без
+    // ошибки — проверяем сами, иначе тост скажет «скопировано», а в буфере пусто.
+    if (image.isEmpty()) return { ok: false, error: 'не удалось прочитать PNG' }
+    clipboard.writeImage(image)
+    const size = image.getSize()
+    console.log(`[desktop] кадр скопирован в буфер обмена: ${size.width}×${size.height}`)
+    return { ok: true, width: size.width, height: size.height }
   } catch (err) {
     return { ok: false, error: String(err && err.message ? err.message : err) }
   }

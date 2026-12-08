@@ -4273,6 +4273,105 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   const saved = await frame.saveVideoFrame(vid, 'show_01.mp4')
   expect(saved.ok && String(saved.path).endsWith('show_01_01-15.jpg'),
     `стоп-кадр: путь от моста Electron долетает до тоста (${JSON.stringify(saved)})`)
+
+  /* ── (правка 1265) Ctrl+C в просмотрщике: кадр/картинка в буфер обмена ── */
+  const copyHandler = (mainSrc.match(/ipcMain\.handle\('h3:copy-image'[\s\S]*?\n\}\)/) || [''])[0]
+  expect(copyHandler.length > 0, "electron: обработчик 'h3:copy-image' не найден — Ctrl+C в приложении мёртв")
+  expect(/const PREFIX = 'data:image\/png;base64,'/.test(copyHandler) && /dataUrl\.startsWith\(PREFIX\)/.test(copyHandler),
+    'буфер обмена: в main принимаем только PNG data URL')
+  expect(/64 \* 1024 \* 1024/.test(copyHandler), 'буфер обмена: размер data URL ограничен')
+  expect(/nativeImage\.createFromDataURL/.test(copyHandler) && /image\.isEmpty\(\)/.test(copyHandler),
+    'буфер обмена: PNG проверяется на непустоту, иначе тост соврёт про пустой буфер')
+  expect(/clipboard\.writeImage\(image\)/.test(copyHandler),
+    'буфер обмена: образ в системный буфер кладёт clipboard.writeImage в main-процессе')
+  expect(/copyImage\?:/.test(dts), 'буфер обмена: мост описан в src/types/desktop.d.ts')
+  const copyHook = read('src/lib/use-copy-frame.ts')
+  const copyKeys = read('src/lib/copy-frame-keys.ts')
+  const refViewer = read('src/components/h3/ref-viewer-dialog.tsx')
+  expect(/copyFrameToClipboard\(el\)/.test(copyHook),
+    'буфер обмена: общий хук зовёт хелпер копирования')
+  // Оба просмотрщика обязаны пользоваться ОДНИМ хуком: картинка галереи
+  // открывается ref-viewer-dialog, ролик — video-lightbox. Разъезд этих цепочек
+  // и есть типичный баг («в одном окне клавиша работает, в другом молчит»).
+  for (const [name, src] of [['видеоплеер галереи', lightbox], ['просмотрщик картинок', refViewer]]) {
+    expect(/from '@\/lib\/use-copy-frame'/.test(src) && /useCopyFrame\(\)/.test(src),
+      `буфер обмена: ${name} пользуется общим хуком копирования`)
+    expect(/from '@\/lib\/copy-frame-keys'/.test(src) && /isCopyHotkey\(e\)/.test(src),
+      `буфер обмена: ${name} не регистрирует хоткей Ctrl+C через общий предикат`)
+    expect(/isTextEntryTarget\(e\.target\)/.test(src),
+      `буфер обмена: ${name} обязан оставлять Ctrl+C текстовым полям`)
+    expect(/Ctrl\+C — копия в буфер/.test(src), `буфер обмена: ${name} не показывает подсказку про Ctrl+C`)
+  }
+  expect(/ref=\{viewerImgRef\}/.test(refViewer) && /ref=\{viewerVideoRef\}/.test(refViewer),
+    'буфер обмена: у просмотрщика картинок нет ref-ов на <img>/<video> — копировать кадр будет не с чего')
+  expect(/ClipboardItem/.test(helper) && /'image\/png'/.test(helper),
+    'буфер обмена: браузерный фолбэк через ClipboardItem (PNG) потеряется — вне Electron копирование перестанет работать')
+
+  // Поведенческая часть предикатов: раскладка, модификаторы и «не текстовые»
+  // цели (ползунок громкости) — здесь уже рождались баги.
+  const [keys] = await loadTs('src/lib/copy-frame-keys.ts')
+  expect(keys.isCopyHotkey({ ctrlKey: true, key: 'c' }) === true, 'буфер обмена: Ctrl+C не ловится')
+  expect(keys.isCopyHotkey({ ctrlKey: true, key: 'с' }) === true,
+    'буфер обмена: Ctrl+C в русской раскладке («с») потерялся')
+  expect(keys.isCopyHotkey({ metaKey: true, key: 'C' }) === true, 'буфер обмена: ⌘+C не ловится')
+  expect(keys.isCopyHotkey({ key: 'c' }) === false,
+    'буфер обмена: одиночная «c» без модификатора не должна считаться копированием')
+  expect(keys.isCopyHotkey({ ctrlKey: true, key: 'v' }) === false, 'буфер обмена: Ctrl+V не должен считаться копированием')
+  expect(keys.isTextEntryTarget({ tagName: 'TEXTAREA' }) === true, 'буфер обмена: textarea не признана текстовой целью')
+  expect(keys.isTextEntryTarget({ tagName: 'INPUT' }) === true,
+    'буфер обмена: input без type (по умолчанию text) не признан текстовой целью')
+  expect(keys.isTextEntryTarget({ tagName: 'INPUT', type: 'range' }) === false,
+    'буфер обмена: после клика по ползунку громкости Ctrl+C молча перестанет работать')
+  expect(keys.isTextEntryTarget({ tagName: 'DIV', isContentEditable: true }) === true,
+    'буфер обмена: contenteditable не признана текстовой целью')
+  expect(keys.isTextEntryTarget({ tagName: 'BUTTON' }) === false && keys.isTextEntryTarget(null) === false,
+    'буфер обмена: кнопка/пустая цель считаются не-текстом')
+
+  // Поведенческая часть хелпера копирования: PNG, родное разрешение и у видео,
+  // и у картинки; незагруженный элемент — ошибка, а не пустая копия.
+  let copyShot = null
+  let copyMime = null
+  let copySent = null
+  globalThis.window = {
+    h3desktop: {
+      copyImage: async (p) => {
+        copySent = p && p.dataUrl
+        return { ok: true, width: 1920, height: 1080 }
+      },
+    },
+  }
+  globalThis.document = {
+    createElement: () => ({
+      width: 0,
+      height: 0,
+      getContext: () => ({
+        drawImage: (el, x, y, w, h) => {
+          if (w !== (el.videoWidth || el.naturalWidth) || h !== (el.videoHeight || el.naturalHeight) || x || y) {
+            copyShot = `${w}x${h}@${x},${y}`
+          } else {
+            copyShot = `${w}x${h}`
+          }
+        },
+      }),
+      toDataURL: (mime) => {
+        copyMime = mime
+        return 'data:image/png;base64,BBBB'
+      },
+    }),
+  }
+  const cop1 = await frame.copyFrameToClipboard({ videoWidth: 1920, videoHeight: 1080 })
+  expect(cop1.ok && cop1.width === 1920 && cop1.height === 1080,
+    `буфер обмена: кадр видео не скопирован (${JSON.stringify(cop1)})`)
+  expect(copyShot === '1920x1080', `буфер обмена: кадр видео берётся в родном разрешении (${copyShot})`)
+  expect(copyMime === 'image/png', `буфер обмена: в буфер уходит PNG, а не ${copyMime}`)
+  expect(typeof copySent === 'string' && copySent.startsWith('data:image/png;base64,'),
+    'буфер обмена: мост получает PNG data URL')
+  const cop2 = await frame.copyFrameToClipboard({ naturalWidth: 3840, naturalHeight: 2160 })
+  expect(cop2.ok && copyShot === '3840x2160',
+    `буфер обмена: картинка копируется своими пикселями, а не размером окна (${copyShot})`)
+  const cop3 = await frame.copyFrameToClipboard({ videoWidth: 0, videoHeight: 0, naturalWidth: 0, naturalHeight: 0 })
+  expect(!cop3.ok && cop3.error === 'media-not-ready',
+    `буфер обмена: незагруженный элемент даёт ошибку, а не пустую копию (${JSON.stringify(cop3)})`)
   delete globalThis.window
   delete globalThis.document
 }

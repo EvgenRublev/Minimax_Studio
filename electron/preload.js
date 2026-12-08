@@ -47,6 +47,12 @@ contextBridge.exposeInMainWorld('h3desktop', {
     dataUrl: String((payload && payload.dataUrl) || ''),
     name: String((payload && payload.name) || 'frame.jpg'),
   }),
+  // (правка 1265) «Копировать кадр/картинку» (Ctrl+C в просмотрщике): PNG data URL
+  // → системный буфер обмена через clipboard.writeImage в main-процессе. В
+  // браузерном фолбэке моста нет — там работает navigator.clipboard.
+  copyImage: (payload) => ipcRenderer.invoke('h3:copy-image', {
+    dataUrl: String((payload && payload.dataUrl) || ''),
+  }),
   // (правка 567) Панель «Консоль»: буфер вывода всех процессов приложения.
   console: {
     /** Полный накопленный лог (кольцевой буфер ~2 МБ). */

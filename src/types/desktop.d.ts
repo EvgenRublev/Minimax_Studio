@@ -28,6 +28,11 @@ export interface H3DesktopBridge {
    *  диалог «Сохранить как», файл уходит туда, куда выбрал пользователь. */
   saveImage?: (payload: { dataUrl: string; name?: string }) =>
     Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>
+  /** (правка 1265) Ctrl+C в просмотрщике: PNG (data URL) → СИСТЕМНЫЙ буфер
+   *  обмена (clipboard.writeImage). В браузерном фолбэке моста нет — там
+   *  хелпер идёт через navigator.clipboard.write. */
+  copyImage?: (payload: { dataUrl: string }) =>
+    Promise<{ ok: boolean; width?: number; height?: number; error?: string }>
   console: {
     /** Полный накопленный лог (кольцевой буфер ~2 МБ). */
     get: () => Promise<string>

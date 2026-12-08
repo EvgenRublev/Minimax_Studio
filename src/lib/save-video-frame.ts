@@ -126,3 +126,86 @@ export async function saveVideoFrame(video: HTMLVideoElement, sourceName: string
   }
   return saveInBrowser(shot.dataUrl, name)
 }
+
+/* ─────────────── (правка 1265) копия в буфер обмена (Ctrl+C в просмотрщике)
+ *
+ * Снимок берётся из декодера/источника, а НЕ с экрана: ролик, открытый в окне
+ * 600 px шириной, копируется полноразмерным 1080p, картинка — своими пикселями.
+ * PNG, а не JPEG: его принимают потребители буфера на Windows, и он без потерь.
+ *
+ * Два пути:
+ *  • Electron — мост `h3desktop.copyImage`: main-процесс кладёт образ в
+ *    СИСТЕМНЫЙ буфер через `clipboard.writeImage`. Это главный путь, и он не
+ *    касается разрешений браузера на запись в буфер.
+ *  • Браузер — `navigator.clipboard.write([new ClipboardItem(...)])`. ClipboardItem
+ *    строится ПРОМИСОМ блоба: между нажатием клавиши и записью успевает
+ *    пройти декодирование data URL, а с готовым блобом активация жеста к этому
+ *    моменту уже протухла бы и Chromium отказал бы в записи.
+ */
+
+export interface CopyFrameResult {
+  ok: boolean
+  /** Что легло в буфер — для тоста («1920×1080»). */
+  width?: number
+  height?: number
+  error?: string
+}
+
+/** Родной размер содержимого: у видео — кадр декодера, у картинки — её пиксели,
+ *  а НЕ размер окна. 0 = элемент ещё не готов. */
+export function mediaNaturalSize(el: HTMLVideoElement | HTMLImageElement): { w: number; h: number } {
+  const w = (el as HTMLVideoElement).videoWidth || (el as HTMLImageElement).naturalWidth || 0
+  const h = (el as HTMLVideoElement).videoHeight || (el as HTMLImageElement).naturalHeight || 0
+  return { w, h }
+}
+
+/** PNG текущего кадра/картинки в родном разрешении (или код ошибки). */
+export function captureFramePng(
+  el: HTMLVideoElement | HTMLImageElement,
+): { dataUrl?: string; w?: number; h?: number; error?: string } {
+  const { w, h } = mediaNaturalSize(el)
+  if (!w || !h) return { error: 'media-not-ready' }
+  const canvas = document.createElement('canvas')
+  canvas.width = w
+  canvas.height = h
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return { error: 'canvas-unavailable' }
+  try {
+    ctx.drawImage(el, 0, 0, w, h)
+    return { dataUrl: canvas.toDataURL('image/png'), w, h }
+  } catch (e) {
+    // SecurityError = «canvas отравлен» чужим origin. Вся медиа студии идёт
+    // через /api/comfy/file своего origin, поэтому это сигнал о поломке пути.
+    const msg = e instanceof Error ? e.message : String(e)
+    return { error: /security/i.test(msg) ? 'tainted' : msg }
+  }
+}
+
+/** Копирование текущего кадра видео или картинки в буфер обмена. */
+export async function copyFrameToClipboard(
+  el: HTMLVideoElement | HTMLImageElement,
+): Promise<CopyFrameResult> {
+  const shot = captureFramePng(el)
+  if (!shot.dataUrl) return { ok: false, error: shot.error || 'copy-failed' }
+  const width = shot.w
+  const height = shot.h
+  const bridge = typeof window !== 'undefined' ? window.h3desktop : undefined
+  if (bridge?.copyImage) {
+    try {
+      const r = await bridge.copyImage({ dataUrl: shot.dataUrl })
+      return r.ok ? { ok: true, width, height } : { ok: false, error: r.error || 'copy-failed' }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  }
+  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+  const CI = (globalThis as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem
+  if (!clip?.write || typeof CI !== 'function') return { ok: false, error: 'clipboard-unavailable' }
+  try {
+    await clip.write([new CI({ 'image/png': fetch(shot.dataUrl).then((r) => r.blob()) })])
+    return { ok: true, width, height }
+  } catch (e) {
+    const name = e instanceof Error ? (e.name || e.message) : String(e)
+    return { ok: false, error: /NotAllowed|Permission/i.test(name) ? 'clipboard-denied' : name }
+  }
+}

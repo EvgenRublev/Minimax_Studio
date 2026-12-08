@@ -12,6 +12,11 @@ import { pushPrefs } from '@/lib/prefs-sync' // (правка 804)
 // (правка 1178) «Сохранить стоп-кадр»: кадр из <video> → JPEG наружу, через
 // нативный диалог выбора места (Electron) или File System Access (браузер).
 import { saveVideoFrame } from '@/lib/save-video-frame'
+// (правка 1265) там же «копия в буфер обмена» (Ctrl+C): общий для обоих
+// просмотрщиков хендлер, замок и тосты; предикаты клавиш — отдельным
+// импорт-фри модулем, их проверяет офлайн-гейт.
+import { isCopyHotkey, isTextEntryTarget } from '@/lib/copy-frame-keys'
+import { useCopyFrame } from '@/lib/use-copy-frame'
 import { toast } from 'sonner' // (правка 1178) отклик о сохранении/отмене
 // (правка 869) «Просмотр на весь экран (F)» — тот же механизм, что в «Монтаже»
 // (правка 868): CSS-оверлей + настоящий фулскрин окна (Electron/браузер).
@@ -88,6 +93,10 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
    *  «Сохранить как» блокирует главный поток, и повторный клик/клавиша не
    *  должен открыть второй диалог. Обработчик клавиш тоже читает ref. */
   const frameSavingRef = useRef(false)
+  /** (правка 1265) Ctrl+C — копия кадра/картинки в буфер обмена. Замок от
+   *  повторного нажатия и тосты живут в общем хуке: они одинаковы у обоих
+   *  просмотрщиков. */
+  const copyFrame = useCopyFrame()
   /** Bumped by "Повторить" — remounts the <video> with a fresh request. */
   const [retryCount, setRetryCount] = useState(0)
   /** Set when the video element fails to load (broken cache entry etc.). */
@@ -96,6 +105,13 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
   // (правка 1258) кадр для картинок: <video> у них нет, а «пиксел в пиксел» и
   // вписывание в окно считаются по naturalWidth/naturalHeight.
   const imgRef = useRef<HTMLImageElement>(null)
+  /**
+   * (правка 1265) Ctrl+C — картинка или ТЕКУЩИЙ КАДР ролика в буфер обмена.
+   * Разрешение родное, а не размер окна: 1080p-ролик в маленьком окне копируется
+   * полным FullHD. Пауза не обязательна — берётся тот кадр, что сейчас показан.
+   * Элемент выбираем здесь: у картинки нет `<video>`, кадр берётся из `<img>`.
+   */
+  const copyCurrentMedia = () => copyFrame(files[index]?.kind === 'image' ? imgRef.current : videoRef.current)
   const controlsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   // (правка 869) F — полный экран: разворачивает и окно (скрывает таскбар),
   // см. use-fs-fullscreen.
@@ -117,6 +133,16 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
        отсутствующий <video>. Навигация стрелками и F/Esc работают у обоих. */
     const isImage = files[index]?.kind === 'image'
     const handler = (e: KeyboardEvent) => {
+      /* (правка 1265) Ctrl+C (он же ⌘+C) — картинка или текущий кадр в буфер
+         обмена. Отдельно ДО switch: проверка «клавиша + модификатор» в самом
+         switch путалась бы с одиночными клавишами плеера. В текстовом поле под
+         курсором Ctrl+C остаётся обычным копированием текста. */
+      if (isCopyHotkey(e)) {
+        if (isTextEntryTarget(e.target)) return
+        e.preventDefault()
+        void copyCurrentMedia()
+        return
+      }
       switch (e.key) {
         case 'Escape':
           // (правка 869) в полноэкранном режиме Esc сначала выходит из него,
@@ -154,7 +180,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [index, files, onClose, goTo, isFs, setIsFs, toggleFs])
+  }, [index, files, onClose, goTo, isFs, setIsFs, toggleFs, copyCurrentMedia])
 
   // Apply volume imperatively — covers slider changes and initial mount alike
   useEffect(() => {
@@ -672,6 +698,9 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
           {/* (правка 1178) S — сохранить текущий кадр как JPEG (диалог выбора места). */}
           <span>{t('S — Стоп-кадр')}</span>
           </>)}
+          {/* (правка 1265) Ctrl+C — копия в буфер обмена: у ролика это текущий
+              кадр, у картинки — она сама. Работает у обоих типов. */}
+          <span>{t('Ctrl+C — копия в буфер')}</span>
           <span>{t("F — Полный экран")}</span>
           <span>{t("←→ — Навигация")}</span>
           <span>{t("Esc — Закрыть")}</span>
