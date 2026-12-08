@@ -14,7 +14,7 @@
  * сворачивание. «Улучшить промпт» разворачивает панель через стор
  * до монтирования — pendingImprove подхватывается эффектом view.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { ChevronLeftIcon } from 'lucide-react'
 import { useAssistantPanel, ASSISTANT_PANEL_DEFAULT } from '@/lib/assistant-panel-store'
 import { AssistantView } from './assistant-view'
@@ -34,11 +34,27 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
 
-  /** Resize за левую границу: ширина = innerWidth − clientX (панель у правого края). */
+  /** Resize за левую границу: ширина = innerWidth − clientX (панель у правого края).
+   *
+   * (правка 1260) Но только при масштабе UI 100 %. Масштаб интерфейса (правка 579)
+   * — это CSS-zoom на documentElement, поэтому clientX и innerWidth живут в
+   * экранных пикселях, а значение `width` — в layout-пикселях. На типовых 80 %
+   * «innerWidth − clientX» даёт 0.8× ширины, и кламп сразу возвращает минимум:
+   * живой замер показал, как панель при первом же движении мыши прыгает с 556 px
+   * до 300 (минимума). Теперь ширина считается ПРИБАВОЙ к текущей, а перемещение
+   * мыши делится на множитель зума (отношение экрана к layout-размеру). */
+  const panelRef = useRef<HTMLDivElement>(null)
   const onResizeStart = useCallback(
     (e: React.MouseEvent) => {
       e.preventDefault()
-      const onMove = (ev: MouseEvent) => setWidth(window.innerWidth - ev.clientX)
+      const host = panelRef.current
+      if (!host) return
+      const cssW = parseFloat(getComputedStyle(host).width) || 0
+      const rectW = host.getBoundingClientRect().width
+      const factor = cssW > 0 && rectW > 0 ? rectW / cssW : 1
+      const startX = e.clientX
+      const onMove = (ev: MouseEvent) =>
+        setWidth(cssW + (startX - ev.clientX) / factor)
       const onUp = () => {
         window.removeEventListener('mousemove', onMove)
         window.removeEventListener('mouseup', onUp)
@@ -85,6 +101,7 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
 
   return (
     <div
+      ref={panelRef}
       className="relative shrink-0 border-l border-border bg-[var(--surface-1)] flex flex-col min-h-0"
       style={{ width }}
     >

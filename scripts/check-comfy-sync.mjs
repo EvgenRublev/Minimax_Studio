@@ -2152,6 +2152,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/ref=\{listRef\}/.test(railCss) && /gridAutoRows: `\$\{rowHeight\}px`/.test(railCss)
         && /new ResizeObserver\(measure\)/.test(railCss),
         'board-rail: рейка меряет ширину списка и задаёт grid-auto-rows — карточки не налазят')
+      // (правка 1259) до гидратации стора списка в DOM нет: замер обязан
+      // повториться, когда рейка раскрылась, иначе ряд снова «auto»
+      expect(/\[previewSize, railOpen, mounted\]/.test(railCss),
+        'board-rail: замер ряда сетки перезапускается при раскрытии рейки (и при растягивании — ResizeObserver)')
       const rail1253 = await import('../src/lib/preview-size.ts')
       // рейка 292 px минус паддинги 10+10 = 272; gap 8 — числа из globals.css
       expect(rail1253.previewGridRowHeight(272, 168, 8) === 170
@@ -2174,6 +2178,82 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'use-video-gallery: видеосписок рейки следит за фазой генерации и bump сам')
     expect(/useGalleryRefresh\.getState\(\)\.bump\(\)/.test(read('src/hooks/use-video-gen.ts')),
       'gen: завершение джоба шлёт сигнал обновления галереям — на нём и живёт рейка доски')
+
+    /* ── правка 1259: рейка «Источники» — порядок по папкам и фильтр по папке ──
+       Пока работы лежали в общей папке, плоского «свежее сверху» хватало. С
+       правками 1257–1258 и картинки, и видео пишутся в папку проекта: в списке
+       за лимитом рейки (60 карточек) нужная работа переставала попадаться.
+       Логика порядка — чистый модуль, поэтому проверяется поведением. */
+    {
+      const rg = await import('../src/lib/board-rail-groups.ts')
+      const items = [
+        { filename: 'b2.mp4', subfolder: 'проектB', mtime: 30 },
+        { filename: 'a1.png', subfolder: '', mtime: 10 },
+        { filename: 'a2.png', subfolder: '', mtime: 20 },
+        { filename: 'b1.mp4', subfolder: 'проектB', mtime: 40 },
+        { filename: 'inner.mp4', subfolder: 'проектB/сцены', mtime: 5 },
+      ]
+      const byFolder = rg.railSortByFolder(items)
+      expect(byFolder.map((f) => f.filename).join(',') === 'a2.png,a1.png,b1.mp4,b2.mp4,inner.mp4',
+        `board-rail-groups: общая папка первая, внутри папки свежие выше — ${byFolder.map((f) => f.filename).join(',')}`)
+      expect(rg.railFilterFolder(items, 'проектB').map((f) => f.filename).sort().join(',') === 'b1.mp4,b2.mp4,inner.mp4',
+        'board-rail-groups: фильтр по папке включает подпапки — как в «Галерее» (правка 495)')
+      expect(rg.railFilterFolder(items, '').length === 5
+        && rg.railCountInFolder(items, 'проектB') === 3 && rg.railCountInFolder(items, '') === 5,
+        'board-rail-groups: пустой выбор = все работы, счётчик папки считает и подпапки')
+      const groups = rg.railGroups(byFolder)
+      expect(groups.length === 3 && groups[0].folder === '' && groups[0].items.length === 2
+        && groups[1].folder === 'проектB' && groups[1].items.length === 2
+        && groups[2].folder === 'проектB/сцены' && groups[2].items.length === 1,
+        'board-rail-groups: список разбивается на группы папок под заголовки (подпапка — своя группа)')
+      expect(rg.railSortByDate(items)[0].filename === 'b1.mp4' && rg.railSortByDate(items)[4].filename === 'inner.mp4',
+        'board-rail-groups: режим «по дате» сохраняет прежнее поведение (свежее сверху)')
+      expect(rg.railFolders(items, ['проектC']).join(',') === 'проектB,проектB/сцены,проектC',
+        'board-rail-groups: селектор получает и папки сервера, где работ этого типа пока нет')
+    }
+    expect(/railFilterFolder\(allOfKind, railFolder\)/.test(railSrc)
+      && /railSort === 'folder' \? railSortByFolder\(filtered\) : railSortByDate\(filtered\)/.test(railSrc)
+      && /sorted\.slice\(0, RAIL_LIMIT\)/.test(railSrc),
+      'board-rail: фильтр папки и порядок применяются ДО лимита в 60 карточек')
+    expect(/<select[\s\S]{0,500}Все папки/.test(railSrc) && /board-rail__group/.test(railSrc)
+      && /showGroups/.test(railSrc),
+      'board-rail: в рейке есть селектор папки, переключатель порядка и заголовки групп')
+    expect(/if \(railFolder && !folderOptions\.includes\(railFolder\)\) setRailFolder\(''\)/.test(railSrc),
+      'board-rail: фильтр по удалённой или переименованной папке снимается сам')
+    expect(/railSort: 'folder'/.test(read('src/lib/board-store.ts'))
+      && /railSort: s\.railSort/.test(read('src/lib/board-store.ts'))
+      && /railFolder: s\.railFolder/.test(read('src/lib/board-store.ts')),
+      'board-store: порядок и выбранная папка рейки — настройки человека, персистятся')
+    /* ── правка 1260: рейку «Источники» можно растянуть ровно вдвое ── */
+    expect(/export const RAIL_WIDTH_DEFAULT = 292/.test(read('src/lib/board-store.ts'))
+      && /RAIL_WIDTH_MAX = RAIL_WIDTH_DEFAULT \* 2/.test(read('src/lib/board-store.ts'))
+      && /Math\.min\(RAIL_WIDTH_MAX, Math\.max\(RAIL_WIDTH_MIN/.test(read('src/lib/board-store.ts')),
+      'board-store: пределы ширины рейки — заводская и вдвое больше, clamp в сеттере')
+    expect(/railWidth: s\.railWidth/.test(read('src/lib/board-store.ts'))
+      && /style=\{\{ width: railWidth \}\}/.test(railSrc)
+      && /onMouseDown=\{onResizeStart\}/.test(railSrc) && /board-rail__resizer/.test(railSrc),
+      'board-rail: ширина рейки из стора, тянется за левый край (приём панели ассистента)')
+    /* (правка 1260) арифметика тяги. Масштаб UI (правка 579) — CSS-zoom на
+       documentElement: clientX/innerWidth в экранных px, а `width` в layout-px.
+       Живой прогон на 80 %: рейка на «innerWidth − clientX» не двигалась вовсе
+       (clamp возвращал минимум), а панель ассистента прыгала с 556 px прямо в
+       300 (минимум). Поэтому ширина считается ПРИБАВОЙ к текущей, а ход мыши
+       делится на множитель зума. */
+    const apSrc = read('src/components/h3/assistant/assistant-panel.tsx')
+    expect(/cssW \+ \(startX - ev\.clientX\) \/ factor/.test(railSrc)
+      && /cssW > 0 && rectW > 0 \? rectW \/ cssW : 1/.test(railSrc)
+      && /ref=\{railRef\}/.test(railSrc),
+      'board-rail: тяга рейки учитывает масштаб UI (прибавка к текущей ширине, а не innerWidth − clientX)')
+    expect(/cssW \+ \(startX - ev\.clientX\) \/ factor/.test(apSrc)
+      && !/setWidth\(window\.innerWidth - ev\.clientX\)/.test(apSrc)
+      && /ref=\{panelRef\}/.test(apSrc),
+      'assistant-panel: тот же расчёт ширины — панель больше не прыгает к минимуму при первом ходе мыши')
+    expect(/\.board-rail \{[^}]*position: relative/.test(read('src/app/globals.css'))
+      && /\.board-rail__resizer \{[^}]*cursor: col-resize/.test(read('src/app/globals.css')),
+      'globals.css: у рейки есть позиция и ручка ширины с курсором col-resize')
+    expect(/\.board-rail__list \{[^}]*flex-direction: column/.test(read('src/app/globals.css'))
+      && /\.board-rail__grid \{[^}]*display: grid/.test(read('src/app/globals.css')),
+      'globals.css: сетка одна на группу — заголовок папки не занимает ряд высотой с карточку')
 
     /* ── правка 1249: привязка при переносе (Ctrl) — края, центры, равные отступы ──
        Модуль чистый, поэтому проверяется поведением, а не текстом: ровно те же

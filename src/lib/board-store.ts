@@ -44,6 +44,18 @@ export const BOARD_TONES: readonly BoardTone[] = ['accent', 'a', 'b', 'c', 'd', 
 export type BoardShapeKind = 'rect' | 'rounded' | 'ellipse'
 export type BoardTextAlign = 'left' | 'center' | 'right'
 
+/* ── (правка 1260) ширина рейки «Источники» ──
+   Заводская ширина лежит в CSS (.board-rail), здесь — пределы. Растянуть
+   разрешено ровно вдвое: вдвое шире — и рейка начинает съедать холст, ради
+   которого доска и сделана. Нижняя граница = заводская: ужимать рейку под
+   неё нельзя, там уже не помещаются две колонки превью. */
+export const RAIL_WIDTH_DEFAULT = 292
+export const RAIL_WIDTH_MIN = 292
+export const RAIL_WIDTH_MAX = RAIL_WIDTH_DEFAULT * 2
+
+/** (правка 1259) порядок работ в рейке: папками или по свежести. */
+export type RailSortMode = 'folder' | 'date'
+
 /**
  * Ссылка на файл студии, а не URL. persist хранит именно её: адрес
  * `/api/comfy/file?...&_t=<mtime>` протухает (mtime меняется, файл переезжает в
@@ -202,6 +214,23 @@ interface BoardState {
   railOpen: boolean
   setRailOpen: (on: boolean) => void
   /**
+   * (правка 1260) ширину рейки «Источники» можно тянуть за левый край.
+   * Заводская 292 px — на узком окне список из 2–3 колонок тесен, поэтому
+   * рейку разрешают растянуть ровно вдвое (RAIL_WIDTH_MAX). Настройка
+   * человека, персистится.
+   */
+  railWidth: number
+  setRailWidth: (px: number) => void
+  /**
+   * (правка 1259) порядок работ в рейке: 'folder' — группами по папкам
+   * (внутри папки свежие выше), 'date' — прежнее поведение (свежее выше).
+   */
+  railSort: RailSortMode
+  setRailSort: (mode: RailSortMode) => void
+  /** (правка 1259) выбранная папка фильтра ('' = все папки). Персистится. */
+  railFolder: string
+  setRailFolder: (folder: string) => void
+  /**
    * (правка 1249) направляющие привязки во время переноса с зажатым Ctrl.
    * Транзиент: их нет в persist — это подсказка курсора, а не содержимое доски.
    */
@@ -308,6 +337,20 @@ export const useBoardStore = create<BoardState>()(
          настройка человека, персистится вместе с остальными */
       railOpen: false,
       setRailOpen: (on) => set((s) => (s.railOpen === on ? s : { railOpen: on })),
+      /* (правка 1260) ширина рейки: clamp в сеттере — ручка тянет за край, а
+         пределы знает стор, иначе у человека на узком окне рейка съела бы холст */
+      railWidth: RAIL_WIDTH_DEFAULT,
+      setRailWidth: (px) => {
+        const v = Math.min(RAIL_WIDTH_MAX, Math.max(RAIL_WIDTH_MIN, Math.round(px)))
+        set((s) => (s.railWidth === v ? s : { railWidth: v }))
+      },
+      /* (правка 1259) по умолчанию — по папкам: список из десятков работ
+         в алфавите папок находится глазами, а «свежее сверху» годится, когда
+         человек только что что-то сгенерировал */
+      railSort: 'folder',
+      setRailSort: (mode) => set((s) => (s.railSort === mode ? s : { railSort: mode })),
+      railFolder: '',
+      setRailFolder: (folder) => set((s) => (s.railFolder === folder ? s : { railFolder: folder })),
       /* (правка 1249) направляющие привязки: живут только пока идёт перенос */
       snapGuides: [],
       setSnapGuides: (lines) => set((s) => (s.snapGuides === lines ? s : { snapGuides: lines })),
@@ -629,6 +672,7 @@ export const useBoardStore = create<BoardState>()(
       // окно и содержимое — да; выделение и режимы инструментов — нет.
       // (правка 1229) showGrid/shapeTone/lineWidth — настройки человека, их держим
       // (правка 1240) railOpen — запоминать, свёрнута ли рейка «Источники»
+      // (правка 1259/1260) её ширина, порядок и выбранная папка — тоже
       partialize: (s) => ({
         items: s.items,
         maxZ: s.maxZ,
@@ -638,6 +682,9 @@ export const useBoardStore = create<BoardState>()(
         shapeTone: s.shapeTone,
         lineWidth: s.lineWidth,
         railOpen: s.railOpen,
+        railWidth: s.railWidth,
+        railSort: s.railSort,
+        railFolder: s.railFolder,
       }),
     },
   ),

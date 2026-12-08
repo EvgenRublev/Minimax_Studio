@@ -26,10 +26,22 @@
  * перечитывает их сама, по общему сигналу `useGalleryRefresh` (его шлёт
  * каждый завершённый джоб студии). Без этого человек видел старый список и
  * жал «Обновить» руками.
+ *
+ * (правка 1259) Порядок в списке — по папкам, и папку можно выбрать. Пока
+ * работы лежали в общей папке, плоского «свежее сверху» хватало; с правками
+ * 1257–1258 и картинки, и видео пишутся в папку проекта, их десятки, и за
+ * лимит рейки (60 карточек) нужная работа просто не попадала. Логика порядка
+ * — в `board-rail-groups.ts` (её исполняет гейт связки), здесь обвязка:
+ * селектор папки (берёт и подпапки, как «Галерея»), переключатель порядка
+ * «по папкам / по дате» и заголовки групп.
+ *
+ * (правка 1260) Рейку можно растянуть за левый край — ровно вдвое против
+ * заводских 292 px: на широком окне в два столбца превью читаются плохо.
+ * Приём тот же, что у панели ассистента; ширина — настройка стора доски.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { ChevronLeftIcon, ChevronRightIcon, FilmIcon, ImageIcon, PlusIcon, UploadIcon } from 'lucide-react'
+import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, FilmIcon, FolderTreeIcon, ImageIcon, PlusIcon, UploadIcon } from 'lucide-react'
 import { GalleryRefreshButton, PreviewSizeSegment } from '../preview-size-segment'
 import { previewGridRowHeight, readPreviewSize, savePreviewSize, type PreviewSize } from '@/lib/preview-size'
 import { Segmented } from '../kit/view'
@@ -37,6 +49,16 @@ import { PHOTO_DND_MIME } from '../photo-view'
 import { H3_VIDEO_DND_MIME } from '../video-gallery-grid'
 import { useVideoGallery } from '../use-video-gallery'
 import { usePhotoGallery } from '@/lib/photo-store'
+/* (правка 1259) порядок и фильтр по папкам — чистая логика из board-rail-groups
+   (её исполняет гейт связки), здесь только обвязка */
+import {
+  railCountInFolder,
+  railFilterFolder,
+  railFolders,
+  railGroups,
+  railSortByDate,
+  railSortByFolder,
+} from '@/lib/board-rail-groups'
 // (правка 1243) сигнал «джоб завершился» — общий для всех галерей студии
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { useBoardStore } from '@/lib/board-store'
@@ -61,8 +83,52 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
   // SSR-первый рендер не должен прыгать: читаем стор после монтирования
   const railOpen = useBoardStore((s) => s.railOpen)
   const setRailOpen = useBoardStore((s) => s.setRailOpen)
+  /* (правка 1260) ширина рейки — настройка стора (персистится), пределы знает
+     сам стор (RAIL_WIDTH_MIN/MAX = заводская и вдвое больше) */
+  const railWidth = useBoardStore((s) => s.railWidth)
+  const setRailWidth = useBoardStore((s) => s.setRailWidth)
+  /* (правка 1259) порядок работ и выбранная папка — тоже настройки стора */
+  const railSort = useBoardStore((s) => s.railSort)
+  const setRailSort = useBoardStore((s) => s.setRailSort)
+  const railFolder = useBoardStore((s) => s.railFolder)
+  const setRailFolder = useBoardStore((s) => s.setRailFolder)
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
+
+  /* (правка 1260) ручка по левому краю — приём тот же, что у панели ассистента,
+     НО ширина считается ПРИБАВОЙ к текущей, а не «innerWidth − clientX».
+     Причина: масштаб UI (правка 579) — это CSS-zoom на documentElement, поэтому
+     координаты мыши (clientX, innerWidth) живут в экранных пикселях, а значение
+     `width` — в layout-пикселях. На типичных 80 % «innerWidth − clientX» даёт
+     234 вместо 292, и clamp тут же возвращает минимум: рейка не двигалась вообще
+     (живой прогон это и показал). Отношение rect.width к CSS-width и есть
+     множитель зума — делим перемещение мыши на него. */
+  const railRef = useRef<HTMLElement>(null)
+  const onResizeStart = useCallback((e: React.MouseEvent) => {
+    e.preventDefault()
+    const host = railRef.current
+    if (!host) return
+    const cssW = parseFloat(getComputedStyle(host).width) || 0
+    const rectW = host.getBoundingClientRect().width
+    const factor = cssW > 0 && rectW > 0 ? rectW / cssW : 1
+    const startX = e.clientX
+    const onMove = (ev: MouseEvent) => {
+      // холсту оставляем не меньше 460 экранных px — на узком окне рейка не
+      // должна съедать всё; переводим в layout-пиксели тем же множителем
+      const room = (window.innerWidth - 460) / factor
+      setRailWidth(Math.min(Math.max(320, room), cssW + (startX - ev.clientX) / factor))
+    }
+    const onUp = () => {
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+      document.body.style.userSelect = ''
+      document.body.style.cursor = ''
+    }
+    document.body.style.userSelect = 'none'
+    document.body.style.cursor = 'col-resize'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+  }, [setRailWidth])
 
   // масштаб превью — общий с галереями
   const [previewSize, setPreviewSize] = useState<PreviewSize>('medium')
@@ -79,7 +145,13 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
      aspect-ratio: замер в браузере дал строку 68 px при карточке 160 px, и
      превью налазили друг на друга (тем сильнее, чем крупнее масштаб).
      Считаем как auto-fill: сколько колонок влезает → такая ширина → ряд =
-     ширина × 10/16. Пересчёт на ResizeObserver, если рейка станет шире. */
+     ширина × 10/16. Пересчёт на ResizeObserver, если рейка станет шире —
+     теперь её ещё и можно растянуть (правка 1260), так что наблюдатель тут
+     обязателен.
+     (правка 1259) в зависимостях `mounted`: до гидратации стора рейка
+     свёрнута и её списка в DOM нет, а когда он появляется, замер обязан
+     повториться — иначе grid-auto-rows остаётся нулевым и ряд снова
+     считается по содержимому (тот самый баг правки 1253). */
   const listRef = useRef<HTMLDivElement>(null)
   const [rowHeight, setRowHeight] = useState(0)
   useEffect(() => {
@@ -96,7 +168,7 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
     const ro = new ResizeObserver(measure)
     ro.observe(el)
     return () => ro.disconnect()
-  }, [previewSize, railOpen])
+  }, [previewSize, railOpen, mounted])
 
   const photos = usePhotoGallery((s) => s.photos)
   const loadPhotos = usePhotoGallery((s) => s.load)
@@ -126,10 +198,30 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
     return () => timers.forEach(clearTimeout)
   }, [refreshVersion, loadPhotos])
 
-  const items: GalleryMediaLike[] = useMemo(() => {
-    const list = kind === 'photo' ? photos : videos.files
-    return list.slice(0, RAIL_LIMIT)
-  }, [kind, photos, videos.files])
+  /* ── (правка 1259) список рейки: папка → порядок → лимит ──
+     Раньше было плоское «свежее сверху» и срез по 60 карточек: работы из
+     папок проекта в него просто не попадали. Теперь сначала фильтр по папке
+     (с подпапками, как в «Галерее»), затем порядок — по папкам (внутри папки
+     свежие выше) или по дате, и только потом лимит. */
+  const allOfKind: GalleryMediaLike[] = kind === 'photo' ? photos : videos.files
+  const filtered = useMemo(() => railFilterFolder(allOfKind, railFolder), [allOfKind, railFolder])
+  const sorted = useMemo(
+    () => (railSort === 'folder' ? railSortByFolder(filtered) : railSortByDate(filtered)),
+    [filtered, railSort],
+  )
+  const items: GalleryMediaLike[] = useMemo(() => sorted.slice(0, RAIL_LIMIT), [sorted])
+  const groups = useMemo(() => railGroups(items), [items])
+  /* Папки для селектора — из ОБЕИХ списков плюс список папок сервера: выбор
+     не «прыгает», когда в картинках папка пуста, а в видео — нет. */
+  const folderOptions = useMemo(
+    () => railFolders([...photos, ...videos.files], videos.folders),
+    [photos, videos.files, videos.folders],
+  )
+  /* Папку удалили / переименовали — фильтр снимаем сами, иначе рейка показывает
+     пустоту без подсказки, как её вернуть. */
+  useEffect(() => {
+    if (railFolder && !folderOptions.includes(railFolder)) setRailFolder('')
+  }, [railFolder, folderOptions, setRailFolder])
 
   const onDragStart = useCallback(
     (e: React.DragEvent, f: GalleryMediaLike) => {
@@ -165,10 +257,54 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
 
   const thumbWidth = RAIL_THUMB_W[previewSize]
 
+  /* (правка 1259) карточка рейки — одна на оба режима вывода (плоский список и
+     группы по папкам), поэтому вынесена из JSX */
+  const renderItem = (f: GalleryMediaLike) => {
+    const media = mediaFromGallery(f, 'output')
+    const label = mediaLabel(f.filename)
+    return (
+      <button
+        key={`${f.subfolder ?? ''}/${f.filename}`}
+        type="button"
+        className="board-rail__item"
+        draggable
+        title={`${label} — ${tt('клик добавит на доску, перетаскивание — в точку')}`}
+        onDragStart={(e) => onDragStart(e, f)}
+        onClick={() => onAdd(media)}
+      >
+        {/* картинку и видео показываем постером: видеоплеер в рейке был бы
+            лишней нагрузкой на список из 60 карточек */}
+        <img src={boardMediaUrl(media, thumbWidth)} alt={label} loading="lazy" />
+        <span className="board-rail__badge">
+          {kind === 'photo' ? <ImageIcon className="inline h-3 w-3" /> : <FilmIcon className="inline h-3 w-3" />}
+        </span>
+      </button>
+    )
+  }
+
+  /* (правка 1253/1259) сетка — та же формула колонок и явная высота ряда;
+     группы лежат КАЖДАЯ в своей сетке: заголовок группы не должен занимать
+     строку высотой с карточку. */
+  const gridStyle = {
+    gridTemplateColumns: `repeat(auto-fill, minmax(${RAIL_MIN_COL[previewSize]}px, 1fr))`,
+    ...(rowHeight ? { gridAutoRows: `${rowHeight}px` } : null),
+  } as const
+  const showGroups = railSort === 'folder' && groups.length > 1
+
   return (
-    <aside className="board-rail">
+    <aside ref={railRef} className="board-rail" style={{ width: railWidth }}>
+      {/* (правка 1260) ручка изменения ширины — по левому краю рейки, как у
+          панели ассистента; подсвечивается на ховере и во время тяги */}
+      <div
+        onMouseDown={onResizeStart}
+        title={tt('Тяните, чтобы изменить ширину рейки (до двух заводских)')}
+        className="board-rail__resizer"
+      >
+        <span className="board-rail__resizer-line" />
+      </div>
       <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border">
         <span className="ui-label min-w-0 flex-1">{tt('Источники')}</span>
+        <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">{items.length}</span>
         <button
           type="button"
           onClick={() => setRailOpen(false)}
@@ -193,6 +329,37 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
         />
       </div>
 
+      {/* (правка 1259) папка и порядок. Селектор режет список по папке
+          (подпапки входят), кнопка меняет порядок: группами по папкам или
+          «свежее сверху», как было раньше. */}
+      <div className="flex items-center gap-2 px-3 pt-2">
+        <select
+          value={railFolder}
+          onChange={(e) => setRailFolder(e.target.value)}
+          title={tt('Показывать работы только этой папки, вместе с подпапками')}
+          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring/40"
+        >
+          <option value="">{tt('Все папки')}</option>
+          {folderOptions.map((f) => (
+            <option key={f} value={f}>
+              {f} · {railCountInFolder(allOfKind, f)}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={() => setRailSort(railSort === 'folder' ? 'date' : 'folder')}
+          title={railSort === 'folder'
+            ? tt('Порядок: по папкам. Нажмите — по дате')
+            : tt('Порядок: по дате. Нажмите — по папкам')}
+          aria-label={railSort === 'folder' ? tt('Порядок: по папкам') : tt('Порядок: по дате')}
+          className="board-rail__toggle shrink-0"
+        >
+          {railSort === 'folder'
+            ? <FolderTreeIcon className="h-4 w-4" />
+            : <ClockIcon className="h-4 w-4" />}
+        </button>
+      </div>
       {/* (правка 1240) масштаб превью — общий с галереями сегмент — своим рядом,
           чтобы не толкаться с заголовком; «Обновить» переехал сюда же */}
       <div className="flex items-center gap-2 px-3 pt-2">
@@ -210,41 +377,37 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
           узкой рейки, общий выбор с галереями).
           (правка 1253) grid-auto-rows — явная высота карточки: без неё строка
           короче карточки, и превью налазят друг на друга */}
-      <div
-        ref={listRef}
-        className="board-rail__list"
-        style={{
-          gridTemplateColumns: `repeat(auto-fill, minmax(${RAIL_MIN_COL[previewSize]}px, 1fr))`,
-          ...(rowHeight ? { gridAutoRows: `${rowHeight}px` } : null),
-        }}
-      >
+      {/* (правка 1240) число колонок — от выбранного масштаба (свои числа для
+          узкой рейки, общий выбор с галереями).
+          (правка 1253) grid-auto-rows — явная высота карточки: без неё строка
+          короче карточки, и превью налазят друг на друга.
+          (правка 1259) внутри — одна сетка на группу папок; заголовок группы
+          отдельной строкой, чтобы не съедать ряд карточек */}
+      <div ref={listRef} className="board-rail__list">
         {items.length === 0 ? (
-          <p className="col-span-full ui-hint">
-            {kind === 'photo' ? tt('Картинки ещё не генерировались') : tt('Видео ещё не генерировались')}
+          <p className="ui-hint">
+            {allOfKind.length === 0
+              ? (kind === 'photo' ? tt('Картинки ещё не генерировались') : tt('Видео ещё не генерировались'))
+              : tt('В выбранной папке нет ни одной работы')}
           </p>
         ) : null}
-        {items.map((f) => {
-          const media = mediaFromGallery(f, 'output')
-          const label = mediaLabel(f.filename)
-          return (
-            <button
-              key={`${f.subfolder ?? ''}/${f.filename}`}
-              type="button"
-              className="board-rail__item"
-              draggable
-              title={`${label} — ${tt('клик добавит на доску, перетаскивание — в точку')}`}
-              onDragStart={(e) => onDragStart(e, f)}
-              onClick={() => onAdd(media)}
-            >
-              {/* картинку и видео показываем постером: видеоплеер в рейке был бы
-                  лишней нагрузкой на список из 60 карточек */}
-              <img src={boardMediaUrl(media, thumbWidth)} alt={label} loading="lazy" />
-              <span className="board-rail__badge">
-                {kind === 'photo' ? <ImageIcon className="inline h-3 w-3" /> : <FilmIcon className="inline h-3 w-3" />}
-              </span>
-            </button>
-          )
-        })}
+        {showGroups
+          ? groups.map((g) => (
+              <div key={`grp:${g.folder}`} className="board-rail__section">
+                <span className="board-rail__group" title={g.folder || tt('Общая папка')}>
+                  {g.folder || tt('Общая папка')}
+                  <em>{g.items.length}</em>
+                </span>
+                <div className="board-rail__grid" style={gridStyle}>
+                  {g.items.map(renderItem)}
+                </div>
+              </div>
+            ))
+          : (
+            <div className="board-rail__grid" style={gridStyle}>
+              {items.map(renderItem)}
+            </div>
+          )}
       </div>
 
       <div className="border-t border-border p-3 space-y-2">
