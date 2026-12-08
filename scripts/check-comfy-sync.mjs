@@ -4326,7 +4326,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/clipboard\.writeImage\(image\)/.test(copyHandler),
     'буфер обмена: образ в системный буфер кладёт clipboard.writeImage в main-процессе')
   expect(/copyImage\?:/.test(dts), 'буфер обмена: мост описан в src/types/desktop.d.ts')
-  const copyHook = read('src/lib/use-copy-frame.ts')
+  const copyHook = read('src/components/h3/use-copy-frame.ts')
   const copyKeys = read('src/lib/copy-frame-keys.ts')
   const refViewer = read('src/components/h3/ref-viewer-dialog.tsx')
   expect(/copyFrameToClipboard\(el\)/.test(copyHook),
@@ -4335,7 +4335,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // открывается ref-viewer-dialog, ролик — video-lightbox. Разъезд этих цепочек
   // и есть типичный баг («в одном окне клавиша работает, в другом молчит»).
   for (const [name, src] of [['видеоплеер галереи', lightbox], ['просмотрщик картинок', refViewer]]) {
-    expect(/from '@\/lib\/use-copy-frame'/.test(src) && /useCopyFrame\(\)/.test(src),
+    expect(/from '\.\/use-copy-frame'/.test(src) && /useCopyFrame\(\)/.test(src),
       `буфер обмена: ${name} пользуется общим хуком копирования`)
     expect(/from '@\/lib\/copy-frame-keys'/.test(src) && /isCopyHotkey\(e\)/.test(src),
       `буфер обмена: ${name} не регистрирует хоткей Ctrl+C через общий предикат`)

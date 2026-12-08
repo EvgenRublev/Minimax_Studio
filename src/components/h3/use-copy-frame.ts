@@ -8,14 +8,20 @@
  * Вынесено в один модуль специально: у обоих окон должны совпасть сочетание
  * клавиш, правила «не мешать текстовому копированию» и текст отклика. Такие
  * вещи разъезжаются незаметно: в одном окне клавиша работает, в другом — молча
- * нет. Сами предикаты — в `copy-frame-keys.ts`, снимок и запись в буфер — в
- * `save-video-frame.ts`.
+ * нет. Сами предикаты — в `src/lib/copy-frame-keys.ts`, снимок и запись в буфер —
+ * в `src/lib/save-video-frame.ts`.
+ *
+ * Модуль живёт в `src/components/h3`, а не в `src/lib`, и это не мелочь:
+ * `src/lib` попадает в СЕРВЕРНЫЙ бандл Next, где react-i18next не отдаёт
+ * `useTranslation` — каждый такой модуль давал HTTP 500 (правка 959), и за этим
+ * следит `scripts/check-server-i18n.mjs`. Хуки с переводом — только в клиентской
+ * папке, по образцу `use-video-gallery.ts`.
  */
 
 import { useCallback, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { copyFrameToClipboard } from './save-video-frame'
+import { copyFrameToClipboard } from '@/lib/save-video-frame'
 
 /**
  * Копирование кадра/картинки с замком от повторного нажатия (ref, а не state:

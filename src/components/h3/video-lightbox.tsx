@@ -16,7 +16,7 @@ import { saveVideoFrame } from '@/lib/save-video-frame'
 // просмотрщиков хендлер, замок и тосты; предикаты клавиш — отдельным
 // импорт-фри модулем, их проверяет офлайн-гейт.
 import { isCopyHotkey, isTextEntryTarget } from '@/lib/copy-frame-keys'
-import { useCopyFrame } from '@/lib/use-copy-frame'
+import { useCopyFrame } from './use-copy-frame'
 import { toast } from 'sonner' // (правка 1178) отклик о сохранении/отмене
 // (правка 869) «Просмотр на весь экран (F)» — тот же механизм, что в «Монтаже»
 // (правка 868): CSS-оверлей + настоящий фулскрин окна (Electron/браузер).

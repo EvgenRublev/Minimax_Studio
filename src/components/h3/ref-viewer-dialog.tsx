@@ -38,7 +38,7 @@ import { pixelFitSize } from '@/lib/pixel-fit' // (правка 1191) реаль
 // общий хендлер, что у видео-плеера галереи: картинка галереи открывается этим
 // просмотрщиком, поэтому без него Ctrl+C в «Изображениях» просто не работал.
 import { isCopyHotkey, isTextEntryTarget } from '@/lib/copy-frame-keys'
-import { useCopyFrame } from '@/lib/use-copy-frame'
+import { useCopyFrame } from './use-copy-frame'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
 export interface RefViewerData {
