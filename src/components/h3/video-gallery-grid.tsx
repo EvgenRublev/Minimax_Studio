@@ -53,6 +53,9 @@ import {
 import { VideoLightbox } from './video-lightbox'
 import { RefPreviewThumb } from './ref-preview-thumb'
 import { useGenDurations, formatDuration, formatSeconds } from '@/lib/gen-duration-store'
+// (правка 1001, вынесено правкой 1266) правило «грид показывает выбранную
+// папку и её подпапки» — общее для всех вкладок, включая грид картинок
+import { filterBySelectedFolder } from '@/lib/gallery-folder-filter'
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
 // (правка 1239) «На Доску» — общий с приёмом на самой доске экшен
@@ -395,14 +398,9 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
 
   // (правка 1001) Фильтр по выбранной папке — одинаковый на всех вкладках:
   // «Общая папка» показывает ВСЕ видео (включая папки), конкретная папка —
-  // только её и её подпапки.
-  const shownFiles = useMemo(() => {
-    if (folder === undefined || folder === '') return files
-    return files.filter((f) => {
-      const sub = f.subfolder || ''
-      return sub === folder || sub.startsWith(folder + '/')
-    })
-  }, [files, folder])
+  // только её и её подпапки. (правка 1266) правило вынесено в общий модуль:
+  // тот же закон должен действовать и в гриде картинок «Изображений».
+  const shownFiles = useMemo(() => filterBySelectedFolder(files, folder), [files, folder])
 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null)
   const [metaIndex, setMetaIndex] = useState<number | null>(null)

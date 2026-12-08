@@ -95,6 +95,10 @@ import { Pill, ViewHeader } from '@/components/h3/kit/view'
 // хранилища и та же CSS-сетка, что у видеогалереи (правка 981): переключатель
 // один на все вкладки, а число колонок считает auto-fill.
 import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
+// (правка 1266) то же правило «галерея показывает выбранную папку и её
+// подпапки», что и у видеогрида (правка 1001): одна функция на обе вкладки,
+// чтобы списки не разъезжались.
+import { filterBySelectedFolder } from '@/lib/gallery-folder-filter'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/bmp'
 
@@ -360,9 +364,16 @@ export function PhotoView() {
     // гасим сами, иначе грид покажет пустоту, а фильтр не выключить
     if (onlyLiked && likedCount === 0) setOnlyLiked(false)
   }, [onlyLiked, likedCount])
+  /* (правка 1266) Галерея картинок фильтруется по выбранной папке — тем же
+   * правилом, что и гриды всех остальных вкладок (правка 1001): «Общая папка»
+   * показывает ВСЕ картинки, конкретная папка — только её и её подпапки.
+   * До этого здесь список был всегда полным: выбор «Папка:» в «Изображениях»
+   * влиял только на то, куда ляжет новый PNG, а в «Генерации» он сразу сужал
+   * список — расхождение и было багом. */
+  const folderPhotos = useMemo(() => filterBySelectedFolder(photos, outputFolder), [photos, outputFolder])
   const visiblePhotos = useMemo(
-    () => (onlyLiked ? photos.filter((f) => f.liked) : photos),
-    [photos, onlyLiked],
+    () => (onlyLiked ? folderPhotos.filter((f) => f.liked) : folderPhotos),
+    [folderPhotos, onlyLiked],
   )
 
   /** Данные просмотрщика для картинки галереи: полноразмерный адрес + адрес для
@@ -961,7 +972,9 @@ export function PhotoView() {
         <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0">
           <div className="flex items-center justify-between gap-2 py-2">
             <div className="text-xs text-muted-foreground">
-              {tt('Картинки')}: {onlyLiked ? `${visiblePhotos.length}/${photos.length}` : photos.length}
+              {/* (правка 1266) счёт — по картинкам выбранной папки, как в
+                  видеогалерее: «5/12» = 5 избранных из 12 в этой папке. */}
+              {tt('Картинки')}: {onlyLiked ? `${visiblePhotos.length}/${folderPhotos.length}` : folderPhotos.length}
               {loadingPhotos && <span className="ml-2 text-muted-foreground/60">…</span>}
             </div>
             <div className="flex items-center gap-2">
@@ -996,11 +1009,24 @@ export function PhotoView() {
           {visiblePhotos.length === 0 && !busy ? (
             <div className="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
               <ImageIcon className="h-8 w-8 opacity-40" />
-              <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
-              {/* (правка 1257/1258) картинки больше не привязаны к служебной
-                  папке photos: они лежат в той папке, что выбрана внизу панели
-                  (общая папка или папка проекта), и галерея показывает их все */}
-              <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
+              {outputFolder ? (
+                /* (правка 1266) Папка выбрана — пустой список значит «в ЭТОЙ папке
+                   пока нет картинок», а не «студия вообще ничего не генерила»:
+                   та же подсказка, что у видеогрида (правка 1001). */
+                <>
+                  <div>{tt('В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.', { p1: outputFolder })}</div>
+                  <div className="text-[12px] text-muted-foreground/70">{tt('Сменить папку — внизу панели параметров; «Общая папка» показывает картинки из всех папок.')}</div>
+                </>
+              ) : (
+                <>
+                  <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
+                  {/* (правка 1257/1258) картинки больше не привязаны к служебной
+                      папке photos: они лежат в той папке, что выбрана внизу панели
+                      (общая папка или папка проекта). (правка 1266) без выбранной
+                      папки здесь и правда показаны ВСЕ картинки. */}
+                  <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
+                </>
+              )}
             </div>
           ) : (
             <div className={cn('grid gap-3', previewColumnClass(previewSize))}>

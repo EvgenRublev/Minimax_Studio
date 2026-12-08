@@ -407,6 +407,8 @@
   "Общая": "Shared",
   "общая папка": "shared folder",
   "Общая папка": "Shared folder",
+  "В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.": "The folder “{{p1}}” has no pictures yet. New generations will go there.",
+  "Сменить папку — внизу панели параметров; «Общая папка» показывает картинки из всех папок.": "Change the folder at the bottom of the settings panel; “Shared folder” shows pictures from all folders.",
   "Общий байпас включён — показан исходник (До)": "Global bypass is on — the source is shown (Before)",
   "Общий байпас всех эффектов клипа: сравнить До / После одним кликом": "Global bypass of all clip effects: compare Before / After with one click",
   "обязательный": "required",

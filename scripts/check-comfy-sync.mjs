@@ -725,6 +725,47 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/String\(visiblePhotos\.length - i\)\.padStart\(3, '0'\)/.test(photoView),
       'photo: нумерация карточек идёт от того же списка, что и сетка')
   }
+  /* ── (правка 1001, исправление правки 1266) грид картинок фильтруется по
+       выбранной папке так же, как гриды всех остальных вкладок ── */
+  {
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    const pView = read('src/components/h3/photo-view.tsx')
+    const rule = read('src/lib/gallery-folder-filter.ts')
+    expect(rule.length > 0, 'галереи: общий модуль правила папки не найден')
+    expect(/from '@\/lib\/gallery-folder-filter'/.test(grid) && /filterBySelectedFolder\(files, folder\)/.test(grid),
+      'галереи: видеогрид больше не берёт правило папки из общего модуля')
+    expect(!/startsWith\(folder \+ '\/'\)/.test(grid),
+      'галереи: старое INLINE-правило папки вернулось в видеогрид — оно разъедется с картинками')
+    expect(/from '@\/lib\/gallery-folder-filter'/.test(pView) && /filterBySelectedFolder\(photos, outputFolder\)/.test(pView),
+      'photo: грид картинок не фильтруется по выбранной папке — в «Изображениях» снова показываются все работы')
+    expect(/const visiblePhotos = useMemo\(\s*\(\) => \(onlyLiked \? folderPhotos\.filter/.test(pView),
+      'photo: фильтр «только избранные» обязан идти по списку выбранной папки, а не по всем картинкам')
+    expect(/folderPhotos\.length/.test(pView),
+      'photo: счётчик «Картинки: N» считает не тот список, что показывает сетка')
+    expect(/В папке «\{\{p1\}\}» пока нет картинок/.test(pView),
+      'photo: при выбранной папке пустая сетка обязана объяснять, что картинок нет именно в ней')
+
+    // Правило исполняется, а не ищется текстом: «Общая папка» = всё, конкретная
+    // папка = она и её ПОДПАПКИ, и только они (префикс без слэша — мимо).
+    const [GF] = await loadTs('src/lib/gallery-folder-filter.ts')
+    const rows = [
+      { filename: 'a', subfolder: '' },
+      { filename: 'b', subfolder: 'pro' },
+      { filename: 'c', subfolder: 'pro/deep' },
+      { filename: 'd', subfolder: 'projects' },
+    ]
+    expect(GF.filterBySelectedFolder(rows, '').length === 4
+      && GF.filterBySelectedFolder(rows, undefined).length === 4,
+      'галереи: «Общая папка» обязана показывать ВСЕ работы')
+    expect(GF.filterBySelectedFolder(rows, 'pro').map((f) => f.filename).join(',') === 'b,c',
+      'галереи: выбранная папка обязана показывать её работы и подпапки')
+    expect(GF.inSelectedFolder('projects', 'pro') === false
+      && GF.inSelectedFolder(undefined, 'pro') === false,
+      'галереи: папка «pro» затягивает чужую «projects» (или работу без папки)')
+    expect(GF.inSelectedFolder('pro/deep/inner', 'pro') === true
+      && GF.inSelectedFolder('anything', '') === true,
+      'галереи: вложенность подпапок или режим общей папки сломаны')
+  }
   // (правка 1193) Галерея картинок получила те же режимы размера превью, что
   // видеогалерея (правка 981): один модуль, один ключ хранилища, три ступени.
   {
