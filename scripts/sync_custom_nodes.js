@@ -204,6 +204,8 @@ function syncStudioNodes(appRoot, comfyRoot) {
       console.error(`[custom-nodes] ${name}: ${err && err.message ? err.message : err}`)
     }
   }
+  // (правка 1271) двойные вложенные копии паков (<pack>/<pack>/) — в мусор
+  pruneNestedPackCopies(comfyRoot)
   // (правка 1270) дубликаты наших пакетов нод отключаются здесь же: синк и так
   // каждый запуск пишет в custom_nodes, а install\apply_update.ps1 его не трогает
   disableDuplicateNodePacks(appRoot, comfyRoot)
@@ -271,6 +273,46 @@ function managedPackNames(appRoot) {
  * отключённых имён (пусто, если дублей нет). Ничего не удаляет и не бросает:
  * заняая/недоступная папка — это сообщение в лог, а не сорванный запуск.
  */
+/**
+ * (правка 1271) Убирает двойную вложенность паков нод: <pack>/<pack>/…
+ * Такую копию ComfyUI не грузит (смотрит только верхний уровень custom_nodes),
+ * но она живёт вечно: её нашли и в dev-дереве (minimax_studio_vram_reset), и в
+ * установке на тестовом ПК (Comfyui_Minimax_h3_latent_Upscaler). Вред реальный:
+ * внутри лежат СТАРЫЕ ревизии нод, по которым диагностика и любые проверки схем
+ * читают не то. Удаляем только однозначно лишнее: папка с тем же именем внутри
+ * пака, у которого есть свой __init__.py.
+ */
+function pruneNestedPackCopies(comfyRoot) {
+  const dstRoot = path.join(resolveComfyCore(comfyRoot), 'custom_nodes')
+  const removed = []
+  let dirs = []
+  try {
+    dirs = readdirSync(dstRoot, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && !d.name.startsWith('.') && !SKIP_DIRS.has(d.name))
+      .map((d) => d.name)
+  } catch { return removed }
+  for (const name of dirs) {
+    const pack = path.join(dstRoot, name)
+    if (!existsSync(path.join(pack, '__init__.py'))) continue
+    let subs = []
+    try {
+      subs = readdirSync(pack, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && d.name.toLowerCase() === name.toLowerCase())
+        .map((d) => d.name)
+    } catch { continue }
+    for (const sub of subs) {
+      try {
+        rmSync(path.join(pack, sub), { recursive: true, force: true })
+        removed.push(`${name}/${sub}`)
+      } catch (err) {
+        console.error(`[custom-nodes] ${name}/${sub}: ${err && err.message ? err.message : err}`)
+      }
+    }
+  }
+  if (removed.length) console.log('[custom-nodes] удалена двойная копия пака нод: ' + removed.join(', '))
+  return removed
+}
+
 function disableDuplicateNodePacks(appRoot, comfyRoot) {
   const dstRoot = path.join(resolveComfyCore(comfyRoot), 'custom_nodes')
   if (!existsSync(dstRoot)) return []
@@ -745,7 +787,7 @@ function syncVhsPatches(appRoot, comfyRoot) {
   return synced
 }
 
-module.exports = { patchKjnodesLowmemCompat, patchMmh3TileVram, repairComfyDb, syncStudioNodes, syncCorePatches, syncVhsPatches, pruneObsoleteFiles, OBSOLETE_FILES, resolveComfyRoot, resolveComfyCore, readComfyVersion, compareVersions, pickCorePatchSet, readInstalledAimdoVersion, CORE_PATCH_SETS, CORE_MIN_VERSION, disableDuplicateNodePacks, normalizePackName, managedPackNames }
+module.exports = { patchKjnodesLowmemCompat, patchMmh3TileVram, repairComfyDb, syncStudioNodes, syncCorePatches, syncVhsPatches, pruneObsoleteFiles, OBSOLETE_FILES, resolveComfyRoot, resolveComfyCore, readComfyVersion, compareVersions, pickCorePatchSet, readInstalledAimdoVersion, CORE_PATCH_SETS, CORE_MIN_VERSION, disableDuplicateNodePacks, pruneNestedPackCopies, normalizePackName, managedPackNames }
 
 if (require.main === module) {
   const appRoot = path.resolve(__dirname, '..')

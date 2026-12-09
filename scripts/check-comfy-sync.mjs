@@ -3544,6 +3544,35 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   } finally {
     rmSync(stub, { recursive: true, force: true })
   }
+
+  // (правка 1271) двойная вложенность <pack>/<pack>/ чистится; легальные подпапки
+  // (nodes/) и паки без верхнего __init__.py — нет.
+  expect(/function\s+pruneNestedPackCopies\s*\(/.test(sync), 'nested-pack: в sync_custom_nodes.js есть pruneNestedPackCopies()')
+  expect(/pruneNestedPackCopies\(comfyRoot\)/.test(sync), 'nested-pack: вызывается из syncStudioNodes')
+  expect(/module\.exports\s*=\s*\{[^}]*pruneNestedPackCopies/.test(sync), 'nested-pack: функция экспортируется')
+  const stub2 = mkdtempSync(join(tmpdir(), 'h3-nestedpack-'))
+  try {
+    const cn2 = join(stub2, 'ComfyUI', 'custom_nodes')
+    mkdirSync(join(cn2, 'PackA'), { recursive: true })
+    writeFileSync(join(cn2, 'PackA', '__init__.py'), 'new')
+    mkdirSync(join(cn2, 'PackA', 'PackA'), { recursive: true })
+    writeFileSync(join(cn2, 'PackA', 'PackA', '__init__.py'), 'stale')
+    mkdirSync(join(cn2, 'PackA', 'nodes'), { recursive: true })
+    writeFileSync(join(cn2, 'PackA', 'nodes', 'x.py'), 'keep')
+    mkdirSync(join(cn2, 'PackB', 'PackB'), { recursive: true })
+    writeFileSync(join(cn2, 'PackB', 'PackB', '__init__.py'), 'нет верхнего __init__')
+    const mod2 = (await import('./sync_custom_nodes.js')).default
+    const gone = mod2.pruneNestedPackCopies(join(stub2, 'ComfyUI'))
+    expect(gone.length === 1 && gone[0].toLowerCase() === 'packa/packa',
+      `nested-pack: удалено ${JSON.stringify(gone)} (ожидался только PackA/PackA)`)
+    expect(existsSync(join(cn2, 'PackA', 'nodes', 'x.py')), 'nested-pack: легальная подпапка nodes/ пострадала')
+    expect(existsSync(join(cn2, 'PackB', 'PackB', '__init__.py')), 'nested-pack: пак без верхнего __init__.py трогать нельзя')
+    expect(mod2.pruneNestedPackCopies(join(stub2, 'ComfyUI')).length === 0, 'nested-pack: повторный прогон что-то удаляет')
+  } catch (err) {
+    expect(false, `nested-pack: прогон не удался: ${err && err.message ? err.message : err}`)
+  } finally {
+    rmSync(stub2, { recursive: true, force: true })
+  }
 }
 
 // (правка 1175) «Ассеты» (RefMod): вендорный пак ComfyUI-MiniMaxH3Mod и графы,

@@ -145,6 +145,13 @@ if (!run('installer install-path test', process.execPath, ['scripts/installer-di
 // берётся из upscale/bin, ГПУ и модели не нужны.
 if (!run('audio swap length test', process.execPath, ['scripts/audio-swap-length-test.mjs'])) process.exit(1);
 
+// (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
+// прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
+// исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:
+// это либо HTTP 400 required_input_missing (генерация не стартует), либо молча
+// игнорируемый вход (настройка в UI ничего не делает).
+if (!run('generation graph schema audit', process.execPath, ['scripts/audit-gen-graphs.mjs'])) process.exit(1);
+
 const checks = [];
 const check = (ok, label, hint) => checks.push({ ok, label, hint });
 
