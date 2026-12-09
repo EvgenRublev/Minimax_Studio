@@ -42,8 +42,13 @@ export interface TileUpscaleUiParams {
   temporalOverlap: number
   /** Anchor strength 0–1. */
   anchorStrength: number
-  /** (правка 481) SyncTile: per-step синхронизация тайлов (швы без мерцания). */
-  syncTiles: boolean
+  /** (правка 1272) Tiled Diffusion: per-step смешивание предсказаний тайлов
+   *  (швы без мерцания). Отдельный режим, а не надстройка: при ВКЛ пространственный
+   *  сплит из графа убирается (так требует пак). Дефолт — выключено: он медленнее
+   *  и помечен автором пака как экспериментальный. */
+  tiledDiffusion: boolean
+  /** Смешивание в нахлёсте: 'gaussian' | 'uniform'. */
+  tiledDiffusionMethod: 'gaussian' | 'uniform'
   /** (правка 1158) Сила refiner-LoRA Open-Regenerate 2K — ползунок
    *  «Детализация» (0..2, default 0.5). Отдельное значение: Refine и Pass 2
    *  держат свою силу в своих сторах. 0 — узла LoRA в графе нет. */
@@ -60,7 +65,8 @@ const DEFAULT_PARAMS: TileUpscaleUiParams = {
   chunkFrames: 136,
   temporalOverlap: 34,
   anchorStrength: 0.999,
-  syncTiles: true,
+  tiledDiffusion: false,
+  tiledDiffusionMethod: 'gaussian',
   detail: REFINER_LORA_STRENGTH_TILE_DEFAULT, // (правки 1158, 1170) «Детализация» — 50% только здесь
 }
 

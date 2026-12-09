@@ -59,7 +59,10 @@ export async function POST(req: NextRequest) {
       targetResolution?: number
       denoise?: number
       steps?: number
-      syncTiles?: boolean
+      /** (правка 1272) Tiled Diffusion: per-step смешивание тайлов (швы без
+       *  мерцания). Отдельно от spatial split — при ВКЛ spatial split в графе нет. */
+      tiledDiffusion?: boolean
+      tiledDiffusionMethod?: 'gaussian' | 'uniform'
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
       /** (правка 1095) token_chunk bounded attention (0 = 4096). */
@@ -164,7 +167,10 @@ export async function POST(req: NextRequest) {
       // refine/face-refine). Поле steps оставлено: его пишут старые сайдкары.
       pass1_steps: body.steps ?? 2,
       steps: body.steps ?? 2,
-      ...(body.syncTiles === true && { sync_tiles: true }),
+      ...(body.tiledDiffusion === true && {
+        tiled_diffusion: true,
+        tiled_diffusion_method: body.tiledDiffusionMethod ?? 'gaussian',
+      }),
       // (правка 1158) lora — как и раньше, список имён; в него теперь попадает и
       // refiner-LoRA, если она реально легла в модель (по сайдкару видно, что
       // прогон был с «Детализацией», и с какой силой).
@@ -226,7 +232,8 @@ export async function POST(req: NextRequest) {
             targetResolution: body.targetResolution,
             denoise: body.denoise,
             steps: body.steps,
-            syncTiles: body.syncTiles,
+            tiledDiffusion: body.tiledDiffusion,
+            tiledDiffusionMethod: body.tiledDiffusionMethod,
             ...(customLoras ? { customLoras } : {}), // (правка 483)
             ...(refinerOn ? { refinerLoraStrength: refinerStrength } : {}), // (правка 1158)
             boundedAttention, // (правка 1089)
@@ -396,7 +403,8 @@ export async function POST(req: NextRequest) {
           targetResolution: body.targetResolution,
           denoise: body.denoise,
           steps: body.steps,
-          syncTiles: body.syncTiles,
+          tiledDiffusion: body.tiledDiffusion,
+          tiledDiffusionMethod: body.tiledDiffusionMethod,
           ...(customLoras ? { customLoras } : {}), // (правка 483)
           ...(refinerOn ? { refinerLoraStrength: refinerStrength } : {}), // (правка 1158)
           boundedAttention, // (правка 1089)

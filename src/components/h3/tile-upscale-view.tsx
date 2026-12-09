@@ -185,7 +185,8 @@ export function TileUpscaleView() {
       targetResolution: params.targetResolution,
       denoise: params.denoise,
       steps: params.steps,
-      syncTiles: params.syncTiles,
+      tiledDiffusion: params.tiledDiffusion,
+      tiledDiffusionMethod: params.tiledDiffusionMethod,
       // (правка 1158) «Детализация» — сила refiner-LoRA Open-Regenerate 2K
       // именно в этом режиме (своё значение, не из gen-store).
       refinerDetail: params.detail,
@@ -412,27 +413,28 @@ export function TileUpscaleView() {
 
             {showAdvanced && (
               <div className="space-y-3 pl-1">
-                {/* (правка 481) SyncTile: per-step синхронизация тайлов.
-                    В sync-режиме «Фейд» не используется (блендинг идёт после
-                    каждого шага), «Перекрытие» задаёт геометрию рамп. */}
+                {/* (правка 1272) Tiled Diffusion: per-step смешивание тайлов.
+                    Режим отдельный: при ВКЛ пространственный сплит из графа
+                    убирается (так требует пак), «Фейд» и «Перекрытие» в этом
+                    режиме не участвуют — геометрию задаёт сам патч модели. */}
                 <div className="space-y-1">
                   <Label
                     className="text-xs text-muted-foreground"
-                    title={t("Тайлы согласуются после каждого шага сэмплирования (блендинг в общий канвас + общий шум) — убирает мерцание на стыках. Выключите для сравнения со старым режимом.")}
+                    title={t("На каждом шаге кадр нарезается на тайлы, все тайлы считаются по одним шагам и одному шуму, а их предсказания смешиваются в общий буфер — стыки тайлов перестают мерцать. Режим экспериментальный: работает медленнее (тайлы считаются по очереди), память не экономит и не совмещается с картами контроля и масками.")}
                   >
-                    {t("SyncTile (швы без мерцания)")}
+                    {t("Tiled Diffusion (швы без мерцания)")}
                   </Label>
                   <Select
-                    value={params.syncTiles ? 'on' : 'off'}
-                    onValueChange={(v) => patchParams({ syncTiles: v === 'on' })}
+                    value={params.tiledDiffusion ? 'on' : 'off'}
+                    onValueChange={(v) => patchParams({ tiledDiffusion: v === 'on' })}
                     disabled={busy}
                   >
                     <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-[var(--surface-3)] border-border">
-                      <SelectItem value="on">{t("Вкл (рекомендуется)")}</SelectItem>
-                      <SelectItem value="off">{t("Выкл (старый режим)")}</SelectItem>
+                      <SelectItem value="off">{t("Выкл (обычный режим)")}</SelectItem>
+                      <SelectItem value="on">{t("Вкл (экспериментально, медленнее)")}</SelectItem>
                     </SelectContent>
                   </Select>
                 </div>

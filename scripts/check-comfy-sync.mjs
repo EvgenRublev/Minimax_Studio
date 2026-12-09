@@ -3575,6 +3575,59 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   }
 }
 
+// (13н) (правка 1272) Tiled Diffusion в «Частями»: отдельный режим, а не мёртвый
+//      вход. Прежняя правка 481 передавала узлу MMH3SpatialSplitParams вход
+//      sync_tiles, которого в паке нет ни в пине, ни в HEAD — ComfyUI лишние
+//      входы молча игнорирует, и тумблер «SyncTile» не делал ничего. Настоящий
+//      механизм — узел MMH3TiledDiffusion (патч модели, смешивание предсказаний
+//      тайлов на каждом шаге), и пак требует при нём НЕ подключать
+//      spatial_split_param. Проверки поведенческие: граф реально строится.
+{
+  const tileSrc = read('src/lib/comfy/tile-upscale-template.ts')
+  const routeSrc = read('src/app/api/comfy/tile-upscale/route.ts')
+  expect(!/^\s*sync_tiles\s*:/m.test(tileSrc), 'tiled-diff: мёртвый вход sync_tiles убран из шаблона')
+  expect(!/syncTiles/.test(routeSrc), 'tiled-diff: роут больше не передаёт syncTiles')
+  expect(/class_type: 'MMH3TiledDiffusion'/.test(tileSrc), 'tiled-diff: узел MMH3TiledDiffusion есть в шаблоне')
+  expect(/tiledDiffusion/.test(read('src/lib/tile-upscale-target-store.ts')) &&
+    /tiledDiffusion: false/.test(read('src/lib/tile-upscale-target-store.ts')),
+    'tiled-diff: настройка в сторе есть и по умолчанию выключена')
+
+  const [tileMod] = await loadTs('src/lib/comfy/tile-upscale-template.ts')
+  const base = {
+    sourceVideo: 'v.mp4', sourceWidth: 480, sourceHeight: 854, sourceFrames: 121,
+    targetResolution: 1080, tileSize: 768, overlap: 128,
+  }
+  const build = (extra) => tileMod.buildTileUpscaleWorkflow({ ...base, ...extra })
+  const off = build({})
+  const on = build({ tiledDiffusion: true })
+  const byClass = (g, c) => Object.values(g).filter((n) => n && n.class_type === c)
+  expect(byClass(off, 'MMH3TiledDiffusion').length === 0, 'tiled-diff: в обычном режиме патч-ноды нет')
+  expect(byClass(off, 'MMH3SpatialSplitParams').length === 1, 'tiled-diff: обычный режим оставляет spatial split')
+  expect(byClass(on, 'MMH3TiledDiffusion').length === 1, 'tiled-diff: при ВКЛ нода MMH3TiledDiffusion ровно одна')
+  expect(byClass(on, 'MMH3SpatialSplitParams').length === 0, 'tiled-diff: при ВКЛ узел spatial split из графа убран')
+  const upOn = byClass(on, 'MMH3UltimateUpscale')[0]
+  const upOff = byClass(off, 'MMH3UltimateUpscale')[0]
+  expect(!!upOn && !!upOff, 'tiled-diff: MMH3UltimateUpscale есть в обоих режимах')
+  expect(upOn && Array.isArray(upOn.inputs.model) && upOn.inputs.model[0] === 'tu_tiled',
+    'tiled-diff: при ВКЛ модель в монолит идёт из tu_tiled (иначе патч не работает)')
+  expect(upOff && !(Array.isArray(upOff.inputs.model) && upOff.inputs.model[0] === 'tu_tiled'),
+    'tiled-diff: в обычном режиме модель не идёт через tu_tiled')
+  expect(upOn && upOn.inputs.spatial_split_param === undefined,
+    'tiled-diff: при ВКЛ spatial_split_param не подключён (требование пака)')
+  expect(upOff && upOff.inputs.spatial_split_param !== undefined,
+    'tiled-diff: в обычном режиме spatial_split_param подключён')
+  const td = byClass(on, 'MMH3TiledDiffusion')[0]
+  for (const need of ['model', 'method', 'tile_width', 'tile_height', 'tile_overlap']) {
+    expect(td && need in td.inputs, `tiled-diff: MMH3TiledDiffusion не передан обязательный вход ${need}`)
+  }
+  const tw = td ? td.inputs.tile_width : 0
+  const ov = td ? td.inputs.tile_overlap : 0
+  expect(ov > 0 && ov < tw, `tiled-diff: tile_overlap ${ov} обязан быть >0 и меньше тайла ${tw} (иначе нода падает)`)
+  expect(ov >= Math.floor(tw / 4), `tiled-diff: tile_overlap ${ov} меньше четверти тайла ${tw} — предсказания тайлов разъезжаются`)
+  expect(td && ['gaussian', 'uniform'].includes(td.inputs.method),
+    `tiled-diff: method «${td && td.inputs.method}» вне списка опций ноды`)
+}
+
 // (правка 1175) «Ассеты» (RefMod): вендорный пак ComfyUI-MiniMaxH3Mod и графы,
 //      которые студия строит поверх него. Смысл блока — словить класс багов
 //      правок 866/901 заранее: нода есть в репозитории, но её нет у пользователя

@@ -93,12 +93,24 @@ export interface TileUpscaleParams {
   denoise?: number
   /** Количество шагов сэмплирования. Default 2. */
   steps?: number
-  /** (правка 481) SyncTile: per-step синхронизация тайлов (MultiDiffusion) —
-   *  тайлы блендятся в общий канвас после КАЖДОГО шага + общий шумовой канвас.
-   *  Убирает швы/мерцание на стыках. В этом режиме нода игнорирует
-   *  fade/overlap_mode/blend/brightness_match (overlap задаёт только
-   *  геометрию рамп). Default true. */
-  syncTiles?: boolean
+  /** (правка 1272) Tiled Diffusion: вместо «досэмплировать каждый тайл и сшить»
+   *  модель патчится так, что на КАЖДОМ шаге латент нарезается на тайлы, DiT
+   *  прогоняется по каждому, а предсказания смешиваются в общий побайтовый буфер
+   *  (MultiDiffusion / Mixture of Diffusers, узел `MMH3TiledDiffusion` из пака
+   *  MMH3 Ultimate Upscale). Все тайлы идут по одним сигмам и одному шумовому
+   *  полю и несут глобальные координаты кадра → швы перестают мерцать.
+   *  При ВКЛ `MMH3SpatialSplitParams` в граф не попадает и `spatial_split_param`
+   *  у `MMH3UltimateUpscale` не подключается — так требует сам пак.
+   *  Ограничения пака: экспериментально, быстрее не становится (тайлы внутри
+   *  шага идут по очереди, H3 = batch 1), VRAM не экономит, несовместимо с
+   *  fun controlnet / inpaint / denoise-маской. Дефолт false — прежние работы
+   *  повторяются ровно тем графом, которым были сняты.
+   *  Замечание: прежний вход `sync_tiles` (правка 481) не существовал ни в
+   *  запиненном паке, ни в его HEAD — тумблер был мёртвым, ничего не меняя. */
+  tiledDiffusion?: boolean
+  /** Смешивание в нахлёсте: 'gaussian' (тайл доминирует в центре, дефолт) |
+   *  'uniform' (обычное усреднение в нахлёсте). */
+  tiledDiffusionMethod?: 'gaussian' | 'uniform'
   /** (правка 483) LoRA из настроек — цепочкой customLoras, до AdaLN-фикса и SigmaShift. */
   customLoras?: Array<{ name: string; strength: number }>
   /**
@@ -418,6 +430,33 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
   }
   const previewModel: [string, number] = previewOn ? ['tu_preview', 0] : modelSrc
 
+  // (правка 1272) Tiled Diffusion: патч модели прямо перед MMH3UltimateUpscale.
+  // Пак советует нахлёст не меньше ~25% тайла (иначе предсказания тайлов
+  // разъезжаются) и заведомо меньше самого тайла (иначе нода падает с
+  // «tile_overlap must be smaller than the tile size»). Берём пользовательский
+  // overlap, поднимаем до четверти тайла и ограничиваем половиной.
+  const tiledDiffusion = p.tiledDiffusion === true
+  const tdMethod = p.tiledDiffusionMethod === 'uniform' ? 'uniform' : 'gaussian'
+  const tdTile = Math.max(64, tileSize)
+  const tdOverlap = Math.min(
+    Math.max(spatialOverlap, Math.round(tdTile / 4)),
+    Math.max(32, Math.floor(tdTile / 2) - 32),
+  )
+  if (tiledDiffusion) {
+    modelNodes['tu_tiled'] = {
+      inputs: {
+        model: previewModel,
+        method: tdMethod,
+        tile_width: tdTile,
+        tile_height: tdTile,
+        tile_overlap: tdOverlap,
+      },
+      class_type: 'MMH3TiledDiffusion',
+      _meta: { title: `Tiled Diffusion (${tdMethod}, тайл ${tdTile}px, нахлёст ${tdOverlap}px)` },
+    }
+  }
+  const samplerModel: [string, number] = tiledDiffusion ? ['tu_tiled', 0] : previewModel
+
   const sub = p.outputSubfolder ? `${p.outputSubfolder}/` : ''
 
   return {
@@ -592,6 +631,10 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
       class_type: 'MMH3TemporalSplitParams',
       _meta: { title: `Temporal Split (${chunkLen}f, overlap ${tempOverlap}f)` },
     },
+    // (правка 1272) В режиме Tiled Diffusion этот блок в граф не попадает: сам
+    // пак требует при MMH3TiledDiffusion НЕ подключать spatial_split_param,
+    // иначе тайлы режутся и в патче модели, и в ноде апскейла.
+    ...(tiledDiffusion ? {} : {
     'tu_spatial': {
       inputs: {
         upscale_width: targetW,
@@ -614,23 +657,17 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         // Пара 'later'+'linear' переворачивала рампу: на внутреннем крае
         // полосы брался старый контент, а за ней — новый → жёсткая граница
         // через overlap px от каждого шва = видимая сетка тайлов.
-        // Актуально только для legacy-режима: в sync_tiles (правка 481)
-        // нода игнорирует fade/overlap_mode/blend — тайлы блендятся в общий
-        // канвас после каждого шага.
         overlap_mode: 'earlier',
         overlap_blend: 'linear',
         masked_area_noise: 0,
         brightness_match: false,
         dynamic_fade: 'off',
         dynamic_fade_min: 32,
-        // (правка 481) SyncTile (MultiDiffusion): per-step блендинг тайлов +
-        // общий шумовой канвас. Дефолт студии — ВКЛ; legacy-режим остаётся
-        // доступен для A/B (syncTiles: false).
-        sync_tiles: p.syncTiles !== false,
       },
       class_type: 'MMH3SpatialSplitParams',
       _meta: { title: `Spatial Split (тайл ${tileSize}px, сетка авто)` },
     },
+    }),
     'tu_noise': {
       inputs: { noise_seed: seed },
       class_type: 'RandomNoise',
@@ -654,8 +691,11 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
     'tu_upscale': {
       inputs: {
         // (правка 478) модель через KJ-превью — кадры каждого шага
-        // per-tile сэмплинга внутри ноды попадают в превью-окошко вкладки
-        model: previewModel,
+        // per-tile сэмплинга внутри ноды попадают в превью-окошко вкладки.
+        // (правка 1272) в режиме Tiled Diffusion модель дополнительно патчится
+        // узлом tu_tiled (MMH3TiledDiffusion) — предсказания тайлов смешиваются
+        // на каждом шаге, поэтому швы не мерцают.
+        model: samplerModel,
         conditioning: ['tu_cond', 0],
         // (правка 381) latent-ветка: затравка — сам загруженный латент.
         // (правка 1138) Сброс перед монолитом нужен ТОЛЬКО при реальном
@@ -670,7 +710,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         // (правка 1138) апскейлер подключаем только когда цель реально больше.
         ...(needsUpscale ? { latent_upscale_param: ['tu_up_param', 0] } : {}),
         temporal_split_param: ['tu_temporal', 0],
-        spatial_split_param: ['tu_spatial', 0],
+        ...(tiledDiffusion ? {} : { spatial_split_param: ['tu_spatial', 0] }),
       },
       class_type: 'MMH3UltimateUpscale',
       _meta: { title: 'MMH3 Ultimate Upscale' },
