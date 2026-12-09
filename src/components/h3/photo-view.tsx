@@ -86,6 +86,8 @@ import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { usePromptHistory } from '@/lib/prompt-history-store'
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
 import { MIN_FIRST_PASS_STEPS, PHOTO_FRAMES, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1202) форма живой карточки уехала в previewAspectFromResolution
+// (правка 1273) пресеты-добавки к промпту: справочник + порядок доклейки
+import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from '@/lib/comfy/prompt-presets'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -149,6 +151,11 @@ export function PhotoView() {
   const seed = usePhotoStore((s) => s.seed)
   // (правка 1257) папка, куда пишется PNG — тот же выбор, что в «Генерации»
   const outputFolder = usePhotoStore((s) => s.outputFolder)
+  // (правка 1273) выбранные пресеты-добавки ('none' = не применять)
+  const presetStyle = usePhotoStore((s) => s.presetStyle)
+  const presetGrade = usePhotoStore((s) => s.presetGrade)
+  const presetFilm = usePhotoStore((s) => s.presetFilm)
+  const presetCamera = usePhotoStore((s) => s.presetCamera)
   const refs = usePhotoStore((s) => s.refs)
   const store = usePhotoStore
 
@@ -184,6 +191,9 @@ export function PhotoView() {
   // (правка 1181) «Исправить промпт» — задание уходит в photo-чат ассистента
   const [fixOpen, setFixOpen] = useState(false)
   const [showAdvanced, setShowAdvanced] = useState(false)
+  // (правка 1273) «Пресеты» — свой свёрнутый список, стоит ВЫШЕ
+  // «Дополнительных параметров»; по умолчанию свёрнут и ничего не выбрано.
+  const [showPresets, setShowPresets] = useState(false)
   const [dragOver, setDragOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -472,6 +482,19 @@ export function PhotoView() {
         // (правка 1257) картинка пишется в выбранную папку проекта — тот же
         // выбор папки, что и в «Генерации»; '' = общая (корень output).
         outputSubfolder: s.outputFolder || '',
+        // (правка 1273) пресеты-добавки: уходят id из справочника; сервер
+        // доклеит фрагменты сам. Если ничего не выбрано — поля в теле нет
+        // вовсе (старое поведение байт-в-байт).
+        ...([s.presetStyle, s.presetGrade, s.presetFilm, s.presetCamera].some((v) => v !== PRESET_NONE)
+          ? {
+              photoPresets: {
+                style: s.presetStyle,
+                grade: s.presetGrade,
+                film: s.presetFilm,
+                camera: s.presetCamera,
+              },
+            }
+          : {}),
       })
       // кадр уже лежит на диске — галерея подхватит по bump'у, но
       // свежий файл может быть младше HOT_SKIP: перезагрузимся ещё раз позже
@@ -767,6 +790,86 @@ export function PhotoView() {
               (правка 1190) только в режиме «Референсы»: в «Текст» ассеты не идут
               ни в граф, ни в контекст ассистента. */}
           {mode === 'ref' && <RefModStrip mode="photo" />}
+
+          {/* (правка 1273) Пресеты-добавки к промпту: стиль, цвет, плёнка,
+              ракурс. Стоят ВЫШЕ «Дополнительных параметров». По умолчанию во
+              всех списках «Не применять» — в промпт не уходит ничего; стоит
+              выбрать что-то, и фрагмент доклеивается к промпту напрямую, без
+              ассистента (на сервере, перед служебным «стоп-кадром»). В поле
+              ввода, истории и метаданных фрагментов нет — выбор живёт в
+              настройках вкладки и переживает перезапуск. */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowPresets((v) => !v)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
+            >
+              <span className="text-xs font-medium text-muted-foreground">
+                {tt('Пресеты')}
+                {(() => {
+                  const n = [presetStyle, presetGrade, presetFilm, presetCamera].filter((v) => v !== PRESET_NONE).length
+                  return n > 0 ? ` · ${tt('выбрано')}: ${n}` : ''
+                })()}
+              </span>
+              <ChevronDownIcon className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', showPresets && 'rotate-180')} />
+            </button>
+
+            {showPresets && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                className="space-y-3 pl-1 overflow-hidden"
+              >
+                {([
+                  {
+                    cat: 'camera' as PresetCategory,
+                    label: tt('Ракурс и композиция'),
+                    title: tt('Как снят кадр: крупность, точка съёмки, объектив. Движений камеры здесь нет — картинка статична по определению.'),
+                    value: presetCamera,
+                  },
+                  {
+                    cat: 'style' as PresetCategory,
+                    label: tt('Стиль'),
+                    title: tt('Манера рисунка: кино, аниме, Arcane, акварель, лепка и другие. Добавляется в промпт как есть, без ассистента.'),
+                    value: presetStyle,
+                  },
+                  {
+                    cat: 'grade' as PresetCategory,
+                    label: tt('Колор-грейд'),
+                    title: tt('Цветокоррекция готовой картинки: тил-энд-оранж, ч/б, неон, винил и другие.'),
+                    value: presetGrade,
+                  },
+                  {
+                    cat: 'film' as PresetCategory,
+                    label: tt('Плёнка и оптика'),
+                    title: tt('Эмуляция плёнки и оптики: Portra, CineStill, Super-8, анаморф. Хорошо сочетается с любым грейдом.'),
+                    value: presetFilm,
+                  },
+                ]).map(({ cat, label, title, value }) => (
+                  <div key={cat} className="space-y-1">
+                    <Label className="text-xs text-muted-foreground" title={title}>{label}</Label>
+                    <Select
+                      value={value}
+                      onValueChange={(v) => store.getState().setPreset(cat, v)}
+                      disabled={busy}
+                    >
+                      <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[var(--surface-3)] border-border">
+                        <SelectItem value={PRESET_NONE}>{tt('Не применять')}</SelectItem>
+                        {PROMPT_PRESETS[cat].map((p) => (
+                          <SelectItem key={p.id} value={p.id}>{tt(p.label)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+                <p className="text-[10px] text-muted-foreground/70 leading-snug">
+                  {tt('Выбранные фразы добавляются в конец промпта только при генерации — поле ввода и история остаются чистыми.')}</p>
+              </motion.div>
+            )}
+          </div>
 
           {/* Дополнительные параметры — как в «Генерации»: seed и проходы */}
           <div className="space-y-2">

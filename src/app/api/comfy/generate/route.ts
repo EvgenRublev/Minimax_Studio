@@ -10,6 +10,8 @@ import { appendRefModHint } from '@/lib/comfy/refmod-graph'
 import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
 import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
+// (правка 1273) пресеты-добавки вкладки «Изображения» — серверный резолвер
+import { resolvePresetFragments } from '@/lib/comfy/prompt-presets'
 import { readStaged, deleteStaged } from '@/lib/staging'
 import { recordPendingMeta } from '@/lib/pending-meta'
 import { recordInflight } from '@/lib/inflight-journal'
@@ -87,6 +89,12 @@ export async function POST(req: NextRequest) {
        * (format пакового prompt_hint). undefined/true — дописывать, false — нет.
        */
       refModHint?: boolean
+      /**
+       * (правка 1273) Пресеты вкладки «Изображения» (id из PROMPT_PRESETS):
+       * style/grade/film/camera. Фрагменты доклеиваются к промпту напрямую,
+       * минуя ассистента.
+       */
+      photoPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera', string>>
     }) | null
 
     if (!body) {
@@ -557,6 +565,22 @@ export async function POST(req: NextRequest) {
     if (!refModsSkipped && body.refModHint !== false && resolvedMods.hint) {
       body.prompt = appendRefModHint(body.prompt, resolvedMods.hint)
       console.log(`[refmod] подсказка в промпте: ${resolvedMods.hint.slice(0, 120)}`)
+    }
+
+    // (правка 1273) Пресеты вкладки «Изображения» (стиль/цвет/плёнка/ракурс):
+    // выбранные фрагменты доклеиваются к промпту НАПРЯМУЮ, без ассистента.
+    // Делается там же, где и суффикс «стоп-кадра» — ПОСЛЕ capture promptForMeta
+    // и подсказок: в сайдкар, историю и поле ввода фрагменты не попадают,
+    // «Повторить»/«Править» не наращивают их с каждым прогоном (выбор держится
+    // в сторе вкладки). Порядок доклейки: ракурс → стиль → грейд → плёнка
+    // (правило сообщества: кинематографические слова ближе к концу промпта).
+    // Неизвестные id и 'none' пропускаются молча.
+    if (body.photoMode === true && body.photoPresets) {
+      const frags = resolvePresetFragments(body.photoPresets)
+      if (frags.length > 0) {
+        body.prompt = `${body.prompt.trimEnd()}\n\n${frags.map((f) => f.fragment).join('\n')}`
+        console.log(`[presets] добавлено фрагментов: ${frags.length} (${frags.map((f) => `${f.category}:${f.id}`).join(', ')})`)
+      }
     }
 
     // (правка 1208) «Изображения»: в конец промпта, который реально уходит в

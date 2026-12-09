@@ -22,6 +22,8 @@ import { persist } from 'zustand/middleware'
 import { toast } from 'sonner'
 import { t } from '@/lib/i18n'
 import type { CropRect } from './crop' // (правка 1181) тот же тип кропа, что у референсов
+// (правка 1273) пресеты-добавки к промпту (стиль/грейд/плёнка/ракурс)
+import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from './comfy/prompt-presets'
 
 export interface PhotoRef {
   /** локальный id строки (не путь) — для ключей и croп-обновлений */
@@ -76,6 +78,16 @@ export interface PhotoSettings {
    * картинки, и видео. Прежние работы при этом остались в служебной `photos`.
    */
   outputFolder: string
+  /**
+   * (правка 1273) Пресеты-добавки к промпту: id из PROMPT_PRESETS или 'none'.
+   * Выбранный фрагмент доклеивается к промпту на сервере НАПРЯМУЮ, минуя
+   * ассистента; в поле ввода, истории и сайдкаре его нет (как суффикс
+   * правки 1208) — настройки живут здесь и восстанавливаются персистом.
+   */
+  presetStyle: string
+  presetGrade: string
+  presetFilm: string
+  presetCamera: string
 }
 
 interface PhotoState extends PhotoSettings {
@@ -97,6 +109,8 @@ interface PhotoState extends PhotoSettings {
   moveRef: (from: number, to: number) => void
   clearRefs: () => void
   patch: (p: Partial<PhotoSettings>) => void
+  /** (правка 1273) выбор пресета; неизвестный id приводится к PRESET_NONE. */
+  setPreset: (cat: PresetCategory, id: string) => void
 }
 
 // Дефолты совпадают с эталонным двухпроходным видео: 6 шагов pass 1 и
@@ -128,6 +142,13 @@ export const usePhotoStore = create<PhotoState>()(
       seed: -1,
       // (правка 1257) картинка по умолчанию идёт в общую папку, как видео
       outputFolder: '',
+      // (правка 1273) по умолчанию ни один пресет НЕ выбран — в промпт ничего
+      // не добавляется; фрагмент появляется только когда человек сам выбрал
+      // конкретный пресет.
+      presetStyle: PRESET_NONE,
+      presetGrade: PRESET_NONE,
+      presetFilm: PRESET_NONE,
+      presetCamera: PRESET_NONE,
       refs: [],
 
       setPrompt: (prompt) => set({ prompt }),
@@ -164,6 +185,14 @@ export const usePhotoStore = create<PhotoState>()(
       }),
       clearRefs: () => set({ refs: [] }),
       patch: (p) => set(p),
+      // (правка 1273) id обязан быть из справочника PROMPT_PRESETS — иначе
+      // (осмотренный персист, ручная правка localStorage) ставим PRESET_NONE,
+      // и в промпт не уходит ничего неизвестного.
+      setPreset: (cat, id) => set(() => {
+        const known = PROMPT_PRESETS[cat]?.some((p) => p.id === id)
+        const key = ({ style: 'presetStyle', grade: 'presetGrade', film: 'presetFilm', camera: 'presetCamera' } as const)[cat]
+        return { [key]: known ? id : PRESET_NONE } as Partial<PhotoState>
+      }),
     }),
     {
       name: 'h3-photo-settings',
@@ -176,7 +205,10 @@ export const usePhotoStore = create<PhotoState>()(
       // персисты с 0.2 поднимаются до нормы (ниже неё — «чешуя» апскейлера).
       // v6 (правка 1257): появилось поле outputFolder — папка, куда пишется PNG
       // (тот же выбор папки, что в «Генерации»). У старых персистов '' = общая.
-      version: 6,
+      // v7 (правка 1273): пресеты-добавки к промпту (presetStyle/presetGrade/
+      // presetFilm/presetCamera). У старых персистов их нет — 'none', то есть
+      // поведение не меняется: ничего не добавляется.
+      version: 7,
       partialize: (s) => ({
         prompt: s.prompt,
         mode: s.mode,
@@ -190,6 +222,11 @@ export const usePhotoStore = create<PhotoState>()(
         seed: s.seed,
         // (правка 1257) выбор папки вывода картинки — настройка человека
         outputFolder: s.outputFolder,
+        // (правка 1273) выбранные пресеты — тоже настройка человека
+        presetStyle: s.presetStyle,
+        presetGrade: s.presetGrade,
+        presetFilm: s.presetFilm,
+        presetCamera: s.presetCamera,
         refs: s.refs,
       }),
       migrate: (persisted, version) => {
@@ -205,6 +242,13 @@ export const usePhotoStore = create<PhotoState>()(
           return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : def
         }
         const legacy = Number(raw.firstSteps ?? raw.steps)
+        // (правка 1273) пресеты: значение обязано быть id из справочника
+        // (или 'none'); всё прочее — мусорное поле localStorage — гасим в
+        // PRESET_NONE, чтобы в промпт не уехал неизвестный фрагмент.
+        const preset = (cat: PresetCategory, v: unknown) =>
+          typeof v === 'string' && (v === PRESET_NONE || PROMPT_PRESETS[cat].some((p) => p.id === v))
+            ? v
+            : PRESET_NONE
         return {
           ...raw,
           mode: raw.mode === 't2v' ? 't2v' : 'ref',
@@ -222,6 +266,12 @@ export const usePhotoStore = create<PhotoState>()(
           // (правка 1257) v6: папка вывода картинки. Старые персисты поля не
           // имели — для них остаётся общая папка (''), как и было раньше.
           outputFolder: typeof raw.outputFolder === 'string' ? raw.outputFolder : '',
+          // (правка 1273) v7: пресеты. Старых персистов нет — 'none'
+          // (ничего не добавляем), неизвестные id тоже сворачиваются в 'none'.
+          presetStyle: preset('style', raw.presetStyle),
+          presetGrade: preset('grade', raw.presetGrade),
+          presetFilm: preset('film', raw.presetFilm),
+          presetCamera: preset('camera', raw.presetCamera),
         }
       },
     },

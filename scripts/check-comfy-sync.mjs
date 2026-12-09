@@ -543,7 +543,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /pipeline: 'full'/.test(photoView),
       'photo: переключателя «Драфт/Полное» нет, запрос всегда двухпроходный')
     expect(!/pipeline: s\.pipeline/.test(pStore) && !/setPipeline/.test(pStore)
-      && /version: 6/.test(pStore) && /delete raw\.pipeline/.test(pStore),
+      && /version: 7/.test(pStore) && /delete raw\.pipeline/.test(pStore),
       'photo-store: поле pipeline удалено из стора, персист (v4 → v5) его выбрасывает')
     expect(/body\.pipeline = 'full'/.test(route)
       && /body\.mode !== 'ref'/.test(route) && /body\.refImages = \[\]/.test(route)
@@ -554,6 +554,53 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/\{mode === 'ref' && <RefModStrip mode="photo" \/>/.test(photoView)
       && /\{mode === 'ref' && \(/.test(photoView) && !/Референсы не участвуют/.test(photoView),
       'photo: секции референсов и ассетов скрыты целиком в режиме «Текст»')
+  }
+  /* ── правка 1273: пресеты-добавки к промпту на «Изображениях» ──
+     По умолчанию «Не применять» во всех списках — в промпт не уходит ничего.
+     Выбор едет id, английский фрагмент знает только справочник; сервер
+     доклеивает его сам, до суффикса «стоп-кадра». Проверки поведенческие:
+     справочник реально грузится и резолвер реально фильтрует. */
+  {
+    const pStore = read('src/lib/photo-store.ts')
+    const photoView = read('src/components/h3/photo-view.tsx')
+    const route = read('src/app/api/comfy/generate/route.ts')
+    const hook = read('src/hooks/use-video-gen.ts')
+    expect(/presetStyle: PRESET_NONE/.test(pStore) && /presetCamera: PRESET_NONE/.test(pStore)
+      && /presetStyle: s\.presetStyle/.test(pStore)
+      && /presetStyle: preset\('style', raw\.presetStyle\)/.test(pStore),
+      'presets: в сторе дефолт «не применять», поля в персисте и migrate распознаются')
+    expect(/params\.photoPresets/.test(hook),
+      'presets: хук передаёт photoPresets в тело запроса')
+    expect(/resolvePresetFragments\(body\.photoPresets\)/.test(route)
+      && route.indexOf('resolvePresetFragments(body.photoPresets)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
+      'presets: сервер доклеивает фрагменты до суффикса «стоп-кадра»')
+    expect(/some\(\(v\) => v !== PRESET_NONE\)/.test(photoView),
+      'presets: photoPresets уходит ТОЛЬКО когда что-то выбрано (пустой выбор = прежнее тело)')
+    const [pp] = await loadTs('src/lib/comfy/prompt-presets.ts')
+    const cats = ['camera', 'style', 'grade', 'film']
+    const seen = new Set()
+    for (const cat of cats) {
+      expect(Array.isArray(pp.PROMPT_PRESETS?.[cat]) && pp.PROMPT_PRESETS[cat].length > 0,
+        `presets: категория справочника ${cat} существует и непуста`)
+      for (const p of pp.PROMPT_PRESETS[cat]) {
+        expect(!seen.has(`${cat}:${p.id}`), `presets: дубль id ${cat}:${p.id}`)
+        seen.add(`${cat}:${p.id}`)
+        expect(p.label?.trim() && p.fragment?.trim(), `presets: у ${cat}:${p.id} пустая подпись или фрагмент`)
+      }
+    }
+    const ord = pp.resolvePresetFragments({ camera: 'closeup', style: pp.PROMPT_PRESETS.style[0].id, grade: 'tealorange', film: 'portra' })
+    expect(ord.map((x) => x.category).join(',') === cats.join(','),
+      `presets: порядок доклейки ракурс→стиль→грейд→плёнка, а не ${ord.map((x) => x.category).join(',')}`)
+    expect(pp.resolvePresetFragments({ style: 'no-such-id' }).length === 0
+      && pp.resolvePresetFragments({ style: pp.PRESET_NONE }).length === 0
+      && pp.resolvePresetFragments(undefined).length === 0,
+      'presets: неизвестный id / «none» / пустой выбор не добавляют в промпт ничего')
+    expect(!pp.PROMPT_PRESETS.camera.some((p) => /push in|pull out|tracking|zoom|pan (left|right)|tilt (up|down)|arc shot|truck/i.test(p.fragment)),
+      'presets: фотосписок камеры без движений — они противоречат «still frame, no motion»')
+    const views = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    const missing = cats.flatMap((c) => pp.PROMPT_PRESETS[c].map((p) => p.label)).filter((l) => !(l in views))
+    expect(missing.length === 0,
+      `presets: в en/views.json нет ${missing.length} подписей: ${missing.slice(0, 5).join('; ')}`)
   }
   /* ── правки 1257/1258: картинка живёт там же, где видео ──
      Раньше фото-тракт писал PNG только в служебную output/photos, а вкладка
@@ -1367,7 +1414,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // «дорисовывает» сеткой. Старые персисты v4 и ниже поднимаются в migrate.
     expect(/export const PHOTO_DEFAULT_LOW_RES_MP = 0\.6/.test(read('src/lib/photo-store.ts'))
       && /lowResMP: PHOTO_DEFAULT_LOW_RES_MP,/.test(read('src/lib/photo-store.ts'))
-      && /version: 6,/.test(read('src/lib/photo-store.ts'))
+      && /version: 7,/.test(read('src/lib/photo-store.ts'))
       && /version < 5 \? PHOTO_DEFAULT_LOW_RES_MP/.test(read('src/lib/photo-store.ts')),
       'photo: заводская канва pass 1 = 0.6 Мп, старый персист 0.2 поднимается в migrate')
     // (правка 1186) Клип картинки: 22 кадра — легальная ступень сетки 17n+5, и

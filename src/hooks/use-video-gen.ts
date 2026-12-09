@@ -1324,6 +1324,9 @@ export function useVideoGen() {
           // (правка 1257). Цепочка референсов, ассеты и разрешения — общие с
           // «Генерацией».
           ...(photoMode ? { photoMode: true } : {}),
+          // (правка 1273) пресеты-добавки картинки: id уходят как есть,
+          // справочник знает только сервер — один источник правды.
+          ...(photoMode && params.photoPresets ? { photoPresets: params.photoPresets } : {}),
           pipeline: genMode === 'extend' ? 'full' : (params.pipeline || 'full'), // draft | full
           // (правка 1181) В «Изображениях» качество прохода — такой же выбор
           // пользователя, как в «Генерации»: «Полное» идёт на firstSamplerSteps +
