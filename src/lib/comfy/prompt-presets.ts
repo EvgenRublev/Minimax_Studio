@@ -17,7 +17,7 @@
  * Файл изошрен между клиентом и сервером — никаких next/серверных импортов.
  */
 
-export type PresetCategory = 'style' | 'grade' | 'film' | 'camera'
+export type PresetCategory = 'style' | 'grade' | 'film' | 'camera' | 'motion'
 
 export interface PromptPreset {
   /** стабиный id — уходит в тело запроса и лежит в персисте стора */
@@ -276,9 +276,9 @@ export const PROMPT_PRESETS: Record<PresetCategory, PromptPreset[]> = {
   ],
 
   // Статичные ракурсы/композиция — для вкладки «Изображения» (один кадр).
-  // Движения камеры (push in, tracking, arc) сюда не входят: промпт картинки
-  // заканчивается «still frame, frozen moment, no motion» и просить движение
-  // в том же промпте — прямое противоречие.
+  // Движения камеры — отдельная категория «motion» (только видео): промпт
+  // картинки заканчивается «still frame, frozen moment, no motion», и они
+  // противоречили бы ему.
   camera: [
     {
       id: 'closeup',
@@ -353,12 +353,90 @@ export const PROMPT_PRESETS: Record<PresetCategory, PromptPreset[]> = {
         'Wide-angle 24mm framing including rich environmental context, slight edge stretch, deep focus.',
     },
   ],
+
+  // Движения камеры — только для видео. Формулировки идут по официальной
+  // формуле гайда H3: тип движения + амплитуда + скорость, натуральной
+  // фразой («The camera pushes in with small amplitude at slow speed»).
+  // Термины вне официального списка (dolly zoom, rack focus, whip pan) —
+  // описательные, работают как естественный язык.
+  motion: [
+    {
+      id: 'static',
+      label: 'Статичная камера',
+      fragment: 'The camera holds a static shot, locked tripod framing, no movement.',
+    },
+    {
+      id: 'pushin',
+      label: 'Медленный наезд',
+      fragment: 'The camera pushes in with small amplitude at slow speed toward the subject.',
+    },
+    {
+      id: 'pullout',
+      label: 'Отъезд с раскрытием',
+      fragment: 'The camera pulls out with large amplitude at slow speed, gradually revealing the wider scene.',
+    },
+    {
+      id: 'panleft',
+      label: 'Панорама влево',
+      fragment: 'The camera pans left with medium amplitude at slow speed.',
+    },
+    {
+      id: 'panright',
+      label: 'Панорама вправо',
+      fragment: 'The camera pans right with medium amplitude at slow speed.',
+    },
+    {
+      id: 'tiltup',
+      label: 'Тилт вверх (раскрытие высоты)',
+      fragment: 'The camera tilts up with large amplitude at slow speed.',
+    },
+    {
+      id: 'truck',
+      label: 'Проезд сбоку (параллакс)',
+      fragment: 'The camera trucks right with medium amplitude at slow speed, foreground objects sliding past with parallax.',
+    },
+    {
+      id: 'crane',
+      label: 'Кран вверх (масштаб сцены)',
+      fragment: 'The camera pedestals up with large amplitude at slow speed, rising to reveal the scale of the scene.',
+    },
+    {
+      id: 'arc',
+      label: 'Облёт вокруг объекта',
+      fragment: 'The camera performs an arc shot around the subject at slow speed, keeping the subject centered.',
+    },
+    {
+      id: 'tracking',
+      label: 'Слежение за субъектом',
+      fragment: 'A tracking shot follows the moving subject at walking pace, keeping constant distance.',
+    },
+    {
+      id: 'handheld',
+      label: 'Ручная камера (документальный стиль)',
+      fragment: 'The camera shakes slightly with small organic handheld drifts, documentary feel.',
+    },
+    {
+      id: 'whip',
+      label: 'Резкий перевод (whip pan)',
+      fragment: 'A fast whip pan with large amplitude blurs the transition to the new framing.',
+    },
+    {
+      id: 'dollyzoom',
+      label: 'Эффект Вертиго (dolly zoom)',
+      fragment: 'A dolly zoom effect: the camera pushes in while the background seems to stretch away behind the subject.',
+    },
+    {
+      id: 'rackfocus',
+      label: 'Перевод фокуса (rack focus)',
+      fragment: 'Rack focus shifts from the foreground object to the subject behind it, shallow depth of field throughout.',
+    },
+  ],
 }
 
 /**
  * Разбор выбора из тела запроса: возвращает фрагменты в порядке доклейки
- * (ракурс → стиль → грейд → плёнка). 'none', пустые и неизвестные id
- * пропускаются молча — старый персист или чужой клиент не должны ронять
+ * (ракурс → движение → стиль → грейд → плёнка). 'none', пустые и неизвестные
+ * id пропускаются молча — старый персист или чужой клиент не должны ронять
  * генерацию.
  */
 export function resolvePresetFragments(
@@ -366,7 +444,7 @@ export function resolvePresetFragments(
 ): Array<{ category: PresetCategory; id: string; label: string; fragment: string }> {
   if (!sel) return []
   const out: Array<{ category: PresetCategory; id: string; label: string; fragment: string }> = []
-  for (const cat of ['camera', 'style', 'grade', 'film'] as const) {
+  for (const cat of ['camera', 'motion', 'style', 'grade', 'film'] as const) {
     const id = sel[cat]
     if (!id || id === PRESET_NONE) continue
     const preset = PROMPT_PRESETS[cat].find((p) => p.id === id)

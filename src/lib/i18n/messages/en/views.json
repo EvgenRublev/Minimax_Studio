@@ -1025,5 +1025,22 @@
   "Через плечо": "Over the shoulder",
   "Портрет 85mm (боке)": "85mm portrait (bokeh)",
   "Телеобъектив (сжатие)": "Telephoto (compression)",
-  "Широкий 24mm (с окружением)": "Wide 24mm (with surroundings)"
+  "Широкий 24mm (с окружением)": "Wide 24mm (with surroundings)",
+  "Движение камеры": "Camera movement",
+  "Как движется камера: наезд, облёт, трекинг, ручная дрожь. Формулировки — по официальному словарю H3 (тип + амплитуда + скорость).": "How the camera moves: push-in, orbit, tracking, handheld shake. Wording follows the official H3 dictionary (motion type + amplitude + speed).",
+  "Крупность, точка съёмки, объектив — как кадрирован кадр.": "Framing size, camera height, lens — how the shot is framed.",
+  "Статичная камера": "Static camera",
+  "Медленный наезд": "Slow push-in",
+  "Отъезд с раскрытием": "Pull-out reveal",
+  "Панорама влево": "Pan left",
+  "Панорама вправо": "Pan right",
+  "Тилт вверх (раскрытие высоты)": "Tilt up (height reveal)",
+  "Проезд сбоку (параллакс)": "Truck sideways (parallax)",
+  "Кран вверх (масштаб сцены)": "Crane up (scene scale)",
+  "Облёт вокруг объекта": "Orbit around the subject",
+  "Слежение за субъектом": "Tracking shot",
+  "Ручная камера (документальный стиль)": "Handheld (documentary feel)",
+  "Резкий перевод (whip pan)": "Whip pan",
+  "Эффект Вертиго (dolly zoom)": "Vertigo effect (dolly zoom)",
+  "Перевод фокуса (rack focus)": "Rack focus"
 }

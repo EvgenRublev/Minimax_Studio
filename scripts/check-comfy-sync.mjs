@@ -569,15 +569,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /presetStyle: s\.presetStyle/.test(pStore)
       && /presetStyle: preset\('style', raw\.presetStyle\)/.test(pStore),
       'presets: в сторе дефолт «не применять», поля в персисте и migrate распознаются')
-    expect(/params\.photoPresets/.test(hook),
-      'presets: хук передаёт photoPresets в тело запроса')
-    expect(/resolvePresetFragments\(body\.photoPresets\)/.test(route)
-      && route.indexOf('resolvePresetFragments(body.photoPresets)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
+    expect(/params\.promptPresets/.test(hook),
+      'presets: хук передаёт promptPresets в тело запроса')
+    expect(/resolvePresetFragments\(body\.promptPresets\)/.test(route)
+      && route.indexOf('resolvePresetFragments(body.promptPresets)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
       'presets: сервер доклеивает фрагменты до суффикса «стоп-кадра»')
     expect(/some\(\(v\) => v !== PRESET_NONE\)/.test(photoView),
-      'presets: photoPresets уходит ТОЛЬКО когда что-то выбрано (пустой выбор = прежнее тело)')
+      'presets: promptPresets уходит ТОЛЬКО когда что-то выбрано (пустой выбор = прежнее тело)')
     const [pp] = await loadTs('src/lib/comfy/prompt-presets.ts')
-    const cats = ['camera', 'style', 'grade', 'film']
+    const cats = ['camera', 'motion', 'style', 'grade', 'film']
     const seen = new Set()
     for (const cat of cats) {
       expect(Array.isArray(pp.PROMPT_PRESETS?.[cat]) && pp.PROMPT_PRESETS[cat].length > 0,
@@ -588,15 +588,25 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         expect(p.label?.trim() && p.fragment?.trim(), `presets: у ${cat}:${p.id} пустая подпись или фрагмент`)
       }
     }
-    const ord = pp.resolvePresetFragments({ camera: 'closeup', style: pp.PROMPT_PRESETS.style[0].id, grade: 'tealorange', film: 'portra' })
+    const ord = pp.resolvePresetFragments({ camera: 'closeup', motion: pp.PROMPT_PRESETS.motion[0].id, style: pp.PROMPT_PRESETS.style[0].id, grade: 'tealorange', film: 'portra' })
     expect(ord.map((x) => x.category).join(',') === cats.join(','),
-      `presets: порядок доклейки ракурс→стиль→грейд→плёнка, а не ${ord.map((x) => x.category).join(',')}`)
+      `presets: порядок доклейки ракурс→движение→стиль→грейд→плёнка, а не ${ord.map((x) => x.category).join(',')}`)
     expect(pp.resolvePresetFragments({ style: 'no-such-id' }).length === 0
       && pp.resolvePresetFragments({ style: pp.PRESET_NONE }).length === 0
       && pp.resolvePresetFragments(undefined).length === 0,
       'presets: неизвестный id / «none» / пустой выбор не добавляют в промпт ничего')
     expect(!pp.PROMPT_PRESETS.camera.some((p) => /push in|pull out|tracking|zoom|pan (left|right)|tilt (up|down)|arc shot|truck/i.test(p.fragment)),
       'presets: фотосписок камеры без движений — они противоречат «still frame, no motion»')
+    // (правка 1274) «Генерация»: свои поля в gen-store, свой submit, motion-список
+    const gStore = read('src/lib/gen-store.ts')
+    const genView = read('src/components/h3/generate-view.tsx')
+    expect(/presetMotion: PRESET_NONE/.test(gStore) && /presetMotion/.test(genView)
+      && /version: 18,/.test(gStore),
+      'presets: gen-store v18 держит пресеты «Генерации» с дефолтом «не применять»')
+    expect(/promptPresets:/.test(genView) && /v\.mode !== 'extend'/.test(genView),
+      "presets: submit «Генерации» шлёт promptPresets и НЕ шлёт их в extend")
+    expect(pp.PROMPT_PRESETS.motion.some((p) => /The camera (pushes in|pulls out|pans|tilts|trucks|pedestals up|performs an arc shot)/i.test(p.fragment)),
+      'presets: motion-фрагменты построены по официальной формуле H3 («The camera <тип> ... amplitude ... speed»)')
     const views = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
     const missing = cats.flatMap((c) => pp.PROMPT_PRESETS[c].map((p) => p.label)).filter((l) => !(l in views))
     expect(missing.length === 0,
@@ -3032,7 +3042,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
   expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
     'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
-  expect(/version: 17,/.test(genStore), 'gen-store: версия стора не поднята до 17 (правка 1263)')
+  expect(/version: 18,/.test(genStore), 'gen-store: версия стора не поднята до 18 (правки 1263/1274)')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -3307,7 +3317,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: дефолт бэкенда апскейлера не из общего модуля (правка 1263 — заводской 2D)')
   expect(/latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
     'gen-store: дефолт резкости апскейлера не заводской')
-  expect(/version: 17,/.test(store), 'gen-store: версия персиста не поднята до 17 (правка 1263)')
+  expect(/version: 18,/.test(store), 'gen-store: версия персиста не поднята до 18 (правки 1263/1274)')
   expect(/if \(oldVersion < 17 && state\?\.video && state\.video\.latentUpscalerBackend === '3d'\)/.test(store),
     'gen-store: нет миграции 17 — старый персист с заводским 3D навсегда останется на 3D')
   expect(/result\.video\.latentUpscalerBackend !== '2d' && result\.video\.latentUpscalerBackend !== '3d'/.test(store),

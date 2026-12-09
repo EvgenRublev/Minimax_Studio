@@ -41,12 +41,12 @@ export interface VideoGenerateParams {
    */
   photoMode?: boolean
   /**
-   * (правка 1273) Пресеты-добавки вкладки «Изображения»: id из
-   * PROMPT_PRESETS (style/grade/film/camera). Сервер доклеивает английские
-   * фрагменты к промпту НАПРЯМУЮ (без ассистента), перед служебным
-   * суффиксом «стоп-кадра». Unknown/'none' игнорируются.
+   * (правки 1273/1274) Пресеты-добавки вкладок «Изображения» и «Генерация»:
+   * id из PROMPT_PRESETS (style/grade/film/camera/motion — motion только для
+   * видео). Сервер доклеивает английские фрагменты к промпту НАПРЯМУЮ (без
+   * ассистента). Unknown/'none' игнорируются; в режиме extend не применяются.
    */
-  photoPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera', string>>
+  promptPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera' | 'motion', string>>
   /**
    * (правка 1262) Чем апскейлить латент между проходами: '2d' (default,
    * правка 1263) или '3d' + резкость 2D 1–6. Приходят из настроек

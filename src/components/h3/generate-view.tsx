@@ -36,6 +36,8 @@ import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 // узла 46:19 и в метаданных (сетка 17n+5).
 import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
+// (правка 1274) пресеты-добавки к промпту: справочник + «не применять»
+import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from '@/lib/comfy/prompt-presets'
 // (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
 // «Свободного разрешения» — из общего справочника.
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from '@/lib/comfy/resolution-tiers'
@@ -277,6 +279,9 @@ export function GenerateView() {
   const frameInputRef = useRef<HTMLInputElement>(null)
   const audioOnlyInputRef = useRef<HTMLInputElement>(null)
   const [showAdvanced, setShowAdvanced] = useState(false)
+  // (правка 1274) «Пресеты» — свой свёрнутый список ВЫШЕ «Дополнительных
+  // параметров»; по умолчанию свёрнут и ничего не выбрано.
+  const [showPresets, setShowPresets] = useState(false)
   const [showPass1, setShowPass1] = useState(false)
   const [showPass2, setShowPass2] = useState(false)
 
@@ -830,6 +835,21 @@ export function GenerateView() {
       pass1Scheduler: v.pass1Scheduler || 'simple',
       // (правка 96, 1162) Встроенных лор нет; LoRA — только Настройки → LoRAs
       referenceDetail: v.referenceDetail || 'match', // (правка 58)
+      // (правка 1274) пресеты-добавки: уходят id из справочника; сервер доклеит
+      // фрагменты сам, минуя ассистента. Ничего не выбрано — поля в теле нет
+      // вовсе (прежнее поведение байт-в-байт). В extend пресеты не шлются:
+      // промпты клипов задаются отдельно.
+      ...((v.mode !== 'extend' && [v.presetStyle, v.presetGrade, v.presetFilm, v.presetCamera, v.presetMotion].some((x) => x && x !== PRESET_NONE))
+        ? {
+            promptPresets: {
+              style: v.presetStyle,
+              grade: v.presetGrade,
+              film: v.presetFilm,
+              camera: v.presetCamera,
+              motion: v.presetMotion,
+            },
+          }
+        : {}),
       sparseAttention: v.sparseAttention, // (правка 168)
       sparseTau: v.sparseTau, // (правка 466)
       sparseStartPercent: v.sparseStartPercent, // (правка 466)
@@ -1721,6 +1741,93 @@ export function GenerateView() {
             </div>
           )}
 
+
+          {/* (правка 1274) Пресеты-добавки к промпту: стиль, цвет, плёнка,
+              ракурс, движение камеры. Стоят ВЫШЕ «Дополнительных параметров».
+              Во всех списках по умолчанию «Не применять» — в промпт не уходит
+              ничего; выбранный фрагмент доклеивается к промпту на сервере
+              напрямую, без ассистента (в поле ввода, истории и метаданных его
+              нет — выбор живёт в настройках вкладки). В «Продлении» пресеты не
+              участвуют: там промпты у каждого клипа свои. */}
+          <div className="space-y-2">
+            <button
+              type="button"
+              onClick={() => setShowPresets(!showPresets)}
+              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
+            >
+              <span className="text-xs font-medium text-muted-foreground">
+                {tt("Пресеты")}
+                {(() => {
+                  const n = [video.presetStyle, video.presetGrade, video.presetFilm, video.presetCamera, video.presetMotion]
+                    .filter((v) => v && v !== PRESET_NONE).length
+                  return n > 0 ? ` · ${tt('выбрано')}: ${n}` : ''
+                })()}
+              </span>
+              <span className={cn('text-[10px] text-muted-foreground transition-transform', showPresets && 'rotate-180')}>▼</span>
+            </button>
+
+            {showPresets && (
+              <motion.div
+                initial={{ opacity: 0, height: 0 }}
+                animate={{ opacity: 1, height: 'auto' }}
+                className="space-y-3 pl-1 overflow-hidden"
+              >
+                {([
+                  {
+                    cat: 'motion' as PresetCategory,
+                    label: tt('Движение камеры'),
+                    title: tt('Как движется камера: наезд, облёт, трекинг, ручная дрожь. Формулировки — по официальному словарю H3 (тип + амплитуда + скорость).'),
+                    key: 'presetMotion' as const,
+                  },
+                  {
+                    cat: 'camera' as PresetCategory,
+                    label: tt('Ракурс и композиция'),
+                    title: tt('Крупность, точка съёмки, объектив — как кадрирован кадр.'),
+                    key: 'presetCamera' as const,
+                  },
+                  {
+                    cat: 'style' as PresetCategory,
+                    label: tt('Стиль'),
+                    title: tt('Манера рисунка: кино, аниме, Arcane, акварель, лепка и другие. Добавляется в промпт как есть, без ассистента.'),
+                    key: 'presetStyle' as const,
+                  },
+                  {
+                    cat: 'grade' as PresetCategory,
+                    label: tt('Колор-грейд'),
+                    title: tt('Цветокоррекция готового видео: тил-энд-оранж, ч/б, неон, винил и другие.'),
+                    key: 'presetGrade' as const,
+                  },
+                  {
+                    cat: 'film' as PresetCategory,
+                    label: tt('Плёнка и оптика'),
+                    title: tt('Эмуляция плёнки и оптики: Portra, CineStill, Super-8, анаморф. Хорошо сочетается с любым грейдом.'),
+                    key: 'presetFilm' as const,
+                  },
+                ]).map(({ cat, label, title, key }) => (
+                  <div key={cat} className="space-y-1">
+                    <Label className="text-xs text-muted-foreground" title={title}>{label}</Label>
+                    <Select
+                      value={video[key] || PRESET_NONE}
+                      onValueChange={(v) => patchVideo({ [key]: v } as Partial<typeof video>)}
+                    >
+                      <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[var(--surface-3)] border-border">
+                        <SelectItem value={PRESET_NONE}>{tt('Не применять')}</SelectItem>
+                        {PROMPT_PRESETS[cat].map((p) => (
+                          <SelectItem key={p.id} value={p.id}>{tt(p.label)}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ))}
+                <p className="text-[10px] text-muted-foreground/70 leading-snug">
+                  {tt('Выбранные фразы добавляются в конец промпта только при генерации — поле ввода и история остаются чистыми.')}
+                </p>
+              </motion.div>
+            )}
+          </div>
 
           {/* Collapsible: Additional parameters */}
           <div className="space-y-2">

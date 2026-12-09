@@ -90,11 +90,11 @@ export async function POST(req: NextRequest) {
        */
       refModHint?: boolean
       /**
-       * (правка 1273) Пресеты вкладки «Изображения» (id из PROMPT_PRESETS):
-       * style/grade/film/camera. Фрагменты доклеиваются к промпту напрямую,
-       * минуя ассистента.
+       * (правки 1273/1274) Пресеты вкладок «Изображения» и «Генерация»
+       * (id из PROMPT_PRESETS): style/grade/film/camera/motion. Фрагменты
+       * доклеиваются к промпту напрямую, минуя ассистента.
        */
-      photoPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera', string>>
+      promptPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera' | 'motion', string>>
     }) | null
 
     if (!body) {
@@ -567,16 +567,17 @@ export async function POST(req: NextRequest) {
       console.log(`[refmod] подсказка в промпте: ${resolvedMods.hint.slice(0, 120)}`)
     }
 
-    // (правка 1273) Пресеты вкладки «Изображения» (стиль/цвет/плёнка/ракурс):
+    // (правки 1273/1274) Пресеты-добавки («Изображения» и «Генерация»):
     // выбранные фрагменты доклеиваются к промпту НАПРЯМУЮ, без ассистента.
     // Делается там же, где и суффикс «стоп-кадра» — ПОСЛЕ capture promptForMeta
     // и подсказок: в сайдкар, историю и поле ввода фрагменты не попадают,
     // «Повторить»/«Править» не наращивают их с каждым прогоном (выбор держится
-    // в сторе вкладки). Порядок доклейки: ракурс → стиль → грейд → плёнка
-    // (правило сообщества: кинематографические слова ближе к концу промпта).
-    // Неизвестные id и 'none' пропускаются молча.
-    if (body.photoMode === true && body.photoPresets) {
-      const frags = resolvePresetFragments(body.photoPresets)
+    // в сторе вкладки). Порядок доклейки: ракурс → движение → стиль → грейд →
+    // плёнка (правило сообщества: кинематографические слова ближе к концу
+    // промпта). Неизвестные id и 'none' пропускаются молча. В extend пресетов
+    // нет: там промпты у каждого клипа свои.
+    if (body.promptPresets && body.mode !== 'extend') {
+      const frags = resolvePresetFragments(body.promptPresets)
       if (frags.length > 0) {
         body.prompt = `${body.prompt.trimEnd()}\n\n${frags.map((f) => f.fragment).join('\n')}`
         console.log(`[presets] добавлено фрагментов: ${frags.length} (${frags.map((f) => `${f.category}:${f.id}`).join(', ')})`)

@@ -487,7 +487,7 @@ export function PhotoView() {
         // вовсе (старое поведение байт-в-байт).
         ...([s.presetStyle, s.presetGrade, s.presetFilm, s.presetCamera].some((v) => v !== PRESET_NONE)
           ? {
-              photoPresets: {
+              promptPresets: {
                 style: s.presetStyle,
                 grade: s.presetGrade,
                 film: s.presetFilm,

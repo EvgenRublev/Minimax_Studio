@@ -16,6 +16,8 @@ import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (п�
 // (правка 1262) бэкенд латентного апскейлера и пределы резкости — из общего модуля
 import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 import { DEFAULT_BACKEND, SHARPNESS_DEFAULT, SHARPNESS_MAX, SHARPNESS_MIN } from '@/lib/comfy/latent-upscaler'
+// (правка 1274) пресеты-добавки к промпту вкладки «Генерация»
+import { PRESET_NONE, PROMPT_PRESETS } from '@/lib/comfy/prompt-presets'
 
 /* ──────────────────────────── Video Gen ──────────────────────────── */
 
@@ -251,6 +253,18 @@ export interface VideoGenState {
   /** (правка 829) «Зациклено»: 2 (default) — второй вид со сдвигом на
    *  полцикла для звука (~1.8× времени сэмплинга); 1 — один вид. */
   loopViews: number
+  /**
+   * (правка 1273/1274) Пресеты-добавки к промпту вкладки «Генерация»: id из
+   * PROMPT_PRESETS или 'none' (по умолчанию) — тогда в промпт не уходит
+   * ничего. Выбор доклеивается сервером НАПРЯМУЮ, минуя ассистента; в поле
+   * ввода, истории и сайдкаре его нет (тот же контракт, что у картинок).
+   * В режиме продления (extend) не участвуют — там промпты у клипов свои.
+   */
+  presetStyle: string
+  presetGrade: string
+  presetFilm: string
+  presetCamera: string
+  presetMotion: string
 }
 
 export const DEFAULT_VIDEO_STATE: VideoGenState = {
@@ -322,6 +336,12 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   loop: false,
   loopPadClips: 1,
   loopViews: 1,
+  // (правка 1274) пресеты: по умолчанию «не применять» — промпт не меняется.
+  presetStyle: PRESET_NONE,
+  presetGrade: PRESET_NONE,
+  presetFilm: PRESET_NONE,
+  presetCamera: PRESET_NONE,
+  presetMotion: PRESET_NONE,
 }
 
 /* ──────────────────────────── Store ──────────────────────────── */
@@ -479,7 +499,9 @@ export const useGenStore = create<GenStoreState>()(
       // (правка 1263) version 17: заводской апскейлер — 2D. Значение '3d' у
       // кого его не трогали (версия 16 жила только в неопубликованной сборке)
       // поднимается до 2D; осознанный выбор 3D после включения опции сохраняется.
-      version: 17,
+      // (правка 1274) version 18: пресеты-добавки к промпту (presetStyle/…) —
+      // у старых персистов полей нет, миграция ставит 'none'.
+      version: 18,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -718,6 +740,18 @@ export const useGenStore = create<GenStoreState>()(
           }
           if (result.video.loopViews !== 1 && result.video.loopViews !== 2) {
             result.video.loopViews = DEFAULT_VIDEO_STATE.loopViews
+          }
+          // (правка 1274) пресеты-добавки: старых персистов полей нет — 'none'
+          // (ничего не добавляем, поведение не меняется); неизвестный id
+          // (ручная правка настроек) тоже гасим в 'none'.
+          const presetKeyCat: Record<string, keyof typeof PROMPT_PRESETS> = {
+            presetStyle: 'style', presetGrade: 'grade', presetFilm: 'film',
+            presetCamera: 'camera', presetMotion: 'motion',
+          }
+          for (const [k, cat] of Object.entries(presetKeyCat)) {
+            const v = result.video[k]
+            const ok = v === PRESET_NONE || (typeof v === 'string' && PROMPT_PRESETS[cat].some((p) => p.id === v))
+            if (!ok) result.video[k] = PRESET_NONE
           }
           if (!Array.isArray(result.video.refs)) {
             result.video.refs = []
