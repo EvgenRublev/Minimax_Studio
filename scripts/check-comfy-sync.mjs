@@ -3460,6 +3460,92 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   }
 }
 
+// (13м) (правка 1270) Дубликаты пакетов нод: синк отключает их сам.
+//      Юзер кидает в custom_nodes скачанный зип («репозиторий-main»), а такой
+//      пакет уже стоит из install/nodes.json. ComfyUI грузит обе папки, класс
+//      регистрируется дважды, и побеждает та регистрация, что загрузилась
+//      последней. У реального обращения это была августовская ревизия
+//      апскейлера с обязательным плоским входом scale: студия шлёт V3-схему
+//      (mode + mode.width/mode.height) → HTTP 400 required_input_missing на
+//      любой генерации, ролик не стартует. Проверки поведенческие: функция
+//      реально исполняется на временном дереве custom_nodes.
+{
+  expect(/function\s+disableDuplicateNodePacks\s*\(/.test(sync),
+    'dup-packs: в sync_custom_nodes.js есть disableDuplicateNodePacks()')
+  expect(/disableDuplicateNodePacks\(appRoot, comfyRoot\)/.test(sync),
+    'dup-packs: вызов стоит внутри syncStudioNodes — значит и из Electron, и из start.bat')
+  expect(/module\.exports\s*=\s*\{[^}]*disableDuplicateNodePacks/.test(sync),
+    'dup-packs: функция экспортируется, её исполняет этот гейт')
+  expect(/\.disabled/.test(sync) && !/rmSync\(path\.join\(dstRoot/.test(sync),
+    'dup-packs: дубль переименовывается в .disabled, а не удаляется')
+
+  const mod = (await import('./sync_custom_nodes.js')).default
+  const norm = mod.normalizePackName
+  for (const [name, base] of [
+    ['Comfyui_Minimax_h3_latent_Upscaler-main', 'comfyui_minimax_h3_latent_upscaler'],
+    ['ComfyUI-KJNodes-master', 'comfyui-kjnodes'],
+    ['ComfyUI-VideoHelperSuite copy 2', 'comfyui-videohelpersuite'],
+    ['comfyui-workflow-encrypt (1)', 'comfyui-workflow-encrypt'],
+    ['ComfyUI-H3-NativeAudioLock-master', 'comfyui-h3-nativeaudiolock'],
+  ]) {
+    expect(norm(name) === base, `dup-packs: нормализация «${name}» → «${norm(name)}», ожидалось «${base}»`)
+  }
+  // Собственные имена пакетов не должны терять хвост при нормализации, иначе
+  // один наш пакет начнёт считаться дублем другого (nodes.json + «custom nodes»).
+  const managed = mod.managedPackNames(ROOT)
+  expect(managed.size >= 30, `dup-packs: управляемых пакетов найдено ${managed.size} (ожидалось >= 30)`)
+  for (const name of managed) {
+    expect(norm(name) === name, `dup-packs: имя нашего пакета «${name}» нормализуется в «${norm(name)}» — правила суффиксов слишком широкие`)
+  }
+
+  const stub = mkdtempSync(join(tmpdir(), 'h3-duppacks-'))
+  try {
+    mkdirSync(join(stub, 'custom nodes', 'minimax_studio_loop'), { recursive: true })
+    writeFileSync(join(stub, 'custom nodes', 'minimax_studio_loop', '__init__.py'), 'x')
+    mkdirSync(join(stub, 'install'), { recursive: true })
+    writeFileSync(join(stub, 'install', 'nodes.json'), JSON.stringify([
+      { name: 'comfyui-videohelpersuite', repo: 'x/y', sha: 'z'.repeat(40) },
+      { name: 'Comfyui_Minimax_h3_latent_Upscaler', repo: 'x/y', sha: 'z'.repeat(40) },
+    ]))
+    const cn = join(stub, 'ComfyUI', 'custom_nodes')
+    const dirs = [
+      'comfyui-videohelpersuite',                  // наша папка — не трогать
+      'ComfyUI-VideoHelperSuite-main',             // дубль → отключить
+      'Comfyui_Minimax_h3_latent_Upscaler',        // наша папка
+      'Comfyui_Minimax_h3_latent_Upscaler-main',   // дубль (тот самый случай)
+      'ComfyUI-H3-NativeAudioLock-master',         // чужая, не наш пакет
+      'ComfyUI-SomeUserNode-2',                    // чужая
+      'ComfyUI-MelBandRoFormer-main',              // дубль, но нашей папки нет
+      '.hidden-user-folder',                       // скрытая
+    ]
+    for (const d of dirs) mkdirSync(join(cn, d), { recursive: true })
+
+    const first = mod.disableDuplicateNodePacks(stub, join(stub, 'ComfyUI'))
+    expect(first.length === 2 && first.includes('ComfyUI-VideoHelperSuite-main')
+      && first.includes('Comfyui_Minimax_h3_latent_Upscaler-main'),
+      `dup-packs: первый прогон отключил ${JSON.stringify(first)} (ожидались ровно два дубля)`)
+    const left = readdirSync(cn)
+    for (const keep of ['comfyui-videohelpersuite', 'Comfyui_Minimax_h3_latent_Upscaler',
+      'ComfyUI-H3-NativeAudioLock-master', 'ComfyUI-SomeUserNode-2', 'ComfyUI-MelBandRoFormer-main',
+      '.hidden-user-folder']) {
+      expect(left.includes(keep), `dup-packs: пропала папка ${keep} — трогать её нельзя`)
+    }
+    for (const gone of ['ComfyUI-VideoHelperSuite-main', 'Comfyui_Minimax_h3_latent_Upscaler-main']) {
+      expect(!left.includes(gone) && left.includes(`${gone}.disabled`),
+        `dup-packs: ${gone} не переименована в .disabled — ядро по-прежнему грузит дубль`)
+    }
+    const second = mod.disableDuplicateNodePacks(stub, join(stub, 'ComfyUI'))
+    expect(second.length === 0, `dup-packs: повторный прогон что-то меняет: ${JSON.stringify(second)}`)
+    // старая ревизия ноды больше не видна ядру: папка с .disabled пропускается
+    expect(readdirSync(cn).filter((d) => d.endsWith('.disabled')).length === 2,
+      'dup-packs: отключённых папок должно быть ровно две')
+  } catch (err) {
+    expect(false, `dup-packs: прогон функции не удался: ${err && err.message ? err.message : err}`)
+  } finally {
+    rmSync(stub, { recursive: true, force: true })
+  }
+}
+
 // (правка 1175) «Ассеты» (RefMod): вендорный пак ComfyUI-MiniMaxH3Mod и графы,
 //      которые студия строит поверх него. Смысл блока — словить класс багов
 //      правок 866/901 заранее: нода есть в репозитории, но её нет у пользователя
