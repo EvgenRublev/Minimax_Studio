@@ -185,6 +185,51 @@ export function resolveRegistryModelPath(modelId: string): string | null {
   }
 }
 
+/**
+ * (правка 1282) Из config.ini (`comfy.diffusion_model`) имя основной UNet-модели
+ * подставляют в свои графы ВСЕ траКТЫ: генерация, Refine (видео и картинки),
+ * «Частями», тайловый апскейл, ControlNet и Face Refine. Если файл удалён с
+ * диска после выбора или конфиг приехал с другой машины, ComfyUI отказывает ещё
+ * на валидации графа — «Недопустимое значение для <UNETLoader.unet_name>», и
+ * юзер видит невнятную ошибку вместо объяснения.
+ *
+ * Возвращаем имя только когда файл реально лежит в models/diffusion_models и
+ * размер похож на законченный; иначе undefined — шаблоны подставят
+ * DEFAULT_DIFFUSION_MODEL (минимальная обязательная комплектация).
+ */
+export function resolveConfiguredDiffusionModel(): string | undefined {
+  try {
+    const cfg = getAppConfig()
+    const name = (cfg.diffusionModel || '').trim()
+    if (!name) return undefined
+    const found = resolveModelFilePath(
+      join(cfg.comfyCore, 'models', 'diffusion_models', name),
+    )
+    if (!found) return undefined
+    try {
+      // UNet-чекпоинты H3 — сотни МБ и больше; файл меньше 64 МБ = обрыв докачки.
+      if (statSync(found).size < 64 * 1024 * 1024) return undefined
+    } catch {
+      return undefined
+    }
+    return name
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * (правка 1282) Veda Sparse Attention: узел `VedaSparseAttention` ссылается на
+ * предиктор по имени (`models/veda/minimax_h3_t2va_veda_8nfe_600step_preview_fp8.safetensors`).
+ * Если файла нет на диске, ComfyUI отклоняет ВЕСЬ граф ещё на валидации
+ * («Value not in list: predictor ...») — а Refine включает Veda по умолчанию,
+ * поэтому на машине без models/veda/ прогон вставал с невнятной ошибкой про
+ * модели. Роуты спрашивают здесь и выключают режим.
+ */
+export function vedaPredictorAvailable(): boolean {
+  return modelExists('veda_predictor')
+}
+
 /** Check if a model file already exists (and has reasonable size) */
 export function modelExists(modelId: string): boolean {
   const model = MODELS.find(m => m.id === modelId)

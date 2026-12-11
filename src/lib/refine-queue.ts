@@ -28,6 +28,12 @@ export interface RefineTask {
   mode: 'whole' | 'chunks'
   /** (правка 1034) Оконный forward модели в одном латентном проходе. */
   windowed?: boolean
+  /**
+   * (правка 1278) Refine КАРТИНКИ: источник — PNG/JPEG из галереи «Изображения».
+   * Сервер размножает кадр до 22 (PHOTO_FRAMES) и пишет PNG (SaveImage) вместо
+   * mp4 — поэтому финал ищется по *.png, а сшивка/montage-возврат не нужны.
+   */
+  photo?: boolean
   /** Оригинал из галереи (output), из которого делается рефайн. */
   source: { filename: string; subfolder: string }
   /** (правка 997) Папка сохранения результата ('' = общая). */
@@ -118,14 +124,20 @@ let running = false
  */
 let activeItemId: string | null = null
 
+/** (правка 1278) Префикс метки фото-рефайна в общей очереди. */
+export const PHOTO_REFINE_LABEL = 'Refine фото'
+
 /** Поставить рефайн в общую очередь. Возвращает id элемента очереди. */
 export function enqueueRefine(task: RefineTask): string {
-  const id = useGenQueue.getState().enqueue('refine', `Refine: ${task.source.filename}`)
+  // (правка 1278) у фото-рефайна свой префикс метки: QueueIndicator и карточка
+  // статуса отличают его от видео-рефайна по этому же префиксу.
+  const id = useGenQueue.getState().enqueue('refine', `${task.photo ? PHOTO_REFINE_LABEL : 'Refine'}: ${task.source.filename}`)
   tasks.set(id, task)
   turns.set(id, acquireComfyTurn(id))
   kick()
   return id
 }
+
 
 /** Все активные элементы очереди типа «рефайн». */
 export function activeRefineItems(items: QueueItem[]): QueueItem[] {
@@ -135,9 +147,20 @@ export function activeRefineItems(items: QueueItem[]): QueueItem[] {
 }
 
 /** Отменить все активные рефайны (кнопка «Остановить» на вкладке). */
-export async function cancelActiveRefines(): Promise<void> {
+/**
+ * (правка 1278) Отмена активных задач.
+ * `scope` — чтобы кнопка «Остановить» на вкладке фото-Refine не снимала
+ * видеорефайн (и наоборот): тип очереди у них общий — 'refine'.
+ */
+export async function cancelActiveRefines(scope?: 'photo' | 'video'): Promise<void> {
   const { setStatus } = useGenQueue.getState()
-  for (const item of activeRefineItems(useGenQueue.getState().items)) {
+  const byScope = scope
+    ? (item: QueueItem) =>
+        scope === 'photo'
+          ? item.label.startsWith(PHOTO_REFINE_LABEL)
+          : !item.label.startsWith(PHOTO_REFINE_LABEL)
+    : () => true
+  for (const item of activeRefineItems(useGenQueue.getState().items).filter(byScope)) {
     setStatus(item.id, 'cancelled')
     // (правка 334) Ожидающая очереди задача — из Map тоже: иначе запись-
     // сирота оставалась навсегда (раннер её не возьмёт — элемент cancelled).
@@ -257,6 +280,8 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
     body: JSON.stringify({
       sourceFilename: task.source.filename,
       sourceSubfolder: task.source.subfolder,
+      // (правка 1278) фото-Refine — отдельная серверная ветка (PNG на выходе)
+      ...(task.photo === true ? { photoMode: true } : {}),
       ...(task.outputSubfolder != null ? { outputSubfolder: task.outputSubfolder } : {}),
       ...(task.inputSource ? { inputSource: task.inputSource } : {}),
       // (правка 494) free-режим: сервер конвертирует Мп в короткую сторону
@@ -287,8 +312,10 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
         sparseMinTokens: task.sparseMinTokens,
         sparseExtraTokens: task.sparseExtraTokens,
       }),
-      ...(task.mode === 'chunks' ? { mode: 'chunks', chunkSeconds: task.chunkSeconds } : {}),
-      ...(task.windowed === true && { windowed: true }),
+      ...(task.photo === true
+        ? {}
+        : task.mode === 'chunks' ? { mode: 'chunks', chunkSeconds: task.chunkSeconds } : {}),
+      ...(task.photo !== true && task.windowed === true && { windowed: true }),
       // (правка 1057) «по тайлам» — только вместе с «Частями» (windowed)
       ...(task.windowed === true && task.tessera === true && { tessera: true }),
       // (правка 1058) ручки тайлового режима — только вместе с тайлами
@@ -413,6 +440,20 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
     if (s.status !== 'done') continue
 
     // ── done ──
+    // (правка 1278) Фото-Refine: результат — PNG из SaveImage. Ни сшивки, ни
+    // mp4-поиска, ни возврата в монтажку (там ждут видео) здесь быть не должно.
+    if (task.photo === true) {
+      const png = (s.outputs || []).find(
+        (o) => o.type === 'output' && /Minimax_Studio_refine.*[.]png$/i.test(o.filename),
+      )
+      if (!png) throw new Error('ComfyUI не вернул картинку рефайна')
+      if (isCancelled(id)) return
+      q().setStatus(id, 'done')
+      q().setProgress(id, 100, 100)
+      notifyGenerationDone() // (правка 1113)
+      useGalleryRefresh.getState().bump()
+      return
+    }
     // (правка 857) имя чистовика нужно и для возврата в монтажку
     let finalFile: { filename: string; subfolder: string } | null = null
     if (task.mode === 'chunks') {

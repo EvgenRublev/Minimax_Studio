@@ -31,3 +31,13 @@ export const DEFAULT_DIFFUSION_MODEL =
  * и жёлтый баннер её не требуют. Уже скачанный файл никуда не девается.
  */
 export const ALT_DIFFUSION_MODEL = 'Minimax-h3_Singularity_x_10Eros-Max_PRISM_int8.safetensors'
+
+/**
+ * (правка 1278) Вторая альтернатива: FastH3 Omni 8-step (INT8 ConvRot) —
+ * официальная ComfyUI-версия FastVideo/FastH3-Omni-Comfy, ~22.2 ГБ.
+ *
+ * Отличие от базовой: 8 шагов вместо 4 (медленнее), зато умеет референсы
+ * (<Picture 1>/<Video 1>/<Audio 1>) и синхронный звук. Факультатив, как и
+ * PRISM: «Скачать всё» и баннер её не требуют, ставится вручную.
+ */
+export const OMNI_DIFFUSION_MODEL = 'fasth3_omniref_8step_pruned_int8_convrot.safetensors'

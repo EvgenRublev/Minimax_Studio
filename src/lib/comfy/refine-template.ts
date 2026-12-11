@@ -10,7 +10,10 @@ import {
   h3PreviewParams,
   h3TransientGB,
   h3WindowGeometry,
-} from './minimax-h3-template' // (правка 1095: авторазмеры head_chunks / token_chunk / FFN-чанков; 1121 — общая геометрия окон; 1132 — превью)
+  PHOTO_FRAMES,
+  PHOTO_FRAME_INDEX,
+  PHOTO_PREVIEW_FRAMES,
+} from './minimax-h3-template' // (правка 1095: авторазмеры head_chunks / token_chunk / FFN-чанков; 1121 — общая геометрия окон; 1132 — превью; 1278 — фото-кадр 22)
 import { clampVedaSparsity, sanitizeVedaIndexList, buildCustomLoraNodes, getLastLoraOutput } from './minimax-h3-template' // (правка 399; хелперы LoRA — правка 483)
 // (правка 723) Лестница сигм/пресет Pass 2 вынесены в отдельный модуль без импортов,
 // чтобы вкладка Refine могла их импортировать, не таща в клиентский бандл весь шаблон.
@@ -102,6 +105,17 @@ function firstFrameCaption(slot: number): string {
 export interface RefineParams {
   /** Имя файла исходника в ComfyUI input/ (уже скопирован роутом /api/comfy/refine). */
   sourceVideo: string
+  /**
+   * (правка 1278) Refine КАРТИНКИ: источник — PNG в ComfyUI input/ (имя файла),
+   * а не mp4. Кадр повторяется 22 раза (PHOTO_FRAMES) — картинка в студии и
+   * есть один кадр 22-кадрового клипа (правка 1186), поэтому дальше граф идёт
+   * ТЕМ ЖЕ трактом, что видео-Refine: VAEEncode → латентный апскейлер →
+   * сигма-лестница Pass 2 → декод. На выходе — SaveImage первого кадра, а не
+   * VHS_VideoCombine (в сайдкар попадёт PNG, как у «Изображений»).
+   */
+  photoMode?: boolean
+  /** (правка 1278) Имя картинки в input/ (photoMode; sourceVideo при этом не задают). */
+  sourceImage?: string
   /** (правка 1076) Малая VRAM (<16 ГБ): живая подсказка строится tiny-VAE'ем до
    *  1024 px, и на 12 ГБ этот декод не помещается (OOM в логе юзера). На таких
    *  картах превью рисуется в 256 px — оно дешёвое и всё равно показывает прогресс. */
@@ -313,6 +327,8 @@ function tesseraCanvas(sourceWidth: number, sourceHeight: number, outW: number, 
  * Собрать ComfyUI API-format workflow для Refine (v2v латентная схема).
  */
 export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
+  // (правка 1278) Фото-Refine: PNG вместо mp4, 22 копии кадра, PNG на выходе.
+  const photoMode = p.photoMode === true
   const seed = !p.seed || p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
   // (рецепт «лёгкий ×2», по мотивам MMH3UltimateUpscale): steps=2 → вместо
@@ -408,12 +424,41 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // кроп нужен и в тайловом режиме: их канвас — наш /16-растр вокруг номинала
   const cropNode = tesseraOn ? (tess!.Wt !== final.outW || tess!.Ht !== final.outH) : needsCrop
   // (правка 376) Lossless-ветка: затравка из сохранённого AV-латента.
-  const latentMode = !!p.sourceLatent && !tesseraOn
+  // (правка 1278) у картинки латента нет — фото-режим всегда идёт пиксельным путём.
+  const latentMode = !photoMode && !!p.sourceLatent && !tesseraOn
   // Сетка 17k+5 от фактических кадров исходника (эквивалент 'r_cap'), но
   // на сервере: в latent-ветке mp4 целиком в граф не грузится. Формула та
   // же, что у ComfyMathExpression 'r_cap': max(5, a - ((a - 5) % 17)).
-  const srcFrames = Math.max(0, Math.round(p.sourceFrames ?? 0))
+  const srcFrames = Math.max(0, Math.round(p.sourceFrames ?? (photoMode ? PHOTO_FRAMES : 0)))
   const framesGrid = Math.max(5, srcFrames - ((srcFrames - 5) % 17))
+  /**
+   * (правка 1280) Потеря хвоста в обычном («Целиком») рефайне видео.
+   *
+   * Сетка модели 17k+5 раньше округлялась ВНИЗ: исходник 25 fps / 2.8 с после
+   * `force_rate: 24` даёт 67 кадров, a - ((a-5) % 17) = 56, и на выходе 56/24 =
+   * 2.33 с — юзер видел «пропало ~10 кадров». Теперь mp4-ветка округляет ВВЕРХ
+   * и добирает недостающие кадры копией последних кадров хвоста (не повтором
+   * последнего кадра: заморозка говорит модели «сцена встала» и дёргает
+   * последние настоящие кадры), а ПЕРЕД записью результат обрезается обратно до
+   * фактического числа кадров исходника. Доборка живёт только внутри графа.
+   *
+   * Ветка включается лишь там, где длина считается по исходным пикселям:
+   * латент (lossless) и тайлы приходят на сетке сами, цикл имеет свой хвост
+   * ('r_pad', правка 829), картинка — ровно PHOTO_FRAMES, у куска legacy-пути
+   * свои frameCap/skipFrames.
+   */
+  const padOn = !photoMode && !latentMode && !tesseraOn && !loopOn && !p.chunkJob
+    // (правка 1280, перепроверка) Два края, где доборка невозможна:
+    //  • верх: `length` у MiniMaxH3ReferenceToVideo/EmptyMiniMaxH3LatentAV
+    //    ограничен 3600 (comfy_extras/nodes_minimax_h3.py), а доборка добавляет
+    //    до 17 кадров — при исходнике ближе ~149 с conditioning вылез бы за
+    //    предел и ComfyUI отклонил бы воркфлоу (link out of range). Ниже
+    //    3576 кадров capUp всегда ≤ 3592.
+    //  • низ: доборку берём из хвоста, т.е. нужно `a >= pad` кадров; на клипах
+    //    короче ~1.7 с ImageFromBatch тихо урезал бы срезку и длина разошлась
+    //    бы с conditioning. Для таких коротких исходников остаётся прежнее
+    //    округление вниз.
+    && srcFrames >= 40 && srcFrames <= 3575
 
   // (правка 736, 737) Audio Guide (как в Generate-ref): дорожка исходника
   // якорится на кадр 0 conditioning-а — работает ВСЕГДА, без галочки.
@@ -431,7 +476,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // дорожку (без хвоста) — она ровно по длине mp4 (17k кадров).
   const guideAudioSrc: [string, number] = latentMode
     ? ['r_aorig', 0]
-    : loopOn ? ['r_apad', 0] : ['r_asafe', 0]
+    : loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0]
 
   const outputAudioSrc: [string, number] = latentMode ? ['r_aorig', 0] : ['r_asafe', 0]
   // (правка 829) картинка декода: при цикле — Loop Decode (ровно 17k кадров);
@@ -470,12 +515,16 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     : null
   const previewSeconds = windowedSeconds ??
     (typeof previewFramesSrc === 'number' ? Math.max(1, previewFramesSrc / 24) : 5)
-  const preview = h3PreviewParams(
-    typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null,
-    previewSeconds,
-    final.genW,
-    final.genH,
-  )
+  const preview = photoMode
+    // (правка 1278) как в «Изображениях»: один статичный кадр вместо 8 —
+    // tiny-VAE на 22 кадрах картинки всё равно бессмыслен.
+    ? { frames: PHOTO_PREVIEW_FRAMES, fps: 1 }
+    : h3PreviewParams(
+        typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null,
+        previewSeconds,
+        final.genW,
+        final.genH,
+      )
   const previewCap = preview.frames
   const previewFrames: number | [string, number] =
     typeof previewFramesSrc === 'number'
@@ -724,7 +773,22 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       // VAEEncodeAudio кодирует звук той же длительности, что и видео →
       // A/V sync сохраняется, trim_to_audio на выходе не нужен.
       // (режим «Частями») skipFrames/frameCap вырезают окно куска.
-      'r_src': {
+      // (правка 1278) Фото-Refine: вместо mp4 — PNG из input/. Картинка в
+      // студии = кадр 22-кадрового клипа (PHOTO_FRAMES, правка 1186), поэтому
+      // RepeatImageBatch размножает её до той же длины, и весь дальнейший
+      // тракт (r_cnt/r_cap/r_img/r_res/r_enc → апскейлер → сэмплер) не меняется.
+      ...(photoMode ? {
+        'r_imgsrc': {
+          inputs: { image: p.sourceImage ?? '' },
+          class_type: 'LoadImage',
+          _meta: { title: 'Исходник: картинка' },
+        },
+      } : {}),
+      'r_src': photoMode ? {
+        inputs: { image: ['r_imgsrc', 0], amount: PHOTO_FRAMES },
+        class_type: 'RepeatImageBatch',
+        _meta: { title: `Исходник: кадр × ${PHOTO_FRAMES}` },
+      } : {
         inputs: {
           video: p.sourceVideo,
           force_rate: 24,
@@ -749,17 +813,86 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         inputs: {
           // (правка 829) Цикл: ролик = ровно 17k кадров (один цикл), сетка
           // 17k+5 получается добавлением 5 кадров хвоста ниже ('r_pad').
-          expression: loopOn ? 'max(17, a - (a % 17))' : 'max(5, a - ((a - 5) % 17))',
+          expression: loopOn
+            ? 'min(3592, max(17, a - (a % 17)))'
+            : padOn
+              // ВВЕРХ до ближайшей точки 17k+5, СТРОГО больше a (1..17 кадров
+              // доборки): a + (1 + ((4 + a*16) % 17)). Для a=67 → 73, a=73 → 90,
+              // a=5 → 22. Модуль через a*16 (≡ -a mod 17), чтобы выражение не
+              // давало отрицательных остатков.
+              ? 'max(5, a + (1 + ((4 + (a * 16)) % 17)))'
+              : // (правка 1280, перепроверка) min(3592, …): у нод с параметром
+                // `length` потолок 3600 (comfy_extras/nodes_minimax_h3.py), а
+                // округлённый ВНИЗ очень длинный исходник всё равно мог дать
+                // 3711 — ComfyUI отклонял задачу (link out of range). 3592 —
+                // крупнейшая точка сетки 17k+5 внутри потолка.
+                'min(3592, max(5, a - ((a - 5) % 17)))',
           'values.a': ['r_cnt', 3],
         },
         class_type: 'ComfyMathExpression',
-        _meta: { title: loopOn ? 'Кадры цикла (17k)' : 'Кадры до сетки 17k+5' },
+        _meta: { title: loopOn ? 'Кадры цикла (17k)' : padOn ? 'Кадры до сетки 17k+5 (вверх)' : 'Кадры до сетки 17k+5' },
       },
       'r_img': {
         inputs: { image: ['r_src', 0], batch_index: 0, length: ['r_cap', 1] },
         class_type: 'ImageFromBatch',
         _meta: { title: 'Кадры по сетке' },
       },
+      // (правка 1280) Доборка до сетки: берём ПОСЛЕДНИЕ `pad` кадров исходника
+      // (в прямом порядке — движение продолжается, а не замирает) и доклеиваем
+      // их к клипу. `r_cap` теперь всегда > числа загруженных кадров, поэтому
+      // 'r_img' = все кадры исходника (срезка ImageFromBatch клампит длину),
+      // а 'r_imgpad' = ровно r_cap кадров, как ждёт conditioning.
+      ...(padOn ? {
+        'r_padn': {
+          inputs: {
+            expression: 'a - b',
+            'values.a': ['r_cap', 1],
+            'values.b': ['r_cnt', 3],
+          },
+          class_type: 'ComfyMathExpression',
+          _meta: { title: 'Кадров доборкой' },
+        },
+        'r_pidx': {
+          inputs: {
+            expression: 'max(0, b - a)',
+            'values.a': ['r_padn', 1],
+            'values.b': ['r_cnt', 3],
+          },
+          class_type: 'ComfyMathExpression',
+          _meta: { title: 'Откуда брать доборку' },
+        },
+        'r_padtake': {
+          inputs: { image: ['r_src', 0], batch_index: ['r_pidx', 1], length: ['r_padn', 1] },
+          class_type: 'ImageFromBatch',
+          _meta: { title: 'Хвост для доборки' },
+        },
+        'r_imgpad': {
+          inputs: { image1: ['r_img', 0], image2: ['r_padtake', 0] },
+          class_type: 'ImageBatch',
+          _meta: { title: 'Кадры + доборка (17k+5)' },
+        },
+        // Аудио-латент обязан покрыть те же r_cap кадров, иначе геометрия
+        // AV-латента разъедется (тот же смысл, что у 'r_apad' для цикла).
+        // Содержимое доборки не важно: на выход идёт ОРИГИНАЛЬНАЯ дорожка.
+        'r_apdur': {
+          inputs: { expression: 'a / 24', 'values.a': ['r_padn', 1] },
+          class_type: 'ComfyMathExpression',
+          _meta: { title: 'Доборка звука (сек)' },
+        },
+        'r_aptake': {
+          // сокет 0 = FLOAT (у ComfyMathExpression выходы FLOAT/INT/BOOL по
+          // порядкам 0/1/2): duration у TrimAudioDuration — FLOAT, поэтому
+          // именно 0, а не 1 (INT), как в ссылках на длину кадров.
+          inputs: { audio: ['r_asafe', 0], start_index: 0, duration: ['r_apdur', 0] },
+          class_type: 'TrimAudioDuration',
+          _meta: { title: 'Звук: кусок для доборки' },
+        },
+        'r_apadcat': {
+          inputs: { audio1: ['r_asafe', 0], audio2: ['r_aptake', 0], direction: 'after' },
+          class_type: 'AudioConcat',
+          _meta: { title: 'Звук + доборка' },
+        },
+      } : {}),
       // (правка 829) Хвост модели для цикла: последние 5 кадров латента у
       // зацикленного ролика — это первые 5 кадров цикла (обёртка), поэтому
       // дописываем их к клипу. Получается 17k+5 кадров = 5k+2 латента —
@@ -791,7 +924,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       'r_res': {
         inputs: {
           // (правка 829) цикл — кадры с хвостом (17k+5).
-          image: loopOn ? ['r_pad', 0] : ['r_img', 0],
+          // (правка 1280) обычная mp4-ветка — кадры с доборкой ('r_imgpad').
+          image: loopOn ? ['r_pad', 0] : padOn ? ['r_imgpad', 0] : ['r_img', 0],
           width: encW,
           height: encH,
           upscale_method: 'lanczos',
@@ -819,9 +953,14 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         // (правка 916) тишина-заглушка должна быть длиной с исходник, а не
         // 5 с: у беззвучного видео аудио-латент иначе не совпадает по
         // времени с видео-латентом (A/V-геометрия AV-латента).
+        // (правка 1278) у картинки дорожки нет: вход `audio` не подключаем
+        // вовсе (он optional), нода отдаст тишину по fallback_seconds — ей
+        // нужна ровно длина 22 кадров, чтобы аудио-латент сошёлся с видео.
         inputs: {
-          audio: ['r_src', 2],
-          fallback_seconds: Number((Math.max(1, p.sourceFrames ?? 120) / 24).toFixed(2)),
+          ...(photoMode ? {} : { audio: ['r_src', 2] }),
+          fallback_seconds: photoMode
+            ? Number((PHOTO_FRAMES / 24).toFixed(2))
+            : Number((Math.max(1, p.sourceFrames ?? 120) / 24).toFixed(2)),
         },
         class_type: 'MiniMaxH3AudioOrSilent',
         _meta: { title: 'Аудио исходника (или тишина)' },
@@ -842,7 +981,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         },
       } : {}),
       'r_aenc': {
-        inputs: { audio: loopOn ? ['r_apad', 0] : ['r_asafe', 0], vae: ['46:4', 0] },
+        // (правка 1280) в mp4-ветке с доборкой аудио латента покрывает r_cap
+        // кадров, а не исходные — берём дорожку с доклеенным куском.
+        inputs: { audio: loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0], vae: ['46:4', 0] },
         class_type: 'VAEEncodeAudio',
         _meta: { title: 'Аудио → латент (правка 313)' },
       },
@@ -1259,7 +1400,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     // не сохраняем.
     // (правка 829) При цикле латент прогона — лишь половина гребня,
     // lossless-повтор по нему невозможен, не сохраняем.
-    ...(!p.chunkJob && !loopOn && {
+    // (правка 1278) У картинки продолжения нет: её латент (22 кадра) ни для
+    // повторного refine, ни для апскейла не нужен — галерея живёт на PNG.
+    ...(!p.chunkJob && !loopOn && !photoMode && {
       'r_savelat': {
         inputs: {
           // (правка 1057) в тайловом режиме латент результата — выход TesseraRefine
@@ -1324,13 +1467,46 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       },
     }),
 
+    // (правка 1280) Обрезка доборки: модель прогнала `r_cap` кадров, а отдать
+    // надо ровно столько, сколько было в исходнике. 'r_cnt' (3-й выход
+    // GetImageSizeAndCount) — фактическое число загруженных кадров, поэтому
+    // длина выхода совпадает с исходником даже если проба разошлась на кадр.
+    ...(padOn ? {
+      'r_outtrim': {
+        inputs: { image: cropNode ? ['46:48', 0] : decodedImage, batch_index: 0, length: ['r_cnt', 3] },
+        class_type: 'ImageFromBatch',
+        _meta: { title: 'Обрезка доборки → кадры исходника' },
+      },
+    } : {}),
+
     // ═══════════════════════════════════════════════
     //  OUTPUT: видео + звук. (правка 737) Звук — ВСЕГДА оригинальная
     //  дорожка исходника: mp4-путь 'r_asafe' (VHS_LoadVideo грузит исходник
     //  целиком, frame_load_cap=0 — дорожка не режется; у беззвучного —
     //  тишина), latent-путь — декод родного аудио-латента ('r_aorig').
     //  В legacy-пути chunkJob звук и так кладёт сшивка из оригинала.
+    //  (правка 1278) Фото-Refine: вместо mp4 — PNG одного кадра. Кадр берём
+    //  после точного кропа (тот же путь, что у видео), звук в PNG не пишется.
     // ═══════════════════════════════════════════════
+    ...(photoMode ? {
+      '45:pick': {
+        inputs: {
+          image: cropNode ? ['46:48', 0] : decodedImage,
+          batch_index: PHOTO_FRAME_INDEX,
+          length: 1,
+        },
+        class_type: 'ImageFromBatch',
+        _meta: { title: PHOTO_FRAME_INDEX < 0 ? 'Последний кадр' : 'Первый кадр' },
+      },
+      '45': {
+        inputs: {
+          images: ['45:pick', 0],
+          filename_prefix: `${sub}Minimax_Studio_refine`,
+        },
+        class_type: 'SaveImage',
+        _meta: { title: 'Save Image (refine)' },
+      },
+    } : {
     '45': {
       inputs: {
         frame_rate: 24,
@@ -1342,12 +1518,15 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         pingpong: false,
         save_output: true,
         // (правка 829) при цикле — картинка с LoopDecode, аудио — r_apad.
-        images: cropNode ? ['46:48', 0] : decodedImage,
+        // (правка 1280) в mp4-ветке с доборкой — картинка после 'r_outtrim':
+        // длина ровно как у исходника, звук — оригинальная дорожка той же длины.
+        images: padOn ? ['r_outtrim', 0] : (cropNode ? ['46:48', 0] : decodedImage),
         ...(p.chunkJob ? {} : { audio: outputAudioSrc }),
       },
       class_type: 'VHS_VideoCombine',
       _meta: { title: p.chunkJob ? 'Video Combine (кусок)' : 'Video Combine (refine)' },
     },
+    }),
   }
 }
 
@@ -1486,6 +1665,20 @@ export function refineChunkStages(sourceFrames: number, chunkSeconds?: number): 
 }
 
 const alignDownG = (n: number) => (n < 5 ? Math.max(1, n) : 5 + 17 * Math.floor((n - 5) / 17))
+/**
+ * (правка 1284) То же округление, но ВВЕРХ до сетки 17k+5. Модуль `a*16`
+ * (≡ −a mod 17) даёт целое без отрицательных остатков. Нужно потому, что
+ * «Частями» раньше округляло ПОСЛЕДНЕЕ окно ВНИЗ и теряло хвост: 67 кадров →
+ * окно 56, 300 кадров → покрыто 294.
+ */
+const alignUpG = (n: number) => (n <= 5 ? Math.max(1, n) : 5 + 17 * Math.ceil((n - 5) / 17))
+/**
+ * (правка 1284) Потолок длины одного окна: у узлов H3 `length` ≤ 3600,
+ * ближайшая точка сетки 17k+5 внутри — 3592.
+ */
+const MAX_CHUNK_LEN = 3592
+/** (правка 1284) Длина окна после округления вверх (для перехлёста последнего окна). */
+const capOfLast = (remaining: number) => Math.min(MAX_CHUNK_LEN, alignUpG(remaining))
 const tokOf = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
 
 /**
@@ -1498,26 +1691,36 @@ const tokOf = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
 export function planChunkWindows(
   totalFrames: number,
   chunkSeconds: number,
-): Array<{ skip: number; cap: number; overlap: number }> {
+): Array<{ skip: number; cap: number; overlap: number; want: number; pad: number }> {
   const geo = windowedH3Geometry(chunkSeconds)
   const T = geo.context_length
   const ov = geo.context_overlap
-  if (totalFrames <= T + ov) return [{ skip: 0, cap: alignDownG(totalFrames), overlap: 0 }]
-  const windows: Array<{ skip: number; cap: number; overlap: number }> = []
+  /**
+   * (правка 1284) Окно знает и «сколько рендерим» (cap, всегда на сетке
+   * 17k+5), и «сколько настоящих кадров исходника это окно закрывает» (want).
+   * Разница pad — хвост, который добирается повторными кадрами в mp-ветке и
+   * срезается на выходе: раньше его просто не снимали, и последние до 16
+   * кадров ролика исчезали («частями» на 67 кадрах давало 56).
+   */
+  const mk = (skip: number, cap: number, overlap: number) => {
+    const want = Math.max(1, Math.min(cap, totalFrames - skip))
+    return { skip, cap, overlap, want, pad: Math.max(0, cap - want) }
+  }
+  if (totalFrames <= T + ov) return [mk(0, Math.min(MAX_CHUNK_LEN, alignUpG(totalFrames)), 0)]
+  const windows: Array<{ skip: number; cap: number; overlap: number; want: number; pad: number }> = []
   let s = 0
   while (true) {
     const remaining = totalFrames - s
     if (remaining <= T + ov) {
-      const cap = alignDownG(remaining)
-      if (cap < 22) {
+      if (alignDownG(remaining) < 22) {
         const back = Math.max(0, totalFrames - T)
-        windows.push({ skip: back, cap: Math.min(T, alignDownG(totalFrames - back)), overlap: ov })
+        windows.push(mk(back, Math.min(T, MAX_CHUNK_LEN, alignUpG(totalFrames - back)), ov))
       } else {
-        windows.push({ skip: s, cap, overlap: Math.min(ov, cap) })
+        windows.push(mk(s, Math.min(MAX_CHUNK_LEN, alignUpG(remaining)), Math.min(ov, capOfLast(remaining))))
       }
       break
     }
-    windows.push({ skip: s, cap: T, overlap: ov })
+    windows.push(mk(s, T, ov))
     s += T - ov
   }
   return windows
@@ -2038,9 +2241,33 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
             class_type: 'ImageFromBatch',
             _meta: { title: `Окно ${k + 1}: [${w.skip}, ${w.skip + w.cap})` },
           }
+          // (правка 1284) Последний кусок плана теперь округлён ВВЕРХ до сетки
+          // 17k+5, а настоящих кадров в нём меньше. `ImageFromBatch` клампится
+          // к доступному.batch и молча укоротил бы окно — латент окна разошёлся
+          // бы с длиной conditioning и масками (тот же класс поломки, что
+          // правка 1280 лечила в режиме «Целиком»). Поэтому хвост добирается
+          // ПОВТОРНЫМИ последними кадрами окна, а лишнее срезается на выходе.
+          let windowPixels: [string, number] = [`cw_${k}`, 0]
+          if (w.pad > 0) {
+            nodes[`cwpad_${k}`] = {
+              inputs: {
+                image: ['r_src', 0],
+                batch_index: Math.max(0, w.skip + w.want - w.pad),
+                length: w.pad,
+              },
+              class_type: 'ImageFromBatch',
+              _meta: { title: `Окно ${k + 1}: хвост для доборки (${w.pad})` },
+            }
+            nodes[`cwbd_${k}`] = {
+              inputs: { image1: [`cw_${k}`, 0], image2: [`cwpad_${k}`, 0] },
+              class_type: 'ImageBatch',
+              _meta: { title: `Окно ${k + 1}: кадры + доборка (${w.cap})` },
+            }
+            windowPixels = [`cwbd_${k}`, 0]
+          }
           nodes[`cr_${k}`] = {
             inputs: {
-              image: [`cw_${k}`, 0],
+              image: windowPixels,
               width: encW,
               height: encH,
               upscale_method: 'lanczos',
@@ -2412,6 +2639,27 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         fullAudio = [`cafl_${k}`, 0]
       }
 
+      // (правка 1284) Сшитая цепочка не должна быть длиннее исходника. В
+      // mp4-ветке последние `pad` кадров последнего окна — намеренные дубли
+      // (доборка до сетки 17k+5), в токен-ветке перекрытие может дать +1…3
+      // кадра из-за границы паттерна (1,4,4,4,4). Без среза дубли уезжали бы и
+      // в сохранённый .latent (следующий lossless-рефайн), и в готовый mp4.
+      const sourceFrames = Math.max(5, Math.round(p.sourceFrames ?? 0))
+      const stitchedTok = Math.max(1, Math.min(tTokTotal, totalTok))
+      const stitchedAudioTok = Math.max(1, Math.round((sourceFrames * 5) / 3))
+      nodes['cfvt'] = {
+        inputs: { samples: fullVideo, dim: 't', index: 0, amount: stitchedTok },
+        class_type: 'LatentCut',
+        _meta: { title: `Полный латент — не длиннее исходника (${stitchedTok} ток.)` },
+      }
+      nodes['cfat'] = {
+        inputs: { samples: fullAudio, dim: 'x', index: 0, amount: stitchedAudioTok },
+        class_type: 'LatentCut',
+        _meta: { title: `Полный аудио-латент — ${stitchedAudioTok} шаг.` },
+      }
+      fullVideo = ['cfvt', 0]
+      fullAudio = ['cfat', 0]
+
       // (правка 471) Сохраняем полный сшитый AV-латент результата —
       // повторный рефайн/апскейл стартует с него lossless (как '46:49'
       // генерации). Финализация меты подхватит .latent из outputs.
@@ -2443,13 +2691,15 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       const segEnds: number[] = []
       {
         let start = 0
-        while (start < tTokTotal) {
-          const nominal = Math.min(tTokTotal, start + SEG_DECODE_TOK)
+        // (правка 1284) декодируем ровно сшитую и укороченную до исходника
+        // цепочку (stitchedTok), а не «сырую» сумму токенов окон
+        while (start < stitchedTok) {
+          const nominal = Math.min(stitchedTok, start + SEG_DECODE_TOK)
           let end = nominal
-          if (nominal < tTokTotal) {
+          if (nominal < stitchedTok) {
             const ok = (e: number) =>
               e > start + OVL_TOK &&
-              tTokTotal - e > OVL_TOK &&
+              stitchedTok - e > OVL_TOK &&
               !seamToks.some((s) => s >= e - OVL_TOK && s < e)
             for (const d of [0, 5, 10, 15, 20, 25, 30]) {
               const hit = (d === 0 ? [nominal] : [nominal - d, nominal + d]).find(ok)
@@ -2463,9 +2713,9 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
           start = end
         }
       }
-      while (segEnds.length > 1 && tTokTotal - segEnds[segEnds.length - 2] <= OVL_TOK) {
+      while (segEnds.length > 1 && stitchedTok - segEnds[segEnds.length - 2] <= OVL_TOK) {
         segEnds.pop()
-        segEnds[segEnds.length - 1] = tTokTotal
+        segEnds[segEnds.length - 1] = stitchedTok
       }
       const segCount = segEnds.length
       const segFrames: number[] = []
@@ -2558,6 +2808,17 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         }
         framesAll = [`ccrop`, 0]
       }
+      // (правка 1284) Страховка по длине: сколько бы токено ни сшилось
+      // (доборка хвоста в mp4-ветке, границы паттерна (1,4,4,4,4) в токен-ветке),
+      // на выход идёт ровно столько кадров, сколько в исходнике. Звук на mux —
+      // оригинальная дорожка той же длины, поэтому рассинхрона нет.
+      nodes['couttrim'] = {
+        inputs: { image: framesAll, batch_index: 0, length: sourceFrames },
+        class_type: 'ImageFromBatch',
+        _meta: { title: `Выход — кадры исходника (${sourceFrames})` },
+      }
+      framesAll = ['couttrim', 0]
+
       // (правка 492, 737) На выход ВСЕГДА муксится ОРИГИНАЛЬНАЯ дорожка
       // исходника: mp4-путь — 'r_src' pin 2 (загрузка целиком, дорожка не
       // режется; беззвучный → тишина длиной ролика), latent-путь — декод

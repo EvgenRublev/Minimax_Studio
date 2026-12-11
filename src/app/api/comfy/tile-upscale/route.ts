@@ -15,7 +15,7 @@ import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1158)
-import { modelExists } from '@/lib/model-downloader' // (правка 1158)
+import { resolveConfiguredDiffusionModel, modelExists } from '@/lib/model-downloader' // (правка 1158)
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -216,7 +216,7 @@ export async function POST(req: NextRequest) {
         submitWorkflowJson(
           buildTileUpscaleWorkflow({
             sourceVideo: inName,
-            diffusionModel: cfg.diffusionModel || undefined,
+            diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
             sourceAudioPath: inPath, // (правка 488) аудио для latent-ветки
             sourceWidth: probe.width,
             sourceHeight: probe.height,
@@ -383,7 +383,7 @@ export async function POST(req: NextRequest) {
       submitWorkflowJson(
         buildTileUpscaleWorkflow({
           sourceVideo: destName,
-          diffusionModel: cfg.diffusionModel || undefined,
+          diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           sourceAudioPath: destPath, // (правка 488) аудио для latent-ветки
           videoFormat: getVideoFormatSettings(), // (правка 386)
           // (правка 381) lossless-ветка: размеры = канва латента, mp4 грузится

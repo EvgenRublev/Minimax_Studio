@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue, TYPE_LABEL } from '@/lib/gen-queue-store'
-import { VideoSubTabs, type VideoSubType } from '@/components/h3/sidebar'
+import { VideoSubTabs, PhotoSubTabs, type VideoSubType, type PhotoSubType } from '@/components/h3/sidebar'
 import { QueueIndicator } from '@/components/queue-indicator'
 // (правка 1199) полоса прогресса генерации — общий индикатор каркаса
 import { Meter } from '@/components/h3/kit/view'
@@ -203,10 +203,15 @@ export function AppTopBar({
   activeTab,
   videoSub,
   onVideoSub,
+  photoSub,
+  onPhotoSub,
 }: {
   activeTab?: string
   videoSub?: VideoSubType
   onVideoSub?: (sub: VideoSubType) => void
+  /** (правка 1278) подвкладки «Изображений»: Генерация / Refine */
+  photoSub?: PhotoSubType
+  onPhotoSub?: (sub: PhotoSubType) => void
 }) {
   // для QueueIndicator важен «эффективный» режим: ассистент-панель резервирует
   // отступ на generate/extend/controlnet/photo — теперь это и подвкладки «Видео»
@@ -234,6 +239,8 @@ export function AppTopBar({
       <div className="flex min-w-0 flex-1 items-center justify-center">
         {activeTab === 'video' && videoSub && onVideoSub ? (
           <VideoSubTabs active={videoSub} onChange={onVideoSub} />
+        ) : activeTab === 'photo' && photoSub && onPhotoSub ? (
+          <PhotoSubTabs active={photoSub} onChange={onPhotoSub} />
         ) : null}
       </div>
 

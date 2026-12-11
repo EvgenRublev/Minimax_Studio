@@ -185,18 +185,29 @@ export async function submitWorkflowJson(
       const nodeErrors: Record<string, { errors?: Array<{ type?: string; details?: string }> }> |
         undefined = parsed.node_errors
       if (nodeErrors && typeof nodeErrors === 'object') {
-        const isModelMissing = Object.values(nodeErrors).some((ne) =>
-          Array.isArray(ne?.errors) && ne.errors.some((e) =>
-            e.type === 'value_not_in_list' &&
-            /not in \[/.test(e.details || '') &&
-            /(_vae|_unet|clip_name|tiny_vae|model_name|unet_name|vae_name|clip_name)/.test(e.details || ''),
-          ),
-        )
-        if (isModelMissing) {
+        // (правка 1282) Раньше сообщение было безликим («Модели не найдены на
+        // диске») и список полей не включил предиктор Veda и детекторы
+        // Ultralytics — юзер не понимал, чего не хватает. Теперь перечисляем
+        // сами отсутствующие файлы из `details` ComfyUI.
+        const missing: string[] = []
+        for (const [nodeId, ne] of Object.entries(nodeErrors)) {
+          if (!Array.isArray(ne?.errors)) continue
+          for (const e of ne.errors) {
+            if (e.type !== 'value_not_in_list' || !/not in \[/.test(e.details || '')) continue
+            const value = (/['"]([^'"]+)['"]\s*not in/i.exec(e.details || '')?.[1] ?? '').trim()
+            const looksLikeModel = /\.(safetensors|ckpt|pth|pt|gguf)$/i.test(value)
+            const modelField = /(vae|unet|clip|tiny_vae|model_name|predictor|det_name|seg_name|lora)/i
+              .test(e.details || '')
+            if (looksLikeModel || modelField) missing.push(value || `узел ${nodeId}`)
+          }
+        }
+        if (missing.length > 0) {
           msg =
-            'Модели не найдены на диске. ' +
-            'Откройте «Настройки → Модели» и скачайте необходимые файлы, ' +
-            'либо положите их вручную в папку models ядра ComfyUI (ComfyUI/models/: vae/, text_encoders/, diffusion_models/).'
+            `Модели не найдены на диске: ${[...new Set(missing)].join(', ')}. ` +
+            'Откройте «Настройки → Модели» и скачайте их, либо положите вручную в папку models ядра ComfyUI ' +
+            '(ComfyUI/models/: vae/, text_encoders/, diffusion_models/, latent_upscale_models/, veda/). ' +
+            'Если так ругается на основную модель — она была выбрана в настройках, а файла нет на этой машине: ' +
+            'выберите другую в «Настройки → Модели».'
         }
       }
     } catch { /* не JSON — оставляем оригинальное сообщение */ }

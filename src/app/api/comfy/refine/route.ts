@@ -10,14 +10,14 @@ import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 111
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry } from '@/lib/comfy/refine-template' // (правка 1095: геометрия окон для авторешения bounded)
-import { h3TransientGB } from '@/lib/comfy/minimax-h3-template' // (правка 1095)
+import { h3TransientGB, PHOTO_FRAMES, EXTEND_CLIP_MAX_FRAMES } from '@/lib/comfy/minimax-h3-template' // (правка 1095; 1278 — фото-кадр 22; 1283 — потолок длины «Целиком»)
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
 import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop, resolveSourceLatent } from '@/lib/refine-meta'
 import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora'
-import { modelExists } from '@/lib/model-downloader'
+import { resolveConfiguredDiffusionModel, modelExists, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1282)
 // (правка 1262) бэкенд латентного апскейлера и резкость 2D — из настроек
 import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 // (правка 1058) Ручки тайлового режима Tessera: климпы/дефолты — и для
@@ -169,6 +169,33 @@ function wholeModeMemoryError(
  */
 const REFINER_PIXELS_PER_VRAM_GB = 110_000
 
+/**
+ * (правка 1283) Потолок длины ролика для режима «Целиком».
+ *
+ * Узлы H3 принимают `length` ≤ 3600, а сетка 17k+5 внутри графа даёт максимум
+ * 3592 кадра (≈149 с). До этой правки длинный источник не отклонялся: `r_cap`
+ * округлялся ВНИЗ и резался до 3592, кадры после — просто исчезали, зато
+ * звуковая дорожка бралась целиком. На выходе картинка обрывалась на 150-й
+ * секунде, а звук «досматривался» до конца — юзер видел рассинхрон и списывал
+ * его на Refine. Теперь длинный роут отклоняет с просьбой включить «Частями»
+ * (окна считаются по 17k+5, и для длинных роликов это единственный корректный
+ * путь; плюс legacy-куски со `skipFrames`/`frameCap` продолжают работать).
+ */
+const MAX_WHOLE_REFINE_FRAMES = EXTEND_CLIP_MAX_FRAMES // 3592 кадров ≈ 149 с
+
+function wholeModeLengthError(frames: number): NextResponse | null {
+  if (!(frames > MAX_WHOLE_REFINE_FRAMES)) return null
+  return NextResponse.json(
+    {
+      error: st(
+        "Refine «Целиком» поддерживает до {{p1}} с ({{p2}} кадров), а в исходнике {{p3}} кадров. Включи «Частями» — режим сам разобьёт ролик на окна; либо обрежь источник заранее.",
+        { p1: String(Math.floor(MAX_WHOLE_REFINE_FRAMES / 24)), p2: String(MAX_WHOLE_REFINE_FRAMES), p3: String(frames) },
+      ),
+    },
+    { status: 400 },
+  )
+}
+
 function vramNote(dims: { genW: number; genH: number }, vramGb: number | null): void {
   if (!vramGb || vramGb <= 0) return
   const area = dims.genW * dims.genH
@@ -275,6 +302,12 @@ export async function POST(req: NextRequest) {
       refMods?: unknown
       /** (правка 1176) дописывать в промпт подсказку из описаний ассетов. */
       refModHint?: boolean
+      /**
+       * (правка 1278) Refine КАРТИНКИ: источник — PNG/JPEG из output (галерея
+       * «Изображения»), а не mp4. Тракт тот же, но кадр размножается до
+       * PHOTO_FRAMES и на выход пишется PNG (SaveImage) вместо mp4.
+       */
+      photoMode?: boolean
     }
 
     if (!body?.sourceFilename && !body?.inputSource) {
@@ -403,6 +436,13 @@ export async function POST(req: NextRequest) {
     // (правка 1115) см. generate: Veda требует ядро >= 0.38
     if (body.vedaAttention === true && !coreSupportsVeda(cfg.comfyCore)) {
       console.warn('[refine] Veda Sparse Attention недоступна на этом ядре — выключена')
+      body.vedaAttention = false
+    }
+    // (правка 1282) Ветки Refine всегда просят Veda (refine-view,
+    // photo-refine-view), поэтому здесь проверка особенно важна: без файла
+    // models/veda/... ComfyUI отклонил бы весь граф Refine на валидации.
+    if (body.vedaAttention === true && !vedaPredictorAvailable()) {
+      console.warn('[refine] Veda: предиктор в models/veda не найден на диске — режим выключен')
       body.vedaAttention = false
     }
     const veda = body.vedaAttention === true
@@ -535,6 +575,125 @@ export async function POST(req: NextRequest) {
     // (правка 1048) строковая проверка — см. fps/route.ts
     const safeName = path.basename(typeof body.sourceFilename === 'string' ? body.sourceFilename : '')
 
+    /**
+     * (правка 1278) Refine КАРТИНКИ — общая отправка для обоих путей источника
+     * (галерея output и файл из input/). Граф тот же, что у видео-Refine:
+     * PNG повторяется до PHOTO_FRAMES кадров (RepeatImageBatch), звука нет —
+     * тишина нужной длины, на выходе PNG первого кадра (SaveImage) без
+     * VHS_VideoCombine и без сохранения латента.
+     */
+    const runPhotoRefine = async (args: {
+      destName: string
+      sourceFile: { filename: string; subfolder: string }
+      srcW: number
+      srcH: number
+      probe: { width: number; height: number; frames: number }
+      dims: { genW: number; genH: number; outW: number; outH: number }
+      targetEff: 'same' | 'x2' | number
+      prompt: string | undefined
+      promptSource: string
+      refs: Array<{ path: string; role: string }>
+      viaInput: boolean
+    }): Promise<NextResponse> => {
+      const ext = path.extname(args.destName).toLowerCase()
+      if (!['.png', '.jpg', '.jpeg', '.webp', '.bmp'].includes(ext)) {
+        if (copiedPath) await fs.unlink(copiedPath).catch(() => {})
+        copiedPath = null
+        return NextResponse.json(
+          { error: st("Refine картинки принимает только PNG, JPEG, WebP или BMP") },
+          { status: 400 },
+        )
+      }
+      const run = await runGeneration(() =>
+        submitRefine({
+          // sourceVideo — обязательное поле типа; в фото-ветке граф берёт sourceImage.
+          sourceVideo: args.destName,
+          sourceImage: args.destName,
+          photoMode: true,
+          diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
+          lowVram, // (правка 1076)
+          boundedAttention: boundedFor(args.dims, PHOTO_FRAMES),
+          // 22 кадра картинки: апскейлер и тайловые/оконные режимы не нужны.
+          latentUpscaler3D: body.latentUpscaler3D !== false,
+          latentUpscalerBackend: body.latentUpscalerBackend,
+          latentUpscalerSharpness: body.latentUpscalerSharpness,
+          sourceWidth: args.srcW,
+          sourceHeight: args.srcH,
+          sourceFrames: PHOTO_FRAMES,
+          targetShortSide: args.targetEff,
+          prompt: args.prompt,
+          seed: body.seed,
+          steps: body.steps,
+          sigmaStart: body.sigmaStart,
+          chunkSeconds, // только в общих авторазмерах геометрии
+          refImageSize, // (правка 317)
+          lowVramAttention: body.lowVramAttention !== false, // (правка 968)
+          chunkFeedForward: body.chunkFeedForward !== false,
+          chunkFFChunks: body.chunkFFChunks,
+          chunkFFThreshold: body.chunkFFThreshold,
+          lowVramHeadChunks: body.lowVramHeadChunks,
+          boundedTokenChunk: body.boundedTokenChunk,
+          vramTotalGb: vramGb,
+          previewEnabled: cfg.livePreview, // (правка 1133)
+          ...veda, // (правка 408)
+          ...sparse, // (правка 466)
+          ...loraParams, // (правка 483)
+          outputSubfolder: outSub,
+          ...(args.refs.length > 0 && { refImages: args.refs }),
+          ...(refMods ? { refMods } : {}),
+          ...(refMods && refModHintText ? { refModHintText } : {}),
+        }),
+      )
+      if (!run.ok) {
+        if (copiedPath) await fs.unlink(copiedPath).catch(() => {})
+        copiedPath = null
+        return NextResponse.json({ error: run.error }, { status: run.status })
+      }
+      submitted = true
+      if (run.result.prompt_id) {
+        setActivePrompt(run.result.prompt_id)
+        recordPendingMetaRaw(run.result.prompt_id, {
+          prompt: args.prompt ?? '',
+          model_type: 'minimax_h3_ref2va',
+          workflow: 'refine-photo',
+          generation_mode: 'refine',
+          refine_mode: 'photo',
+          // (правка 1278) по этим флагам finalizePendingMeta пишет PNG-сайдкар
+          // (картинка), а не mp4: фото-ветка уже умеет это для «Изображений».
+          photo: true,
+          photo_refine: true,
+          source_image: args.sourceFile,
+          source_video: args.sourceFile,
+          source: { width: args.probe.width, height: args.probe.height, frames: PHOTO_FRAMES },
+          target: args.targetEff === 'same' ? 'same' : args.targetEff,
+          steps: body.steps ?? 3,
+          sigma_start: body.sigmaStart,
+          seed: body.seed ?? -1,
+          first_frame_ref: true,
+          prompt_source: args.promptSource,
+          minimax_h3_reference_detail: refImageSize, // (правка 317)
+          ...refineCommonMeta, // (правка 722) пайплайн/шаги/сэмплер/LoRA/внимание
+          // у картинки нет ни звука, ни Audio Guide
+          audio_guide: false,
+          keep_original_audio: false,
+          ...vedaMeta, // (правка 408)
+          ...(args.viaInput && { input_source: true }),
+          ...(args.refs.length > 0 && { references: metaRefsForSidecar(args.refs) }),
+        })
+      }
+      return NextResponse.json({
+        ...run.result,
+        inputName: args.destName,
+        photo: true,
+        ...(args.viaInput && { inputSource: true }),
+        source: { width: args.probe.width, height: args.probe.height, frames: PHOTO_FRAMES },
+        targetDims: args.dims,
+        promptSource: args.promptSource,
+        promptUsed: args.prompt ?? '',
+        lossless: false,
+      })
+    }
+
     // (правка 265) Источник уже в ComfyUI input/ (файл с диска, загруженный
     // через /api/comfy/upload) — работаем с ним напрямую, без копий из output.
     // Промпт берём только из пользовательского (сайдкара у диска-файла нет).
@@ -564,7 +723,7 @@ export async function POST(req: NextRequest) {
         probe = await probeVideoFile(inPath)
       } catch (e) {
         return NextResponse.json(
-          { error: st("Не удалось прочитать видео: {{p1}}", { p1: e instanceof Error ? e.message : String(e) }) },
+          { error: st(body.photoMode === true ? "Не удалось прочитать картинку: {{p1}}" : "Не удалось прочитать видео: {{p1}}", { p1: e instanceof Error ? e.message : String(e) }) },
           { status: 400 },
         )
       }
@@ -590,6 +749,30 @@ export async function POST(req: NextRequest) {
       // inputSource рефы не подаёт (поведение не меняем).
       const inMetaRefs = readMetaImageRefs('', inName).filter((r) => existsSync(path.join(cfg.inputDir, r.path)))
 
+      // (правка 1278) Refine картинки из input/ (перетащенный файл): тот же
+      // фото-тракт, что у галереи — только промпт пользователя, без меты.
+      if (body.photoMode === true) {
+        return runPhotoRefine({
+          destName: inName,
+          sourceFile: { filename: inName, subfolder: 'input' },
+          srcW,
+          srcH,
+          probe,
+          dims,
+          targetEff: target,
+          prompt: userPrompt || undefined,
+          promptSource: 'user',
+          refs: userRefImages,
+          viaInput: true,
+        })
+      }
+
+      // (правка 1283) Тот же потолок для «Целиком» и в ветке файла из input/.
+      if (body.mode !== 'chunks' && !body.chunkJob) {
+        const tooLong = wholeModeLengthError(probe.frames)
+        if (tooLong) return tooLong
+      }
+
       // Режим «Частями» — тот же воркфлоу, что и у галерейного пути.
       if (body.mode === 'chunks') {
         const windows = planChunkWindows(probe.frames, chunkSeconds)
@@ -597,7 +780,7 @@ export async function POST(req: NextRequest) {
           submitWorkflowJson(
             buildChunkedRefineWorkflow({
               sourceVideo: inName,
-              diffusionModel: cfg.diffusionModel || undefined,
+              diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
               lowVram, // (правка 1076)
               boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
               sourceWidth: srcW,
@@ -681,7 +864,7 @@ export async function POST(req: NextRequest) {
       const run = await runGeneration(() =>
         submitRefine({
           sourceVideo: inName,
-          diffusionModel: cfg.diffusionModel || undefined,
+          diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
           windowed: body.windowed === true,
@@ -829,7 +1012,7 @@ export async function POST(req: NextRequest) {
       } catch (e) {
         await fs.unlink(destPath).catch(() => {})
         return NextResponse.json(
-          { error: st("Не удалось прочитать видео: {{p1}}", { p1: e instanceof Error ? e.message : String(e) }) },
+          { error: st(body.photoMode === true ? "Не удалось прочитать картинку: {{p1}}" : "Не удалось прочитать видео: {{p1}}", { p1: e instanceof Error ? e.message : String(e) }) },
           { status: 400 },
         )
       }
@@ -954,6 +1137,30 @@ export async function POST(req: NextRequest) {
     // «Целый» и «Частями» — площадь кадра в них одинаковая).
     vramNote(dims, vramGb)
 
+    // ─── (правка 1278) Refine КАРТИНКИ: тот же тракт, PNG на выходе ───
+    if (body.photoMode === true) {
+      return runPhotoRefine({
+        destName,
+        sourceFile: { filename: safeName, subfolder: sub },
+        srcW,
+        srcH,
+        probe,
+        dims,
+        targetEff,
+        prompt: resolvedPrompt,
+        promptSource,
+        refs: refineRefImages,
+        viaInput: false,
+      })
+    }
+
+    // (правка 1283) «Целиком» не переваривает ролики длиннее потолка ноды:
+    // раньше граф молча брал первые 3592 кадра, а звук — целиком.
+    if (body.mode !== 'chunks' && !body.chunkJob) {
+      const tooLong = wholeModeLengthError(probe.frames)
+      if (tooLong) return tooLong
+    }
+
     // ─── (правка 253) Режим «Частями»: ОДИН воркфлоу с цепочкой кусков
     // (latent masking) — план на сервере, клиент ждёт один джоб и
     // сшивает жёсткой конкатенацией. (правка 315) Картинки-рефы из меты
@@ -970,7 +1177,7 @@ export async function POST(req: NextRequest) {
         submitWorkflowJson(
           buildChunkedRefineWorkflow({
             sourceVideo: destName,
-            diffusionModel: cfg.diffusionModel || undefined,
+            diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
             lowVram, // (правка 1076)
             boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
             videoFormat: getVideoFormatSettings(), // (правка 386)
@@ -1074,7 +1281,7 @@ export async function POST(req: NextRequest) {
     const run = await runGeneration(() =>
       submitRefine({
         sourceVideo: destName,
-        diffusionModel: cfg.diffusionModel || undefined,
+        diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
         lowVram, // (правка 1076)
         boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
         windowed: body.windowed === true,

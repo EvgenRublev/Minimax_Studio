@@ -25,6 +25,14 @@ import type { CropRect } from './crop' // (правка 1181) тот же тип
 // (правка 1273) пресеты-добавки к промпту (стиль/грейд/плёнка/ракурс)
 import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from './comfy/prompt-presets'
 
+/**
+ * (правка 1198, вынесен сюда правкой 1279) MIME переноса готовой картинки из
+ * галереи: в зону референсов, на «Доску» и в панель источника Refine. Живёт в
+ * сторе, а не в компоненте, потому что галерея теперь общий компонент
+ * (`photo-gallery.tsx`) и импортировать её же саму было бы кольцо.
+ */
+export const PHOTO_DND_MIME = 'application/x-h3-photo-ref'
+
 export interface PhotoRef {
   /** локальный id строки (не путь) — для ключей и croп-обновлений */
   id: string

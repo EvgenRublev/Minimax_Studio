@@ -161,6 +161,17 @@ export function DiffusionModelSelector() {
         />
       </div>
 
+      {/* (правка 1282) Модель выбрана, а файла на диске нет: его удалили, или
+          config.ini приехал с другой машины. Раньше из-за этого прогон вставал
+          уже на валидации графа — «Недопустимое значение для
+          <UNETLoader.unet_name>». Теперь сервер сам откатывается на базовую
+          модель, и мы честно пишем об этом здесь. */}
+      {selected && models.length > 0 && !models.includes(selected) && (
+        <p className="px-3.5 pb-2 text-[10px] leading-snug text-destructive">
+          {t("Файл выбранной модели не найден в models/diffusion_models — генерация пойдёт на базовой модели")}
+        </p>
+      )}
+
       {/* Upload progress (правка 90; правка 104 — состояние из общего store) */}
       {uploading && (
         <div className="space-y-1 px-3.5 py-2.5">

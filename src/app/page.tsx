@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { StudioSidebar, type TabType, type VideoSubType } from '@/components/h3/sidebar'
+import { StudioSidebar, type TabType, type VideoSubType, type PhotoSubType } from '@/components/h3/sidebar'
 import { AppTopBar, AppBottomBar } from '@/components/h3/app-top-bar' // (правка 987) (правка 1242: низ — прогресс)
 import { GenerateView } from '@/components/h3/generate-view'
 import { PhotoView } from '@/components/h3/photo-view' // (правка 1181)
 import { ExtendView } from '@/components/h3/extend-view'
 import { RefineView } from '@/components/h3/refine-view'
+// (правка 1278) Refine картинки — отдельная вкладка раздела «Изображения»
+import { PhotoRefineView } from '@/components/h3/photo-refine-view'
 import { UpscaleView } from '@/components/h3/upscale-view'
 import { TileUpscaleView } from '@/components/h3/tile-upscale-view'
 import { ControlNetView } from '@/components/h3/controlnet-view' // (правка 497)
@@ -75,12 +77,20 @@ const VIDEO_SUB_CONTENT: Record<VideoSubType, () => React.JSX.Element> = {
   'face-refine': FaceRefineView,
 }
 
+/** (правка 1278) Подвкладки «Изображений»: создание и Refine картинки. */
+const PHOTO_SUB_CONTENT: Record<PhotoSubType, () => React.JSX.Element> = {
+  generate: PhotoView,
+  refine: PhotoRefineView,
+}
+
 export default function Home() {
   const { t: tt } = useTranslation() // (правка 955)
 
   const [activeTab, setActiveTab] = useState<TabType>('video')
   // (правка 1242) активная подвкладка раздела «Видео»; по умолчанию «Генерация»
   const [videoSub, setVideoSub] = useState<VideoSubType>('generate')
+  // (правка 1278) активная подвкладка «Изображений»; по умолчанию «Генерация»
+  const [photoSub, setPhotoSub] = useState<PhotoSubType>('generate')
   const [settingsOpen, setSettingsOpen] = useState(false)
 
   // (правка 112) Приветственное окно при первом запуске.
@@ -121,6 +131,9 @@ export default function Home() {
     const gotoGenerate = () => goVideo('generate')
     const gotoExtend = () => goVideo('extend')
     const gotoRefine = () => goVideo('refine')
+  // (правка 1278) «В Refine» на карточке картинки — внутри раздела «Изображения»
+  const goPhoto = (sub: PhotoSubType) => { setActiveTab('photo'); setPhotoSub(sub) }
+  const gotoPhotoRefine = () => goPhoto('refine')
     const gotoUpscale = () => goVideo('upscale')
     const gotoTileUpscale = () => goVideo('tile-upscale')
     const gotoControlNet = () => goVideo('controlnet') // (правка 497)
@@ -146,6 +159,7 @@ export default function Home() {
     window.addEventListener('h3:goto-generate', gotoGenerate)
     window.addEventListener('h3:goto-extend', gotoExtend)
     window.addEventListener('h3:goto-refine', gotoRefine)
+    window.addEventListener('h3:goto-photo-refine', gotoPhotoRefine) // (правка 1278)
     window.addEventListener('h3:goto-upscale', gotoUpscale)
     window.addEventListener('h3:goto-tile-upscale', gotoTileUpscale)
     window.addEventListener('h3:goto-controlnet', gotoControlNet) // (правка 497)
@@ -160,6 +174,7 @@ export default function Home() {
       window.removeEventListener('h3:goto-generate', gotoGenerate)
       window.removeEventListener('h3:goto-extend', gotoExtend)
       window.removeEventListener('h3:goto-refine', gotoRefine)
+      window.removeEventListener('h3:goto-photo-refine', gotoPhotoRefine) // (правка 1278)
       window.removeEventListener('h3:goto-upscale', gotoUpscale)
       window.removeEventListener('h3:goto-tile-upscale', gotoTileUpscale)
       window.removeEventListener('h3:goto-controlnet', gotoControlNet) // (правка 497)
@@ -246,8 +261,16 @@ export default function Home() {
   // (правка 1242) в разделе «Видео» контент выбирается по подвкладке; остальные
   // разделы — по верхнему табу. Размонтирование/смена ключа при смене подвкладки
   // даёт тот же fresh-mount, что был у прежних отдельных вкладок.
-  const contentKey = activeTab === 'video' ? `video:${videoSub}` : activeTab
-  const ContentComponent = activeTab === 'video' ? VIDEO_SUB_CONTENT[videoSub] : TAB_CONTENT[activeTab]
+  const contentKey = activeTab === 'video'
+    ? `video:${videoSub}`
+    : activeTab === 'photo'
+      ? `photo:${photoSub}`
+      : activeTab
+  const ContentComponent = activeTab === 'video'
+    ? VIDEO_SUB_CONTENT[videoSub]
+    : activeTab === 'photo'
+      ? PHOTO_SUB_CONTENT[photoSub]
+      : TAB_CONTENT[activeTab]
 
   return (
     <div className="h-full w-full flex flex-col overflow-hidden">
@@ -257,6 +280,8 @@ export default function Home() {
         activeTab={activeTab}
         videoSub={videoSub}
         onVideoSub={setVideoSub}
+        photoSub={photoSub}
+        onPhotoSub={setPhotoSub}
       />
 
       <div className="flex-1 min-h-0 flex overflow-hidden">

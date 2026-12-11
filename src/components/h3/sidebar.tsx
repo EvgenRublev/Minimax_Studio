@@ -49,6 +49,8 @@ export type TabType = 'video' | 'photo' | 'assets' | 'gallery' | 'montage' | 'bo
 /** Подраздел вкладки «Видео»; ключи — прежние id вкладок, они же id режимов
  *  в MODE_COLOR, чтобы цветовой код правки 1197 не менялся. */
 export type VideoSubType = 'generate' | 'extend' | 'refine' | 'upscale' | 'controlnet' | 'tile-upscale' | 'fps' | 'face-refine'
+/** (правка 1278) Подраздел вкладки «Изображения»: создание и Refine картинки. */
+export type PhotoSubType = 'generate' | 'refine'
 
 interface SidebarProps {
   activeTab: TabType
@@ -127,6 +129,54 @@ export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onCha
             {isActive && (
               <motion.span
                 layoutId="video-sub-active"
+                className="absolute inset-0 -z-[1] rounded-[var(--r-ctl)] bg-[var(--surface-2)]"
+                transition={{ duration: 0.2, ease: 'easeInOut' }}
+              />
+            )}
+            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
+            <span className="truncate font-medium">{t(item.label)}</span>
+          </button>
+        )
+      })}
+    </nav>
+  )
+}
+
+/**
+ * (правка 1278) Подвкладки раздела «Изображения» — как у «Видео»: создать
+ * картинку и улучшить уже готовую (Refine фото тем же трактом, что видео).
+ */
+export const photoSubItems = (t: (key: string) => string) => [
+  { id: 'generate' as PhotoSubType, label: t('Генерация'), icon: ImageIcon, color: MODE_COLOR.photo },
+  { id: 'refine' as PhotoSubType, label: 'Refine', icon: Wand2Icon, color: MODE_COLOR.refine },
+]
+
+/**
+ * (правка 1278) Полоса подвкладок «Изображения» — тот же примитив, что у
+ * «Видео» (1242/1244): активная пилюля с контуром цвета режима.
+ */
+export function PhotoSubTabs({ active, onChange }: { active: PhotoSubType; onChange: (sub: PhotoSubType) => void }) {
+  const { t } = useTranslation()
+  return (
+    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Изображения»')}>
+      {photoSubItems(t).map((item) => {
+        const isActive = active === item.id
+        const Icon = item.icon
+        return (
+          <button
+            key={item.id}
+            type="button"
+            onClick={() => onChange(item.id)}
+            aria-current={isActive ? 'page' : undefined}
+            className={cn(
+              'relative flex shrink-0 items-center gap-2 rounded-[var(--r-ctl)] px-3 py-2 text-sm transition-colors',
+              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
+            )}
+            style={isActive ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${item.color} 40%, transparent)` } : undefined}
+          >
+            {isActive && (
+              <motion.span
+                layoutId="photo-sub-active"
                 className="absolute inset-0 -z-[1] rounded-[var(--r-ctl)] bg-[var(--surface-2)]"
                 transition={{ duration: 0.2, ease: 'easeInOut' }}
               />

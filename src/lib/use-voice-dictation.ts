@@ -11,6 +11,11 @@
  * (правка 85) Выбор микрофона: selectedMicId хранится на уровне модуля
  * (общая переменная для всех инстансов хука на странице). Устанавливается
  * через setSttMicDevice() из панели настроек, сохраняется в localStorage.
+ *
+ * (правка 1275) Перед отправкой на распознавание запись проверяется на
+ * тишину/отсутствие речи: на заглушённом или неверном устройстве ввода
+ * whisper выдавал галлюцинацию «you» вместо ошибки. Теперь такие случаи
+ * перехватываются с понятным текстом и подсказкой про выбор микрофона.
  */
 import { useCallback, useRef, useState } from 'react'
 
@@ -221,6 +226,38 @@ export function useVoiceDictation(): VoiceDictationApi {
       off += c.length
     }
     samples = resampleLinear(samples, rate, TARGET_RATE)
+
+    /* ── (правка 1275) Ловушка тишины ──────────────────────────────
+       На пустой (заглушённый/неправильный микрофон, HDMI-вход, нулевая
+       громкость) дорожке whisper не «молчит», а галлюцинирует: юзер
+       получал слово «you» вместо внятной ошибки. Сначала проверяем саму
+       запись — уровень и наличие речевых сегментов — и отвечаем честно. */
+    let peak = 0
+    for (let i = 0; i < samples.length; i++) {
+      const a = samples[i] < 0 ? -samples[i] : samples[i]
+      if (a > peak) peak = a
+    }
+    if (peak < 0.01) {
+      setState('idle')
+      const err = 'Микрофон передаёт тишину — устройство молчит. Выберите другой микрофон: Настройки → Голосовой ввод → Микрофон, и проверьте громкость ввода в Windows'
+      setError(err)
+      return { text: null, error: err }
+    }
+    // Порог «речевых» отсчётов привязан к фактической громкости записи, а не к
+    // жёстким 5 %: тихий, но настоящий голос (peak ~0.03) раньше попадал в
+    // «почти нет речи», хотя whisper распознавал его нормально.
+    const voicedGate = Math.max(0.02, peak * 0.35)
+    let voiced = 0
+    for (let i = 0; i < samples.length; i++) {
+      const a = samples[i] < 0 ? -samples[i] : samples[i]
+      if (a > voicedGate) voiced++
+    }
+    if (voiced < TARGET_RATE * 0.25) {
+      setState('idle')
+      const err = 'В записи почти нет речи — говорите чуть громче и ближе к микрофону (или выберите другой микрофон в Настройках → Голосовой ввод)'
+      setError(err)
+      return { text: null, error: err }
+    }
 
     setState('processing')
     try {

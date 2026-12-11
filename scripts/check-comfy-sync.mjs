@@ -535,7 +535,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // (правка 1190) В «Изображениях» больше НЕТ однопроходного («Драфт») режима и
   // НЕТ референсов/ассетов в режиме «Текст» — и в UI, и на сервере, и в хуке.
   {
-    const photoView = read('src/components/h3/photo-view.tsx')
+    const photoView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const pStore = read('src/lib/photo-store.ts')
     const route = read('src/app/api/comfy/generate/route.ts')
     const hook = read('src/hooks/use-video-gen.ts')
@@ -562,7 +562,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
      справочник реально грузится и резолвер реально фильтрует. */
   {
     const pStore = read('src/lib/photo-store.ts')
-    const photoView = read('src/components/h3/photo-view.tsx')
+    const photoView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const route = read('src/app/api/comfy/generate/route.ts')
     const hook = read('src/hooks/use-video-gen.ts')
     expect(/presetStyle: PRESET_NONE/.test(pStore) && /presetCamera: PRESET_NONE/.test(pStore)
@@ -636,7 +636,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'photo-store: папка вывода картинки — настройка, она персистится и мигрирует')
     expect(!/\(f\.subfolder \|\| ''\) === 'photos'/.test(pStore),
       'photo-store: галерея картинок не привязана к папке photos')
-    const photoView = read('src/components/h3/photo-view.tsx')
+    const photoView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     expect(/outputSubfolder: s\.outputFolder \|\| ''/.test(photoView)
       && /outputFolder=\{outputFolder \|\| ''\}/.test(photoView)
       && /onOutputFolderChange=\{\(f\) => usePhotoStore\.setState\(\{ outputFolder: f \}\)\}/.test(photoView),
@@ -696,7 +696,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const pStore = read('src/lib/photo-store.ts')
     expect(/width: number \| null/.test(pStore) && /typeof f\.width === 'number'/.test(pStore),
       'photo-store: пропорция файла доехала до стора галереи')
-    const pView = read('src/components/h3/photo-view.tsx')
+    const pView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     // (правка 1228) карточка картинки — кадр 16:9, как превью в видеогалерее:
     // одна сетка на обе галереи, ряды одной высоты, пропорции файлов в
     // раскладке не участвуют (картинка в кадре обрезается object-cover)
@@ -714,7 +714,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (правка 1189) тот же баг, что уронил вкладку при первом же прогоне:
     // хуки раскладки встали ПОСЛЕ раннего return гидратации → React #310
     // «Rendered fewer hooks than expected», весь экран «Изображений» падал.
-    const body = pView.slice(pView.indexOf('export function PhotoView'))
+    const photoViewOnly = read('src/components/h3/photo-view.tsx')
+    const body = photoViewOnly.slice(photoViewOnly.indexOf('export function PhotoView'))
     const guard = body.indexOf('if (!mounted)')
     const afterGuard = [...body.matchAll(/\buse[A-Z]\w*\(/g)].filter((m) => m.index > guard).length
     expect(guard > 0 && afterGuard === 0,
@@ -755,18 +756,22 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
    * галерея подёргивалась. С правки 1228 сетка та же, что у видеогалереи: grid +
    * класс ступени (auto-fill) и карточка 16:9, а порядок задаёт порядок DOM. */
   {
-    const photoView = read('src/components/h3/photo-view.tsx')
+    const photoView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const pStore = read('src/lib/photo-store.ts')
     // порядок сортировки — дата генерации, со стабильным вторичным ключом
     expect(/b\.mtime - a\.mtime/.test(pStore) && /localeCompare/.test(pStore),
       'photo-store: сортировка по дате генерации + стабильный вторичный ключ')
     // порядок читается сеткой: карточки идут прямо по списку, ячейка i = карточка i
-    expect(/\{visiblePhotos\.map\(\(f, i\) => \(/.test(photoView)
+    // (правка 1279) список в карусель не перегруппировывают и в общем
+    // photo-gallery: там проп называется `photos`, в вкладке — `visiblePhotos`
+    expect(/\{(visiblePhotos|photos)\.map\(\(f, i\) => [({]/.test(photoView)
       && !/photoRows|packPhotoRows|distributeIntoColumns|photo-masonry/.test(photoView),
       'photo: карточки раскладываются прямо по списку сортировки, без перегруппировки')
     // живой кадр прогона — первой ячейкой: там же, где встанет его PNG (индекс 0)
-    expect(/\{busy && <LiveGenerationCard \/>\}/.test(photoView)
-      && photoView.indexOf('<LiveGenerationCard />') < photoView.indexOf('{visiblePhotos.map((f, i) => ('),
+    const liveAt = photoView.indexOf('<LiveGenerationCard />')
+    const cardsAt = Math.min(...['{visiblePhotos.map((f, i) => (', '{photos.map((f, i) => {', '{photos.map((f, i) => (']
+      .map((s) => { const k = photoView.indexOf(s); return k < 0 ? Infinity : k }))
+    expect(liveAt >= 0 && cardsAt < Infinity && liveAt < cardsAt,
       'photo: живая карточка — первая ячейка сетки, готовые карточки не сдвигает')
     // карточка 16:9 с обрезкой: ряды одинаковой высоты без вычислений (как видео)
     expect(/className="block aspect-video w-full overflow-hidden"/.test(photoView)
@@ -779,14 +784,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'photo: галерея не измеряет ширину и не пересчитывает карточки под пропорции')
     // (правка 1210) номер на карточке считается от того же списка, что и сетка:
     // фильтр «Избранное» и сортировка по дате не разъезжаются с нумерацией
-    expect(/String\(visiblePhotos\.length - i\)\.padStart\(3, '0'\)/.test(photoView),
+    expect(/String\((visiblePhotos|photos)\.length - i\)\.padStart\(3, '0'\)/.test(photoView),
       'photo: нумерация карточек идёт от того же списка, что и сетка')
   }
   /* ── (правка 1001, исправление правки 1266) грид картинок фильтруется по
        выбранной папке так же, как гриды всех остальных вкладок ── */
   {
     const grid = read('src/components/h3/video-gallery-grid.tsx')
-    const pView = read('src/components/h3/photo-view.tsx')
+    const pView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const rule = read('src/lib/gallery-folder-filter.ts')
     expect(rule.length > 0, 'галереи: общий модуль правила папки не найден')
     expect(/from '@\/lib\/gallery-folder-filter'/.test(grid) && /filterBySelectedFolder\(files, folder\)/.test(grid),
@@ -827,7 +832,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // видеогалерея (правка 981): один модуль, один ключ хранилища, три ступени.
   {
     const grid = read('src/components/h3/video-gallery-grid.tsx')
-    const pView = read('src/components/h3/photo-view.tsx')
+    const pView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     expect(/PREVIEW_SIZE_KEY = 'minimax\.gallery\.preview-size'/.test(read('src/lib/preview-size.ts'))
       && /large: 450/.test(read('src/lib/preview-size.ts'))
       && /small: 270/.test(read('src/lib/preview-size.ts')),
@@ -842,7 +847,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/className=\{cn\('grid gap-3', previewColumnClass\(previewSize\)\)\}/.test(pView)
       && /const gridCols = previewColumnClass\(previewSize\)/.test(grid)
       // (правка 1213) сам сегмент уехал в общий компонент — вкладка обязана его рендерить
-      && /<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(pView),
+      // (правка 1279) рисует его общий photo-gallery: там колбэк onPreviewSizeChange
+      && /<PreviewSizeSegment value=\{previewSize\} onChange=\{(changePreviewSize|onPreviewSizeChange)\} \/>/.test(pView),
       'photo: сетка картинок берёт класс колонок из общего модуля превью')
     const pvLib = await import('../src/lib/preview-size.ts')
     expect(pvLib.PREVIEW_COLUMN_CLASS.large.includes('minmax(450px')
@@ -970,7 +976,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (правка 1198) референсы в «Изображениях» добавляются ровно тем же
     // механизмом, что в «Генерации»: общая карточка, вставка по Ctrl+V и
     // перенумерация тегов <Picture N> в промпте.
-    const photo = read('src/components/h3/photo-view.tsx')
+    // (правка 1279) грид и карточка картинок переехали в общий photo-gallery
+    // (его рисуют и «Генерация», и «Refine»), поэтому инварианты правок 1198/1206/
+    // 1210/1228 сверяются по обоим файлам.
+    const photo = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const gen = read('src/components/h3/generate-view.tsx')
     const card = read('src/components/h3/ref-card.tsx')
     const tags = read('src/lib/ref-tags.ts')
@@ -1061,7 +1070,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (правка 1205) Refine «Частями» стартует с σ 0.70, а не с Pass 2: окна
     // пересобираются независимо, и на 0.9035 они заметно расходятся на стыках.
     // «Целый» обязан остаться на эталонном пресете Pass 2.
-    const refineView = read('src/components/h3/refine-view.tsx')
+    // (правка 1281) слайдер силы и пресеты переехали в общую панель RefineSettings
+    const refineView = read('src/components/h3/refine-view.tsx') + read('src/components/h3/refine-settings.tsx')
     const refineStore1205 = read('src/lib/refine-target-store.ts')
     expect(/strength: m === 'chunks' \? REFINE_CHUNKS_SIGMA : REFINE_PASS2_SIGMA/.test(refineView),
       'Refine: сила при смене режима ставится под режим — «Частями» σ 0.70, «Целый» Pass 2')
@@ -1090,7 +1100,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const genRouteSrc = read('src/app/api/comfy/generate/route.ts')
     const metaRefmodsSrc = read('src/lib/meta-refmods.ts')
     const restorePhotoSrc = read('src/lib/restore-from-meta.ts')
-    const photoViewSrc = read('src/components/h3/photo-view.tsx')
+    const photoViewSrc = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const photoStoreSrc = read('src/lib/photo-store.ts')
     const metaDlgSrc = read('src/components/h3/meta-dialog.tsx')
     expect(/export function metaAppliedRefMods\(/.test(metaRefmodsSrc),
@@ -1325,9 +1335,17 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
           if (w[i - 1].cap !== g.context_length) planBad++
           if (w[i - 1].cap - (w[i].skip - w[i - 1].skip) !== g.context_overlap) planBad++
         }
-        const end = w[w.length - 1].skip + w[w.length - 1].cap
-        const grid = frames < 5 ? Math.max(1, frames) : 5 + 17 * Math.floor((frames - 5) / 17)
-        if (end > grid + 1) planBad++
+        const lastW = w[w.length - 1]
+        const end = lastW.skip + lastW.cap
+        // (правка 1284) Раньше проверяли, что окно НЕ вылезает за округление
+        // ВНИЗ — то есть защищали потерю хвоста. Теперь инвариант другой:
+        // окно закрывает все кадры исходника (`want`), а торчать наружу может
+        // не больше чем на шаг сетки (16 кадров) — это доборка, которая
+        // срезается `couttrim`/`cfvt`.
+        const want = lastW.want ?? lastW.cap
+        if (lastW.skip + want !== frames) planBad++
+        const gridUp = frames < 5 ? Math.max(1, frames) : 5 + 17 * Math.ceil((frames - 5) / 17)
+        if (end > gridUp + 1) planBad++
       }
     }
     expect(planBad === 0,
@@ -1461,14 +1479,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // (правка 1181) Галерея картинок: файл можно забрать на диск, а открытый
   // просмотр листается по галерее. Без этого картинку нельзя ни скачать, ни
   // сравнить с соседней — жалобы именно на это.
-  const photoView = read('src/components/h3/photo-view.tsx')
-  expect(/download=\{f\.filename\}/.test(photoView) && /href=\{outputUrl\(f\)\}/.test(photoView),
+  const photoView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
+  expect(/download=\{f\.filename\}/.test(photoView) && /href=\{photoOutputUrl\(f\)\}/.test(photoView),
     'photo: на карточке есть ссылка «Скачать»')
   expect(/stepPhoto\(-1\)/.test(photoView) && /stepPhoto\(1\)/.test(photoView),
     'photo: просмотр листается по галерее (←/→ и кнопки)')
   // (правка 1210) Подпись карточки картинки — порядковый номер, как в сетке
   // видео, а не имя файла. Имя остаётся только в подсказке и в ссылке «Скачать».
-  expect(/String\(visiblePhotos\.length - i\)\.padStart\(3, '0'\)/.test(photoView)
+  // (правка 1279) карточка переехала в photo-gallery, а список, от которого
+  // считается номер, приходит пропом `photos` (= visiblePhotos вкладки).
+  expect(/String\((visiblePhotos|photos)\.length - i\)\.padStart\(3, '0'\)/.test(photoView)
     && !/<span[^>]*>\s*\{f\.filename\}\s*<\/span>/.test(photoView)
     && /String\(shownFiles\.length - index\)\.padStart\(3, '0'\)/.test(read('src/components/h3/video-gallery-grid.tsx')),
     'photo: карточка картинки показывает порядковый номер (тот же формат, что у видео)')
@@ -1697,12 +1717,17 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // подписью, в другой только значок.
   {
     const seg = read('src/components/h3/preview-size-segment.tsx')
-    const photo = read('src/components/h3/photo-view.tsx')
+    // (правка 1279) сегмент масштаба теперь живёт в общем photo-gallery — читаем
+    // и вкладку, и компонент, иначе проверка «одна разметка на все вкладки»
+    // стала бы слепой
+    const photo = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     const vids = read('src/components/h3/video-gallery-grid.tsx')
     expect(/className="ui-icon-seg"/.test(seg) && /className="ui-icon-seg__item"/.test(seg)
       && /export function PreviewSizeSegment/.test(seg) && /export function GalleryRefreshButton/.test(seg),
       'gallery: переключатель масштаба и «Обновить» вынесены в общий компонент на системных классах')
-    expect(/<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(photo)
+    // (правка 1279) сегмент рисует общий photo-gallery, поэтому обработчик там
+    // называется onPreviewSizeChange — суть та же: один компонент на вкладки
+    expect(/<PreviewSizeSegment value=\{previewSize\} onChange=\{(changePreviewSize|onPreviewSizeChange)\} \/>/.test(photo)
       && /<PreviewSizeSegment value=\{previewSize\} onChange=\{changePreviewSize\} \/>/.test(vids),
       'gallery: обе вкладки рисуют один и тот же сегмент масштаба')
     expect(/<GalleryRefreshButton onClick=/.test(photo) && /<GalleryRefreshButton onClick=/.test(vids),
@@ -1836,7 +1861,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     for (const s of subs)
       expect(new RegExp(`\\n\\s*'?'?${s}'?: ${viewOf[s]},`).test(page),
         `page: подвкладка «${s}» ведёт в ${viewOf[s]} — содержимое вкладки не менялось`)
-    expect(/VIDEO_SUB_CONTENT\[videoSub\]/.test(page) && /const contentKey = activeTab === 'video' \? `video:\$\{videoSub\}` : activeTab/.test(page),
+    // (правка 1278) ключ анимации и выбор контента различают НЕ только режимы
+    // «Видео», но и подвкладки «Изображений» (Генерация / Refine)
+    expect(/VIDEO_SUB_CONTENT\[videoSub\]/.test(page) && /PHOTO_SUB_CONTENT\[photoSub\]/.test(page)
+      && /const contentKey = activeTab === 'video'[\s\S]{0,240}`video:\$\{videoSub\}`[\s\S]{0,240}`photo:\$\{photoSub\}`/.test(page),
       'page: контент выбирается по подвкладке, а ключ анимации различает режимы')
     expect(/<AppBottomBar \/>/.test(page) && /videoSub=\{videoSub\}\s*\n?\s*onVideoSub=\{setVideoSub\}/.test(page),
       'page: нижний бар прогресса примонтирован, подвкладки проброшены в шапку')
@@ -1844,6 +1872,319 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     for (const ev of ['generate', 'extend', 'refine', 'upscale', 'controlnet', 'tile-upscale', 'fps', 'face-refine'])
       expect(new RegExp(`goVideo\\('${ev}'\\)`).test(page),
         `page: событие h3:goto-${ev} ставит раздел «Видео» и подвкладку ${ev}`)
+
+    /* ── правка 1278: Refine картинок (подвкладки «Изображений») ──
+       Картинка = кадр 22-кадрового клипа, поэтому Refine идёт тем же трактом,
+       что видео, только вход LoadImage+RepeatImageBatch, а выход SaveImage.
+       Если это разъедется, сайдкар результата пишется как видео, а очередь
+       не найдёт PNG. */
+    const photoViewOf = { generate: 'PhotoView', refine: 'PhotoRefineView' }
+    for (const [s, view] of Object.entries(photoViewOf))
+      expect(new RegExp(`\\n\\s*'?${s}'?: ${view},`).test(page),
+        `page: подвкладка «Изображения → ${s}» ведёт в ${view}`)
+    expect(/<PhotoSubTabs active=\{photoSub\} onChange=\{onPhotoSub\}/.test(topbar),
+      'app-top-bar: в центре верхней панели — подвкладки «Изображений»')
+    expect(/export function PhotoSubTabs/.test(sidebar) && /id: 'refine' as PhotoSubType/.test(sidebar),
+      'sidebar: полоса подвкладок «Изображения» исчезла')
+    expect(/window\.addEventListener\('h3:goto-photo-refine'/.test(page),
+      "page: кнопка «В Refine» на карточке картинки больше не переключает подвкладку")
+    const refineTpl = read('src/lib/comfy/refine-template.ts')
+    expect(/class_type: 'LoadImage'/.test(refineTpl) && /class_type: 'RepeatImageBatch'/.test(refineTpl),
+      'refine-template: фото-ветка потеряла загрузку картинки (LoadImage + RepeatImageBatch)')
+    expect(/\.\.\.\(photoMode \? \{\} : \{ audio: \['r_src', 2\] \}\)/.test(refineTpl),
+      'refine-template: в фото-ветке MiniMaxH3AudioOrSilent снова слушает audio из видеозагрузчика')
+    expect(/'45:pick'[\s\S]{0,400}class_type: 'SaveImage'/.test(refineTpl),
+      'refine-template: выход фото-Refine больше не PNG (ImageFromBatch + SaveImage)')
+    const refineRoute = read('src/app/api/comfy/refine/route.ts')
+    expect(/photoMode: true/.test(refineRoute) && /workflow: 'refine-photo'/.test(refineRoute),
+      'refine/route: фото-задача перестала помечаться (photoMode / refine-photo) — сайдкар и очередь разъедутся')
+    const refineQueue = read('src/lib/refine-queue.ts')
+    expect(/PHOTO_REFINE_LABEL/.test(refineQueue) && /\[.\]png\$\/i/.test(refineQueue),
+      'refine-queue: фото-задача больше не ищет PNG результата или потеряла свою метку')
+
+    /* ── правка 1279: галерея картинок — ОДИН компонент на две подвкладки ──
+       Жалоба юзера: в Refine нарисовали свою сетку карточек, и в одном разделе
+       появились два разных вида. Грид живёт в photo-gallery.tsx; свой грид в
+      любой из подвкладок — нарушение. */
+    const photoGen = read('src/components/h3/photo-view.tsx')
+    const photoRefine = read('src/components/h3/photo-refine-view.tsx')
+    const photoGrid = read('src/components/h3/photo-gallery.tsx')
+    for (const [name, f] of [['photo-view', photoGen], ['photo-refine-view', photoRefine]])
+      expect(/from '.\/photo-gallery'/.test(f),
+        `${name}: галерея картинок не берёт общий компонент photo-gallery`)
+    expect(!/grid-cols-\[repeat\(auto-fill/.test(photoGen) && !/grid-cols-\[repeat\(auto-fill/.test(photoRefine),
+      'в подвкладках «Изображений» появился собственный грид карточек — дизайн галереи должен быть один')
+    expect(!/figcaption/.test(photoGen) && !/figcaption/.test(photoRefine) && /figcaption/.test(photoGrid),
+      'разметка карточки картинки уехала из photo-gallery обратно во вкладку')
+    expect(/PHOTO_DND_MIME/.test(read('src/lib/photo-store.ts')),
+      "photo-store: MIME переноса картинки пропал — 'Доска' и зона референсов перестанут принимать drop")
+
+    /* ── правка 1281: панель настроек Refine — одна на видео и картинку ── */
+    const refineSettings = read('src/components/h3/refine-settings.tsx')
+    const refineVideo = read('src/components/h3/refine-view.tsx')
+    for (const [name, f] of [['refine-view', refineVideo], ['photo-refine-view', photoRefine]])
+      expect(/from '@?\/?.*refine-settings'/.test(f),
+        `${name}: панель настроек Refine не берёт общий компонент refine-settings`)
+    for (const label of ['Влияние Refine', 'Целевое разрешение', 'Проход (шаги)', 'Детализация', 'Рефы: режим размера']) {
+      expect(refineSettings.includes(label), `refine-settings: группа «${label}» потерялась из общей панели`)
+      expect(!refineVideo.includes(`t("${label}")`) && !photoRefine.includes(`t("${label}")`),
+        `в ${label ? 'вкладку' : ''} «${label}» вернулась собственная разметка — панель должна быть одна`)
+    }
+    // видеоспецифичные группы остались у вкладки (картинка их не получает)
+    expect(/mode=\{mode\}/.test(refineVideo) && /Режим: целиком \/ частями/.test(refineVideo),
+      'refine-view: режим «Целый/Частями» больше не передаётся children-ом в общую панель')
+    expect(!/mode:|mode=\{/.test(photoRefine.match(/<RefineSettings[\s\S]*?\/>/)?.[0] || ''),
+      'photo-refine-view: картинке передаётся режим видео-Refine — групп «Частями»/тайлов быть не должно')
+    // источник/промпт/референсы тоже общие: свой textarea с подписью «Промпт для рефайна»
+    // в вкладках не нужен
+    expect(!/Запустить Refine/.test(refineSettings) && /Запустить Refine/.test(refineVideo) && /Запустить Refine/.test(photoRefine),
+      'кнопка запуска уехала в общий компонент — у вкладок разный статус')
+    expect(/refImages: userRefs\.map/.test(photoRefine) && /refMods: refModsSel/.test(photoRefine),
+      'photo-refine-view: свои референсы или ассеты не доезжают в задачу')
+    // тексты, которые зависят от типа источника, параметризованы: в панели такая
+    // строка встречается ровно один раз (это дефолт видео), а вкладка картинки
+    // передаёт свои
+    for (const s of ['Нужно видео', 'перетащенное видео', 'видео просто становится', 'только первый кадр', 'сохранённые в видео при генерации']) {
+      const n = (refineSettings.split(s).length - 1)
+      expect(n === 1, `refine-settings: формулировка «${s}» встречается ${n} раз(а) — должна быть одна (дефолт copy), остальное через copy.*`)
+    }
+    expect(/copy=\{\{/.test(photoRefine) && /sameTargetHint: tt\(/.test(photoRefine),
+      'photo-refine-view: панель не переопределяет тексты под картинку — интерфейс будет обещать «видео»')
+
+    /* ── правка 1280а: Refine не должен съедать хвост ролика ──
+       Было: сетка 17k+5 округлялась ВНИЗ (67 кадров → 56), юзер получал
+       2.33 с вместо 2.8 с. Стало: округление ВВЕРХ + доборка последними
+       кадрами + обрезка выхода до фактической длины исходника. */
+    expect(/max\(5, a \+ \(1 \+ \(\(4 \+ \(a \* 16\)\) % 17\)\)\)/.test(refineTpl),
+      'refine-template: r_cap больше не округляет вверх до сетки 17k+5 — хвост снова обрежется')
+    expect(/min\(3592, max\(5, a - \(\(a - 5\) % 17\)\)\)/.test(refineTpl) && /min\(3592, max\(17, a - \(a % 17\)\)\)/.test(refineTpl),
+      'refine-template: длина conditioning не ограничена потолком ноды (3600) — длинный исходник снова упадёт с link out of range')
+    expect(/&& srcFrames >= 40 && srcFrames <= 3575/.test(refineTpl),
+      'refine-template: доборка не ограничена краями (короткий клип / предел ноды) — разойдётся длина латента')
+    for (const id of ['r_padn', 'r_pidx', 'r_padtake', 'r_imgpad', 'r_apdur', 'r_aptake', 'r_apadcat', 'r_outtrim'])
+      expect(new RegExp(`'${id}': \\{`).test(refineTpl),
+        `refine-template: узел доборки/обрезки '${id}' пропал из mp4-ветки`)
+    expect(/image1: \['r_img', 0\], image2: \['r_padtake', 0\]/.test(refineTpl),
+      "refine-template: доборка не доклеивается к кадрам сетки ('r_imgpad')")
+    expect(/images: padOn \? \['r_outtrim', 0\]/.test(refineTpl),
+      'refine-template: выход больше не обрезается до кадров исходника — длина снова станет длиннее')
+    // duration у TrimAudioDuration — FLOAT: ссылка обязана идти на сокет 0
+    // (у ComfyMathExpression выходы FLOAT/INT/BOOL = 0/1/2)
+    expect(/duration: \['r_apdur', 0\]/.test(refineTpl),
+      'refine-template: доборка звука ссылается на INT-сокет математической ноды — ComfyUI отклонит воркфлоу')
+    expect(/padOn = !photoMode && !latentMode && !tesseraOn && !loopOn/.test(refineTpl),
+      'refine-template: доборка не ограничена ветками, где она ломает геометрию (латент/тайлы/цикл/картинка)')
+    // арифметику проверяем исполнением, а не текстом
+    const capUp = (a) => Math.max(5, a + (1 + ((4 + (a * 16)) % 17)))
+    const gridBad = [5, 22, 39, 56, 67, 70, 73, 124, 719, 3592]
+      .filter((a) => !(capUp(a) > a && (capUp(a) - 5) % 17 === 0 && capUp(a) - a <= 17))
+    expect(gridBad.length === 0,
+      `refine-template: формула сетки вверх даёт не 17k+5 на кадрах ${gridBad.join(', ')}`)
+
+    /* ── правка 1280б: ручная длительность больше 30 с обязана генерироваться ──
+       Ползунок остаётся до 30 с (frames_maximum), потолок API — реальный
+       предел ноды (3592 кадра ≈ 150 с), как в продлении. */
+    const genRoute = read('src/app/api/comfy/generate/route.ts')
+    expect(/const MAX_GEN_FRAMES = EXTEND_CLIP_MAX_FRAMES/.test(genRoute),
+      'generate/route: потолок длительности снова урезан до ползунка — ручной ввод >30 с не пройдёт')
+    expect(/EXTEND_CLIP_MAX_FRAMES/.test(read('src/app/api/comfy/generate/route.ts').match(/^import \{ framesForDuration[^\n]*$/m)?.[0] || ''),
+      "generate/route: EXTEND_CLIP_MAX_FRAMES не импортируется из minimax-h3-template")
+    expect(/разрешено 1–\{\{p2\}\}/.test(genRoute) && /p2: String\(MAX_GEN_SECONDS\)/.test(genRoute),
+      'generate/route: текст ошибки не говорит фактический потолок длительности')
+    expect(/const MAX_GEN_SECONDS = Math\.floor\(EXTEND_CLIP_MAX_FRAMES \/ 24\)/.test(genRoute),
+      'generate/route: потолок в секундах не выведен из потолка ноды (150 с = 3600 кадров > 3592)')
+    // арифметика пропуска: 45 и 149 с проходят, 150 с — нет
+    const framesForDur = (sec) => {
+      const f = Math.max(5, Math.round(sec * 24))
+      return f + (((5 - f) % 17) + 17) % 17
+    }
+    expect(framesForDur(45) <= 3592 && framesForDur(149) <= 3592 && framesForDur(150) > 3592,
+      'generate/route: граница длительности считается не по кадрам ноды (3592)')
+    expect(/"Недопустимая длительность: \{\{p1\}\} \(разрешено 1–\{\{p2\}\} с\)"/.test(read('src/lib/i18n/messages/en/extra.json')),
+      'i18n: перевод «Недопустимая длительность…» не обновлён под новый потолок')
+    // ручной ввод в UI: ползунок заперт до max модели, число — нет
+    const vshared = read('src/components/h3/video-shared.tsx')
+    expect(/const sec = Math\.max\(secMin, Math\.round\(n\)\)/.test(vshared) && !/Math\.min\(\s*secMax\s*,\s*Math\.round\(n\)/.test(vshared),
+      'video-shared: ручной ввод длительности снова заперт сверху — >30 с числом задать нельзя')
+  }
+
+  /* ── правка 1282: ни один тракт не имеет права подставлять в граф имя файла,
+     которого нет на диске ──
+     Класс отказов, из-за которых юзер говорит «программа ругается на модели /
+     на VAE»: ComfyUI отклоняет ВЕСЬ воркфлоу на валидации, если значение
+     enum-входа загрузчика (`UNETLoader.unet_name`, `VAELoader.vae_name`,
+     `VedaSparseAttention.predictor`, детекторы Ultralytics) не лежит в своей
+     папке. Объяснение при этом — «Недопустимое значение для <...>».
+     Проверки держат три инварианта:
+       1) имя основной модели из config.ini везде проходит через
+          resolveConfiguredDiffusionModel() (файл + размер);
+       2) режим Veda включается только если предиктор установлен
+          (vedaPredictorAvailable) и ядро его поддерживает;
+       3) любое имя модели, которое шаблоны кладут в загрузчик, известно
+          реестру MODELS — иначе панель «Модели» его никогда не скачает. */
+  {
+    const md = read('src/lib/model-downloader.ts')
+    expect(/export function resolveConfiguredDiffusionModel\(\)/.test(md),
+      'model-downloader: нет resolveConfiguredDiffusionModel() — проверка имени UNet из config.ini снова разъедется по траКтам')
+    expect(/64 \* 1024 \* 1024/.test(md),
+      'model-downloader: убран нижний порог размера чекпоинта — оборванная докачка снова попадёт в граф')
+    expect(/export function vedaPredictorAvailable\(\)/.test(md) && /modelExists\('veda_predictor'\)/.test(md),
+      'model-downloader: нет vedaPredictorAvailable() — Refine снова включит Veda без предиктора на диске')
+
+    for (const [rel, minCalls] of [
+      ['src/app/api/comfy/generate/route.ts', 1],
+      ['src/app/api/comfy/refine/route.ts', 5],
+      ['src/app/api/comfy/tile-upscale/route.ts', 2],
+      ['src/app/api/comfy/controlnet/route.ts', 1],
+      ['src/app/api/comfy/face-refine/route.ts', 1],
+    ]) {
+      const src = read(rel)
+      expect(src && !/diffusionModel: cfg\.diffusionModel|body\.diffusionModel = cfg\.diffusionModel/.test(src),
+        `${rel}: в граф снова идёт cfg.diffusionModel без проверки файла на диске`)
+      const calls = (src.match(/resolveConfiguredDiffusionModel\(\)/g) || []).length
+      expect(calls >= minCalls,
+        `${rel}: именем основной модели интересуемся в ${calls} местах, ожидалось не меньше ${minCalls}`)
+      expect(/import \{[^}]*resolveConfiguredDiffusionModel[^}]*\} from '@\/lib\/model-downloader'/.test(src),
+        `${rel}: resolveConfiguredDiffusionModel не импортирован`)
+    }
+
+    // Veda: где включается режим, там же проверяется предиктор (и ядро)
+    for (const rel of [
+      'src/app/api/comfy/generate/route.ts',
+      'src/app/api/comfy/refine/route.ts',
+      'src/app/api/comfy/controlnet/route.ts',
+    ]) {
+      const src = read(rel)
+      expect(/vedaPredictorAvailable\(\)/.test(src),
+        `${rel}: Veda включается без проверки предиктора models/veda на диске`)
+      expect(/coreSupportsVeda\(cfg\.comfyCore\)/.test(src),
+        `${rel}: Veda включается без проверки версии ядра (правка 1115)`)
+    }
+
+    // панель честно говорит, что выбранного файла модели нет
+    const dsel = read('src/components/h3/diffusion-model-selector.tsx')
+    expect(/!models\.includes\(selected\)/.test(dsel),
+      'diffusion-model-selector: предупреждение об отсутствующем файле выбранной модели пропало')
+
+    // а когда ComfyUI всё-таки отверг граф — студия обязана назвать файл,
+    // а не отделаться фразой «модели не найдены»
+    const client = read('src/lib/comfy/minimax-h3-client.ts')
+    expect(/Модели не найдены на диске: \$\{/.test(client),
+      'minimax-h3-client: ошибка value_not_in_list снова без имён отсутствующих файлов')
+    expect(/predictor\|det_name\|seg_name/.test(client),
+      'minimax-h3-client: список полей не покрывает предиктор Veda и детекторы Ultralytics')
+
+    // имена из графов обязаны быть известны реестру моделей
+    const registry = read('src/lib/models-config.ts') + read('src/lib/comfy/model-defaults.ts')
+    for (const rel of [
+      'src/lib/comfy/minimax-h3-template.ts',
+      'src/lib/comfy/refine-template.ts',
+      'src/lib/comfy/face-refine-template.ts',
+    ]) {
+      const src = read(rel)
+      const names = new Set()
+      const re = /['"`]([A-Za-z0-9_.\\/-]+\.(?:safetensors|ckpt|pth|pt))['"`]/g
+      let m
+      while ((m = re.exec(src))) names.add(m[1].split(/[\\/]/).pop())
+      expect(names.size >= 3, `${rel}: в шаблоне не найдено ни одного имени модели — проверка реестра пуста`)
+      const unknown = [...names].filter((n) => !registry.includes(n))
+      expect(unknown.length === 0,
+        `${rel}: эти имена загрузчики получают прямо в графе, но их нет в реестре моделей (панель «Модели» не скачает и не проверит): ${unknown.join(', ')}`)
+    }
+    // обязательный комплект — VAE/текст-энкодер/апскейлеры — есть в реестре
+    const defaultUnet = (read('src/lib/comfy/model-defaults.ts')
+      .match(/DEFAULT_DIFFUSION_MODEL\s*=\s*['"`]([^'"`]+)/) || [])[1] || ''
+    expect(defaultUnet !== '', 'model-defaults: не найден DEFAULT_DIFFUSION_MODEL — дефолт графов непонятно откуда')
+    for (const n of [
+      'minimax_h3_video_vae_int8_convrot.safetensors',
+      'minimax_h3_audio_vae_fp32.safetensors',
+      'taeh3.safetensors',
+      'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors',
+      'minimax_h3_latent_upscaler_2d_fp16.safetensors',
+      'minimax_h3_latent_upscaler_3d_fp16.safetensors',
+      defaultUnet,
+    ]) {
+      expect(registry.includes(n), `реестр моделей потерял обязательный файл ${n}`)
+    }
+    // тот же дефолт должен лежать и в реестре как скачиваемая позиция
+    expect(/id: 'diffusion'/.test(read('src/lib/models-config.ts')),
+      "models-config: пропала обязательная запись 'diffusion' (базовая модель)")
+  }
+
+  /* ── правка 1283: Refine «Целиком» не должен молча съедать хвост длинного
+     ролика ──
+    graph-потолок: r_cap клампится min(3592, …), а звуковая дорожка бралась
+     целиком. На исходнике длиннее ~149 с картинка обрывалась, звук нет. ── */
+  {
+    const rr = read('src/app/api/comfy/refine/route.ts')
+    expect(/const MAX_WHOLE_REFINE_FRAMES = EXTEND_CLIP_MAX_FRAMES/.test(rr),
+      'refine/route: потолок длины «Целиком» больше не привязан к потолку ноды (EXTEND_CLIP_MAX_FRAMES)')
+    expect(/function wholeModeLengthError\(/.test(rr),
+      'refine/route: нет wholeModeLengthError() — длинный источник снова уйдёт в граф и потеряет хвост')
+    const calls = (rr.match(/wholeModeLengthError\(probe\.frames\)/g) || []).length
+    expect(calls >= 2,
+      `refine/route: проверка длины стоит в ${calls} местах, а точек развилки «Целиком/Частями» две`)
+    expect(/if \(body\.mode !== 'chunks' && !body\.chunkJob\)/.test(rr),
+      'refine/route: проверка длины снята с режима «Частями» или с legacy-куска — они длинные ролики обрабатывают')
+    expect(/Включи «Частями»/.test(rr),
+      'refine/route: текст ошибки не подсказывает рабочий путь для длинного ролика')
+    expect(/Whole-clip Refine supports up to/.test(read('src/lib/i18n/messages/en/extra.json')),
+      'i18n: нет английского перевода ошибки про потолок длины Refine')
+    // арифметика потолка: 149 с = 3592 кадров проходит, 150 с = 3609 — нет
+    const framesForDur = (sec) => {
+      const f = Math.max(5, Math.round(sec * 24))
+      return f + (((5 - f) % 17) + 17) % 17
+    }
+    expect(framesForDur(149) <= 3592 && framesForDur(150) > 3592,
+      'refine/route: граница 3592 кадров не совпадает с сеткой 17k+5 (149 с / 150 с)')
+  }
+
+  /* ── правка 1284: «Частями» обязано покрывать ВСЕ кадры исходника ──
+     Окно всегда на сетке 17k+5, поэтому последнее окно раньше округлялось ВНИЗ
+     и хвост (до 16 кадров) не попадал ни в одно окно: 67 кадров → 56, 300 → 294.
+     Теперь план округляет ВВЕРХ, mp4-ветка добирает хвост повторными последними
+     кадрами, а сшитый выход и латент срезаются до длины исходника. Проверки
+     считаются ИСПОЛНЕНИЕМ плана и билдера, а не текстом. */
+  {
+    const [RT] = await loadTs('src/lib/comfy/refine-template.ts')
+    const plan = RT.planChunkWindows
+    const build = RT.buildChunkedRefineWorkflow
+    expect(typeof plan === 'function' && typeof build === 'function',
+      'refine-template: planChunkWindows/buildChunkedRefineWorkflow не грузятся')
+    const gridOK = (n) => n === 1 || n === 5 || (n - 5) % 17 === 0
+    const base = {
+      sourceVideo: 'src.mp4', sourceWidth: 1280, sourceHeight: 720, targetShortSide: 'same',
+      steps: 3, sigmaStart: 0.72, outputSubfolder: '', previewEnabled: false, refImageSize: 'match',
+    }
+    const bad = []
+    for (const cs of [2, 3, 5, 8]) {
+      for (const a of [24, 39, 67, 124, 128, 300, 1200, 3592]) {
+        const w = plan(a, cs)
+        const covered = w.reduce((m, x) => Math.max(m, x.skip + x.want), 0)
+        if (covered !== a) bad.push(`cs=${cs} a=${a}: покрыто ${covered}`)
+        if (!w.every((x) => gridOK(x.cap) && x.cap <= 3592)) bad.push(`cs=${cs} a=${a}: окно вне сетки/потолка`)
+        if (!w.every((x) => x.pad === x.cap - x.want && x.pad >= 0)) bad.push(`cs=${cs} a=${a}: pad≠cap−want`)
+        const wf = build({ ...base, sourceFrames: a, mode: 'chunks', chunkSeconds: cs })
+        const needPad = w.filter((x) => x.pad > 0).length
+        const padNodes = Object.keys(wf).filter((k) => /^cwpad_/.test(k)).length
+        const trim = wf['couttrim']
+        if (!trim) bad.push(`cs=${cs} a=${a}: нет couttrim`)
+        else if (trim.inputs.length !== a) bad.push(`cs=${cs} a=${a}: couttrim режет до ${trim.inputs.length}`)
+        if (padNodes !== needPad) bad.push(`cs=${cs} a=${a}: узлов доборки ${padNodes}, нужно ${needPad}`)
+        if (!wf['cfvt'] || !wf['cfat']) bad.push(`cs=${cs} a=${a}: сохранённый латент не укорочен`)
+        for (const [id, node] of Object.entries(wf)) {
+          for (const [k, v] of Object.entries(node.inputs || {})) {
+            if (Array.isArray(v) && typeof v[0] === 'string' && !wf[v[0]]) bad.push(`cs=${cs} a=${a}: битая связь ${id}.${k}`)
+          }
+        }
+      }
+    }
+    expect(bad.length === 0, `«Частями» теряет или не добирает хвост: ${bad.slice(0, 6).join('; ')}`)
+    const rtpl = read('src/lib/comfy/refine-template.ts')
+    expect(/const alignUpG = /.test(rtpl) && /alignUpG\(remaining\)/.test(rtpl),
+      'refine-template: последнее окно плана снова не округляется вверх — хвост пропадёт')
+    expect(/const MAX_CHUNK_LEN = 3592/.test(rtpl),
+      'refine-template: окно «Частями» не ограничено потолком ноды (3592)')
   }
 
   /* (правка 1221) Вкладка «Доска»: математика окна, culling, привязанные
@@ -2673,7 +3014,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/На Доску/.test(gridSrc) && /addMediaToBoard\(\{ filename: file\.filename/.test(gridSrc)
         && /onSendToBoard=/.test(gridSrc),
         'video-gallery-grid: пункт меню «На Доску» и кнопка в лайтбоксе видео')
-      const photoSrc = read('src/components/h3/photo-view.tsx')
+      // (правка 1279) кнопка на карточке теперь в общем photo-gallery, а
+      // «На Доску» в полноэкранном просмотре — по-прежнему во вкладке
+      const photoSrc = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
       expect(/title=\{tt\('Отправить на Доску'\)\}/.test(photoSrc) && /onSendToBoard=/.test(photoSrc),
         'photo-view: «На Доску» на карточке и в полноэкранном просмотре картинки')
       const lb = read('src/components/h3/video-lightbox.tsx')
@@ -3122,7 +3465,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // всё» и жёлтый баннер снова требуют 20.3 ГБ у всех подряд.
     expect(/id: 'diffusion_prism'[\s\S]{0,900}diffusion_models\/\$\{ALT_DIFFUSION_MODEL\}[\s\S]{0,400}optional: true/.test(reg),
       'models-config: модель PRISM есть в реестре, но не помечена optional: true (её начнут качать все)')
-    expect(/import \{ ALT_DIFFUSION_MODEL, DEFAULT_DIFFUSION_MODEL \}/.test(reg),
+    // (правка 1277) в импорте мог появиться ещё один профиль (OMNI_...) —
+    // проверяем список, а не точную строку
+    expect(/import \{[^}]*\bALT_DIFFUSION_MODEL\b[^}]*\bDEFAULT_DIFFUSION_MODEL\b[^}]*\} from '\.\/comfy\/model-defaults'/.test(reg),
       'models-config: ALT_DIFFUSION_MODEL не импортируется из model-defaults')
 
     // (правка 1162) Студия не включает ни одну лору автоматически: в loras-config

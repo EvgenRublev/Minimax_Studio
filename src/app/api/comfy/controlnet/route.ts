@@ -5,7 +5,8 @@ import path from 'path'
 import { submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
-import { modelExists } from '@/lib/model-downloader' // (правка 1262) проверка чекпоинта 2D-апскейлера
+import { resolveConfiguredDiffusionModel, modelExists, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1262) проверка чекпоинта 2D-апскейлера; (правка 1282) — имя UNet и предиктор Veda
+import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1282)
 import { sanitizeFolderPath } from '@/lib/gallery-folders'
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import {
@@ -126,6 +127,19 @@ export async function POST(req: NextRequest) {
 
     const cfg = getAppConfig()
 
+    // (правка 1282) ControlNet строит модель стандартным билдером, и узел
+    // VedaSparseAttention попадает в граф по галочке пользователя. Раньше здесь
+    // не было ни одной проверки: ни версии ядра (правка 1115 закрыла это только
+    // для «Генерации» и Refine), ни наличия предиктора models/veda/... Во обоих
+    // случаях ComfyUI отклонял весь воркфлоу на валидации с невнятной ошибкой.
+    if (body.vedaAttention === true && !coreSupportsVeda(cfg.comfyCore)) {
+      console.warn('[controlnet] Veda Sparse Attention недоступна на ядре ' + (cfg.comfyCore || '?') + ' — выключена')
+      body.vedaAttention = false
+    }
+    if (body.vedaAttention === true && !vedaPredictorAvailable()) {
+      console.warn('[controlnet] Veda: предиктор в models/veda не найден на диске — режим выключен')
+      body.vedaAttention = false
+    }
     // (правка 1089) Bounded attention — как на вкладке «Генерация»: ControlNet
     // строит модель через стандартный билдер, и узел прокидывается в него.
     // (правка 1092) Порог считается по реальной канве (её даёт controlNetSize
@@ -310,7 +324,7 @@ export async function POST(req: NextRequest) {
         // Режим генерации: препроцессинг + стандартный References
         workflow = buildControlNetWorkflow({
           sourceVideo: inputName,
-          diffusionModel: cfg.diffusionModel || undefined,
+          diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           sourceWidth: probe.width,
           sourceHeight: probe.height,
           sourceFrames: probe.frames,

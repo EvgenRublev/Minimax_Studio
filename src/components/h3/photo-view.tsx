@@ -28,17 +28,10 @@ import { motion } from 'framer-motion'
 import {
   ChevronDownIcon,
   DicesIcon,
-  DownloadIcon,
   ImageIcon,
-  InfoIcon,
-  LayersIcon, // (правка 1239) «На Доску»
-  PencilIcon,
-  RotateCcwIcon,
   SparklesIcon,
-  StarIcon,
-  Trash2Icon,
   UploadIcon,
-} from 'lucide-react' // (правка 1213) иконки масштаба превью и «Обновить» уехали в preview-size-segment
+} from 'lucide-react' // (правка 1213) иконки масштаба превью и «Обновить» уехали в preview-size-segment; (правка 1279) иконки карточки галереи — в photo-gallery
 import { toast } from 'sonner'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -50,9 +43,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { sendPhotoToRefine } from '@/lib/photo-refine-store' // (правка 1278) «Улучшить (Refine)»
 import { GenerationStatus } from './generation-status'
-import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment' // (правка 1213)
-import { LiveGenerationCard } from './video-gallery-grid'
+// (правка 1279) галерея картинок — общий компонент: «Генерация» и «Refine»
+// рисуют один и тот же грид и одну и ту же карточку
+import { PhotoGallery, photoOutputUrl } from './photo-gallery'
 import { RefModStrip } from './refmod-strip'
 // (правка 1198) карточка референса и теги — общие, как у «Генерации»
 import { RefCard } from './ref-card'
@@ -70,7 +65,7 @@ import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правк
 import { buildPresets, parseResolution, previewAspectFromResolution, resolveResolution } from './video-shared'
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useVideoGen } from '@/hooks/use-video-gen'
-import { PHOTO_MAX_REFS, usePhotoGallery, usePhotoStore, photoPath, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
+import { PHOTO_MAX_REFS, PHOTO_DND_MIME, usePhotoGallery, usePhotoStore, photoPath, type PhotoFile, type PhotoRef } from '@/lib/photo-store'
 // (правка 1206) «Метаданные» и «Повторить» для картинки — тот же диалог и та же
 // точка восстановления, что у видео: restoreFromMeta сам узнаёт photo-сайдкар
 import { MetaDialog } from './meta-dialog'
@@ -96,7 +91,8 @@ import { Pill, ViewHeader } from '@/components/h3/kit/view'
 // (правки 1193, 1228) режимы размера превью — те же три ступени, тот же ключ
 // хранилища и та же CSS-сетка, что у видеогалереи (правка 981): переключатель
 // один на все вкладки, а число колонок считает auto-fill.
-import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
+// (правка 1279) класс сетки и ширину миниатюры знает общий photo-gallery
+import { type PreviewSize, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
 // (правка 1266) то же правило «галерея показывает выбранную папку и её
 // подпапки», что и у видеогрида (правка 1001): одна функция на обе вкладки,
 // чтобы списки не разъезжались.
@@ -104,14 +100,11 @@ import { filterBySelectedFolder } from '@/lib/gallery-folder-filter'
 
 const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/bmp'
 
-/** (правка 1198) перенос готовой картинки из этой же галереи в зону референсов. */
-export const PHOTO_DND_MIME = 'application/x-h3-photo-ref'
-
-/** PNG/JPEG результата — тот же вывод, что у ноды SaveImage. */
-function outputUrl(f: PhotoFile, width?: number): string {
-  const base = `/api/comfy/file?filename=${encodeURIComponent(f.filename)}&subfolder=${encodeURIComponent(f.subfolder)}&type=output&_t=${f.mtime}`
-  return width ? `${base}&width=${width}` : base
-}
+// (правка 1279) MIME переноса и адрес миниатюры переехали в общие модули:
+// галерея картинок теперь один компонент (`photo-gallery.tsx`) на «Генерацию»
+// и «Refine», а «Доска» и зона референсов продолжают импортировать константу
+// отсюда — реэкспорт держит старые пути в силе.
+export { PHOTO_DND_MIME }
 
 function newRefId(): string {
   return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
@@ -127,12 +120,8 @@ function newRefId(): string {
  * обрезается (object-cover) — форма превью важнее целого кадра, оригинал всегда
  * открывается в просмотре. */
 
-/**
- * (правка 1193) Ширина серверной миниатюры по режиму превью: крупные карточки
- * (колонка от 450 px) на 480-пиксельной миниатюре мылились, мелкие на 600 —
- * лишняя работа sharp и кэш. Значения те же порядки, что у видеогалереи (600).
- */
-const PHOTO_THUMB_WIDTH: Record<PreviewSize, number> = { large: 600, medium: 480, small: 320 }
+// (правка 1279) ширина миниатюры и класс сетки — в photo-gallery (там же, где
+// карточка: значения правки 1193 остались как были: 600 / 480 / 320)
 
 export function PhotoView() {
   const { t: tt } = useTranslation()
@@ -392,8 +381,8 @@ export function PhotoView() {
     kind: 'image',
     name: f.filename,
     path: f.filename,
-    url: outputUrl(f),
-    downloadUrl: outputUrl(f),
+    url: photoOutputUrl(f),
+    downloadUrl: photoOutputUrl(f),
   }), [])
 
   const openPhoto = useCallback((i: number) => {
@@ -1072,206 +1061,45 @@ export function PhotoView() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0">
-          <div className="flex items-center justify-between gap-2 py-2">
-            <div className="text-xs text-muted-foreground">
-              {/* (правка 1266) счёт — по картинкам выбранной папки, как в
-                  видеогалерее: «5/12» = 5 избранных из 12 в этой папке. */}
-              {tt('Картинки')}: {onlyLiked ? `${visiblePhotos.length}/${folderPhotos.length}` : folderPhotos.length}
-              {loadingPhotos && <span className="ml-2 text-muted-foreground/60">…</span>}
-            </div>
-            <div className="flex items-center gap-2">
-              {/* (правка 1206) фильтр «только избранные» — тот же чип, что у
-                  видеогалереи (правка 793): счёт идёт по флагу liked в сайдкарах */}
-              {likedCount > 0 && (
-                <button
-                  type="button"
-                  onClick={() => setOnlyLiked((v) => !v)}
-                  aria-pressed={onlyLiked}
-                  title={tt('Только избранные')}
-                  className={cn(
-                    'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[11px] transition-colors',
-                    onlyLiked
-                      ? 'border-warning/50 bg-warning/10 text-warning'
-                      : 'border-border text-muted-foreground hover:border-warning/40 hover:text-foreground',
-                  )}
-                >
-                  <StarIcon className={cn('h-3.5 w-3.5', onlyLiked && 'fill-[var(--warning)] text-[var(--warning)]')} />
-                  {tt('Только избранные')} ({likedCount})
-                </button>
-              )}
-              {/* (правки 1193, 1213) Масштаб превью и «Обновить» — те же
-                  компоненты, что в видеогалерее (preview-size-segment.tsx):
-                  раньше здесь был свой набор классов, и контроль в двух вкладках
-                  выглядел по-разному. */}
-              <PreviewSizeSegment value={previewSize} onChange={changePreviewSize} />
-              <GalleryRefreshButton onClick={() => void loadPhotos()} />
-            </div>
-          </div>
-
-          {visiblePhotos.length === 0 && !busy ? (
-            <div className="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
-              <ImageIcon className="h-8 w-8 opacity-40" />
-              {outputFolder ? (
-                /* (правка 1266) Папка выбрана — пустой список значит «в ЭТОЙ папке
-                   пока нет картинок», а не «студия вообще ничего не генерила»:
-                   та же подсказка, что у видеогрида (правка 1001). */
-                <>
-                  <div>{tt('В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.', { p1: outputFolder })}</div>
-                  <div className="text-[12px] text-muted-foreground/70">{tt('Сменить папку — внизу панели параметров; «Общая папка» показывает картинки из всех папок.')}</div>
-                </>
-              ) : (
-                <>
-                  <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
-                  {/* (правка 1257/1258) картинки больше не привязаны к служебной
-                      папке photos: они лежат в той папке, что выбрана внизу панели
-                      (общая папка или папка проекта). (правка 1266) без выбранной
-                      папки здесь и правда показаны ВСЕ картинки. */}
-                  <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
-                </>
-              )}
-            </div>
-          ) : (
-            <div className={cn('grid gap-3', previewColumnClass(previewSize))}>
-              {/* (правка 1228) та же сетка, что у видеогалереи: auto-fill по классу
-                  ступени превью и карточка 16:9. Порядок задаёт порядок DOM:
-                  карточка i занимает ячейку i, то есть строки читаются слева
-                  направо от самых свежих. Раскладки по пропорциям файлов и
-                  измерения ширины (правки 1192, 1220, 1226) здесь больше нет:
-                  из-за пересчёта галерея подёргивалась, а карточки прыгали. */}
-              {/* (правка 1221) живая карточка прогона — первой ячейкой: ровно там,
-                  где встанет её готовый PNG (индекс 0), сетка не прыгает */}
-              {busy && <LiveGenerationCard />}
-              {visiblePhotos.map((f, i) => (
-                <figure
-                  key={`${f.subfolder}/${f.filename}`}
-                  className="group relative overflow-hidden rounded-lg border border-border bg-black/40"
-                  // (правка 1228) ширина — у сетки, высота — у кадра 16:9 ниже:
-                  // карточка Никаких вычислений ширины из пропорции файла
-                  // (правка 1189/1226): кадр всегда одинаковой формы, как у видео
-                  // (правка 1198) картинку можно утащить в зону референсов
-                  draggable
-                  onDragStart={(ev) => {
-                    ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
-                    ev.dataTransfer.effectAllowed = 'copy'
-                  }}
-                >
-              <button
-                type="button"
-                className="block aspect-video w-full overflow-hidden"
-                title={tt('Открыть; листать стрелками ← и →')}
-                onClick={() => openPhoto(i)}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={outputUrl(f, PHOTO_THUMB_WIDTH[previewSize])}
-                  alt={f.filename}
-                  loading="lazy"
-                  // (правка 1228) кадр карточки — 16:9, как в видеогалерее: картинка
-                  // вписывается обрезкой (object-cover), поэтому все карточки
-                  // одинаковой высоты и сетка не перескакивает при загрузке
-                  className="block h-full w-full object-cover transition-transform group-hover:scale-[1.02]"
-                />
-              </button>
-              {f.generationTime != null && (
-                <span className="absolute right-1 top-1 rounded bg-black/70 px-1.5 py-0.5 text-[10px] text-mode">
-                  {f.generationTime}{tt('с')}
-                </span>
-              )}
-              {/* (правка 1206) «Избранное» картинки — та же звёздочка и тот
-                  же флаг liked в сайдкаре, что у видео (правка 793). */}
-              <button
-                type="button"
-                onClick={() => void togglePhotoLike(f)}
-                title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
-                aria-pressed={f.liked}
-                className="absolute left-1 top-1 rounded bg-black/60 p-1 text-muted-foreground backdrop-blur-sm transition-colors hover:text-warning"
-              >
-                <StarIcon className={cn('h-4 w-4', f.liked && 'fill-[var(--warning)] text-warning')} />
-              </button>
-              <figcaption className="flex items-center justify-between gap-1 px-2 py-1.5">
-                {/* (правка 1210) карточка картинки показывает порядковый номер,
-                    как карточка видео (video-gallery-grid): имя файла в сетке
-                    только мешало — оно всегда `Minimax_Studio_NNNNN.png`, а
-                    различает прогоны именно счётчик. Номер считается от конца
-                    списка к началу (свежая картинка — самый большой номер), по
-                    тому же списку, что и грид, поэтому фильтр «Избранное» и
-                    сортировка по дате не разъезжаются с нумерацией. Имя файла
-                    осталось в подсказке и в кнопке «Скачать». */}
-                <span className="min-w-0 flex-1 font-mono text-[10px] text-muted-foreground" title={f.filename}>
-                  {String(visiblePhotos.length - i).padStart(3, '0')}
-                </span>
-                <span className="flex shrink-0 items-center gap-1">
-                  {/* (правка 1206) «Метаданные» и «Повторить» — те же пункты,
-                      что в меню карточки видеогалереи: у картинки ровно тот
-                      же сайдкар. */}
-                  <button
-                    type="button"
-                    title={tt('Метаданные')}
-                    onClick={() => setMetaPhoto(f)}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <InfoIcon className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={tt('Повторить генерацию')}
-                    onClick={() => void restoreFromMeta(photoPath(f))}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <RotateCcwIcon className="h-3.5 w-3.5" />
-                  </button>
-                  {/* (правка 1239) «На Доску» — та же отправка, что в меню
-                      карточки видеогалереи: карточка доски ссылается на файл */}
-                  <button
-                    type="button"
-                    title={tt('Отправить на Доску')}
-                    onClick={() => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime })}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <LayersIcon className="h-3.5 w-3.5" />
-                  </button>
-                  {/* (правка 1181) «Скачать» — файла в галерее раньше нельзя
-                      было получить вообще: оставался только экран просмотра. */}
-                  <a
-                    href={outputUrl(f)}
-                    download={f.filename}
-                    title={tt('Скачать')}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <DownloadIcon className="h-3.5 w-3.5" />
-                  </a>
-                  <button
-                    type="button"
-                    title={tt('Править эту картинку')}
-                    onClick={() => void editPhoto(f)}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <PencilIcon className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={tt('Добавить референсом в «Генерацию»')}
-                    onClick={() => void editPhoto(f, true)}
-                    className="rounded p-1 text-muted-foreground hover:text-mode"
-                  >
-                    <SparklesIcon className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    title={tt('Удалить')}
-                    onClick={() => void deletePhoto(f)}
-                    className="rounded p-1 text-muted-foreground hover:text-destructive"
-                  >
-                    <Trash2Icon className="h-3.5 w-3.5" />
-                  </button>
-                </span>
-              </figcaption>
-            </figure>
-              ))}
-            </div>
-          )}
-        </div>
+        <PhotoGallery
+          photos={visiblePhotos}
+          totalCount={folderPhotos.length}
+          likedCount={likedCount}
+          onlyLiked={onlyLiked}
+          onToggleLiked={() => setOnlyLiked((v) => !v)}
+          previewSize={previewSize}
+          onPreviewSizeChange={changePreviewSize}
+          onRefresh={() => void loadPhotos()}
+          loading={loadingPhotos}
+          busy={busy}
+          onOpen={openPhoto}
+          actions={{
+            onMeta: (f) => setMetaPhoto(f),
+            onRepeat: (f) => void restoreFromMeta(photoPath(f)),
+            onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
+            onEdit: (f) => void editPhoto(f),
+            onRefine: (f) => sendPhotoToRefine(f),
+            onAddRef: (f) => void editPhoto(f, true),
+            onDelete: (f) => void deletePhoto(f),
+            onToggleLike: (f) => void togglePhotoLike(f),
+          }}
+          empty={
+            outputFolder ? (
+              /* (правка 1266) Папка выбрана — пустой список значит «в ЭТОЙ папке
+                 пока нет картинок», а не «студия вообще ничего не генерировала»:
+                 та же подсказка, что у видеогрида (правка 1001). */
+              <>
+                <div>{tt('В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.', { p1: outputFolder })}</div>
+                <div className="text-[12px] text-muted-foreground/70">{tt('Сменить папку — внизу панели параметров; «Общая папка» показывает картинки из всех папок.')}</div>
+              </>
+            ) : (
+              <>
+                <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
+                <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
+              </>
+            )
+          }
+        />
       </div>
 
       {/* Просмотр картинки из галереи. Референсы смотрятся и кроятся сами —

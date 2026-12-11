@@ -7,7 +7,7 @@
  * (правка 1170) Базовая модель — FastH3 VSA DataFree, мердж PRISM — альтернатива
  * с optional: true.
  */
-import { ALT_DIFFUSION_MODEL, DEFAULT_DIFFUSION_MODEL } from './comfy/model-defaults'
+import { ALT_DIFFUSION_MODEL, DEFAULT_DIFFUSION_MODEL, OMNI_DIFFUSION_MODEL } from './comfy/model-defaults'
 
 export interface ModelDef {
   id: string
@@ -78,6 +78,20 @@ export const MODELS: ModelDef[] = [
     // Ровно размер файла (проверено по файлу, скачанному с HF): 20 285 875 632 байт.
     sizeBytes: 20285875632,
     sizeLabel: '~20.3 GB',
+    category: 'diffusion',
+    optional: true,
+  },
+  {
+    // (правка 1278) FastH3 Omni 8-step — официальная ComfyUI-версия
+    // FastVideo/FastH3-Omni-Comfy. 8 шагов, референсы <Picture/Video/Audio>
+    // и синхронный звук. Факультатив, как и PRISM: «Скачать всё» её не тянет.
+    id: 'diffusion_omni',
+    label: 'Diffusion Model (FastH3 Omni 8-step INT8 ConvRot, альтернативная)',
+    relPath: `diffusion_models/${OMNI_DIFFUSION_MODEL}`,
+    url: `https://huggingface.co/FastVideo/FastH3-Omni-Comfy/resolve/main/diffusion_models/${OMNI_DIFFUSION_MODEL}?download=true`,
+    // Ровно размер файла (проверено sha256 после скачивания): 22 213 723 064 байта.
+    sizeBytes: 22213723064,
+    sizeLabel: '~22.2 GB',
     category: 'diffusion',
     optional: true,
   },

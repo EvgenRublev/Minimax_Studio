@@ -601,6 +601,7 @@
   "укажите, что губы соответствующего персонажа на экране остаются закрытыми:": "state that the lips of the corresponding on-screen character stay closed:",
   "Установить v": "Install v",
   "Файл:": "File:",
+  "Файл выбранной модели не найден в models/diffusion_models — генерация пойдёт на базовой модели": "The selected model file is not found in models/diffusion_models — generation will use the base model",
   "Файлы ввода": "Input files",
   "Фактически: {{p1}} с · {{p2}} кадров": "Actual: {{p1}} s · {{p2}} frames",
   "Фейд (px)": "Fade (px)",
@@ -1026,7 +1027,6 @@
   "Портрет 85mm (боке)": "85mm portrait (bokeh)",
   "Телеобъектив (сжатие)": "Telephoto (compression)",
   "Широкий 24mm (с окружением)": "Wide 24mm (with surroundings)",
-  "Движение камеры": "Camera movement",
   "Как движется камера: наезд, облёт, трекинг, ручная дрожь. Формулировки — по официальному словарю H3 (тип + амплитуда + скорость).": "How the camera moves: push-in, orbit, tracking, handheld shake. Wording follows the official H3 dictionary (motion type + amplitude + speed).",
   "Крупность, точка съёмки, объектив — как кадрирован кадр.": "Framing size, camera height, lens — how the shot is framed.",
   "Статичная камера": "Static camera",
@@ -1042,5 +1042,14 @@
   "Ручная камера (документальный стиль)": "Handheld (documentary feel)",
   "Резкий перевод (whip pan)": "Whip pan",
   "Эффект Вертиго (dolly zoom)": "Vertigo effect (dolly zoom)",
-  "Перевод фокуса (rack focus)": "Rack focus"
+  "Перевод фокуса (rack focus)": "Rack focus",
+  "Ошибка загрузки картинки": "Image upload error",
+  "Картинки-якоря (персонаж, локация, стиль). Сама картинка-источник подаётся якорем последним слотом.": "Anchor images (character, location, style). The source image itself is passed as the last anchor slot.",
+  "Картинки из сайдкара оригинала плюс сама картинка — они помогают сохранить персонажей, цвета и свет. Свои референсы добавляются после них.": "Images from the original sidecar plus the image itself — they help keep the characters, colors and lighting. Your own references are appended after them.",
+  "Размер не меняется — картинка просто становится чётче и детальнее.": "The size stays the same — the image just becomes sharper and more detailed.",
+  "Нет метаданных: якорем будет только сама картинка.": "No metadata: only the image itself will be used as an anchor.",
+  "Открыть исходную картинку во весь экран": "Open the source image full screen",
+  "Картинок пока нет — сгенерируйте их на подвкладке «Генерация».": "No images yet — generate them on the \"Generation\" sub-tab.",
+  "Выбрать этой картинкой для Refine": "Use this image for Refine",
+  "Улучшить эту картинку (Refine)": "Enhance this image (Refine)"
 }

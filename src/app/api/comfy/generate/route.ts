@@ -26,8 +26,8 @@ import { compressRefVideo480 } from '@/lib/ref-video-compress' // (правка 
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
-import { modelExists } from '@/lib/model-downloader'
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208)
+import { modelExists, resolveConfiguredDiffusionModel, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1282)
+import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MAX_FRAMES, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208, 1280)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
@@ -141,15 +141,21 @@ export async function POST(req: NextRequest) {
     // прямой вызов API мог уронить построение воркфлоу (500) или поставить в
     // ComfyUI задачу на миллиарды кадров: duration уходил в framesForDuration
     // и в узел значения без клампа, а refImages/extendClips принимались
-    // любой формы. Границы — те же, что отдаёт UI через /api/comfy/model-options
-    // (frames_maximum 719 ≈ 30 с на сетке 17n+5; запас +17 кадров на снап).
-    const MAX_GEN_FRAMES = 719 + 17
+    // любой формы.
+    // (правка 1280) Потолок — РЕАЛЬНЫЙ предел ноды (EXTEND_CLIP_MAX_FRAMES =
+    // 3592 кадра = 17·211+5 ≈ 150 с), а не «30 с из ползунка». Ползунок в UI
+    // по-прежнему кончается на 30 с (frames_maximum в model-options), но ручной
+    // ввод выше 30 с теперь проходит: юзер ставит 45–60 с осознанно, а прежний
+    // лимит 719+17 отбивал это со словами «разрешено 1–30 с» (жалоба: вручную
+    // прописал больше 30 с — генерация не стартует).
+    const MAX_GEN_FRAMES = EXTEND_CLIP_MAX_FRAMES
+    const MAX_GEN_SECONDS = Math.floor(EXTEND_CLIP_MAX_FRAMES / 24) // 149 с: 150 с = 3600 кадров > 3592
     const durationSec = Number(body.duration ?? 5)
     // (правка 1181) нижняя граница 1 с — пользовательская; в «Изображениях»
     // длительность служебная (22 кадра = 22/24 с, правка 1186).
     if (!Number.isFinite(durationSec) || (body.photoMode !== true && durationSec < 1) || framesForDuration(durationSec) > MAX_GEN_FRAMES) {
       return NextResponse.json(
-        { error: st("Недопустимая длительность: {{p1}} (разрешено 1–30 с)", { p1: String(body.duration) }) },
+        { error: st("Недопустимая длительность: {{p1}} (разрешено 1–{{p2}} с)", { p1: String(body.duration), p2: String(MAX_GEN_SECONDS) }) },
         { status: 400 },
       )
     }
@@ -599,12 +605,13 @@ export async function POST(req: NextRequest) {
     // Diffusion model: inject from config if set (правка 45).
     // (правка 89) Файл мог быть удалён с диска после выбора — проверяем
     // существование, иначе шаблон падает на UNETLoader с отсутствующим файлом.
-    if (cfg.diffusionModel) {
-      const modelPath = path.join(cfg.comfyCore, 'models', 'diffusion_models', cfg.diffusionModel)
-      if (fs.existsSync(modelPath)) {
-        body.diffusionModel = cfg.diffusionModel
-      }
-    }
+    // (правка 1282) Проверка вынесена в resolveConfiguredDiffusionModel(): те же
+    // графы строят Refine, «Частями», тайловый апскейл, ControlNet и Face
+    // Refine, и раньше они имя с диска не сверяли — на machines без выбранного
+    // чекпоинта прогон вставал на «Недопустимое значение для
+    // <UNETLoader.unet_name>». Плюс теперь отбраковываются обрывы докачки
+    // (файл меньше 64 МБ).
+    body.diffusionModel = resolveConfiguredDiffusionModel()
 
     // (правка 1088) Bounded attention для карт <12 ГБ: QKV-буфер pass 2 на
     // 1080p (3–6 ГБ) не оставляет места под остальные активации. Узел режет
@@ -656,6 +663,14 @@ export async function POST(req: NextRequest) {
     // ядре не показываем, а если она осталась включённой — тихо выключаем.
     if (body.vedaAttention === true && !coreSupportsVeda(cfg.comfyCore)) {
       console.warn('[generate] Veda Sparse Attention недоступна на ядре ' + (cfg.comfyCore || '?') + ' — выключена')
+      body.vedaAttention = false
+    }
+    // (правка 1282) Тот же класс отказа, что и с именем UNet из config.ini: узел
+    // VedaSparseAttention ссылается на предиктор по имени, и если файла
+    // models/veda/minimax_h3_t2va_veda_8nfe_600step_preview_fp8.safetensors на
+    // диске нет, ComfyUI отклоняет ВЕСЬ граф на валидации. Выключаем режим.
+    if (body.vedaAttention === true && !vedaPredictorAvailable()) {
+      console.warn('[generate] Veda: предиктор в models/veda не найден на диске — режим выключен')
       body.vedaAttention = false
     }
     // (правка 1164) vramGb считаем выше, до расчёта канвы.

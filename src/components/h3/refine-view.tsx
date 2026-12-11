@@ -29,21 +29,13 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { H3_VIDEO_DND_MIME } from './video-gallery-grid'
-import {
-  Wand2Icon,
-  FileVideoIcon,
-  UploadIcon,
-  XIcon,
-  WandSparklesIcon,
-  Trash2Icon,
-} from 'lucide-react'
+import { Wand2Icon } from 'lucide-react'
 import { toast } from 'sonner'
 import { cn } from '@/lib/utils'
 // (правка 1197) цветовой код вкладки на корне: от него зависят подсветки полей и пилюли
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
 import { Label } from '@/components/ui/label'
-import { Textarea } from '@/components/ui/textarea'
 import {
   Select,
   SelectContent,
@@ -53,37 +45,34 @@ import {
 } from '@/components/ui/select'
 import { VideoGalleryGrid, type VideoGalleryFile } from '@/components/h3/video-gallery-grid'
 // (правка 1197) Каркас вкладок: общая шапка и сегментированные переключатели.
-import { Segmented, ViewHeader } from '@/components/h3/kit/view'
+import { ViewHeader } from '@/components/h3/kit/view'
+// (правка 1281) панель настроек Refine — общая с «Изображения → Refine»
+import { Segmented } from '@/components/h3/kit/view'
+import { RefineSettings } from '@/components/h3/refine-settings'
 import { PromptFixDialog } from '@/components/h3/prompt-editor-dialog' // (правка 691) «Исправить промпт» из поля
 import { requestImprovePrompt } from '@/hooks/use-improve-prompt' // (правка 691) задание → чат ассистента
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files' // (правка 1006)
 import { GenerationStatus } from '@/components/h3/generation-status'
 // (правка 719) Превью рефов с полноэкранным просмотром — как на «Генерации».
 import { RefPreviewThumb } from '@/components/h3/ref-preview-thumb'
-// (правка 908) Общий кроп картинок-референсов (загрузка PNG + поля оригинала).
-import { applyCropToRef, comfyInputUrl, cropOriginalSrc } from '@/lib/crop'
+// (правка 908, 1281) кроп референсов живёт внутри общего RefineSettings
 // (правка 1175) полоса «Ассеты (RefMod)» + снимок выбора в задачу очереди
 import { RefModStrip } from '@/components/h3/refmod-strip'
 import { normalizeMetaMods, refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
 import { SettingSlider } from '@/components/h3/setting-slider' // (правка 458)
-// (правка 723) Пресет Pass 2 и показ фактической лестницы сигм: маленький модуль
-// без импортов — шаблон воркфлоу (95 КБ) в клиентский бандл не тянем.
-import {
-  REFINE_CHUNKS_SIGMA,
-  REFINE_PASS2_SIGMA,
-  REFINE_PASS2_STEPS,
-  refineSigmaLadder,
-} from '@/lib/comfy/refine-sigmas'
+// (правка 723, 1281) Пресет Pass 2 и сила для «Частями»: лестница сигм и тиры
+// переехали в общий RefineSettings, здесь остались только константы силы.
+import { REFINE_CHUNKS_SIGMA, REFINE_PASS2_SIGMA } from '@/lib/comfy/refine-sigmas'
 import { useVideoGallery } from '@/components/h3/use-video-gallery'
 import { useRefineTarget, type RefineSource } from '@/lib/refine-target-store'
-// (правка 1164) Тиры 1440p/2160p и их границы по VRAM — общий справочник + замер памяти.
-import { isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
+// (правка 1164, 1281) границы тиров по VRAM нужны внутри RefineSettings
 import { useGpuVram } from '@/hooks/use-gpu-vram'
 import { useMontageReturn } from '@/lib/montage-return-store' // (правка 857)
 import {
   enqueueRefine,
   cancelActiveRefines,
   sweepOrphanRefineItems,
+  PHOTO_REFINE_LABEL, // (правка 1278) чтобы не принимать фото-задачи за свои
 } from '@/lib/refine-queue'
 import { useGenQueue, type QueueItem } from '@/lib/gen-queue-store'
 import { useGenStore } from '@/lib/gen-store' // (правка 407) veda-настройки
@@ -321,12 +310,15 @@ export function RefineView() {
 
   // ── Статус задачи из общей очереди (правка 261) ──
   const queueItems = useGenQueue((s) => s.items)
+  // (правка 1278) фото-Refine идёт в той же очереди типом 'refine', но своим
+  // префиксом метки — иначе статус картинки показывался бы на вкладке видео.
+  const isMyItem = (i: QueueItem) => i.type === 'refine' && !i.label.startsWith(PHOTO_REFINE_LABEL)
   // (правка 335) При нескольких активных refine-задачах карточка показывает
   // предпочтительно ИСПОЛНЯЮЩУЮСЯ (running), а не первую попавшуюся queued.
   const myItem: QueueItem | undefined =
-    queueItems.find((i) => i.type === 'refine' && i.status === 'running') ??
+    queueItems.find((i) => isMyItem(i) && i.status === 'running') ??
     queueItems.find(
-      (i) => i.type === 'refine' && (i.status === 'submitting' || i.status === 'queued'),
+      (i) => isMyItem(i) && (i.status === 'submitting' || i.status === 'queued'),
     )
   const [lastDone, setLastDone] = useState<QueueItem | null>(null)
   const [lastError, setLastError] = useState<QueueItem | null>(null)
@@ -356,7 +348,7 @@ export function RefineView() {
   // Следим за завершением/ошибкой refine-задач для отображения статуса
   useEffect(() => {
     for (const it of queueItems) {
-      if (it.type !== 'refine') continue
+      if (!isMyItem(it)) continue
       if (it.status === 'done' && it.completedAt && (!lastDone || it.completedAt > (lastDone.completedAt ?? 0))) {
         setLastDone(it)
       }
@@ -503,7 +495,7 @@ export function RefineView() {
   }, [mode, target, targetMp, steps, strength, detail, prompt, chunkSec, tessera, tesseraParams, uploadingSrc, refDetail, userRefs])
 
   const cancel = useCallback(async () => {
-    await cancelActiveRefines()
+    await cancelActiveRefines('video')
     toast.info(t("Refine отменён"))
   }, [])
 
@@ -525,140 +517,70 @@ export function RefineView() {
             а не рамка у каждой: колонка читается как один список настроек. */}
         <ViewHeader compact mode="refine" icon={Wand2Icon} title="Refine" />
         <div className="flex-1 overflow-y-auto p-4 ui-stack">
-          {/* Источник */}
-          <div className="space-y-2">
-            {/* (правка 459) Лейблы/селекты панели приведены к эталону вкладки
-                «Генерация»: Label text-xs text-muted-foreground font-medium,
-                SelectTrigger h-9 bg-[var(--surface-2)] text-sm. */}
-            <Label className="text-xs text-muted-foreground font-medium">{t("Источник")}</Label>
-            {source ? (
-              <div
-                onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setDragOver(false)
-                  const raw = e.dataTransfer.getData(H3_VIDEO_DND_MIME)
-                  if (raw) {
-                    try {
-                      const parsed = JSON.parse(raw) as { filename?: string; subfolder?: string }
-                      revokeSourceUrl(sourceRef.current) // (правка 345)
-                      setSource({
-                        url: `/api/comfy/file?filename=${encodeURIComponent(parsed.filename ?? '')}&subfolder=${encodeURIComponent(parsed.subfolder ?? '')}`,
-                        filename: parsed.filename ?? '',
-                        subfolder: parsed.subfolder ?? '',
-                      })
-                      toast.success(t("Источник: {{p1}}", { p1: parsed.filename }))
-                    } catch { toast.error(t("Не удалось прочитать перетащенное видео")) }
-                    return
-                  }
-                  const f = e.dataTransfer.files?.[0]
-                  if (f) void uploadLocalFile(f)
-                  else toast.error(t("Нужно видео"))
-                }}
-                className={cn(
-                  'flex items-center gap-3 rounded-lg border bg-[var(--surface-2)] p-2 transition-all',
-                  dragOver ? 'border-mode ring-1 ring-mode/50' : 'border-border',
-                )}
+          <RefineSettings
+            target={target}
+            steps={steps}
+            strength={strength}
+            detail={detail}
+            refDetail={refDetail}
+            targetMp={targetMp}
+            patchParams={patchParams}
+            gpuGb={gpuGb}
+            srcDims={srcDims}
+            mode={mode}
+            refs={<RefModStrip mode="refine" />}
+            accept={VIDEO_EXTS}
+            busy={busy}
+            source={source}
+            setSource={(s) => { revokeSourceUrl(sourceRef.current); setSource(s) }}
+            dndMime={H3_VIDEO_DND_MIME}
+            revokeSource={() => revokeSourceUrl(sourceRef.current)}
+            dragOver={dragOver}
+            setDragOver={setDragOver}
+            uploadingSrc={uploadingSrc}
+            fileInputRef={fileInputRef}
+            uploadLocalFile={(f) => void uploadLocalFile(f)}
+            prompt={prompt}
+            setPrompt={setPrompt}
+            promptOpen={promptOpen}
+            setPromptOpen={setPromptOpen}
+            metaPromptText={metaPromptText}
+            metaLoading={metaLoading}
+            setFixOpen={setFixOpen}
+            metaRefs={metaRefs}
+            metaRefCount={metaRefCount}
+            userRefs={userRefs}
+            removeRef={removeRef}
+            patchUserRef={patchUserRef}
+            addRefFiles={(fs2) => void addRefFiles(fs2)}
+            uploadingRefs={uploadingRefs}
+            refsInputRef={refsInputRef}
+            refsDragOver={refsDragOver}
+            setRefsDragOver={setRefsDragOver}
+            preview={
+              <RefPreviewThumb
+                kind="video"
+                name={source?.filename ?? ""}
+                url={source?.url ?? ""}
+                className="w-20 h-12 rounded object-cover bg-black shrink-0"
+                title={t("Открыть исходное видео во весь экран")}
               >
-                {/* (правка 457) Превью: src — САМО видео (source.url), а не
-                    srcThumb(...): URL с &width=320 отдаёт JPEG-постер, и <video>
-                    показывал чёрный квадрат. JPEG-постер уходит в poster=
-                    (мгновенная отрисовка), первый кадр — через preload="metadata"
-                    + muted (WebView2). У blob:-URL (файл с диска) постера нет.
-                    (правка 719) Клик — просмотр во весь экран. */}
-                <RefPreviewThumb
-                  kind="video"
-                  name={source.filename}
-                  url={source.url}
-                  className="w-20 h-12 rounded object-cover bg-black shrink-0"
-                  title={t("Открыть исходное видео во весь экран")}
-                >
-                  <video
-                    src={source.url}
-                    poster={source.url.startsWith('blob:') ? undefined : srcThumb(source)}
-                    preload="metadata"
-                    muted
-                    playsInline
-                    onLoadedMetadata={(e) => {
-                      const v = e.currentTarget
-                      if (v.videoWidth > 0 && v.videoHeight > 0) {
-                        setSrcDims({ w: v.videoWidth, h: v.videoHeight })
-                      }
-                    }}
-                    className="w-full h-full object-cover"
-                  />
-                </RefPreviewThumb>
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-foreground truncate">
-                    {source.filename}
-                  </p>
-                  {uploadingSrc && (
-                    <p className="text-[10px] text-mode">{t("загрузка…")}</p>
-                  )}
-                </div>
-                {!busy && (
-                  <button
-                    onClick={() => { revokeSourceUrl(sourceRef.current); setSource(null) }} // (правка 345)
-                    className="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
-                  >
-                    {t("убрать")}
-                  </button>
-                )}
-              </div>
-            ) : (
-              <div
-                onDragOver={(e) => { e.preventDefault(); setDragOver(true) }}
-                onDragLeave={() => setDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setDragOver(false)
-                  const raw = e.dataTransfer.getData(H3_VIDEO_DND_MIME)
-                  if (raw) {
-                    try {
-                      const parsed = JSON.parse(raw) as { filename?: string; subfolder?: string }
-                      revokeSourceUrl(sourceRef.current) // (правка 345)
-                      setSource({
-                        url: `/api/comfy/file?filename=${encodeURIComponent(parsed.filename ?? '')}&subfolder=${encodeURIComponent(parsed.subfolder ?? '')}`,
-                        filename: parsed.filename ?? '',
-                        subfolder: parsed.subfolder ?? '',
-                      })
-                      toast.success(t("Источник: {{p1}}", { p1: parsed.filename }))
-                    } catch { toast.error(t("Не удалось прочитать перетащенное видео")) }
-                    return
-                  }
-                  const f = e.dataTransfer.files?.[0]
-                  if (f) void uploadLocalFile(f)
-                  else toast.error(t("Нужно видео"))
-                }}
-                // (правка 274) Клик по полю — выбор файла с диска
-                onClick={() => fileInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInputRef.current?.click() } }}
-                className={cn(
-                  'flex items-center gap-2 rounded-lg border border-dashed p-3 text-xs text-muted-foreground transition-all cursor-pointer',
-                  dragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
-                )}
-              >
-                <FileVideoIcon className="w-4 h-4 shrink-0" />
-                <span>{t("Кликните для выбора, перетащите карточку из галереи или файл с диска")}</span>
-              </div>
-            )}
-            {/* (правка 274) Скрытый input — клик-выбор видео с диска */}
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept={VIDEO_EXTS}
-              className="hidden"
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                if (f) void uploadLocalFile(f)
-                e.target.value = ''
-              }}
-            />
-          </div>
-
+                <video
+                  src={source?.url}
+                  poster={source && source.url.startsWith("blob:") ? undefined : srcThumb(source!)}
+                  preload="metadata"
+                  muted
+                  playsInline
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget
+                    if (v.videoWidth > 0 && v.videoHeight > 0) setSrcDims({ w: v.videoWidth, h: v.videoHeight })
+                  }}
+                  className="w-full h-full object-cover"
+                />
+              </RefPreviewThumb>
+            }
+            badges={
+              <>
           {/* (правка 368) Куда сохранится результат: сервер кладёт рефайн
               в папку оригинала (правка 366); файл с диска — общая папка. */}
           {source && (
@@ -718,326 +640,9 @@ export function RefineView() {
               {' '}{t("Латент ✓ — рефайн без потерь")}
             </p>
           )}
-
-          {/* (правка 509) Промпт. У файла с диска метаданных нет — поле ввода
-              сразу видно. У видео из галереи промпт берётся из сайдкара, но
-              (правка 1169) его можно открыть и отредактировать: пустое поле
-              по-прежнему означает «как в метаданных». */}
-          {source && (
-            <div className={cn('space-y-2', source.inputSource && 'rounded-lg border border-mode/30 bg-mode/5 p-2.5')}>
-              <Label
-                className="text-xs text-muted-foreground font-medium"
-                title={source.inputSource
-                  ? t("У файла с диска нет сохранённых метаданных — опишите сцену сами и, при желании, добавьте картинки-якоря (персонаж, локация, стиль).")
-                  : t("Промпт берётся из метаданных оригинала. Откройте поле, чтобы посмотреть и поправить его: теги <Picture N> продолжают указывать на те же картинки.")}
-              >
-                {source.inputSource ? t("Промпт и референсы") : t("Промпт для рефайна")}
-              </Label>
-              {!source.inputSource && !promptOpen && !prompt.trim() ? (
-                <div className="rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-2 space-y-1.5">
-                  <p
-                    className="text-[10px] leading-snug text-muted-foreground whitespace-pre-wrap break-words line-clamp-3"
-                    title={metaPromptText || undefined}
-                  >
-                    {metaLoading
-                      ? t("Чтение метаданных…")
-                      : metaPromptText || t("В метаданных промпта нет — пойдёт универсальный промпт детализации.")}
-                  </p>
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (!prompt.trim()) setPrompt(metaPromptText)
-                        setPromptOpen(true)
-                      }}
-                      className="inline-flex items-center gap-1 rounded-md border border-mode/30 bg-mode/10 px-2 py-1 text-[10px] text-foreground hover:bg-mode/20 transition-colors"
-                      title={t("Открыть промпт из метаданных в поле ввода и поправить его перед рефайном")}
-                    >
-                      <WandSparklesIcon className="w-3 h-3" />
-                      {t("Редактировать промпт")}
-                    </button>
-                    <span className="text-[10px] text-muted-foreground/70">
-                      {t("пусто — как в метаданных")}
-                    </span>
-                  </div>
-                </div>
-              ) : (
-                <div className="relative">
-                  <Textarea
-                    value={prompt}
-                    onChange={(e) => setPrompt(e.target.value)}
-                    placeholder={source.inputSource
-                      ? t("Опишите сцену: что происходит, персонажи, стиль, свет. Пусто — универсальный промпт детализации…")
-                      : t("Пусто — промпт из метаданных оригинала. Можно поправить его перед рефайном; теги <Picture N> остаются валидными…")}
-                    disabled={uploadingRefs}
-                    className="min-h-[72px] resize-y bg-[var(--surface-2)] border-border text-xs pr-14"
-                  />
-                  {/* (правка 691) «Исправить промпт» + «Очистить» — правый верх
-                      поля, те же кнопки что на вкладках «Генерация»/«ControlNet».
-                      Refine — постобработка готового видео: задание уходит в
-                      generate-чат (у refine своего чата нет, правка 559). */}
-                  <button
-                    type="button"
-                    onClick={() => setFixOpen(true)}
-                    title={t("Исправить промпт с ассистентом: напишите, что изменить — промпт и задание уйдут в чат")}
-                    className="absolute top-2 right-9 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-[var(--surface-4)] text-mode hover:text-foreground transition-colors border border-mode/30 z-10 backdrop-blur-sm"
-                  >
-                    <WandSparklesIcon className="w-3.5 h-3.5" />
-                  </button>
-                  {prompt.trim() && (
-                    <button
-                      type="button"
-                      onClick={() => setPrompt('')}
-                      title={t("Очистить поле промпта")}
-                      className="absolute top-2 right-16 p-1.5 rounded-md bg-[var(--surface-3)]/80 hover:bg-destructive/15 text-muted-foreground hover:text-destructive transition-colors border border-border/50 z-10 backdrop-blur-sm"
-                    >
-                      <Trash2Icon className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-              )}
-              {!source.inputSource && (promptOpen || !!prompt.trim()) && (
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] text-muted-foreground/70">
-                    {t("Пустое поле — промпт из метаданных оригинала.")}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => { setPrompt(''); setPromptOpen(false) }}
-                    className="text-[10px] text-muted-foreground hover:text-foreground transition-colors"
-                    title={t("Свернуть поле и вернуться к промпту из метаданных")}
-                  >
-                    {t("Вернуть промпт из метаданных")}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* (правка 275) Референсы, которые реально подадутся в рефайн:
-              картинки из меты исходника (слоты <Picture 1..k>) + первый кадр
-              последним. (правка 1169) Свои картинки можно добавлять и к видео
-              из галереи — слоты продолжаются после мета-рефов. */}
-          {source && (
-            <div className="space-y-2">
-              <Label
-                className="text-xs text-muted-foreground font-medium"
-                title={source.inputSource
-                  ? t("Картинки-якоря (персонаж, локация, стиль). Первый кадр исходника подаётся отдельно последним слотом.")
-                  : t("Картинки, сохранённые в видео при генерации, плюс его первый кадр — они помогают сохранить персонажей, цвета и свет. Свои референсы добавляются после них.")}
-              >
-                {source.inputSource ? t("Свои референсы") : t("Референсы")}
-              </Label>
-              {!source.inputSource && (
-                metaLoading ? (
-                  <p className="text-[10px] text-muted-foreground">{t("Чтение метаданных…")}</p>
-                ) : metaRefs && metaRefs.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {metaRefs.map((r, i) => (
-                      <div
-                        key={`${r.path}-${i}`}
-                        title={r.path}
-                        className="relative w-14 rounded-md border border-mode/30 bg-[var(--surface-2)] overflow-hidden"
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input&width=96`}
-                          alt=""
-                          loading="lazy"
-                          className="w-14 h-14 object-cover"
-                        />
-                        <span className="absolute top-0.5 left-0.5 rounded bg-black/70 px-1 text-[10px] font-mono text-mode">
-                          P{i + 1}
-                        </span>
-                        <p className="px-1 py-0.5 text-[10px] leading-tight text-muted-foreground truncate">
-                          {r.role
-                            ? ({ identity: 'персонаж', scene: 'сцена', style: 'стиль', composition: 'композиция' } as Record<string, string>)[r.role] ?? r.role
-                            : r.path.split(/[\\/]/).pop()}
-                        </p>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[10px] text-muted-foreground">
-                    {t("Нет метаданных: якорем будет только первый кадр.")}
-                  </p>
-                )
-              )}
-              <div
-                onDragOver={(e) => { e.preventDefault(); setRefsDragOver(true) }}
-                onDragLeave={() => setRefsDragOver(false)}
-                onDrop={(e) => {
-                  e.preventDefault()
-                  setRefsDragOver(false)
-                  void addRefFiles(Array.from(e.dataTransfer.files))
-                }}
-                onClick={() => refsInputRef.current?.click()}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); refsInputRef.current?.click() } }}
-                className={cn(
-                  'rounded-lg border border-dashed p-2.5 text-[11px] text-muted-foreground text-center cursor-pointer transition-all',
-                  refsDragOver ? 'border-mode bg-mode/10' : 'border-border hover:border-mode/40 hover:bg-[var(--surface-2)]',
-                )}
-              >
-                <input
-                  ref={refsInputRef}
-                  type="file"
-                  multiple
-                  accept="image/png,image/jpeg,image/webp,image/bmp,image/tiff"
-                  className="hidden"
-                  onChange={(e) => {
-                    void addRefFiles(Array.from(e.target.files ?? []))
-                    e.target.value = ''
-                  }}
-                />
-                {uploadingRefs ? (
-                  <span className="text-mode">{t("Загрузка референсов…")}</span>
-                ) : (
-                  <span className="flex items-center justify-center gap-1.5">
-                    <UploadIcon className="w-3.5 h-3.5" />
-                    {' '}{t("Референсы (необязательно, до 8)")}
-                  </span>
-                )}
-              </div>
-              {userRefs.length > 0 && (
-                <div className="grid grid-cols-4 gap-1.5">
-                  {userRefs.map((r, i) => (
-                    <div key={r.id} className="relative group rounded-md overflow-hidden border border-border bg-black/40 aspect-square">
-                      {/* (правка 719) Клик по превью — просмотр во весь экран
-                          (как на вкладке «Генерация»). */}
-                      <RefPreviewThumb
-                        kind="image"
-                        name={r.name}
-                        path={r.path}
-                        url={r.previewUrl}
-                        className="w-full h-full block"
-                        title={t("Открыть референс во весь экран")}
-                        // (правка 908) Кроп референса — как на «Генерации».
-                        crop={r.crop}
-                        originalSrc={cropOriginalSrc(r)}
-                        onCrop={(rect, blob) =>
-                          applyCropToRef(r, rect, blob, (p) =>
-                            patchUserRef(r.id, { ...p, previewUrl: comfyInputUrl(p.path, 200) }),
-                          )
-                        }
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={r.previewUrl || comfyInputUrl(r.path, 200)} alt={r.name} className="w-full h-full object-cover" />
-                      </RefPreviewThumb>
-                      <span className="absolute left-0.5 bottom-0.5 text-[9px] font-mono px-1 rounded bg-black/70 text-mode pointer-events-none">
-                        P{metaRefCount + i + 1}
-                      </span>
-                      <button
-                        onClick={() => removeRef(r.id)}
-                        className="absolute right-0.5 top-0.5 p-0.5 rounded bg-black/70 text-muted-foreground hover:text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
-                        title={t("Удалить ({{p1}})", { p1: r.name })}
-                      >
-                        <XIcon className="w-3 h-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* (правка 1175) Ассеты (RefMod): в Refine они держат внешность
-              исходника сильнее, чем картинка-референс, и едут по той же
-              родной ref-цепочке H3, что и мета-рефы из сайдкара. */}
-          <div className="space-y-2">
-            <RefModStrip mode="refine" />
-          </div>
-
-          {/* (правка 276) Режим размера референсов — как во вкладке
-              «Генерация» (referenceDetail), дефолт Match (правка 1117). */}
-          <div className="space-y-2">
-            <Label
-              className="text-xs text-muted-foreground font-medium"
-              title={t("Как обрабатывать картинки-референсы. Match — быстрее; Max — точнее сохраняет детали, но медленнее.")}
-            >
-              {t("Рефы: режим размера")}
-            </Label>
-            <Segmented
-              mode="refine"
-              label={t("Рефы: режим размера")}
-              value={refDetail}
-              onChange={(m) => patchParams({ refDetail: m })}
-              options={[
-                /* (правка 465) Настройки НЕ блокируются во время генерации:
-                   параметры снапшотятся в задачу при enqueue (refine-queue),
-                   поэтому можно крутить настройки и ставить следующий вариант
-                   в очередь, не дожидаясь конца текущего. */
-                { value: 'match', label: t("Match (быстро)") },
-                { value: 'max', label: t("Max (качество)") },
-              ]}
-            />
-          </div>
-
-          {/* Целевое разрешение */}
-          <div className="space-y-2">
-            <Label
-              className="text-xs text-muted-foreground font-medium"
-              title={
-                target === 'same'
-                  ? t("Размер не меняется — видео просто становится чётче и детальнее.")
-                  : target === 'free'
-                    ? t("Точный размер результата в мегапикселях (как во вкладке «Генерация»), пропорции исходника сохраняются. Максимум 8.3 Мп = 4K.")
-                    : t("Короткая сторона результата — {{p1}}p, пропорции исходника сохраняются.", { p1: target })
-              }
-            >
-              {t("Целевое разрешение")}
-            </Label>
-            <Select value={target} onValueChange={(v) => patchParams({ target: v as 'same' | '720' | '1080' | '1440' | '2160' | 'free' })}>
-              <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
-                <SelectValue placeholder={t("Разрешение")} />
-              </SelectTrigger>
-              <SelectContent className="bg-[var(--surface-3)] border-border">
-                {/* (правка 1164) 1440p и 2160p — те же короткие стороны, что у
-                    новых тиров «Генерации» и целей тайлового апскейла. Сервер
-                    и раньше пускал 144…2160, не хватало пунктов в списке. */}
-                {([720, 1080, 1440, 2160] as const).map((p) => {
-                  const need = tierMinVramGb(`${p}p`)
-                  const locked = need > 0 && !isTierAvailable(`${p}p`, gpuGb)
-                  return (
-                    <SelectItem key={p} value={String(p)}>
-                      {locked
-                        ? t("{{p}}p — нужно ≥{{gb}} ГБ VRAM", { p, gb: need })
-                        : `${p}p`}
-                    </SelectItem>
-                  )
-                })}
-                <SelectItem value="free">{t("Свободное (в Мп, до 4K)")}</SelectItem>
-                <SelectItem value="same">{t("Как в исходнике (только детализация)")}</SelectItem>
-              </SelectContent>
-            </Select>
-            {/* (правка 494) Свободное разрешение — MP-слайдер как во вкладке
-                «Генерация», но до 4K (8.3 Мп). Конвертация Мп → короткая
-                сторона — на сервере по реальным размерам источника (в
-                lossless-ветке — по канве латента); здесь — приблизительный
-                предпросчёт по размерам превью-видео. */}
-            {target === 'free' && (
-              <SettingSlider
-                label={t("Разрешение (Мп)")}
-                labelTitle="Точный размер результата в мегапикселях — пропорции исходника сохраняются. 8.3 Мп = 4K (например 3840×2160). Выше 2–3 Мп — заметно больше VRAM и времени."
-                value={targetMp}
-                onChange={(v) => patchParams({ targetMp: Math.round(v * 100) / 100 })}
-                min={0.2}
-                max={8.3}
-                step={0.05}
-                formatValue={(v) => {
-                  if (!srcDims) return `${v.toFixed(2)} Мп`
-                  const scale = Math.sqrt((Math.min(8.3, v) * 1e6) / (srcDims.w * srcDims.h))
-                  const even = (n: number) => 2 * Math.round(n / 2)
-                  return `${v.toFixed(2)} Мп (≈${even(srcDims.w * scale)}×${even(srcDims.h * scale)})`
-                }}
-                inputMin={0.2}
-                inputMax={8.3}
-                inputHint="0.2–8.3 Мп (8.3 = 4K). Выше 2–3 Мп — заметно больше VRAM и времени"
-              />
-            )}
-          </div>
-
+              </>
+            }
+          >
           {/* Режим: целиком / частями */}
           <div className="space-y-2">
             <Label className="text-xs text-muted-foreground font-medium">{t("Режим")}</Label>
@@ -1390,126 +995,7 @@ export function RefineView() {
             )}
           </div>
 
-          {/* Профиль прохода (сигма-лестница Pass 2 генерации) */}
-          <div className="space-y-2">
-            <Label
-              className="text-xs text-muted-foreground font-medium"
-              title={
-                steps === '2'
-                  ? t("Лёгкая доработка: модель только слегка дорисовывает детали, почти не меняя картинку.")
-                  : t("Сколько шагов делает проход улучшения. 3 — проверенный баланс скорости и чёткости; больше — детальнее, но медленнее.")
-              }
-            >
-              {t("Проход (шаги)")}
-            </Label>
-            <Select value={steps} onValueChange={(v) => patchParams({ steps: v as '2' | '3' | '4' | '5' | '6' | '7' })}>
-              <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
-                <SelectValue placeholder={t("Шаги")} />
-              </SelectTrigger>
-              <SelectContent className="bg-[var(--surface-3)] border-border">
-                <SelectItem value="2">{t("2 шага")}</SelectItem>
-                <SelectItem value="3">{t("3 шага — быстро (эталон генерации)")}</SelectItem>
-                <SelectItem value="4">{t("4 шага — детальнее")}</SelectItem>
-                <SelectItem value="5">{t("5 шагов")}</SelectItem>
-                <SelectItem value="6">{t("6 шагов")}</SelectItem>
-                <SelectItem value="7">{t("7 шагов — максимум (как в генерации)")}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-
-          {/* Влияние Refine (σ_start сигма-лестницы)
-              (правка 458) Сырой <input type="range"> заменён на общий
-              SettingSlider (как во вкладке «Генерация»): значение и σ —
-              в formatValue, пояснение — в labelTitle-тултипе.
-              (правка 723) Под слайдером — фактическая лестница сигм и пресет
-              «Pass 2»: 3 шага, старт σ 0.9035 — ровно второй проход
-              двухпроходной генерации (ManualSigmas 0.9035, 0.6316, 0.3158, 0). */}
-          <div className="space-y-1.5">
-            <SettingSlider
-              label={t("Влияние Refine")}
-              labelTitle={
-                strength >= 0.9
-                  ? 'Модель смело дорисовывает детали — максимальный эффект.'
-                  : strength >= 0.6
-                    ? 'Изменения деликатнее, результат остаётся ближе к исходнику.'
-                    : 'Совсем лёгкая доработка — почти без перерисовки, деталей может не прибавиться.'
-              }
-              value={Math.round(strength * 100)}
-              min={30}
-              max={95}
-              step={5}
-              onChange={(v) => patchParams({ strength: v / 100 })}
-              formatValue={() => `${Math.round(strength * 100)}% · σ ${strength.toFixed(3)}`}
-            />
-            <div className="flex items-center gap-2">
-              <span
-                className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted-foreground"
-                title={t("Фактическая лестница сигм (старт → … → 0), которую получит сэмплер. Пресет Pass 2 повторяет сигмы второго прохода двухпроходной генерации.")}
-              >
-                σ{' '}
-                {refineSigmaLadder(parseInt(steps, 10), strength)
-                  .split(',')
-                  .map((s) => s.trim())
-                  .join(' → ')}
-              </span>
-              {/* (правка 1205) В «Частями» — свой пресет силы, σ 0.70: окна при
-                  такой стартовой сигме заметно меньше расходятся на стыках.
-                  «Pass 2» рядом остаётся: если человек хочет жёстче, он может
-                  вернуться к эталонной лестнице одним кликом. */}
-              {mode === 'chunks' && (
-                <button
-                  type="button"
-                  onClick={() => patchParams({ strength: REFINE_CHUNKS_SIGMA })}
-                  title={t("Как по умолчанию в «Частями»: старт σ {{p}} — окна меньше расходятся на стыках.", { p: REFINE_CHUNKS_SIGMA })}
-                  className={
-                    Math.abs(strength - REFINE_CHUNKS_SIGMA) < 1e-6
-                      ? 'shrink-0 rounded-md border border-mode/50 bg-mode/10 px-1.5 py-0.5 font-mono text-[10px] text-mode'
-                      : 'shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-mode/40 hover:text-foreground'
-                  }
-                >
-                  70%
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() =>
-                  patchParams({
-                    steps: String(REFINE_PASS2_STEPS) as '2' | '3' | '4' | '5' | '6' | '7',
-                    strength: REFINE_PASS2_SIGMA,
-                  })
-                }
-                title={t("Как Pass 2 генерации: {{p1}} шага, старт σ {{p2}} — точное совпадение лестницы.", { p1: REFINE_PASS2_STEPS, p2: REFINE_PASS2_SIGMA })}
-                className={
-                  steps === String(REFINE_PASS2_STEPS) &&
-                  Math.abs(strength - REFINE_PASS2_SIGMA) < 1e-6
-                    ? 'shrink-0 rounded-md border border-mode/50 bg-mode/10 px-1.5 py-0.5 font-mono text-[10px] text-mode'
-                    : 'shrink-0 rounded-md border border-border px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground transition-colors hover:border-mode/40 hover:text-foreground'
-                }
-              >
-                Pass 2
-              </button>
-            </div>
-          </div>
-
-          {/* (правка 1153) Детализация — сила refiner-LoRA Open-Regenerate 2K.
-              Работает в Refine целиком и «Частями» (в т.ч. по тайлам): на
-              Pass 2 двухпроходной генерации — отдельный ползунок во вкладке
-              «Генерация», а в других режимах LoRA не подключается вовсе. */}
-          <div className="space-y-1.5">
-            <SettingSlider
-              label={t("Детализация")}
-              labelTitle={t(
-                "Сила refiner-LoRA Open-Regenerate 2K: выше — больше микродетализации и резкости, ниже — мягче. По умолчанию 0% — лора не подключается (правка 1170). Работает в Refine целиком и «Частями»; на обычную генерацию не влияет.",
-              )}
-              value={Math.round(detail * 100)}
-              min={0}
-              max={200}
-              step={5}
-              onChange={(v) => patchParams({ detail: v / 100 })}
-              formatValue={() => `${Math.round(detail * 100)}%`}
-            />
-          </div>
-
+          </RefineSettings>
         </div>
 
         {/* (правка 261) Pinned bottom: generation status — всегда виден, как в «Генерация» */}

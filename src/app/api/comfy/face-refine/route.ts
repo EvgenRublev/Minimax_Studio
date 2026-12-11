@@ -5,6 +5,8 @@ import path from 'path'
 import { submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
+import { resolveConfiguredDiffusionModel } from '@/lib/model-downloader'
+
 import { sanitizeFolderPath } from '@/lib/gallery-folders'
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import {
@@ -335,7 +337,7 @@ export async function POST(req: NextRequest) {
     // условный (p.lora не передаётся), поэтому в графе его нет.
     const workflow = buildFaceRefineWorkflow({
       sourceVideo: inName,
-      diffusionModel: cfg.diffusionModel || undefined,
+      diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
       boundedAttention, // (правка 1089)
       // (правка 1095) token_chunk из настроек (0 = 4096)
       boundedTokenChunk: body.boundedTokenChunk,
