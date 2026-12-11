@@ -1677,8 +1677,6 @@ const alignUpG = (n: number) => (n <= 5 ? Math.max(1, n) : 5 + 17 * Math.ceil((n
  * ближайшая точка сетки 17k+5 внутри — 3592.
  */
 const MAX_CHUNK_LEN = 3592
-/** (правка 1284) Длина окна после округления вверх (для перехлёста последнего окна). */
-const capOfLast = (remaining: number) => Math.min(MAX_CHUNK_LEN, alignUpG(remaining))
 const tokOf = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
 
 /**
@@ -1691,32 +1689,53 @@ const tokOf = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
 export function planChunkWindows(
   totalFrames: number,
   chunkSeconds: number,
+  alignUp = false,
 ): Array<{ skip: number; cap: number; overlap: number; want: number; pad: number }> {
   const geo = windowedH3Geometry(chunkSeconds)
   const T = geo.context_length
   const ov = geo.context_overlap
   /**
-   * (правка 1284) Окно знает и «сколько рендерим» (cap, всегда на сетке
-   * 17k+5), и «сколько настоящих кадров исходника это окно закрывает» (want).
-   * Разница pad — хвост, который добирается повторными кадрами в mp-ветке и
-   * срезается на выходе: раньше его просто не снимали, и последние до 16
-   * кадров ролика исчезали («частями» на 67 кадрах давало 56).
+   * (правка 1285) Округление последнего окна — ПО ВЕТКЕ билдера, параметр
+   * `alignUp` (его передаёт buildChunkedRefineWorkflow как !tokenGeom).
+   *
+   * Пиксельная ветка (mp4 без апскейла и без .latent) — ВВЕРХ, как задумано
+   * в 1284: окно = пиксельный срез, хвост добирается повторными кадрами
+   * (cwpad/cwbd), conditioning и латент окна равны `cap` и стоят на сетке.
+   *
+   * Токен-ветка (lossless из .latent и mp4 С апскейлом — почти любой рефайн
+   * своей генерации) — ВНИЗ, как в 7.4.2. Там длина окна считается токенами
+   * полного латента: `tTok = min(tokOf(cap), totalTok − sTok)`. При округлении
+   * вверх `cap` оказывался больше остатка латента, срабатывал кламп, и
+   * `effCap = framesForTok(tTok)` уезжал с сетки 17k+5 (68, 81, 98, 115 вместо
+   * 73/90/107/124). Узел conditioning (MiniMaxH3ReferenceToVideo.length)
+   * несеточную длину молча округляет ВВЕРХ (align_frame_count), а латент окна
+   * остаётся короче — conditioning и латент расходятся, прогон падает.
+   * Симптом у пользователей: «с последним обновлением сломался рефайн,
+   * не запускается» (регресс правки 1284 в 7.4.3).
+   *
+   * Потерю хвоста (до 16 кадров последнего окна) в токен-ветке правка 1284
+   * не лечила корректно: для этого нужно добирать латент и согласовывать
+   * аудио — отдельная работа с проверкой на живом ComfyUI. Обрезки
+   * (`couttrim`, `cfvt`, `cfat`) оставлены: при этой геометрии они no-op,
+   * но страхуют длину на будущее.
    */
+  const align = alignUp ? alignUpG : alignDownG
   const mk = (skip: number, cap: number, overlap: number) => {
     const want = Math.max(1, Math.min(cap, totalFrames - skip))
     return { skip, cap, overlap, want, pad: Math.max(0, cap - want) }
   }
-  if (totalFrames <= T + ov) return [mk(0, Math.min(MAX_CHUNK_LEN, alignUpG(totalFrames)), 0)]
+  if (totalFrames <= T + ov) return [mk(0, Math.min(MAX_CHUNK_LEN, align(totalFrames)), 0)]
   const windows: Array<{ skip: number; cap: number; overlap: number; want: number; pad: number }> = []
   let s = 0
   while (true) {
     const remaining = totalFrames - s
     if (remaining <= T + ov) {
+      const cap = Math.min(MAX_CHUNK_LEN, align(remaining))
       if (alignDownG(remaining) < 22) {
         const back = Math.max(0, totalFrames - T)
-        windows.push(mk(back, Math.min(T, MAX_CHUNK_LEN, alignUpG(totalFrames - back)), ov))
+        windows.push(mk(back, Math.min(T, align(totalFrames - back)), ov))
       } else {
-        windows.push(mk(s, Math.min(MAX_CHUNK_LEN, alignUpG(remaining)), Math.min(ov, capOfLast(remaining))))
+        windows.push(mk(s, cap, Math.min(ov, cap)))
       }
       break
     }
@@ -1780,7 +1799,6 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
     .filter((n) => Number.isFinite(n))
   const multiScenePrompt = new Set(shotIds).size >= 2
   const promptRest = multiScenePrompt ? captions + pSuffix : promptFirst
-  const windows = planChunkWindows(p.sourceFrames, p.chunkSeconds ?? 5)
   const sub = p.outputSubfolder ? `${p.outputSubfolder}/` : ''
 
   const final = refineDimensions(p.sourceWidth, p.sourceHeight, p.targetShortSide)
@@ -1794,6 +1812,35 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   const needsUpscale = final.genW !== encW || final.genH !== encH
   const lw = Math.max(1, Math.round(final.genW / 16))
   const lh = Math.max(1, Math.round(final.genH / 16))
+
+  // ─── (правка 382) Lossless-ветка: окна из сохранённого латента ───
+  // (правка 1285) эти развилки объявлены ДО плана окон: округление «Частями»
+  // зависит от ветки (токен — вниз, пиксель — вверх).
+  const latentMode = !!p.sourceLatent
+  /**
+   * (правка 1108) mp4-путь С апскейлом: кодируем и апскейлим ИСТОЧНИК ЦЕЛИКОМ
+   * один раз (та же схема, что lossless-ветка), а окна режем токенами.
+   *
+   * Раньше апскейлер шёл на КАЖДОЕ окно отдельно: временной 3D-апскейлер
+   * получал разный контекст на границах, соседние окна выходили с чуть разным
+   * масштабом/геометрией — на стыке это читалось как деформация сцены (та же
+   * болезнь, которую правка 1031 вылечила в lossless-ветке). Плюс у ноды
+   * force_unload: true — это была ещё и N-кратная загрузка модели апскейлера.
+   * Память не растёт: VAE-энкод и 3D-апскейлер H3 сами режут время на чанки
+   * (encode_temporal / enable_temporal_chunking), а кадры исходника и так
+   * лежат в памяти одним батчем.
+   */
+  const wholeSeed = !latentMode && needsUpscale
+  /** Окна режем токенами (точные границы сетки) и в mp4-пути с апскейлом. */
+  const tokenGeom = latentMode || wholeSeed
+
+  /**
+   * (правка 1285) Округление вверх — ТОЛЬКО пиксельной ветке (!tokenGeom).
+   * В токен-ветке оно уводит effCap с сетки 17k+5 (кламп по токенам), и
+   * conditioning расходится с латентом окна — прогон падает (регресс 1284,
+   * жалоба «с последним обновлением сломался рефайн»). См. planChunkWindows.
+   */
+  const windows = planChunkWindows(p.sourceFrames, p.chunkSeconds ?? 5, !tokenGeom)
   /**
    * (правка 263) Длина сохранённой ГОЛОВЫ окна в токенах.
    *
@@ -1873,24 +1920,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   /** Аудио-эквивалент сохранённой головы (5/3 шага на кадр). */
   const aHead = Math.round((headFrames * 5) / 3) // 65
 
-  // ─── (правка 382) Lossless-ветка: окна из сохранённого латента ───
-  const latentMode = !!p.sourceLatent
-  /**
-   * (правка 1108) mp4-путь С апскейлом: кодируем и апскейлим ИСТОЧНИК ЦЕЛИКОМ
-   * один раз (та же схема, что lossless-ветка), а окна режем токенами.
-   *
-   * Раньше апскейлер шёл на КАЖДОЕ окно отдельно: временной 3D-апскейлер
-   * получал разный контекст на границах, соседние окна выходили с чуть разным
-   * масштабом/геометрией — на стыке читалось как деформация сцены (та же
-   * болезнь, которую правка 1031 вылечила в lossless-ветке). Плюс у ноды
-   * force_unload: true — это была ещё и N-кратная загрузка модели апскейлера.
-   * Память не растёт: VAE-энкод и 3D-апскейлер H3 сами режут время на чанки
-   * (encode_temporal / enable_temporal_chunking), а кадры исходника и так
-   * лежат в памяти одним батчем.
-   */
-  const wholeSeed = !latentMode && needsUpscale
-  /** Окна режем токенами (точные границы сетки) и в mp4-пути с апскейлом. */
-  const tokenGeom = latentMode || wholeSeed
+  // (правка 1285) latentMode / wholeSeed / tokenGeom объявлены выше — до плана окон.
   // (правка 468) Токены полного латента — точно по FPT: tokOf — линейная
   // аппроксимация, на несеточных длинах ошибается на ±1 токен.
   const totalTok = Math.max(1, tokCover(Math.max(5, p.sourceFrames ?? 0)))

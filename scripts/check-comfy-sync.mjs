@@ -1337,15 +1337,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         }
         const lastW = w[w.length - 1]
         const end = lastW.skip + lastW.cap
-        // (правка 1284) Раньше проверяли, что окно НЕ вылезает за округление
-        // ВНИЗ — то есть защищали потерю хвоста. Теперь инвариант другой:
-        // окно закрывает все кадры исходника (`want`), а торчать наружу может
-        // не больше чем на шаг сетки (16 кадров) — это доборка, которая
-        // срезается `couttrim`/`cfvt`.
+        // (правка 1285) Дефолт плана — токен-ветка, округление ВНИЗ (как 7.4.2):
+        // хвост до 16 кадров может не покрываться (известное ограничение, чинится
+        // отдельно через добивку латента), но окно НЕ вылезает за frames и
+        // держится сетки. Пиксельная ветка (alignUp=true) обязана закрывать
+        // все кадры: `want` добивает хвост, наружу торчит не больше шага сетки
+        // (16 кадров доборки), и это срезается couttrim/cfvt.
         const want = lastW.want ?? lastW.cap
-        if (lastW.skip + want !== frames) planBad++
+        if (lastW.skip + want > frames) planBad++
+        if (frames - (lastW.skip + want) >= 17) planBad++
+        const up = refineTpl.planChunkWindows(frames, sec, true)
+        const lastUp = up[up.length - 1]
+        if (lastUp.skip + lastUp.want !== frames) planBad++
         const gridUp = frames < 5 ? Math.max(1, frames) : 5 + 17 * Math.ceil((frames - 5) / 17)
-        if (end > gridUp + 1) planBad++
+        if (lastUp.skip + lastUp.cap > gridUp + 1) planBad++
       }
     }
     expect(planBad === 0,
@@ -2139,12 +2144,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'refine/route: граница 3592 кадров не совпадает с сеткой 17k+5 (149 с / 150 с)')
   }
 
-  /* ── правка 1284: «Частями» обязано покрывать ВСЕ кадры исходника ──
-     Окно всегда на сетке 17k+5, поэтому последнее окно раньше округлялось ВНИЗ
-     и хвост (до 16 кадров) не попадал ни в одно окно: 67 кадров → 56, 300 → 294.
-     Теперь план округляет ВВЕРХ, mp4-ветка добирает хвост повторными последними
-     кадрами, а сшитый выход и латент срезаются до длины исходника. Проверки
-     считаются ИСПОЛНЕНИЕМ плана и билдера, а не текстом. */
+  /* ── (правка 1285) «Частями»: округление последнего окна — по ветке билдера ──
+     Пиксельная ветка (mp4 без апскейла): ВВЕРХ до сетки 17k+5, покрыто РОВНО a,
+     хвост добирается cwpad/cwbd, сшитый выход срезан couttrim до a (наследие
+     1284, оно тут корректно).
+     Токен-ветка (.latent и mp4 с апскейлом): ВНИЗ, как в 7.4.2. Округление вверх
+     там клампится об остаток латента, effCap=framesForTok(tTok) уезжает с сетки
+     (68/81/98), conditioning (MiniMaxH3ReferenceToVideo.length) молча округляется
+     вверх, латент окна короче — прогон падает. Это был регресс 1284 в 7.4.3
+     («с последним обновлением сломался рефайн, не запускается»). */
   {
     const [RT] = await loadTs('src/lib/comfy/refine-template.ts')
     const plan = RT.planChunkWindows
@@ -2156,33 +2164,54 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       sourceVideo: 'src.mp4', sourceWidth: 1280, sourceHeight: 720, targetShortSide: 'same',
       steps: 3, sigmaStart: 0.72, outputSubfolder: '', previewEnabled: false, refImageSize: 'match',
     }
+    const condLengths = (wf) => Object.values(wf)
+      .filter((n) => n?.class_type === 'MiniMaxH3ReferenceToVideo' && typeof n.inputs?.length === 'number')
+      .map((n) => n.inputs.length)
     const bad = []
     for (const cs of [2, 3, 5, 8]) {
       for (const a of [24, 39, 67, 124, 128, 300, 1200, 3592]) {
-        const w = plan(a, cs)
-        const covered = w.reduce((m, x) => Math.max(m, x.skip + x.want), 0)
-        if (covered !== a) bad.push(`cs=${cs} a=${a}: покрыто ${covered}`)
-        if (!w.every((x) => gridOK(x.cap) && x.cap <= 3592)) bad.push(`cs=${cs} a=${a}: окно вне сетки/потолка`)
-        if (!w.every((x) => x.pad === x.cap - x.want && x.pad >= 0)) bad.push(`cs=${cs} a=${a}: pad≠cap−want`)
-        const wf = build({ ...base, sourceFrames: a, mode: 'chunks', chunkSeconds: cs })
-        const needPad = w.filter((x) => x.pad > 0).length
-        const padNodes = Object.keys(wf).filter((k) => /^cwpad_/.test(k)).length
-        const trim = wf['couttrim']
-        if (!trim) bad.push(`cs=${cs} a=${a}: нет couttrim`)
-        else if (trim.inputs.length !== a) bad.push(`cs=${cs} a=${a}: couttrim режет до ${trim.inputs.length}`)
-        if (padNodes !== needPad) bad.push(`cs=${cs} a=${a}: узлов доборки ${padNodes}, нужно ${needPad}`)
-        if (!wf['cfvt'] || !wf['cfat']) bad.push(`cs=${cs} a=${a}: сохранённый латент не укорочен`)
-        for (const [id, node] of Object.entries(wf)) {
-          for (const [k, v] of Object.entries(node.inputs || {})) {
-            if (Array.isArray(v) && typeof v[0] === 'string' && !wf[v[0]]) bad.push(`cs=${cs} a=${a}: битая связь ${id}.${k}`)
-          }
+        // ── пиксельная ветка: покрыто ровно a, окна на сетке, доборка на месте ──
+        const wp = plan(a, cs, true)
+        const covered = wp.reduce((m, x) => Math.max(m, x.skip + x.want), 0)
+        if (covered !== a) bad.push(`pixels cs=${cs} a=${a}: покрыто ${covered}`)
+        if (!wp.every((x) => gridOK(x.cap) && x.cap <= 3592 && x.pad === x.cap - x.want && x.pad >= 0))
+          bad.push(`pixels cs=${cs} a=${a}: окно/pad вне норм`)
+        const wfP = build({ ...base, sourceFrames: a, mode: 'chunks', chunkSeconds: cs })
+        const needPad = wp.filter((x) => x.pad > 0).length
+        const padNodes = Object.keys(wfP).filter((k) => /^cwpad_/.test(k)).length
+        if (padNodes !== needPad) bad.push(`pixels cs=${cs} a=${a}: узлов доборки ${padNodes}, нужно ${needPad}`)
+        const trim = wfP['couttrim']
+        if (!trim || trim.inputs.length !== a) bad.push(`pixels cs=${cs} a=${a}: couttrim не режет до ${a}`)
+        if (!wfP['cfvt'] || !wfP['cfat']) bad.push(`pixels cs=${cs} a=${a}: сохранённый латент не укорочен`)
+        for (const n of condLengths(wfP))
+          if (!gridOK(n)) bad.push(`pixels cs=${cs} a=${a}: conditioning ${n} вне сетки`)
+        // ── токен-ветка: lengths ВСЕГДА на сетке 17k+5 (главная страховка 1285) ──
+        for (const m1 of [{ sourceLatent: 'g.safetensors' }, { targetShortSide: 'x2' }]) {
+          const wt = plan(a, cs) // дефолт alignUp=false
+          if (!wt.every((x) => gridOK(x.cap) && x.cap <= 3592 && x.pad === 0))
+            bad.push(`tokens cs=${cs} a=${a}: окно не на сетке или pad≠0`)
+          const wfT = build({ ...base, ...m1, sourceFrames: a, mode: 'chunks', chunkSeconds: cs })
+          const off = condLengths(wfT).filter((n) => !gridOK(n))
+          if (off.length) bad.push(`tokens cs=${cs} a=${a} ${m1.sourceLatent ? 'latent' : 'x2'}: conditioning вне сетки: ${off.join(',')}`)
+          if (!wfT['couttrim'] || !wfT['cfvt'] || !wfT['cfat'])
+            bad.push(`tokens cs=${cs} a=${a}: нет страховочных обрезок (couttrim/cfvt/cfat)`)
+          for (const [id, node] of Object.entries(wfT))
+            for (const [k2, v] of Object.entries(node.inputs || {}))
+              if (Array.isArray(v) && typeof v[0] === 'string' && !wfT[v[0]])
+                bad.push(`tokens cs=${cs} a=${a}: битая связь ${id}.${k2}`)
         }
+        for (const [id, node] of Object.entries(wfP))
+          for (const [k2, v] of Object.entries(node.inputs || {}))
+            if (Array.isArray(v) && typeof v[0] === 'string' && !wfP[v[0]])
+              bad.push(`pixels cs=${cs} a=${a}: битая связь ${id}.${k2}`)
       }
     }
-    expect(bad.length === 0, `«Частями» теряет или не добирает хвост: ${bad.slice(0, 6).join('; ')}`)
+    expect(bad.length === 0, `«Частями» сломан (сетка окон/conditioning): ${bad.slice(0, 6).join('; ')}`)
     const rtpl = read('src/lib/comfy/refine-template.ts')
-    expect(/const alignUpG = /.test(rtpl) && /alignUpG\(remaining\)/.test(rtpl),
-      'refine-template: последнее окно плана снова не округляется вверх — хвост пропадёт')
+    expect(/alignUp \? alignUpG : alignDownG/.test(rtpl),
+      'refine-template: план «Частями» больше не выбирает округление по ветке (правка 1285)')
+    expect(/planChunkWindows\(p\.sourceFrames, p\.chunkSeconds \?\? 5, !tokenGeom\)/.test(rtpl),
+      'refine-template: билдер не передаёт !tokenGeom в planChunkWindows — токен-ветка снова упадёт')
     expect(/const MAX_CHUNK_LEN = 3592/.test(rtpl),
       'refine-template: окно «Частями» не ограничено потолком ноды (3592)')
   }
