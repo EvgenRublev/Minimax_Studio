@@ -112,6 +112,12 @@ export interface BoardTextItem extends Boxed {
   tone: BoardTone
   align: BoardTextAlign
   fontSize: number
+  /** (правка 1298) авторазмер по содержимому: undefined/true — размер под
+   *  текстом; false — человек растянул объект сам, студия больше не трогает
+   *  габариты. До этого высота ALWAYS подтягивалась эффектом: вертикальный
+   *  ресайз текста вызывал войну «перетаскивание ↔ эффект» и краш страницы
+   *  (React #185 maximum update depth) при Enter в растянутом объекте. */
+  autoSize?: boolean
 }
 
 export interface BoardShapeItem extends Boxed {

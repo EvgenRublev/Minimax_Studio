@@ -76,6 +76,11 @@ function noteFontSize(width: number): number {
 
 const MIN_SIZE = 28
 
+/* (правка 1298) потолок авторазмера ширины текстового блока на «Доске»:
+   длинная строка переносится в этой точке, а не растягивает холст на
+   неограниченную ширину. */
+const TEXT_AUTO_MAX_W = 1200
+
 interface DragState {
   mode: 'move' | 'resize'
   dir?: ResizeDir
@@ -203,13 +208,53 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     [id, setSize],
   )
 
-  /* Текстовый блок: высота по содержимому, иначе рамка режет строки. */
+  /* (правка 1298) Текстовый блок живёт ПО РАЗМЕРУ ТЕКСТА: ширина — по самой
+     длинной неразрывной строке (не больше TEXT_AUTO_MAX_W, дальше перенос),
+     высота — по числу строк при этой ширине. Зеркальный div считает ровно те
+     переносы, что даст textarea (тот же font/line-height/overflow-wrap).
+
+     Ручной ресайз текста (любая ручка) пишет item.autoSize=false — с этого
+     момента габариты не трогаются. Прежнее поведение (высота всегда авто)
+     ломалось при вертикальном ресайзе: перетаскивание ставило одну высоту,
+     эффект возвращал «по контенту», а Enter в растянутом объекте запускал
+     цикл setSize→render→setSize — React #185 и падение страницы доски. */
   useEffect(() => {
-    if (!item || item.type !== 'text') return
+    if (!item || item.type !== 'text' || item.autoSize === false) return
+    if (dragRef.current) return // во время переноса/ресайза не меряем
     const el = textRef.current
     if (!el) return
-    const h = Math.max(MIN_SIZE, el.scrollHeight)
-    if (Math.abs(h - item.height) > 1) setSize(id, item.width, h)
+    const cs = window.getComputedStyle(el)
+    const probe = document.createElement('div')
+    probe.style.position = 'fixed'
+    probe.style.left = '-10000px'
+    probe.style.top = '0'
+    probe.style.visibility = 'hidden'
+    probe.style.whiteSpace = 'pre-wrap'
+    probe.style.overflowWrap = 'anywhere'
+    probe.style.font = cs.font
+    probe.style.fontFamily = cs.fontFamily
+    probe.style.fontSize = cs.fontSize
+    probe.style.fontWeight = cs.fontWeight
+    probe.style.lineHeight = cs.lineHeight
+    probe.style.letterSpacing = cs.letterSpacing
+    // пустой текст мерим как один пробел, иначе нулевая строка схлопнется
+    probe.textContent = item.text.length > 0 ? item.text : ' '
+    document.body.appendChild(probe)
+    // сначала желаемая ширина (shrink-to-fit = самая длинная строка),
+    // затем высота при ограниченной этой шириной (или потолком)
+    const intrinsic = probe.getBoundingClientRect().width
+    const w = Math.max(MIN_SIZE, Math.min(Math.round(intrinsic), TEXT_AUTO_MAX_W))
+    probe.style.width = `${w}px`
+    const h = Math.max(MIN_SIZE, Math.round(probe.getBoundingClientRect().height))
+    probe.remove()
+    // + padding поля (2px сверху/снизу, 4px слева/справа из globals.css)
+    const wantW = w + 8
+    const wantH = h + 4
+    const cur = useBoardStore.getState().items[id]
+    if (!cur || cur.type !== 'text') return
+    if (Math.abs(wantW - cur.width) <= 2 && Math.abs(wantH - cur.height) <= 2) return
+    setSize(id, wantW, wantH)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item, id, setSize])
 
   /* (правка 1256) ХУК ВЫЗЫВАЕТСЯ ДО раннего return — иначе React ругается на
@@ -332,6 +377,11 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     if (e.button !== 0 || !isBoxed(item)) return
     e.stopPropagation()
     setSelection([id])
+    /* (правка 1298) текстовый блок, который человек тянет за ручку сам,
+       перестает автоподгоняться: иначе эффект возвращает габариты «по
+       контенту» посреди ресайза (война setState), а Enter в таком объекте
+       обрывал страницу доски (React #185). */
+    if (item.type === 'text' && item.autoSize !== false) patchItem(id, { autoSize: false })
     dragRef.current = {
       mode: 'resize',
       dir,

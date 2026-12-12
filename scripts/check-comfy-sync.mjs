@@ -1989,6 +1989,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/videoGalleryBadge/.test(photoGrid),
       'photo-gallery: карточка картинки потеряла метку источника (общая таблица с видео, правка 1297)')
 
+    /* ── правка 1298: текст на «Доске» — авторазмер по содержимому, и он не
+       воюет с ручным ресайзом (падал React #185 при Enter в растянутом) ── */
+    {
+      const bStore = read('src/lib/board-store.ts')
+      const bItem1298 = read('src/components/h3/board/board-item.tsx')
+      expect(/autoSize\?: boolean/.test(bStore),
+        'board-store: у текстового объекта пропал флаг autoSize (правка 1298)')
+      expect(/item\.autoSize === false/.test(bItem1298) && /TEXT_AUTO_MAX_W/.test(bItem1298)
+        && /patchItem\(id, \{ autoSize: false \}\)/.test(bItem1298),
+        'board-item: эффект авторазмера текста снова трогает растянутый вручную объект — вертикальный ресайз/Enter роняют страницу доски (правка 1298)')
+    }
+
     /* ── правка 1292: «Доска» не мыльнее галереи ──
        Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью
        запрашивалось по world-ширине карточки (без зума и DPR) и резалось в
