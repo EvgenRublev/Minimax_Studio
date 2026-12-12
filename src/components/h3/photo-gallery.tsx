@@ -52,6 +52,14 @@ import {
   XIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
+import { Button } from '@/components/ui/button' // (правка 1306)
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog' // (правка 1306)
 import {
   PHOTO_DND_MIME,
   type PhotoFile,
@@ -159,6 +167,10 @@ export function PhotoGallery({
      полноэкранный диалог со шторкой, Esc снимает выбор. ── */
   const [selectedKeys, setSelectedKeys] = React.useState<string[]>([])
   const [compare, setCompare] = React.useState<{ a: ComparePhoto; b: ComparePhoto } | null>(null)
+  /* (правка 1306) подтверждение удаления — то же окно, что у видеогалереи
+     (правка 44/728): раньше onDelete у картинок летел в хост сразу, карточку
+     можно было стереть одним промахом по меню «⋮». ── */
+  const [pendingDelete, setPendingDelete] = React.useState<PhotoFile | null>(null)
 
   /** Ctrl+клик (⌘ на Mac): выбрать/снять; третий вытесняет первый (FIFO). */
   const toggleSelect = React.useCallback((f: PhotoFile) => {
@@ -189,11 +201,20 @@ export function PhotoGallery({
     setCompare({ a: toComparePhoto(a), b: toComparePhoto(b) })
   }, [selectedKeys, photos])
 
+  /* (правка 1306) подтверждение удаления: сам файл стирает хост (actions.onDelete),
+     окно — только привратник; Enter подтверждает, Esc/«Отмена» закрывают. */
+  const confirmPendingDelete = React.useCallback(() => {
+    if (!pendingDelete) return
+    const f = pendingDelete
+    setPendingDelete(null)
+    actions.onDelete?.(f)
+  }, [pendingDelete, actions])
+
   /* Esc — снять выделение, Enter (при двух выбранных) — сравнение. Открытый
-     диалог сравнения перехватывает клавиши сам; меню «⋮» не мешаем. */
+     диалог сравнения/удаления перехватывает клавиши сам; ввод в полях не трогаем. */
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (compare) return
+      if (compare || pendingDelete) return
       const ae = document.activeElement as HTMLElement | null
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable === true)) return
       if (e.key === 'Escape' && selectedKeys.length > 0) {
@@ -206,7 +227,7 @@ export function PhotoGallery({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [compare, selectedKeys, openCompare])
+  }, [compare, pendingDelete, selectedKeys, openCompare])
 
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
@@ -515,7 +536,7 @@ export function PhotoGallery({
                         )}
                         {actions.onDelete && (
                           <button
-                            onClick={() => { actions.onDelete?.(f); setActionsOpenIdx(null) }}
+                            onClick={() => { setPendingDelete(f); setActionsOpenIdx(null) }}
                             title={tt('Удалить')}
                             className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
                           >
@@ -554,6 +575,47 @@ export function PhotoGallery({
 
       {/* (правка 1305) полноэкранный диалог сравнения A/B (шторка) */}
       <PhotoCompareDialog a={compare?.a ?? null} b={compare?.b ?? null} onClose={() => setCompare(null)} />
+
+      {/* (правка 1306) подтверждение удаления — окно один в один как у
+          видеогалереи: Enter удаляет, Esc/«Отмена» отменяют. */}
+      <Dialog open={!!pendingDelete} onOpenChange={(v) => !v && setPendingDelete(null)}>
+        <DialogContent
+          className="max-w-sm"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault()
+              confirmPendingDelete()
+            }
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <Trash2Icon className="w-4 h-4 text-destructive" />
+              {' '}{tt('Удалить картинку?')}
+            </DialogTitle>
+            <DialogDescription>
+              {tt('Файл «')}{pendingDelete?.filename}{tt('» и его метаданные будут удалены безвозвратно. Это действие нельзя отменить.')}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex justify-end gap-2 mt-1">
+            <Button variant="outline" size="sm" onClick={() => setPendingDelete(null)}>
+              {tt('Отмена')}
+            </Button>
+            <Button
+              variant="destructive"
+              size="sm"
+              autoFocus
+              onClick={() => confirmPendingDelete()}
+            >
+              <Trash2Icon className="w-3.5 h-3.5" />
+              {' '}{tt('Удалить')}
+            </Button>
+          </div>
+          <p className="text-[10px] text-muted-foreground/50 text-right -mt-1">
+            {tt('Enter — удалить · Esc — отмена')}
+          </p>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

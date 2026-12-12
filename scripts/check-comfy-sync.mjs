@@ -2041,6 +2041,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /e\.key === 'Enter' && selectedKeys\.length === 2/.test(pg)
         && /<PhotoCompareDialog/.test(pg),
         'photo-gallery: A/B-сравнение картинок (Ctrl+клик + Enter) выпало из галереи (правка 1305)')
+      /* ── правка 1306: удаление карточки картинки — с окном подтверждения,
+         как в видеогалерее (раньше onDelete летел в хост сразу) ── */
+      expect(/const \[pendingDelete, setPendingDelete\]/.test(pg)
+        && /setPendingDelete\(f\); setActionsOpenIdx\(null\)/.test(pg)
+        && /confirmPendingDelete\(\)/.test(pg)
+        && /Удалить картинку\?/.test(pg)
+        && !/actions\.onDelete\?\.\(f\); setActionsOpenIdx/.test(pg),
+        'photo-gallery: у удаления карточки картинки снова нет окна подтверждения (правка 1306)')
     }
 
     /* ── правка 1298: текст на «Доске» — авторазмер по содержимому, и он не
