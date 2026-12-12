@@ -145,6 +145,10 @@ if (!run('installer install-path test', process.execPath, ['scripts/installer-di
 // берётся из upscale/bin, ГПУ и модели не нужны.
 if (!run('audio swap length test', process.execPath, ['scripts/audio-swap-length-test.mjs'])) process.exit(1);
 
+// (правка 1300) Нарезка AV-латента при обрезке: сетка 17k+5 ↔ 5k+2, снап
+// границ и байтовый round-trip safetensors. GPU/ComfyUI не нужны.
+if (!run('latent slice trim test', process.execPath, ['scripts/latent-slice-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

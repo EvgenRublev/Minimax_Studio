@@ -401,6 +401,8 @@
   "Обновление v{{p1}} готово к установке": "Update v{{p1}} is ready to install",
   "Обработка отменена.": "Processing cancelled.",
   "Обрезано: {{p1}} → {{p2}} ({{p3}} с)": "Trimmed: {{p1}} → {{p2}} ({{p3}} s)",
+  " · сырой латент сохранён": " · raw latent preserved",
+  " · границы выровнены по сетке латента": " · boundaries aligned to the latent grid",
   "Обрезать и сохранить": "Trim and save",
   "Обрезка видео": "Video trimming",
   "Обученный апскейлер латента между проходами. Если выключить — латент просто растягивается: быстрее и экономит VRAM, но качество хуже": "A trained latent upscaler between the passes. If you turn it off, the latent is simply stretched: faster and it saves VRAM, but quality is worse",

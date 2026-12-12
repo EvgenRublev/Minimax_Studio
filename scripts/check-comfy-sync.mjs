@@ -2010,6 +2010,23 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
     }
 
+    /* ── правка 1300: обрезка сохраняет сырой латент, если границы снапятся
+       на сетку VAE (старт кратно 17 кадров, длина 17m+5, токены 5j / 5m+2) ── */
+    {
+      const trimRoute = read('src/app/api/comfy/trim/route.ts')
+      const latSlice = read('src/lib/latent-slice.ts')
+      expect(/from '@\/lib\/latent-slice'/.test(trimRoute)
+        && /latent_file: latentDstRel/.test(trimRoute)
+        && /'-frames:v', String\(latentPlan\.frames\)/.test(trimRoute),
+        'trim: роут больше не привязывает срезанный .latent к обрезке — lossless-рефайн обрезков снова невозможен (правка 1300)')
+      expect(/tokenStart: 5 \* j,/.test(latSlice) && /tokens: 5 \* m \+ 2,/.test(latSlice)
+        && /startFrame = 17 \* j/.test(latSlice) && /frames = 17 \* m \+ 5/.test(latSlice),
+        'latent-slice: фазовое правило сетки (5j токенов ↔ 17j кадров) повреждено — срезы разъедутся с mp4 (правка 1300)')
+      const relm = read('scripts/release.mjs')
+      expect(/latent-slice-test\.mjs/.test(relm),
+        'release: офлайн-тест нарезки латента выпал из шагов verify (правка 1300)')
+    }
+
     /* ── правка 1292: «Доска» не мыльнее галереи ──
        Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью
        запрашивалось по world-ширине карточки (без зума и DPR) и резалось в

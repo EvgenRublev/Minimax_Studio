@@ -167,7 +167,11 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
       })
       const data = await res.json()
       if (!res.ok) throw new Error(data.error || 'Ошибка обрезки')
-      toast.success(tt("Обрезано: {{p1}} → {{p2}} ({{p3}} с)", { p1: fmt(trimStart), p2: fmt(trimEnd), p3: data.duration }))
+      toast.success(tt("Обрезано: {{p1}} → {{p2}} ({{p3}} с)", { p1: fmt(trimStart), p2: fmt(trimEnd), p3: data.duration })
+        /* (правка 1300) честная пометка: латент сохранён → Refine обрезки будет
+           lossless; snapped — границы подвинули к сетке 17 кадров. */
+        + (data.latent_preserved ? tt(' · сырой латент сохранён') : '')
+        + (data.snapped ? tt(' · границы выровнены по сетке латента') : ''))
       // (правка 474) Глобальный сигнал обновления: onDone → load() без
       // include_hot не видел свежий файл — files-роут пропускает «горячие»
       // файлы младше 4 секунд. bump запускает во всех галереях серию
