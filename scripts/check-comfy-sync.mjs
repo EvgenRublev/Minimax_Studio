@@ -2028,6 +2028,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /доклеивает их к промпту САМА/.test(aStream),
         'assistant-stream: пресеты вкладки снова не видны ассистенту (или вшиты без запрета дублировать) (правка 1304)')
     }
+    /* ── правка 1305: сравнение A/B картинок — тот же жест, что у видео
+       (Ctrl+клик пары + Enter), шторка в полноэкранном диалоге ── */
+    {
+      const pcd = read('src/components/h3/photo-compare-dialog.tsx')
+      const pg = read('src/components/h3/photo-gallery.tsx')
+      expect(/export function PhotoCompareDialog/.test(pcd)
+        && /clipPath: `inset\(0 \$\{\(1 - split\) \* 100\}% 0 0\)`/.test(pcd),
+        'photo-compare-dialog: диалог-шторка сравнения картинок повреждён (правка 1305)')
+      expect(/e\.ctrlKey \|\| e\.metaKey/.test(pg)
+        && /toggleSelect\(f\)/.test(pg)
+        && /e\.key === 'Enter' && selectedKeys\.length === 2/.test(pg)
+        && /<PhotoCompareDialog/.test(pg),
+        'photo-gallery: A/B-сравнение картинок (Ctrl+клик + Enter) выпало из галереи (правка 1305)')
+    }
 
     /* ── правка 1298: текст на «Доске» — авторазмер по содержимому, и он не
        воюет с ручным ресайзом (падал React #185 при Enter в растянутом) ── */

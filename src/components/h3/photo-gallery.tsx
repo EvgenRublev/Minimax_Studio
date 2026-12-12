@@ -37,6 +37,7 @@ import * as React from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
 import {
+  ArrowLeftRightIcon,
   DownloadIcon,
   ImageIcon,
   InfoIcon,
@@ -48,6 +49,7 @@ import {
   StarIcon,
   Trash2Icon,
   Wand2Icon,
+  XIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import {
@@ -57,6 +59,7 @@ import {
 import { type PreviewSize, previewColumnClass } from '@/lib/preview-size'
 import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
 import { LiveGenerationCard, videoGalleryBadge, GALLERY_BADGES } from './video-gallery-grid'
+import { PhotoCompareDialog, type ComparePhoto } from './photo-compare-dialog' // (правка 1305)
 import { useGenQueue } from '@/lib/gen-queue-store' // (правка 1296)
 import { formatSeconds } from '@/lib/gen-duration-store' // (правка 1301) время на карточке — как в видеогалерее
 import { Pill } from '@/components/h3/kit/view'
@@ -151,6 +154,60 @@ export function PhotoGallery({
   const [actionsOpenIdx, setActionsOpenIdx] = React.useState<number | null>(null)
   const actionBtnRefs = React.useRef<Array<HTMLButtonElement | null>>([])
 
+  /* ── правка 1305: сравнение A/B — тот же механизм, что в видеогалерее
+     (правка 729/730): Ctrl+клик по двум карточкам, Enter/«Сравнить» открывает
+     полноэкранный диалог со шторкой, Esc снимает выбор. ── */
+  const [selectedKeys, setSelectedKeys] = React.useState<string[]>([])
+  const [compare, setCompare] = React.useState<{ a: ComparePhoto; b: ComparePhoto } | null>(null)
+
+  /** Ctrl+клик (⌘ на Mac): выбрать/снять; третий вытесняет первый (FIFO). */
+  const toggleSelect = React.useCallback((f: PhotoFile) => {
+    const key = `${f.subfolder}/${f.filename}`
+    setSelectedKeys((prev) => {
+      if (prev.includes(key)) return prev.filter((k) => k !== key)
+      if (prev.length >= 2) return [prev[1], key]
+      return [...prev, key]
+    })
+  }, [])
+
+  /** Выбранные файлы могли исчезнуть (удаление/обновление списка) — чистим. */
+  React.useEffect(() => {
+    setSelectedKeys((prev) => {
+      const next = prev.filter((k) => photos.some((f) => `${f.subfolder}/${f.filename}` === k))
+      return next.length === prev.length ? prev : next
+    })
+  }, [photos])
+
+  const toComparePhoto = (f: PhotoFile): ComparePhoto =>
+    ({ url: photoOutputUrl(f), filename: f.filename, subfolder: f.subfolder })
+
+  const openCompare = React.useCallback(() => {
+    if (selectedKeys.length !== 2) return
+    const a = photos.find((f) => `${f.subfolder}/${f.filename}` === selectedKeys[0])
+    const b = photos.find((f) => `${f.subfolder}/${f.filename}` === selectedKeys[1])
+    if (!a || !b) return
+    setCompare({ a: toComparePhoto(a), b: toComparePhoto(b) })
+  }, [selectedKeys, photos])
+
+  /* Esc — снять выделение, Enter (при двух выбранных) — сравнение. Открытый
+     диалог сравнения перехватывает клавиши сам; меню «⋮» не мешаем. */
+  React.useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (compare) return
+      const ae = document.activeElement as HTMLElement | null
+      if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable === true)) return
+      if (e.key === 'Escape' && selectedKeys.length > 0) {
+        e.preventDefault()
+        setSelectedKeys([])
+      } else if (e.key === 'Enter' && selectedKeys.length === 2) {
+        e.preventDefault()
+        openCompare()
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [compare, selectedKeys, openCompare])
+
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
       <div className="flex items-center justify-between gap-2 py-2">
@@ -180,6 +237,41 @@ export function PhotoGallery({
               {tt('Только избранные')} ({likedCount})
             </button>
           )}
+          {/* (правка 1305) сравнение A/B — подсказка и кнопки, как в видеогалерее */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            {selectedKeys.length === 0 ? (
+              <span className="hidden sm:inline text-[10px] text-muted-foreground/70 truncate">
+                {tt('Ctrl+клик по двум картинкам — сравнить')}
+              </span>
+            ) : (
+              <span className="text-[10px] text-muted-foreground truncate">
+                {selectedKeys.length === 1
+                  ? tt('Выбрано 1 из 2 — выберите ещё одно')
+                  : tt('Можно сравнить')}
+              </span>
+            )}
+            {selectedKeys.length === 2 && (
+              <button
+                type="button"
+                onClick={openCompare}
+                className="inline-flex h-7 items-center gap-1.5 rounded-[var(--r-ctl)] border border-border bg-[var(--surface-2)] px-2.5 text-xs font-semibold text-foreground transition-colors hover:bg-[var(--surface-3)]"
+                title={tt('Открыть сравнение до/после (Enter)')}
+              >
+                <ArrowLeftRightIcon className="w-3.5 h-3.5" />
+                {tt('Сравнить')}
+              </button>
+            )}
+            {selectedKeys.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedKeys([])}
+                className="p-1.5 rounded-[var(--r-ctl)] hover:bg-[var(--surface-3)] text-muted-foreground transition-colors"
+                title={tt('Сбросить выбор (Esc)')}
+              >
+                <XIcon className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
           {/* (правки 1193, 1213) Масштаб превью и «Обновить» — те же
               компоненты, что в видеогалерее (preview-size-segment.tsx). */}
           <PreviewSizeSegment value={previewSize} onChange={onPreviewSizeChange} />
@@ -200,10 +292,12 @@ export function PhotoGallery({
               как в видеогриде), сетка не прыгает. */}
           <LiveGenerationCard />
           {photos.map((f, i) => {
-            const selected = pick?.selectedKey === `${f.subfolder}/${f.filename}`
+            const key = `${f.subfolder}/${f.filename}`
+            const selected = pick?.selectedKey === key
+            const cmpSelected = selectedKeys.includes(key)
             return (
               <div
-                key={`${f.subfolder}/${f.filename}`}
+                key={key}
                 /* (правка 1297) оболочка — как у карточки видеогалереи:
                    surface-2, скругление, без рамки; картинка НЕ зумится на
                    ховере. Клик по кадру — просмотр (правка 1289); элемент не
@@ -213,9 +307,21 @@ export function PhotoGallery({
                 className={cn(
                   'group relative aspect-video rounded-lg bg-[var(--surface-2)] cursor-pointer transition-shadow',
                   selected && 'ring-2 ring-mode/75',
+                  // (правка 1305) кольцо выбранной для сравнения пары — как у видео
+                  cmpSelected && 'ring-2 ring-[var(--ring)] border-[var(--ring)]',
                 )}
                 title={onOpen ? tt('Открыть; листать стрелками ← и →') : pickMode ? tt('Выбрать этой картинкой для Refine') : undefined}
-                onClick={() => (onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined)}
+                onClick={(e) => {
+                  // (правка 1305) Ctrl/⌘+клик — выбор в пару для сравнения A/B
+                  // (тот же жест, что в видеогалерее, правка 729); обычный
+                  // клик — просмотр/выбор источника, как раньше.
+                  if (e.ctrlKey || e.metaKey) {
+                    e.preventDefault()
+                    toggleSelect(f)
+                    return
+                  }
+                  onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined
+                }}
                 // (правка 1198) картинку можно утащить в зону референсов, на Доску
                 // или в панель источника Refine
                 draggable
@@ -235,6 +341,28 @@ export function PhotoGallery({
                   // картинку резать «до головы» хуже, чем поля по краям.
                   className="w-full h-full object-contain pointer-events-none rounded-lg"
                 />
+
+                {/* (правка 1305) метка выбранного для сравнения: A — «до» (слева),
+                    B — «после» (справа); порядок кликов задаёт сторону (как у
+                    видео, правка 729). */}
+                {cmpSelected && (() => {
+                  const selIndex = selectedKeys.indexOf(key)
+                  return (
+                    <div className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none">
+                      <span
+                        className={cn(
+                          'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
+                          selIndex === 0
+                            ? 'bg-mark-a/85 text-black border-white/55'
+                            : 'bg-mark-b/85 text-black border-white/55',
+                        )}
+                        title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
+                      >
+                        {selIndex === 0 ? 'A' : 'B'}
+                      </span>
+                    </div>
+                  )
+                })()}
 
                 {/* (правка 1297) метка источника — та же таблица, что у видео:
                     результаты Refine/обрезки помечены и в галерее картинок. */}
@@ -423,6 +551,9 @@ export function PhotoGallery({
           })}
         </div>
       )}
+
+      {/* (правка 1305) полноэкранный диалог сравнения A/B (шторка) */}
+      <PhotoCompareDialog a={compare?.a ?? null} b={compare?.b ?? null} onClose={() => setCompare(null)} />
     </div>
   )
 }
