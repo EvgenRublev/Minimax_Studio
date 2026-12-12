@@ -1896,8 +1896,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const refineTpl = read('src/lib/comfy/refine-template.ts')
     expect(/class_type: 'LoadImage'/.test(refineTpl) && /class_type: 'RepeatImageBatch'/.test(refineTpl),
       'refine-template: фото-ветка потеряла загрузку картинки (LoadImage + RepeatImageBatch)')
-    expect(/\.\.\.\(photoMode \? \{\} : \{ audio: \['r_src', 2\] \}\)/.test(refineTpl),
-      'refine-template: в фото-ветке MiniMaxH3AudioOrSilent снова слушает audio из видеозагрузчика')
+    // (правка 1288) в фото-ветке тишина подключается ЯВНО (EmptyAudio →
+    // TrimAudioDuration → r_asafe.audio): на ядрах со старым патчем узла
+    // (execute(audio, fallback_seconds), audio позиционно обязателен) вариант
+    // «вход не подключён» падал в runtime, хотя валидация его пропускала.
+    expect(/'r_sil'[\s\S]{0,140}class_type: 'EmptyAudio'/.test(refineTpl)
+      && /'r_siltr'[\s\S]{0,240}class_type: 'TrimAudioDuration'/.test(refineTpl)
+      && /audio: photoMode \? \['r_siltr', 0\] : \['r_src', 2\]/.test(refineTpl),
+      'refine-template: фото-ветка снова оставляет MiniMaxH3AudioOrSilent без входа audio — на старом поколении патча ядра рефайн картинок падает (правка 1288)')
+    for (const cls of ['EmptyAudio', 'TrimAudioDuration']) {
+      expect(/class_type: '/.test(refineTpl) && refineTpl.includes(`class_type: '${cls}'`),
+        `refine-template: узел ${cls} пропал из графов (правка 1288)`)
+    }
     expect(/'45:pick'[\s\S]{0,400}class_type: 'SaveImage'/.test(refineTpl),
       'refine-template: выход фото-Refine больше не PNG (ImageFromBatch + SaveImage)')
     const refineRoute = read('src/app/api/comfy/refine/route.ts')
