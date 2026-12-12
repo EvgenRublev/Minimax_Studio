@@ -1049,6 +1049,9 @@ export function RefineView() {
             onRefresh={() => void gallery.load()}
             onDeleteFile={gallery.deleteFile}
             onToggleLike={gallery.toggleLike}
+            /* (правка 1295) видео, которое сейчас стоит источником Refine,
+               обводится кольцом цвета вкладки — как в Refine картинок */
+            sourceKey={source ? `${source.subfolder}/${source.filename}` : null}
             emptyHint="Результаты Refine появятся здесь"
           />
         </div>

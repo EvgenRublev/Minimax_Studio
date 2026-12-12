@@ -158,6 +158,10 @@ interface VideoGalleryGridProps {
   onKindFilterChange?: (kind: 'all' | 'video' | 'image') => void
   videoCount?: number
   imageCount?: number
+  /** (правка 1295) «subfolder/filename» карточки-источника текущей вкладки
+   *  (Refine): обводится кольцом цвета режима — как источник в галерее
+   *  Refine картинок (правка 1279). null/undefined — подсветки нет. */
+  sourceKey?: string | null
 }
 
 /**
@@ -375,6 +379,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   onKindFilterChange,
   videoCount,
   imageCount,
+  // (правка 1295) карточка-источник Refine — кольцо цвета режима
+  sourceKey = null,
 }: VideoGalleryGridProps) {
   const { t: tt } = useTranslation() // (правка 955)
   const generationActive = useGenQueue((s) =>
@@ -711,6 +717,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                 // на тёмном фоне читался как неон, а цвет кольца теперь из темы.
                 selectedKeys.includes(`${file.subfolder}/${file.filename}`) &&
                   'ring-2 ring-[var(--ring)] border-[var(--ring)]',
+                // (правка 1295) карточка-источник текущей вкладки (Refine) —
+                // кольцо цвета режима, тот же приём, что у источника в Refine
+                // картинок (правка 1279).
+                !!sourceKey && `${file.subfolder}/${file.filename}` === sourceKey &&
+                  'ring-2 ring-mode/75',
               )}
               onClick={(e) => {
                 // (правка 729) Ctrl/⌘+клик — выбор для сравнения, обычный клик — лайтбокс.

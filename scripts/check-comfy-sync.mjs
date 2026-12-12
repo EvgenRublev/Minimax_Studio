@@ -2018,6 +2018,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'кнопка запуска уехала в общий компонент — у вкладок разный статус')
     expect(/refImages: userRefs\.map/.test(photoRefine) && /refMods: refModsSel/.test(photoRefine),
       'photo-refine-view: свои референсы или ассеты не доезжают в задачу')
+    /* ── правка 1295: видео-Refine подсвечивает карточку-источник ──
+       В Refine картинок источник обведён кольцом цвета вкладки; видеоссыл
+       Refine обязан делать то же через общий проп VideoGalleryGrid. */
+    expect(/sourceKey = null,/.test(read('src/components/h3/video-gallery-grid.tsx'))
+      && /'ring-2 ring-mode\/75'/.test(read('src/components/h3/video-gallery-grid.tsx')),
+      'video-gallery-grid: проп sourceKey/кольцо цвета режима пропало — источник видео-Refine снова не подсвечен (правка 1295)')
+    expect(/sourceKey=\{source \?/.test(read('src/components/h3/refine-view.tsx')),
+      'refine-view: галерея не получает карточку-источник — подсветка источника видео-Refine не рисуется (правка 1295)')
     // тексты, которые зависят от типа источника, параметризованы: в панели такая
     // строка встречается ровно один раз (это дефолт видео), а вкладка картинки
     // передаёт свои
