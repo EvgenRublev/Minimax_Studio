@@ -194,7 +194,17 @@ export function PhotoGallery({
                   // кликабельна и во время прогона (источник для следующей задачи
                   // выбирают, пока считает предыдущая)
                   title={onOpen ? tt('Открыть; листать стрелками ← и →') : pickMode ? tt('Выбрать этой картинкой для Refine') : undefined}
-                  onClick={() => (onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined)}
+                  onClick={(e) => {
+                    // (правка 1291) снимаем фокус с кнопки кадра. Диалог просмотра —
+                    // портал без возврата фокуса; после стрелок/Esc в просмотрщике
+                    // Chromium считает модальность клавиатурной и зажигает
+                    // :focus-visible обводку (цвет ring) на последней открытой
+                    // карточке — выглядит как «выбранная», хотя выбор не делали.
+                    // Tab-навигация не страдает: с клавиатуры кольцо остаётся.
+                    e.currentTarget.blur()
+                    if (onOpen) onOpen(i)
+                    else if (pickMode) pick?.onPick(f)
+                  }}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img

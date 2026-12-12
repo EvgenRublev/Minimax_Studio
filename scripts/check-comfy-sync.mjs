@@ -1966,6 +1966,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'photo-gallery: карточка снова блокируется на время прогона — в «Генерации» так нельзя (правка 1289)')
     expect(/actions\.onRefine \?\? pick\?\.onPick/.test(photoGrid),
       'photo-gallery: палочка на хосте Refine перестала назначать источник (правка 1289)')
+    // (правка 1291) кадр-кнопка обязана снимать фокус по клику: после ←/→/Esc
+    // в просмотрщике Chromium otherwise рисует :focus-visible обводку на
+    // последней открытой карточке (в обоих хостах).
+    expect(/currentTarget\.blur\(\)/.test(photoGrid),
+      'photo-gallery: клик по кадру снова оставляет фокус — после просмотра на карточке залипает голубая обводка (правка 1291)')
     for (const [name, f] of [['photo-view', photoGen], ['photo-refine-view', photoRefine]]) {
       expect(/usePhotoCardActions/.test(f),
         `${name}: действия карточки картинок не идут через общий хук photo-card-actions (правка 1289)`)
