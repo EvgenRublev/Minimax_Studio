@@ -54,8 +54,8 @@ import { RefCard } from './ref-card'
 import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
 // (правка 1289) «Править» и «Добавить референсом» — общие действия карточки,
-// их рисуют и «Генерация», и «Refine» (src/lib/photo-card-actions.ts)
-import { newPhotoRefId, usePhotoCardActions } from '@/lib/photo-card-actions'
+// их рисуют и «Генерация», и «Refine» (src/components/h3/photo-card-actions.ts)
+import { newPhotoRefId, usePhotoCardActions } from './photo-card-actions'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MentionTextarea, type MentionItem } from './mention-textarea'
 import { SettingSlider } from './setting-slider'
@@ -273,7 +273,7 @@ export function PhotoView() {
   }, [])
   /* (правка 1289) «Править», «Добавить референсом в „Генерацию“» и перенос
    * картинки из галереи в зону референсов — общие действия карточки
-   * (src/lib/photo-card-actions.ts): их же рисует галерея «Refine», чтобы
+   * (src/components/h3/photo-card-actions.ts): их же рисует галерея «Refine», чтобы
    * грид одного раздела не отличался от подвкладки к подвкладке. */
   const { addPhotoAsRef, editPhoto } = usePhotoCardActions()
 

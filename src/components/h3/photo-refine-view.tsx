@@ -46,7 +46,7 @@ import { PhotoGallery, photoOutputUrl } from './photo-gallery'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MetaDialog } from './meta-dialog'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
-import { usePhotoCardActions } from '@/lib/photo-card-actions'
+import { usePhotoCardActions } from './photo-card-actions'
 import { addMediaToBoard } from '@/lib/board-send'
 import {
   PHOTO_DND_MIME,

@@ -2109,7 +2109,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         expect(new RegExp(`\\b${a}:`).test(f),
           `${name}: в галерее пропала кнопка «${a}» — наборы действий подвкладок разъехались (правка 1289)`)
     }
-    const cardActions = read('src/lib/photo-card-actions.ts')
+    const cardActions = read('src/components/h3/photo-card-actions.ts')
     expect(/\/api\/comfy\/photo-to-ref/.test(cardActions) && /h3:goto-generate/.test(cardActions),
       'photo-card-actions: общая «Править» сломана — правка и «в референсы Генерации» не поедут ни в одной подвкладке')
 
