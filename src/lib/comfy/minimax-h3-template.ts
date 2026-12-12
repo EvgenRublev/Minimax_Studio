@@ -123,8 +123,12 @@ export const PHOTO_DURATION_SECONDS = 22 / 24
  * двухпроходной «Генерации» (правка 1181).
  */
 export const DEFAULT_PHOTO_STEPS = 6
-/** Sigma-профиль второго прохода: 3 шага — как в эталонном двухпроходном видео. */
-export const DEFAULT_PHOTO_SIGMA_VARIANT = '3step'
+/**
+ * Sigma-профиль второго прохода в «Изображениях». (правка 1290) — '5step':
+ * на статичном кадре 3 шага (как в эталонном видео) недотягивают микродетали,
+ * а шаг на 22-кадровом графе дёшев. Видео по умолчанию остаётся на '3step'.
+ */
+export const DEFAULT_PHOTO_SIGMA_VARIANT = '5step'
 /** Подпапка вывода картинок в ComfyUI `output/` (галерея фильтрует по ней). */
 export const PHOTO_OUTPUT_SUBFOLDER = 'photos'
 /**

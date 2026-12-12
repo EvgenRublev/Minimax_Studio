@@ -15,7 +15,6 @@
  * настройки другого.
  */
 import { create } from 'zustand'
-import { REFINE_PASS2_SIGMA, REFINE_PASS2_STEPS } from '@/lib/comfy/refine-sigmas'
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora'
 // (правка 1281) свои референсы — та же форма, что у видео-Refine (общая панель)
 import type { RefineUserRef } from '@/lib/refine-target-store'
@@ -48,10 +47,19 @@ export interface PhotoRefineParams {
   targetMp: number
 }
 
+/**
+ * (правка 1290) Заводской профиль фото-Refine — как у второго прохода
+ * «Генерации картинок»: 5 шагов, σ_start 0.9231 (лестница SIGMA_LADDERS[5]).
+ * Видеовский дефолт (REFINE_PASS2_STEPS=3 / 0.9035) не трогается — он живёт в
+ * refine-target-store и подходит динамичным клипам.
+ */
+const PHOTO_REFINE_DEFAULT_STEPS = '5' as PhotoRefineParams['steps']
+const PHOTO_REFINE_DEFAULT_SIGMA = 0.9231
+
 const DEFAULT_PARAMS: PhotoRefineParams = {
   target: 'same', // (правка 413) без апскейла, пока его не выбрали явно
-  steps: String(REFINE_PASS2_STEPS) as PhotoRefineParams['steps'],
-  strength: REFINE_PASS2_SIGMA,
+  steps: PHOTO_REFINE_DEFAULT_STEPS, // (правка 1290) 5 шагов, не видеошные 3
+  strength: PHOTO_REFINE_DEFAULT_SIGMA, // σ_start лестницы под эти 5 шагов
   detail: REFINER_LORA_STRENGTH_DEFAULT,
   refDetail: 'match', // (правка 1117)
   targetMp: 2.0,

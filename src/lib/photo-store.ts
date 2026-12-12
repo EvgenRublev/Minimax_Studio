@@ -121,11 +121,14 @@ interface PhotoState extends PhotoSettings {
   setPreset: (cat: PresetCategory, id: string) => void
 }
 
-// Дефолты совпадают с эталонным двухпроходным видео: 6 шагов pass 1 и
-// sigma-профиль «3step» (3 шага pass 2).
+// Дефолты совпадают с эталонным двухпроходным видео: 6 шагов pass 1.
+// (правка 1290) sigma-профиль pass 2 для картинок — '5step' (5 шагов), а не
+// прежние видеошные 3: на статичном кадре 3 шага заметно недотягивают
+// микродетали, а лишний шаг короткого 22-кадрового графа почти не дорог.
 export const PHOTO_DEFAULT_FIRST_STEPS = 6
 export const PHOTO_MAX_REFS = 9
 export const PHOTO_SIGMA_VARIANTS = ['3step', '4step', '5step', '6step', '7step'] as const
+export const PHOTO_DEFAULT_SIGMA_VARIANT = '5step'
 /**
  * (правка 1209) Заводской размер канвы pass 1. Было 0.2 Мп: на картинках он не
  * работал (ползунок был «потолком» и канву выбирал поиск по пропорции), но и
@@ -144,7 +147,7 @@ export const usePhotoStore = create<PhotoState>()(
       freeResolution: false,
       finalResolution: 0,
       firstSteps: PHOTO_DEFAULT_FIRST_STEPS,
-      sigmaVariant: '3step',
+      sigmaVariant: PHOTO_DEFAULT_SIGMA_VARIANT,
       lowResMP: PHOTO_DEFAULT_LOW_RES_MP,
       refinerDetail: 0,
       seed: -1,
@@ -166,7 +169,7 @@ export const usePhotoStore = create<PhotoState>()(
       setFinalResolution: (finalResolution) => set({ finalResolution }),
       setFirstSteps: (firstSteps) => set({ firstSteps: Math.max(4, Math.min(30, Math.round(firstSteps))) }),
       setSigmaVariant: (sigmaVariant) => set({
-        sigmaVariant: (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(sigmaVariant) ? sigmaVariant : '3step',
+        sigmaVariant: (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(sigmaVariant) ? sigmaVariant : PHOTO_DEFAULT_SIGMA_VARIANT,
       }),
       setLowResMP: (lowResMP) => set({ lowResMP: Math.max(0.1, Math.min(2, Math.round(lowResMP * 100) / 100)) }),
       setRefinerDetail: (refinerDetail) => set({ refinerDetail: Math.max(0, Math.min(2, refinerDetail)) }),
@@ -216,7 +219,12 @@ export const usePhotoStore = create<PhotoState>()(
       // v7 (правка 1273): пресеты-добавки к промпту (presetStyle/presetGrade/
       // presetFilm/presetCamera). У старых персистов их нет — 'none', то есть
       // поведение не меняется: ничего не добавляется.
-      version: 7,
+      // v8 (правка 1290): заводской sigma-профиль pass 2 — '5step' вместо
+      // '3step'. В персистах до v7 нельзя отличить «человек сам выбрал 3 шага
+      // (быстрее)» от старого заводского значения, поэтому у старых персистов
+      // профиль один раз ставится в новый дефолт; начиная с v8 выбор
+      // сохраняется как есть.
+      version: 8,
       partialize: (s) => ({
         prompt: s.prompt,
         mode: s.mode,
@@ -261,10 +269,15 @@ export const usePhotoStore = create<PhotoState>()(
           ...raw,
           mode: raw.mode === 't2v' ? 't2v' : 'ref',
           firstSteps: Number.isFinite(legacy) ? Math.max(4, Math.min(30, Math.round(legacy))) : PHOTO_DEFAULT_FIRST_STEPS,
-          sigmaVariant: typeof raw.sigmaVariant === 'string'
-            && (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(raw.sigmaVariant)
-            ? raw.sigmaVariant
-            : '3step',
+          // (правка 1290) старые персисты (v < 8) с «3step» — это мог быть и
+          // осознанный выбор, и старый заводской дефолт: отличить нельзя,
+          // поэтому ставим новый дефолт. v8+ — выбор человека не трогаем.
+          sigmaVariant: version < 8 && raw.sigmaVariant === '3step'
+            ? PHOTO_DEFAULT_SIGMA_VARIANT
+            : typeof raw.sigmaVariant === 'string'
+              && (PHOTO_SIGMA_VARIANTS as readonly string[]).includes(raw.sigmaVariant)
+              ? raw.sigmaVariant
+              : PHOTO_DEFAULT_SIGMA_VARIANT,
           // (правка 1209) v4 и ниже держали 0.2 — поднимаем к заводским 0.6.
           lowResMP: Math.max(
             version < 5 ? PHOTO_DEFAULT_LOW_RES_MP : 0.1,

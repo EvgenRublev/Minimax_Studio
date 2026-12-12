@@ -529,9 +529,30 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   // (правка 1181) «Драфт» разрешён как ЯВНЫЙ выбор пользователя — но дефолт
   // обязан оставаться 'full', иначе картин по умолчанию снова даст мыло.
   expect(/pipeline: p\.pipeline === 'draft' \? 'draft' : 'full'/.test(tpl)
-    && /DEFAULT_PHOTO_SIGMA_VARIANT = '3step'/.test(tpl)
+    && /DEFAULT_PHOTO_SIGMA_VARIANT = '5step'/.test(tpl)
     && /DEFAULT_PHOTO_STEPS = \d+/.test(tpl),
-    'photo: цепочка двухпроходная (в «Изображениях» draft не выбирается — правка 1190)')
+    'photo: цепочка двухпроходная (в «Изображениях» draft не выбирается — правка 1190); sigma-профиль pass 2 — 5step (правка 1290)')
+  // (правка 1290) заводской второй проход картинок — 5 шагов, не видеошные 3.
+  // Клиент (photo-store v8) и сервер (DEFAULT_PHOTO_SIGMA_VARIANT) обязаны
+  // стартовать одинаково, иначе сайдкар и UI разъедутся.
+  {
+    const pStore1290 = read('src/lib/photo-store.ts')
+    expect(/export const PHOTO_DEFAULT_SIGMA_VARIANT = '5step'/.test(pStore1290)
+      && /sigmaVariant: PHOTO_DEFAULT_SIGMA_VARIANT,/.test(pStore1290),
+      'photo-store: заводской sigma-профиль pass 2 снова не «5step» (правка 1290)')
+    expect(/version < 8 && raw\.sigmaVariant === '3step'/.test(pStore1290),
+      'photo-store: старый персист с «3step» больше не подтягивается к новому дефолту в migrate (правка 1290)')
+    const prStore = read('src/lib/photo-refine-store.ts')
+    expect(/const PHOTO_REFINE_DEFAULT_STEPS = '5'/.test(prStore)
+      && /steps: PHOTO_REFINE_DEFAULT_STEPS/.test(prStore)
+      && /strength: PHOTO_REFINE_DEFAULT_SIGMA/.test(prStore)
+      && /PHOTO_REFINE_DEFAULT_SIGMA = 0\.9231/.test(prStore),
+      'photo-refine-store: Refine картинок снова стартует с видеошних 3 шагов (правка 1290)')
+    // видеоссыл дефолт не поехал
+    const rStore = read('src/lib/refine-target-store.ts')
+    expect(/steps: String\(REFINE_PASS2_STEPS\)/.test(rStore) && /strength: REFINE_PASS2_SIGMA,/.test(rStore),
+      'refine-target-store: дефолт видео-Refine (3 шага / 0.9035) затронут правкой 1290 — так нельзя')
+  }
   // (правка 1190) В «Изображениях» больше НЕТ однопроходного («Драфт») режима и
   // НЕТ референсов/ассетов в режиме «Текст» — и в UI, и на сервере, и в хуке.
   {
@@ -543,7 +564,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /pipeline: 'full'/.test(photoView),
       'photo: переключателя «Драфт/Полное» нет, запрос всегда двухпроходный')
     expect(!/pipeline: s\.pipeline/.test(pStore) && !/setPipeline/.test(pStore)
-      && /version: 7/.test(pStore) && /delete raw\.pipeline/.test(pStore),
+      && /version: 8/.test(pStore) && /delete raw\.pipeline/.test(pStore),
       'photo-store: поле pipeline удалено из стора, персист (v4 → v5) его выбрасывает')
     expect(/body\.pipeline = 'full'/.test(route)
       && /body\.mode !== 'ref'/.test(route) && /body\.refImages = \[\]/.test(route)
@@ -1447,7 +1468,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // «дорисовывает» сеткой. Старые персисты v4 и ниже поднимаются в migrate.
     expect(/export const PHOTO_DEFAULT_LOW_RES_MP = 0\.6/.test(read('src/lib/photo-store.ts'))
       && /lowResMP: PHOTO_DEFAULT_LOW_RES_MP,/.test(read('src/lib/photo-store.ts'))
-      && /version: 7,/.test(read('src/lib/photo-store.ts'))
+      && /version: 8,/.test(read('src/lib/photo-store.ts'))
       && /version < 5 \? PHOTO_DEFAULT_LOW_RES_MP/.test(read('src/lib/photo-store.ts')),
       'photo: заводская канва pass 1 = 0.6 Мп, старый персист 0.2 поднимается в migrate')
     // (правка 1186) Клип картинки: 22 кадра — легальная ступень сетки 17n+5, и
