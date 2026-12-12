@@ -1993,6 +1993,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/\{formatSeconds\(f\.generationTime\)\}/.test(photoGrid)
       && !/\{f\.generationTime\}\{tt\('с'\)\}/.test(photoGrid),
       'photo-gallery: карточка картинок снова показывает время голыми секундами (правка 1301)')
+    /* ── правка 1302: строка статуса «Доски» (элементы/зум/горячие клавиши)
+       — НАД холстом, а не под ним (иначе резала нижний край карточек) ── */
+    {
+      const bView = read('src/components/h3/board-view.tsx')
+      const css = read('src/app/globals.css')
+      expect(bView.indexOf('board-status') < bView.indexOf('<BoardCanvas'),
+        'board-view: строка статуса доски снова внизу, под холстом (правка 1302)')
+      expect(/\.board-status \{[^}]*border-bottom/.test(css),
+        'globals.css: у переехавшей наверх строки статуса доски разделитель снова сверху (правка 1302)')
+    }
 
     /* ── правка 1298: текст на «Доске» — авторазмер по содержимому, и он не
        воюет с ручным ресайзом (падал React #185 при Enter в растянутом) ── */

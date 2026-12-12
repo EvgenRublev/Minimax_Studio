@@ -112,16 +112,9 @@ export function BoardView() {
           sub={tt('Раскладка готовых работ: картинки, видео, заметки и связывающие стрелки')}
         />
 
-        <div className="flex-1 flex min-h-0">
-          {/* обёртка канваса — relative: плавающий тулбар центрируется над самим
-              холстом, а не над холстом вместе с рейкой источников */}
-          <div className="relative flex-1 min-w-0 min-h-0 flex">
-            <BoardCanvas onDropMedia={(media, at) => addMedia(media, at)} onDropFiles={(files, at) => void addFiles(files, at)} />
-            <BoardToolbar onPickFiles={pickFiles} itemCount={Object.keys(items).length} />
-          </div>
-          <BoardRail onAdd={(media) => addMedia(media)} onPickFiles={pickFiles} />
-        </div>
-
+        {/* (правка 1302) строка информации о доске (элементы/зум/горячие
+           клавиши) перенесена ВВЕРХ: внизу она перекрывала нижний край
+           холста и обрезки карточек, а читать её нужно до начала работы. */}
         <div className="board-status">
           <span className="ui-num">
             {tt('Элементов')}: {Object.keys(items).length}
@@ -135,6 +128,16 @@ export function BoardView() {
           <span className="min-w-0 flex-1 truncate opacity-70">
             {tt('колесо — зум к курсору · Shift + колесо — пан по горизонтали · средняя кнопка, Alt или пробел — пан, где бы курсор ни был · двойной клик по пустому месту — заметка · двойной клик по надписи или заметке — правка текста · Delete — убрать выделенное · Ctrl+C/X/V — копировать/вырезать/вставить · Ctrl при переносе — привязка по краям, центрам и равным отступам · G — точки фона')}
           </span>
+        </div>
+
+        <div className="flex-1 flex min-h-0">
+          {/* обёртка канваса — relative: плавающий тулбар центрируется над самим
+              холстом, а не над холстом вместе с рейкой источников */}
+          <div className="relative flex-1 min-w-0 min-h-0 flex">
+            <BoardCanvas onDropMedia={(media, at) => addMedia(media, at)} onDropFiles={(files, at) => void addFiles(files, at)} />
+            <BoardToolbar onPickFiles={pickFiles} itemCount={Object.keys(items).length} />
+          </div>
+          <BoardRail onAdd={(media) => addMedia(media)} onPickFiles={pickFiles} />
         </div>
       </div>
 

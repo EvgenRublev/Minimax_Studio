@@ -1500,12 +1500,14 @@ input[type="checkbox"]:disabled {
 .board-tool--danger:hover { color: var(--destructive); }
 
 /* ── строка состояния под канвасом ── */
+/* (правка 1302) строка статуса «Доски» переехала над холст — разделитель
+   теперь снизу (border-top был, когда строка жила внизу) */
 .board-status {
   display: flex;
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
-  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
   font-size: 11px;
   color: var(--muted-foreground);
   background: var(--surface-1);
