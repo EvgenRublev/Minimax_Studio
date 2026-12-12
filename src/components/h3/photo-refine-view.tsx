@@ -473,11 +473,16 @@ export function PhotoRefineView() {
         />
       </section>
 
-      <MetaDialog
-        filePath={metaPhoto ? photoPath(metaPhoto) : ''}
-        filename={metaPhoto?.filename ?? ''}
-        onClose={() => setMetaPhoto(null)}
-      />
+      {/* (правка 1286) Монтируем только с выбранной картинкой: иначе на входе
+          во вкладку диалог открывался с filePath='' и /api/comfy/meta отвечал
+          400 «path is required» — карточка ошибки сразу при заходе в Refine. */}
+      {metaPhoto && (
+        <MetaDialog
+          filePath={photoPath(metaPhoto)}
+          filename={metaPhoto.filename}
+          onClose={() => setMetaPhoto(null)}
+        />
+      )}
 
       {/* «Исправить промпт» — тот же диалог, что в видео-Refine: задание уходит
           в чат вкладки «Изображения», ответ вставляется обратно в поле. */}

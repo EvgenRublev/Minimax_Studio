@@ -504,8 +504,16 @@ export function RefineView() {
     setLastError(null)
   }, [])
 
-  const srcThumb = (f: VideoGalleryFile) =>
-    f.url.includes('?') ? `${f.url}&width=320` : `${f.url}?width=320`
+  /**
+   * (правка 1287) null-safe: этот же блок рендерится и БЕЗ выбранного видео
+   * (поля показываются пустыми), а прежний poster при `source === null`
+   * проваливался в else и звал srcThumb с non-null-кастом аргумента — каст
+   * обманывал только TypeScript, в ран-time `f.url` на null крал рендер всей
+   * вкладки. Фикс тот же, что юзер чинил локально (его правку затёрло
+   * автообновление).
+   */
+  const srcThumb = (f?: VideoGalleryFile | null) =>
+    f?.url ? (f.url.includes('?') ? `${f.url}&width=320` : `${f.url}?width=320`) : undefined
 
   return (
     <div className="flex h-full w-full min-w-0" style={colorVar(MODE_COLOR.refine)}>
@@ -567,7 +575,7 @@ export function RefineView() {
               >
                 <video
                   src={source?.url}
-                  poster={source && source.url.startsWith("blob:") ? undefined : srcThumb(source!)}
+                  poster={source && !source.url.startsWith("blob:") ? srcThumb(source) : undefined}
                   preload="metadata"
                   muted
                   playsInline

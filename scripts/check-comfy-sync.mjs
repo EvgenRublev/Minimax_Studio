@@ -2216,6 +2216,27 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'refine-template: окно «Частями» не ограничено потолком ноды (3592)')
   }
 
+  /* ── (правки 1286, 1287) Вкладки Refine: падение при пустом состоянии ──
+     Юзер на 7.4.4: Refine «упало». cause: refine-view рендерит блок источника
+     и БЕЗ выбранного видео (поля `source?.`), а poster вызывал
+     `srcThumb(source!)` — nullsafe-каст обманывал, f.url на null крал рендер.
+     Второй баг той же вкладки: photo-refine-view монтировал <MetaDialog>
+     безусловно, и при входе диалог уходил в /api/comfy/meta?path= пустой
+     строкой — карточка «path is required» сразу при заходе.
+     Проверки — текстом по исходникам (оба бага чисто JSX). */
+  {
+    const rv = read('src/components/h3/refine-view.tsx')
+    expect(/const srcThumb = \(f\?: VideoGalleryFile \| null\)/.test(rv),
+      'refine-view: srcThumb снова не null-safe — рефайн упадёт без выбранного видео (правка 1287)')
+    expect(!/srcThumb\(source!\)/.test(rv),
+      'refine-view: poster снова зовёт srcThumb(source!) — каст не защищает null (правка 1287)')
+    expect(/poster=\{source && !source\.url\.startsWith\("blob:"\) \? srcThumb\(source\)/.test(rv),
+      'refine-view: poster не проверяет источник перед построением превью (правка 1287)')
+    const prv = read('src/components/h3/photo-refine-view.tsx')
+    expect(/\{metaPhoto && \(/.test(prv) && /<MetaDialog/.test(prv),
+      'photo-refine-view: MetaDialog снова монтируется безусловно — при входе в Refine картинок полезет «path is required» (правка 1286)')
+  }
+
   /* (правка 1221) Вкладка «Доска»: математика окна, culling, привязанные
    * стрелки, приём трёх источников контента и жизнь в теме студии. Доска —
    * чистая геометрия + стор без ComfyUI, поэтому её проверки считаются здесь,
