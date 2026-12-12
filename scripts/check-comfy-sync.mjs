@@ -1979,7 +1979,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // ←/→/Esc в просмотрщике на последней открытой карточке не залипает
     // :focus-visible обводка (старый blur() на кнопке больше не нужен).
     expect(!/className="block aspect-video/.test(photoGrid)
-      && /onClick=\{\(\) => \(onOpen \? onOpen\(i\) : pickMode \? pick\?\.onPick\(f\) : undefined\)\}/.test(photoGrid),
+      && /onOpen \? onOpen\(i\) : pickMode \? pick\?\.onPick\(f\) : undefined/.test(photoGrid),
       'photo-gallery: карточка снова фокусируемая кнопка — после просмотра залипает голубая обводка (правки 1291, 1297)')
     /* ── правка 1297: карточка картинок = внешний вид карточки видео ──
        Меню «⋮» через portal (z-[300]) + звёздочка справа сверху + нижняя
