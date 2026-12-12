@@ -58,6 +58,7 @@ import { type PreviewSize, previewColumnClass } from '@/lib/preview-size'
 import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
 import { LiveGenerationCard, videoGalleryBadge, GALLERY_BADGES } from './video-gallery-grid'
 import { useGenQueue } from '@/lib/gen-queue-store' // (правка 1296)
+import { formatSeconds } from '@/lib/gen-duration-store' // (правка 1301) время на карточке — как в видеогалерее
 import { Pill } from '@/components/h3/kit/view'
 import { MODE_COLOR } from '@/lib/mode-colors'
 
@@ -412,7 +413,7 @@ export function PhotoGallery({
                         className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5 backdrop-blur-sm"
                         title={tt('Время генерации (из метаданных)')}
                       >
-                        {f.generationTime}{tt('с')}
+                        {formatSeconds(f.generationTime)}
                       </span>
                     )}
                   </div>
