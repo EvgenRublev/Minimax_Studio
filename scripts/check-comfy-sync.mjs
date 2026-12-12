@@ -720,10 +720,13 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const pView = read('src/components/h3/photo-view.tsx') + read('src/components/h3/photo-gallery.tsx')
     // (правка 1228) карточка картинки — кадр 16:9, как превью в видеогалерее:
     // одна сетка на обе галереи, ряды одной высоты, пропорции файлов в
-    // раскладке не участвуют (картинка в кадре обрезается object-cover)
-    expect(/className="block aspect-video w-full overflow-hidden"/.test(pView)
-      && /className="block h-full w-full object-cover/.test(pView),
-      'photo: карточка картинки — кадр 16:9, как превью в видеогалерее')
+    // раскладке не участвуют.
+    // (правка 1297) оболочка карточки — как у видеокарточки (surface-2, без
+    // рамки, без hover-зума), картинка object-contain (как картинки в «Галерее»,
+    // правка 1258): портретную не режет «до головы».
+    expect(/'group relative aspect-video rounded-lg bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(pView)
+      && /className="w-full h-full object-contain pointer-events-none rounded-lg"/.test(pView),
+      'photo: карточка картинки больше не в оболочке видеогалереи (16:9, contain — правка 1297)')
     expect(!/aspect-square w-full object-cover/.test(pView),
       'photo: карточка картинки больше не обрезается квадратом (полоска рефов осталась квадратной)')
     const grid = read('src/components/h3/video-gallery-grid.tsx')
@@ -794,10 +797,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       .map((s) => { const k = photoView.indexOf(s); return k < 0 ? Infinity : k }))
     expect(liveAt >= 0 && cardsAt < Infinity && liveAt < cardsAt,
       'photo: живая карточка — первая ячейка сетки, готовые карточки не сдвигает')
-    // карточка 16:9 с обрезкой: ряды одинаковой высоты без вычислений (как видео)
-    expect(/className="block aspect-video w-full overflow-hidden"/.test(photoView)
-      && /className="block h-full w-full object-cover/.test(photoView),
-      'photo: карточка картинки — кадр 16:9 с object-cover, как превью видеогалереи')
+    // карточка 16:9 без пересчётов: ряды одинаковой высоты (как видео);
+    // (правка 1297) оболочка и вписывание — как у видеокарточки
+    expect(/'group relative aspect-video rounded-lg bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(photoView)
+      && /className="w-full h-full object-contain pointer-events-none rounded-lg"/.test(photoView),
+      'photo: карточка картинки — оболочка видеогалереи 16:9 + contain (правка 1297)')
     // пересчётов больше нет: ни ResizeObserver, ни замера ширины, ни inline-пропорций
     expect(!/new ResizeObserver/.test(photoView) && !/clientWidth/.test(photoView)
       && !/aspectRatio:/.test(photoView) && !/gridTemplateColumns/.test(photoView)
@@ -1948,7 +1952,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         `${name}: галерея картинок не берёт общий компонент photo-gallery`)
     expect(!/grid-cols-\[repeat\(auto-fill/.test(photoGen) && !/grid-cols-\[repeat\(auto-fill/.test(photoRefine),
       'в подвкладках «Изображений» появился собственный грид карточек — дизайн галереи должен быть один')
-    expect(!/figcaption/.test(photoGen) && !/figcaption/.test(photoRefine) && /figcaption/.test(photoGrid),
+    expect(!/figcaption/.test(photoGen) && !/figcaption/.test(photoRefine) && /data-photo-actions-menu/.test(photoGrid),
       'разметка карточки картинки уехала из photo-gallery обратно во вкладку')
     expect(/PHOTO_DND_MIME/.test(read('src/lib/photo-store.ts')),
       "photo-store: MIME переноса картинки пропал — 'Доска' и зона референсов перестанут принимать drop")
@@ -1971,11 +1975,19 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'photo-gallery: карточка снова блокируется на время прогона — в «Генерации» так нельзя (правка 1289)')
     expect(/actions\.onRefine \?\? pick\?\.onPick/.test(photoGrid),
       'photo-gallery: палочка на хосте Refine перестала назначать источник (правка 1289)')
-    // (правка 1291) кадр-кнопка обязана снимать фокус по клику: после ←/→/Esc
-    // в просмотрщике Chromium otherwise рисует :focus-visible обводку на
-    // последней открытой карточке (в обоих хостах).
-    expect(/currentTarget\.blur\(\)/.test(photoGrid),
-      'photo-gallery: клик по кадру снова оставляет фокус — после просмотра на карточке залипает голубая обводка (правка 1291)')
+    // (правки 1291, 1297) кадр — div, а не <button> (как в видеогриде): после
+    // ←/→/Esc в просмотрщике на последней открытой карточке не залипает
+    // :focus-visible обводка (старый blur() на кнопке больше не нужен).
+    expect(!/className="block aspect-video/.test(photoGrid)
+      && /onClick=\{\(\) => \(onOpen \? onOpen\(i\) : pickMode \? pick\?\.onPick\(f\) : undefined\)\}/.test(photoGrid),
+      'photo-gallery: карточка снова фокусируемая кнопка — после просмотра залипает голубая обводка (правки 1291, 1297)')
+    /* ── правка 1297: карточка картинок = внешний вид карточки видео ──
+       Меню «⋮» через portal (z-[300]) + звёздочка справа сверху + нижняя
+       полоска без градиента + метка источника общей таблицей. */
+    expect(/createPortal/.test(photoGrid) && /data-photo-actions-menu/.test(photoGrid) && /z-\[300\]/.test(photoGrid),
+      'photo-gallery: у карточки картинок пропало меню «⋮» в стиле видеогалереи (правка 1297)')
+    expect(/videoGalleryBadge/.test(photoGrid),
+      'photo-gallery: карточка картинки потеряла метку источника (общая таблица с видео, правка 1297)')
 
     /* ── правка 1292: «Доска» не мыльнее галереи ──
        Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью

@@ -81,7 +81,9 @@ import { useTranslation } from 'react-i18next' // (правка 955)
    «Face Refine»/«Montage» на карточке спорили с цветом той же вкладки в
    сайдбаре. Форма и типографика — общие (`.ui-pill`). DLSS 5, Edited и
    Draft — не вкладки, поэтому цвет у них назван явно. */
-const GALLERY_BADGES: Record<string, {
+/* (правка 1297) экспорт: карточки галереи картинок рисуют те же метки
+   источника, что видеогалерея (общая таблица). */
+export const GALLERY_BADGES: Record<string, {
   label: string
   icon: ComponentType<{ className?: string }>
   color: string
