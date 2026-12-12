@@ -13,10 +13,14 @@
  *
  * Единственное поведение, которое различается:
  *  • «Генерация» — клик по кадру открывает просмотр (host рисует RefViewerDialog),
- *  • «Refine» — клик по кадру ВЫБИРАЕТ источник (`pick`), выбранная карточка
- *    помечена контуром цвета режима.
- * Действий, которых в данном хосте нет (например «Править» в Refine), просто
- * не рисуется: обработчик передаётся опционально.
+ *  • «Refine» — выбранная картинка-источник помечена контуром цвета режима, а
+ *    назначает её кнопка-волшебная палочка на карточке (`pick.onPick`).
+ * (правка 1289) Клик по кадру ОТКРЫВАЕТ ПРОСМОТР в обеих подвкладках, если хост
+ * даёт `onOpen`: раньше в Refine клик «выбирал источник», и галерея ощущалась
+ * чужой. Кнопки на карточке тоже совпали: «Править», «Повторить» и «В
+ * референсы „Генерации“» теперь есть и там (общий хук photo-card-actions).
+ * Действий, которых в данном хосте нет, просто не рисуется: обработчик
+ * передаётся опционально.
  */
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
@@ -59,7 +63,8 @@ export interface PhotoGalleryActions {
   onBoard?: (f: PhotoFile) => void
   /** «Скачать» — ссылка на файл, отдельного обработчика нет. */
   onEdit?: (f: PhotoFile) => void
-  /** «Улучшить (Refine)» — кнопка есть только там, где выбор источника не нужен. */
+  /** «Улучшить (Refine)» — на хосте Refine вместо неё та же палочка берёт
+   *  картинку источником через `pick.onPick` (правка 1289). */
   onRefine?: (f: PhotoFile) => void
   /** «Добавить референсом в „Генерацию“». */
   onAddRef?: (f: PhotoFile) => void
@@ -82,9 +87,11 @@ export interface PhotoGalleryProps {
   loading?: boolean
   /** Идёт прогон: первой ячейкой вставляется живая карточка (правка 1221). */
   busy?: boolean
-  /** Клик по кадру открывает просмотр (индекс в `photos`). */
+  /** Клик по кадру открывает просмотр (индекс в `photos`). (правка 1289)
+   *  Есть в обеих подвкладках — поведение карточки одинаковое. */
   onOpen?: (index: number) => void
-  /** Клик по кадру = выбор источника (Refine); выбранная карточка в контуре. */
+  /** Только для «Refine»: выбранная картинка-источник в контуре, а назначает
+   *  её кнопка-палочка на карточке (клик по кадру — просмотр). */
   pick?: {
     selectedKey: string | null
     onPick: (f: PhotoFile) => void
@@ -114,7 +121,6 @@ export function PhotoGallery({
 }: PhotoGalleryProps) {
   const { t: tt } = useTranslation()
   const pickMode = !!pick
-  const disabled = busy === true
 
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
@@ -182,10 +188,13 @@ export function PhotoGallery({
               >
                 <button
                   type="button"
-                  disabled={pickMode && disabled}
                   className="block aspect-video w-full overflow-hidden"
-                  title={pickMode ? tt('Выбрать этой картинкой для Refine') : tt('Открыть; листать стрелками ← и →')}
-                  onClick={() => (pickMode ? pick?.onPick(f) : onOpen?.(i))}
+                  // (правка 1289) клик = просмотр, как в «Генерации» и видеогалерее;
+                  // выбор источника Refine — кнопкой-палочкой на карточке, карточка
+                  // кликабельна и во время прогона (источник для следующей задачи
+                  // выбирают, пока считает предыдущая)
+                  title={onOpen ? tt('Открыть; листать стрелками ← и →') : pickMode ? tt('Выбрать этой картинкой для Refine') : undefined}
+                  onClick={() => (onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined)}
                 >
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -274,12 +283,13 @@ export function PhotoGallery({
                       </button>
                     )}
                     {/* (правка 1278) «Улучшить (Refine)» — картинка уходит в
-                        подвкладку «Изображения → Refine». */}
-                    {actions.onRefine && (
+                        подвкладку «Изображения → Refine». (правка 1289) на хосте
+                        Refine та же кнопка назначает источник (pick.onPick). */}
+                    {(actions.onRefine || pick) && (
                       <button
                         type="button"
-                        title={tt('Улучшить эту картинку (Refine)')}
-                        onClick={() => actions.onRefine?.(f)}
+                        title={pickMode ? tt('Сделать эту картинку источником Refine') : tt('Улучшить эту картинку (Refine)')}
+                        onClick={() => (actions.onRefine ?? pick?.onPick)?.(f)}
                         className="rounded p-1 text-muted-foreground hover:text-mode"
                       >
                         <Wand2Icon className="h-3.5 w-3.5" />

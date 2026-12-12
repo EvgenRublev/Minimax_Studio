@@ -14,6 +14,15 @@
  * рисует общий `RefineSettings`, который использует и «Видео → Refine». Разница
  * только в том, чего у картинки нет: режим «Целый/Частями», тайлы Tessera,
  * латентный lossless-путь и опции звука (это children видеовкладки).
+ *
+ * (правка 1289) Галерея — ОДИНАКОВАЯ с «Генерацией картинок» до кнопок: клик по
+ * карточке открывает просмотр с листанием (RefViewerDialog), на карточке те же
+ * действия («Править», «Повторить», «В референсы „Генерации“» — общий хук
+ * `usePhotoCardActions`), а во время прогона первой ячейкой вставляется живая
+ * карточка предпросмотра. Раньше клик здесь «выбирал источник» (карточка
+ * ощущалась чужой), действий не было, а живой карточки не видно: хост не
+ * передавал `busy`. Источник назначается кнопкой-палочкой на карточке или
+ * перетаскиванием в поле «Источник» — как в видео-Refine.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -34,7 +43,10 @@ import { MODE_COLOR } from '@/lib/mode-colors'
 import { uploadInputFile } from '@/lib/upload'
 import { comfyInputUrl } from '@/lib/crop'
 import { PhotoGallery, photoOutputUrl } from './photo-gallery'
+import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MetaDialog } from './meta-dialog'
+import { restoreFromMeta } from '@/lib/restore-from-meta'
+import { usePhotoCardActions } from '@/lib/photo-card-actions'
 import { addMediaToBoard } from '@/lib/board-send'
 import {
   PHOTO_DND_MIME,
@@ -43,7 +55,7 @@ import {
   usePhotoStore,
   type PhotoFile,
 } from '@/lib/photo-store'
-import { usePhotoRefine, sendPhotoToRefine } from '@/lib/photo-refine-store'
+import { usePhotoRefine } from '@/lib/photo-refine-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { filterBySelectedFolder } from '@/lib/gallery-folder-filter'
 import { type PreviewSize, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
@@ -233,6 +245,43 @@ export function PhotoRefineView() {
     revokeSource()
     setSource({ filename: f.filename, subfolder: f.subfolder || '', url: photoOutputUrl(f) })
   }, [revokeSource, setSource])
+
+  /* (правка 1289) «Править» и «Добавить референсом в „Генерацию“» — общие
+   * действия карточки; delete — с тостом, как в «Генерации». */
+  const { editPhoto } = usePhotoCardActions()
+  const deletePhoto = useCallback(async (f: PhotoFile) => {
+    try {
+      await removePhoto(f)
+      toast.success(tt('Удалено'))
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : tt('Не удалось удалить'))
+    }
+  }, [removePhoto, tt])
+
+  /* (правка 1289) Просмотр карточки — тот же RefViewerDialog, что в
+   * «Генерации картинок»: клик по кадру открывает, ←/→ листают по видимому
+   * списку. Поведение галерей двух подвкладок обязано совпадать. */
+  const [viewer, setViewer] = useState<{ data: RefViewerData; photoIndex?: number } | null>(null)
+  const photoViewerData = useCallback((f: PhotoFile): RefViewerData => ({
+    kind: 'image',
+    name: f.filename,
+    path: f.filename,
+    url: photoOutputUrl(f),
+    downloadUrl: photoOutputUrl(f),
+  }), [])
+  const openPhoto = useCallback((i: number) => {
+    const f = visiblePhotos[i]
+    if (!f) return
+    setViewer({ data: photoViewerData(f), photoIndex: i })
+  }, [visiblePhotos, photoViewerData])
+  const stepPhoto = useCallback((delta: number) => {
+    setViewer((v) => {
+      if (v?.photoIndex == null || visiblePhotos.length < 2) return v
+      const n = visiblePhotos.length
+      const i = (((v.photoIndex + delta) % n) + n) % n
+      return { ...v, photoIndex: i, data: photoViewerData(visiblePhotos[i]) }
+    })
+  }, [visiblePhotos, photoViewerData])
 
   // ── очередь задач (общая с видео-Refine, метка «Refine фото:») ──
   const queueItems = useGenQueue((s) => s.items)
@@ -453,15 +502,22 @@ export function PhotoRefineView() {
           onPreviewSizeChange={changePreviewSize}
           onRefresh={() => void loadPhotos()}
           loading={loadingPhotos}
+          /* (правка 1289) те же живая карточка прогона и просмотр по клику, что
+             в «Генерации картинок» */
+          busy={busy}
+          onOpen={openPhoto}
+          /* источник — карточка в контуре; назначается палочкой на карточке */
           pick={{
             selectedKey: source ? `${source.subfolder}/${source.filename}` : null,
             onPick: pickPhoto,
           }}
           actions={{
             onMeta: (f) => setMetaPhoto(f),
+            onRepeat: (f) => void restoreFromMeta(photoPath(f)),
             onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
-            onRefine: (f) => sendPhotoToRefine(f),
-            onDelete: (f) => void removePhoto(f),
+            onEdit: (f) => void editPhoto(f),
+            onAddRef: (f) => void editPhoto(f, true),
+            onDelete: (f) => void deletePhoto(f),
             onToggleLike: (f) => void togglePhotoLike(f),
           }}
           empty={
@@ -472,6 +528,27 @@ export function PhotoRefineView() {
           }
         />
       </section>
+
+      {/* (правка 1289) Просмотр картинки — тот же диалог, что в «Генерации»:
+          ←/→ по видимому списку, «На Доску», «Скачать». */}
+      <RefViewerDialog
+        data={viewer?.data ?? null}
+        onOpenChange={(v) => { if (!v) setViewer(null) }}
+        nav={viewer && viewer.photoIndex != null
+          ? {
+              index: viewer.photoIndex,
+              total: visiblePhotos.length,
+              onPrev: () => stepPhoto(-1),
+              onNext: () => stepPhoto(1),
+            }
+          : undefined}
+        onSendToBoard={viewer && viewer.photoIndex != null
+          ? () => {
+              const f = visiblePhotos[viewer.photoIndex as number]
+              if (f) addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime })
+            }
+          : undefined}
+      />
 
       {/* (правка 1286) Монтируем только с выбранной картинкой: иначе на входе
           во вкладку диалог открывался с filePath='' и /api/comfy/meta отвечал

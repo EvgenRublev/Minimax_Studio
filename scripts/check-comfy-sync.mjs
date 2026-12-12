@@ -1932,6 +1932,30 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/PHOTO_DND_MIME/.test(read('src/lib/photo-store.ts')),
       "photo-store: MIME переноса картинки пропал — 'Доска' и зона референсов перестанут принимать drop")
 
+    /* ── правка 1289: галерея Refine = галерея «Генерации», до кнопок и карточек ──
+       Жалоба юзера: в Refine картинок галерея «своя, странно устроенная» (клик
+       выбирал источник вместо просмотра, кнопок меньше), и нет живой карточки
+       предпросмотра прогона. Проверяем одинаковое поведение обоих хостов. */
+    expect(/busy=\{busy\}/.test(photoRefine) && /onOpen=\{openPhoto\}/.test(photoRefine)
+      && /<RefViewerDialog/.test(photoRefine),
+      'photo-refine-view: галерея снова без живой карточки прогона или без просмотра по клику (правка 1289)')
+    expect(/pick=\{\{/.test(photoRefine) && /selectedKey: source/.test(photoRefine),
+      'photo-refine-view: выбранная картинка-источник перестала помечаться в галерее')
+    expect(!/disabled=\{pickMode/.test(photoGrid),
+      'photo-gallery: карточка снова блокируется на время прогона — в «Генерации» так нельзя (правка 1289)')
+    expect(/actions\.onRefine \?\? pick\?\.onPick/.test(photoGrid),
+      'photo-gallery: палочка на хосте Refine перестала назначать источник (правка 1289)')
+    for (const [name, f] of [['photo-view', photoGen], ['photo-refine-view', photoRefine]]) {
+      expect(/usePhotoCardActions/.test(f),
+        `${name}: действия карточки картинок не идут через общий хук photo-card-actions (правка 1289)`)
+      for (const a of ['onRepeat', 'onEdit', 'onAddRef'])
+        expect(new RegExp(`\\b${a}:`).test(f),
+          `${name}: в галерее пропала кнопка «${a}» — наборы действий подвкладок разъехались (правка 1289)`)
+    }
+    const cardActions = read('src/lib/photo-card-actions.ts')
+    expect(/\/api\/comfy\/photo-to-ref/.test(cardActions) && /h3:goto-generate/.test(cardActions),
+      'photo-card-actions: общая «Править» сломана — правка и «в референсы Генерации» не поедут ни в одной подвкладке')
+
     /* ── правка 1281: панель настроек Refine — одна на видео и картинку ── */
     const refineSettings = read('src/components/h3/refine-settings.tsx')
     const refineVideo = read('src/components/h3/refine-view.tsx')

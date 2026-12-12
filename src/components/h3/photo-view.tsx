@@ -53,7 +53,9 @@ import { RefModStrip } from './refmod-strip'
 import { RefCard } from './ref-card'
 import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
-import { normalizeMetaMods, useRefModSelection } from '@/lib/refmod-selection-store' // (правка 1181)
+// (правка 1289) «Править» и «Добавить референсом» — общие действия карточки,
+// их рисуют и «Генерация», и «Refine» (src/lib/photo-card-actions.ts)
+import { newPhotoRefId, usePhotoCardActions } from '@/lib/photo-card-actions'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MentionTextarea, type MentionItem } from './mention-textarea'
 import { SettingSlider } from './setting-slider'
@@ -105,10 +107,6 @@ const IMAGE_ACCEPT = 'image/png,image/jpeg,image/webp,image/bmp'
 // и «Refine», а «Доска» и зона референсов продолжают импортировать константу
 // отсюда — реэкспорт держит старые пути в силе.
 export { PHOTO_DND_MIME }
-
-function newRefId(): string {
-  return `p${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`
-}
 
 /* ─── (правки 1189, 1193, 1228) Плитка картинок ───
  * Карточка — КАДР 16:9, как в видеогалерее: сетка `grid` с классом ступени
@@ -222,7 +220,7 @@ export function PhotoView() {
         }
         const { path } = await uploadInputFile(file)
         usePhotoStore.getState().addRef({
-          id: newRefId(),
+          id: newPhotoRefId(),
           name: file.name,
           // originalPath/originalName появляются ТОЛЬКО после кропа: до него
           // isCropped() показал бы бейдж «кроп» на свежем референсе
@@ -273,77 +271,11 @@ export function PhotoView() {
     const nextPrompt = rewritePromptTags(st.prompt, oldTags, nextTags)
     if (nextPrompt !== st.prompt) st.setPrompt(nextPrompt)
   }, [])
-  /** (правка 1198) Картинка из галереи, перетащенная в зону референсов: тот
-   * же перенос файла в input/, что у «Править», но промпт и ассеты НЕ трогаем —
-   * жест означает «добавить референс», а не «продолжить эту картинку». */
-  const addPhotoAsRef = useCallback(async (f: PhotoFile) => {
-    try {
-      const res = await fetch('/api/comfy/photo-to-ref', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: `${f.subfolder ? f.subfolder + '/' : ''}${f.filename}` }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || `Ошибка ${res.status}`)
-      const name = String(data.name || '')
-      if (!name) throw new Error(tt('Не удалось добавить картинку в референсы'))
-      usePhotoStore.getState().addRef({ id: newRefId(), name, path: name })
-      usePhotoStore.getState().setMode('ref')
-      toast.success(tt('Картинка добавлена в референсы'))
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : tt('Не удалось взять картинку'))
-    }
-  }, [tt])
-  /**
-   * «Править» из сетки: PNG результата → input/ ComfyUI → обычный референс,
-   * а промпт и ассеты берём из сайдкара картинки, чтобы правка продолжала
-   * оригинал.
-   */
-  const editPhoto = useCallback(async (f: PhotoFile, toGenerate = false) => {
-    try {
-      const res = await fetch('/api/comfy/photo-to-ref', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: `${f.subfolder ? f.subfolder + '/' : ''}${f.filename}` }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) throw new Error(data?.error || `Ошибка ${res.status}`)
-      const name = String(data.name || '')
-      if (!name) throw new Error(tt('Не удалось добавить картинку в референсы'))
-
-      if (toGenerate) {
-        // та же картинка — но референсом видео во вкладке «Генерация»
-        useGenStore.getState().addVideoRefs([{
-          id: newRefId(),
-          kind: 'image',
-          path: name,
-          name,
-          previewUrl: '',
-          role: '',
-          imageIntent: 'identity',
-          includeAudio: false,
-        }])
-        toast.success(tt('Картинка добавлена в референсы «Генерации»'))
-        window.dispatchEvent(new CustomEvent('h3:goto-generate'))
-        return
-      }
-
-      const prev = usePhotoStore.getState().prompt
-      if (prev.trim()) usePromptHistory.getState().add(prev)
-      const metaPrompt = typeof data.meta?.prompt === 'string' ? data.meta.prompt : ''
-      if (metaPrompt) usePhotoStore.getState().setPrompt(metaPrompt)
-      usePhotoStore.getState().addRef({ id: newRefId(), name, path: name })
-      usePhotoStore.getState().setMode('ref')
-      // внешность оригинала часто держат ассеты RefMod — их берём вместе с промптом
-      const mods = normalizeMetaMods(data.meta?.applied_refmods)
-      if (mods.length) useRefModSelection.getState().applyInherited('photo', mods)
-      toast.success(tt('Картинка взята в референсы'), {
-        description: metaPrompt ? tt('Промпт подставлен из оригинала') : f.filename,
-      })
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : tt('Не удалось взять картинку'))
-    }
-  }, [tt])
+  /* (правка 1289) «Править», «Добавить референсом в „Генерацию“» и перенос
+   * картинки из галереи в зону референсов — общие действия карточки
+   * (src/lib/photo-card-actions.ts): их же рисует галерея «Refine», чтобы
+   * грид одного раздела не отличался от подвкладки к подвкладке. */
+  const { addPhotoAsRef, editPhoto } = usePhotoCardActions()
 
   const deletePhoto = useCallback(async (f: PhotoFile) => {
     try {

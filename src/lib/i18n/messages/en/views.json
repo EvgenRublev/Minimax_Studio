@@ -1051,5 +1051,5 @@
   "Открыть исходную картинку во весь экран": "Open the source image full screen",
   "Картинок пока нет — сгенерируйте их на подвкладке «Генерация».": "No images yet — generate them on the \"Generation\" sub-tab.",
   "Выбрать этой картинкой для Refine": "Use this image for Refine",
-  "Улучшить эту картинку (Refine)": "Enhance this image (Refine)"
+  "Улучшить эту картинку (Refine)": "Enhance this image (Refine)", "Сделать эту картинку источником Refine": "Make this image the Refine source"
 }
