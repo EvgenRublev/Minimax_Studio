@@ -1999,16 +1999,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/item\.autoSize === false/.test(bItem1298) && /TEXT_AUTO_MAX_W/.test(bItem1298)
         && /patchItem\(id, \{ autoSize: false \}\)/.test(bItem1298),
         'board-item: эффект авторазмера текста снова трогает растянутый вручную объект — вертикальный ресайз/Enter роняют страницу доски (правка 1298)')
+      /* ── правка 1299: рамка фигуры и штрих стрелки — постоянная ТОЛЩИНА НА
+         ЭКРАНЕ: раньше borderWidth/strokeWidth были в world-px, при отдалении
+         рамка становилась волосяной и пропадала (тот же класс, что у рамки
+         выделения до правки 1255). */
+      expect(/borderWidth: strokeW/.test(bItem1298)
+        && /const strokeW = Math\.max\(1, boardUiPx\(item\.strokeWidth, zoom, uiScale\)\)/.test(bItem1298)
+        && /strokeWidth=\{lineW\}/.test(bItem1298)
+        && /const lineW = boardUiPx\(Math\.max\(1, item\.strokeWidth \+ \(selected \? 1\.5 : 0\)\), zoom, uiScale\)/.test(bItem1298),
+        'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
     }
-    /* ── правка 1299: рамка фигуры и штрих стрелки — постоянная ТОЛЩИНА НА
-       ЭКРАНЕ: раньше borderWidth/strokeWidth были в world-px, при отдалении
-       рамка становилась волосяной и пропадала (тот же класс, что у рамки
-       выделения до правки 1255). */
-    expect(/borderWidth: strokeW/.test(bItem1298)
-      && /const strokeW = Math\.max\(1, boardUiPx\(item\.strokeWidth, zoom, uiScale\)\)/.test(bItem1298)
-      && /strokeWidth=\{lineW\}/.test(bItem1298)
-      && /const lineW = boardUiPx\(Math\.max\(1, item\.strokeWidth \+ \(selected \? 1\.5 : 0\)\), zoom, uiScale\)/.test(bItem1298),
-      'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
 
     /* ── правка 1292: «Доска» не мыльнее галереи ──
        Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью
