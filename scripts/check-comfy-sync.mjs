@@ -2640,6 +2640,19 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/\.board-frame \{[^}]*border-width: var\(--frame-w/.test(read('src/app/globals.css'))
       && !/\.board-item--selected \.board-frame \{[^}]*(outline-style|outline-width)/.test(read('src/app/globals.css')),
       'board: рамка выделения одна — второй контур outline убран')
+    /* ── правка 1293: рамка выделения поверх содержимого карточки ──
+       Жалоба юзера: нижний градиент панели плеера (.board-player__bar, z-index:2)
+       перекрывает нижнюю кромку рамки. Рамка обязана быть z-index выше панели
+       (3), а ручки ресайза — выше рамки (4), иначе рамка режет квадратики ручек. */
+    {
+      const g1293 = read('src/app/globals.css')
+      expect(/\.board-frame \{[^}]*z-index: 3/.test(g1293),
+        'board: .board-frame снова без z-index — панель видео снова перекрывает нижнюю кромку рамки (правка 1293)')
+      expect(/\.board-player__bar \{[^}]*z-index: 2/.test(g1293),
+        'board: у панели плеера пропал z-index:2 — порядок слоёв правки 1293 разъедется')
+      expect(/\.board-handle \{[^}]*z-index: 4/.test(g1293),
+        'board: ручки ресайза не выше рамки — рамка режет квадратики ручек (правка 1293)')
+    }
     expect(/'--frame-w' as string\]: `\$\{boardUiPx\(2, zoom, uiScale \|\| 1\)\}px`/.test(itemSrc),
       'board-item: толщина рамки считается от экранных пикселей, а не от world-толщины')
     {

@@ -971,6 +971,11 @@ input[type="checkbox"]:disabled {
   inset: 0;
   border-style: solid;
   border-color: transparent;
+  /* (правка 1293) рамка выделения рисуется ПОВЕРХ всего содержимого карточки:
+     панель видеоплеера (.board-player__bar, z-index:2 с нижним градиентом)
+     перекрывала нижнюю кромку рамки выделения. Ручки ресайза — над рамкой
+     (у .board-handle z-index:4), чтобы рамка не резала квадратики на кромке. */
+  z-index: 3;
   /* (правка 1255) РАМКА ОДНА и её толщина адаптивная: `--frame-w` считает
      boardUiPx(2, zoom, uiScale) — то есть ровно ~2 ЭКРАННЫХ пикселя при любом
      зуме и любом CSS-zoom превью. Прежний вариант `1px * --fx` давал волосяную
@@ -1371,6 +1376,8 @@ input[type="checkbox"]:disabled {
    (правка 1225) тоже контр-масштаб: на отдалении 9 world-px ручки превращались
    в точку, в которую нельзя было попасть */.board-handle {
   position: absolute;
+  /* (правка 1293) над рамкой выделения (.board-frame z-index:3) */
+  z-index: 4;
   width: calc(9px * var(--fx, 1));
   height: calc(9px * var(--fx, 1));
   border: 1px solid color-mix(in srgb, var(--mode) 80%, transparent);
