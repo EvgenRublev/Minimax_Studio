@@ -44,6 +44,7 @@ import {
 import { type PreviewSize, previewColumnClass } from '@/lib/preview-size'
 import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
 import { LiveGenerationCard } from './video-gallery-grid'
+import { useGenQueue } from '@/lib/gen-queue-store' // (правка 1296)
 
 /** Ширина миниатюры по ступени превью (та же таблица, что у фото-галереи). */
 export const PHOTO_THUMB_WIDTH: Record<PreviewSize, number> = { large: 600, medium: 480, small: 320 }
@@ -85,8 +86,12 @@ export interface PhotoGalleryProps {
   onPreviewSizeChange: (size: PreviewSize) => void
   onRefresh: () => void
   loading?: boolean
-  /** Идёт прогон: первой ячейкой вставляется живая карточка (правка 1221). */
-  busy?: boolean
+  /** (правка 1296) Живая карточка предпросмотра больше не привязана к хосту:
+   *  `LiveGenerationCard` рисуется всегда и сам гасится, когда в общей очереди
+   *  нет активной задачи. Так карточка видна и в «Генерации картинок», и в
+   *  Refine, независимо от того, в какой вкладке/режиме запущен прогон
+   *  (видеогалерея делает ровно так же). Проп busy удалён: он и был-то только
+   *  для этого гейта. */
   /** Клик по кадру открывает просмотр (индекс в `photos`). (правка 1289)
    *  Есть в обеих подвкладках — поведение карточки одинаковое. */
   onOpen?: (index: number) => void
@@ -112,7 +117,6 @@ export function PhotoGallery({
   onPreviewSizeChange,
   onRefresh,
   loading,
-  busy,
   onOpen,
   pick,
   actions,
@@ -121,6 +125,12 @@ export function PhotoGallery({
 }: PhotoGalleryProps) {
   const { t: tt } = useTranslation()
   const pickMode = !!pick
+  // (правка 1296) идёт ли СЕЙЧАС любая задача (генерация/refine/апскейл…) —
+  // берём из общей очереди, как видеогрид: карточка не должна зависеть от
+  // того, в какой вкладке нажали «запустить».
+  const queueActive = useGenQueue((s) =>
+    s.items.some((i) => i.status === 'submitting' || i.status === 'queued' || i.status === 'running'),
+  )
 
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
@@ -158,7 +168,7 @@ export function PhotoGallery({
         </div>
       </div>
 
-      {photos.length === 0 && !busy ? (
+      {photos.length === 0 && !queueActive ? (
         <div className="flex h-64 flex-col items-center justify-center gap-2 text-center text-sm text-muted-foreground">
           <ImageIcon className="h-8 w-8 opacity-40" />
           {empty}
@@ -166,9 +176,10 @@ export function PhotoGallery({
       ) : (
         <div className={cn('grid gap-3', previewColumnClass(previewSize))}>
           {/* (правка 1228) та же сетка, что у видеогалереи: auto-fill по классу
-              ступени превью и карточка 16:9; (правка 1221) живая карточка прогона
-              — первой ячейкой, сетка не прыгает. */}
-          {busy && <LiveGenerationCard />}
+              ступени превью и карточка 16:9; (правка 1296) живая карточка
+              прогона — первой ячейкой ВСЕГДА (сама гасится без активной задачи,
+              как в видеогриде), сетка не прыгает. */}
+          <LiveGenerationCard />
           {photos.map((f, i) => {
             const selected = pick?.selectedKey === `${f.subfolder}/${f.filename}`
             return (

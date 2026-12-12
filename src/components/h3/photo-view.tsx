@@ -1003,7 +1003,6 @@ export function PhotoView() {
           onPreviewSizeChange={changePreviewSize}
           onRefresh={() => void loadPhotos()}
           loading={loadingPhotos}
-          busy={busy}
           onOpen={openPhoto}
           actions={{
             onMeta: (f) => setMetaPhoto(f),

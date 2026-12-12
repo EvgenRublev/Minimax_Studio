@@ -730,7 +730,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (правка 1228) и живой кадр прогона держит общий кадр 16:9: inline-пропорция
     // ломала бы ряды сетки
     expect(/LiveGenerationCard\(\{ aspectRatio \}/.test(grid)
-      && /\{busy && <LiveGenerationCard \/>\}/.test(pView),
+      && /<LiveGenerationCard \/>/.test(pView),
       'photo: живая карточка превью держит кадр 16:9 вместе с остальными')
     // (правка 1189) тот же баг, что уронил вкладку при первом же прогоне:
     // хуки раскладки встали ПОСЛЕ раннего return гидратации → React #310
@@ -1957,9 +1957,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
        Жалоба юзера: в Refine картинок галерея «своя, странно устроенная» (клик
        выбирал источник вместо просмотра, кнопок меньше), и нет живой карточки
        предпросмотра прогона. Проверяем одинаковое поведение обоих хостов. */
-    expect(/busy=\{busy\}/.test(photoRefine) && /onOpen=\{openPhoto\}/.test(photoRefine)
+    expect(/onOpen=\{openPhoto\}/.test(photoRefine)
       && /<RefViewerDialog/.test(photoRefine),
-      'photo-refine-view: галерея снова без живой карточки прогона или без просмотра по клику (правка 1289)')
+      'photo-refine-view: галерея снова без просмотра по клику (правка 1289)')
+    // (правка 1296) живая карточка предпросмотра — не привязана к вкладке:
+    // грид картинок рисует её всегда (как видеогрид), а гейтит по общей очереди.
+    expect(/useGenQueue/.test(photoGrid) && /queueActive/.test(photoGrid)
+      && /<LiveGenerationCard \/>/.test(photoGrid) && !/\{busy && <LiveGenerationCard/.test(photoGrid),
+      'photo-gallery: живая карточка снова гейтится хостом — в другой подвкладке прогон не виден (правка 1296)')
     expect(/pick=\{\{/.test(photoRefine) && /selectedKey: source/.test(photoRefine),
       'photo-refine-view: выбранная картинка-источник перестала помечаться в галерее')
     expect(!/disabled=\{pickMode/.test(photoGrid),

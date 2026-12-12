@@ -502,9 +502,9 @@ export function PhotoRefineView() {
           onPreviewSizeChange={changePreviewSize}
           onRefresh={() => void loadPhotos()}
           loading={loadingPhotos}
-          /* (правка 1289) те же живая карточка прогона и просмотр по клику, что
-             в «Генерации картинок» */
-          busy={busy}
+          /* (правка 1289) тот же просмотр по клику, что в «Генерации
+             картинок»; живая карточка прогона — общая (правка 1296), хост её
+             не гейтит */
           onOpen={openPhoto}
           /* источник — карточка в контуре; назначается палочкой на карточке */
           pick={{
