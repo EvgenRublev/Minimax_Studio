@@ -243,13 +243,19 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     // сначала желаемая ширина (shrink-to-fit = самая длинная строка),
     // затем высота при ограниченной этой шириной (или потолком)
     const intrinsic = probe.getBoundingClientRect().width
-    const w = Math.max(MIN_SIZE, Math.min(Math.round(intrinsic), TEXT_AUTO_MAX_W))
+    /* (правка 1298б) ceil + запас 2 px: ширина строки дробная, округление
+       ВНИЗ делало контент на доли пикселя уже текста — последний символ
+       переносился, и высота прыгала на строку («вапвапвапва\п» при наборе).
+       Запас также покрывает пунктирную рамку режима правки (1+1 px), которая
+       съедает ширину контента textarea. */
+    const w = Math.max(MIN_SIZE, Math.min(Math.ceil(intrinsic) + 2, TEXT_AUTO_MAX_W))
     probe.style.width = `${w}px`
-    const h = Math.max(MIN_SIZE, Math.round(probe.getBoundingClientRect().height))
+    const h = Math.max(MIN_SIZE, Math.ceil(probe.getBoundingClientRect().height))
     probe.remove()
     // + padding поля (2px сверху/снизу, 4px слева/справа из globals.css)
-    const wantW = w + 8
-    const wantH = h + 4
+    // + 1+1 px рамки правки по ширине и высоте (board-text--editing)
+    const wantW = w + 10
+    const wantH = h + 6
     const cur = useBoardStore.getState().items[id]
     if (!cur || cur.type !== 'text') return
     if (Math.abs(wantW - cur.width) <= 2 && Math.abs(wantH - cur.height) <= 2) return
