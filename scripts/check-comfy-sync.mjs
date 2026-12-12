@@ -2003,6 +2003,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/\.board-status \{[^}]*border-bottom/.test(css),
         'globals.css: у переехавшей наверх строки статуса доски разделитель снова сверху (правка 1302)')
     }
+    /* ── правка 1303: ассистент обязан прописывать видимый в кадре текст
+       словами — без этого MiniMax рисует на вывесках нечитаемую кашу ── */
+    {
+      const spec = read('src/lib/h3-prompt-spec.ts')
+      const uses = (spec.match(/\$\{VISIBLE_TEXT\}/g) || []).length
+      expect(/const VISIBLE_TEXT = `/.test(spec)
+        && /ВИДИМЫЙ ТЕКСТ И НАДПИСИ/.test(spec)
+        && /нечитаемые каракули/.test(spec)
+        && /no visible text or inscriptions/.test(spec)
+        && uses === 5,
+        `h3-prompt-spec: правило явного видимого текста пропало или вшито не во все 5 спек (сейчас ${uses}) — ассистент снова будет оставлять вывески без слов (правка 1303)`)
+    }
 
     /* ── правка 1298: текст на «Доске» — авторазмер по содержимому, и он не
        воюет с ручным ресайзом (падал React #185 при Enter в растянутом) ── */

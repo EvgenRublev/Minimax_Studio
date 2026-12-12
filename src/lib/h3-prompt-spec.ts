@@ -89,10 +89,23 @@ const DIALOG = `
 - Короткий ответ («3», «да», «нет») — в контексте предыдущей беседы: «3» = сделай третий вариант из твоего списка, «да» = продолжай, «нет» = перепиши. Если пользователь ответил номером N из предыдущего списка — сразу выдай ТОЛЬКО промпт варианта N, не повторяя список и не пересказывая референсы.
 - Всегда отвечай на ПОСЛЕДНЕЕ сообщение пользователя и НЕ повторяй свой прошлый ответ.`
 
+/**
+ * (правка 1303) Видимый текст в кадре: модель рисует нечитаемую «тарабарщину»
+ * везде, где в кадре есть надпись, но в промпте её слова не названы; если
+ * слова прописаны явно — текст в кадре читается нормально. Правило общее для
+ * всех режимов (видео и картинки, с референсами и без).
+ */
+const VISIBLE_TEXT = `
+=== ВИДИМЫЙ ТЕКСТ И НАДПИСИ ===
+Если в сцене или на объектах есть любой читаемый текст — вывеска, табличка, постер, экран телефона или монитора, обложка книги, принт на одежде, логотип, шеврон, номерной знак, граффити — ОБЯЗАТЕЛЬНО пиши его в промпте явно: назови носитель и точные слова в кавычках, например: a neon sign above the door reads "OPEN 24/7".
+Надпись без слов в промпте MiniMax превращает в нечитаемые каракули («a coffee shop sign» → непереводимая абракадабра на вывеске). Поэтому: если сцена подразумевает надпись, а пользователь текст не задал — придумай короткую осмысленную надпись и процитируй её словами; если текст в кадре не нужен — явно напиши "no visible text or inscriptions in frame".
+Слова надписи могут быть на языке, уместном в сцене (как и реплики <d> — это не нарушение правила английского).`
+
 /** Спека для FORMAT A (text-to-video и продление) — без Ref2VA-гайда. */
 export const H3_SPEC_A = `${ROLE}
 ${FORMAT_A}
 ${DETAIL}
+${VISIBLE_TEXT}
 ${REFERENCE_CREATIVITY}
 ${FENCE}
 ${DIALOG}`
@@ -101,6 +114,7 @@ ${DIALOG}`
 export const H3_SPEC_B = `${ROLE}
 ${promptGuide.trim()}
 ${DETAIL}
+${VISIBLE_TEXT}
 ${REFERENCE_CREATIVITY}
 ${FENCE}
 ${DIALOG}`
@@ -109,6 +123,7 @@ ${DIALOG}`
 export const H3_SPEC_EXTEND = `${ROLE}
 ${FORMAT_A}
 ${DETAIL_ACTION}
+${VISIBLE_TEXT}
 ${REFERENCE_CREATIVITY}
 ${FENCE}
 ${DIALOG}`
@@ -357,6 +372,7 @@ export function wantsCharacterSheet(text?: string | null): boolean {
 export const H3_SPEC_PHOTO_A = `${PHOTO_ROLE}
 ${PHOTO_FORMAT_A}
 ${PHOTO_DETAIL}
+${VISIBLE_TEXT}
 ${PHOTO_REFERENCE_CREATIVITY}
 ${FENCE}
 ${DIALOG}`
@@ -365,6 +381,7 @@ ${DIALOG}`
 export const H3_SPEC_PHOTO_B = `${PHOTO_ROLE}
 ${PHOTO_FORMAT_B}
 ${PHOTO_DETAIL}
+${VISIBLE_TEXT}
 ${PHOTO_REFERENCE_CREATIVITY}
 ${FENCE}
 ${DIALOG}`
