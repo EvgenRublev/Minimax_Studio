@@ -1971,6 +1971,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // последней открытой карточке (в обоих хостах).
     expect(/currentTarget\.blur\(\)/.test(photoGrid),
       'photo-gallery: клик по кадру снова оставляет фокус — после просмотра на карточке залипает голубая обводка (правка 1291)')
+
+    /* ── правка 1292: «Доска» не мыльнее галереи ──
+       Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью
+       запрашивалось по world-ширине карточки (без зума и DPR) и резалось в
+       JPEG 4:2:0. Проверяем зум-осознанный выбор источника и кодек превью. */
+    const bItem = read('src/components/h3/board/board-item.tsx')
+    expect(/devicePixelRatio/.test(bItem) && /onScreenPx/.test(bItem)
+      && /originalForImage\s*\?\s*boardMediaUrl\(item\.media\)/.test(bItem) && /zoom=\{zoom\}/.test(bItem),
+      'board-item: картинка карточки снова берётся без учёта зума/DPR или потерян оригинал при крупных размерах (правка 1292)')
+    const thumbLib = read('src/lib/thumb.ts')
+    expect(/chromaSubsampling: '4:4:4'/.test(thumbLib),
+      'thumb: превью картинок вернулось на 4:2:0 — цветные границы снова мылятся (правка 1292)')
+    expect((thumbLib.match(/THUMB_CODEC/g) || []).length >= 3,
+      'thumb: версия кодека пропала из ключа кэша — старые мыльные превью не будут перегенерированы (правка 1292)')
     for (const [name, f] of [['photo-view', photoGen], ['photo-refine-view', photoRefine]]) {
       expect(/usePhotoCardActions/.test(f),
         `${name}: действия карточки картинок не идут через общий хук photo-card-actions (правка 1289)`)

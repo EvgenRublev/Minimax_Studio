@@ -122,7 +122,7 @@ export async function deleteThumbsFor(cacheKey: string): Promise<void> {
       if (!d.isDirectory()) return
       const width = Number(d.name)
       if (!Number.isFinite(width)) return
-      const target = cachePath(width, `${cacheKey}|${width}`)
+      const target = cachePath(width, `${cacheKey}|${width}|${THUMB_CODEC}`)
       await fs.unlink(target).catch(() => {})
     }))
   } catch { /* нет кэша — не критично */ }
@@ -150,10 +150,18 @@ async function videoPoster(source: string, width: number): Promise<Buffer> {
   throw new Error('poster-extraction-failed')
 }
 
-/** Resize an image with sharp. */
+/* (правка 1292) версия кодировщика превью в составе ключа кэша: при смене
+   параметров sharp старые диски (.thumbs) сами собой промахиваются и
+   пересоздаются, а не отдают старый более мыльный вариант. */
+const THUMB_CODEC = 'j85x444'
+
+/** Resize an image with sharp. (правка 1292) 4:4:4 без chroma subsampling —
+ *  при 4:2:0 (дефолт mozjpeg) плыли цветные границы и мелкие детали: картинки
+ *  на «Доске» выглядели мягче оригиналов. q82 → q85 — тоже в сторону резкости,
+ *  цена умеренная: крупные превью клиент теперь вообще меняет на оригинал. */
 async function imageThumb(source: string, width: number): Promise<Buffer> {
   return sharp(source).resize({ width, withoutEnlargement: true })
-    .jpeg({ quality: 82, mozjpeg: true }).toBuffer()
+    .jpeg({ quality: 85, mozjpeg: true, chromaSubsampling: '4:4:4' }).toBuffer()
 }
 
 /**
@@ -166,7 +174,7 @@ export async function getThumb(
   kind: 'image' | 'video',
   width: number,
 ): Promise<Buffer | null> {
-  const key = `${cacheKey}|${width}`
+  const key = `${cacheKey}|${width}|${THUMB_CODEC}`
   const cache = cachePath(width, key)
 
   // Serve from disk cache when fresh (source mtime not newer than cache mtime).

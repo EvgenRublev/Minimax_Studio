@@ -480,7 +480,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
           onPointerCancel={endDrag}
         />
       ) : (
-        <MediaBody item={item} selected={selected} onNatural={applyNatural} />
+        <MediaBody item={item} selected={selected} onNatural={applyNatural} zoom={zoom} />
       )}
 
       {!isArrow ? <span className="board-frame" aria-hidden="true" /> : null}
@@ -570,16 +570,29 @@ function MediaBody({
   item,
   selected,
   onNatural,
+  zoom,
 }: {
   item: Extract<BoardItem, { type: 'image' | 'video' }>
   selected: boolean
   onNatural: (w: number, h: number) => void
+  zoom: number
 }) {
   const { t: tt } = useTranslation()
   const [broken, setBroken] = useState(false)
-  // картинка — серверная миниатюра с запасом по ширине (sharp, диск-кэш);
-  // видео — постер той же миниатюрой, сам поток только у видеоэлемента
-  const thumb = boardMediaUrl(item.media, Math.max(320, Math.round(item.width * 1.5)))
+  /* (правка 1292) картинка больше не берётся «на глаз» (item.width × 1.5):
+     ширина запроса считается в РЕАЛЬНЫХ пикселях экрана — world-ширина карточки
+     × зум доски × devicePixelRatio. Раньше при приближении доски серверный
+     JPEG-превью (с 4:2:0 субсэмплитингом) растягивался, и картинка на доске
+     выглядела мыльнее, чем в галерее. Когда нужная ширина ≥ 860 px, берём
+     ОРИГИНАЛ файла без реэнкода (раздача локальная, сетевой цены нет; качество
+     то же, что у полноэкранного просмотра). Видео — как прежде: постер
+     миниатюрой, поток целиком у видеоплеера. */
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
+  const onScreenPx = item.width * Math.max(0.2, zoom) * dpr
+  const originalForImage = item.type === 'image' && onScreenPx >= 860
+  const thumb = originalForImage
+    ? boardMediaUrl(item.media)
+    : boardMediaUrl(item.media, Math.max(320, Math.min(1920, Math.round(onScreenPx * 1.5))))
 
   /* (правка 1223) Пропорция карточки берётся из постера: серверный ffmpeg-постер
      имеет настоящие размеры видео, и они известны РАНЬШЕ, чем дойдут метаданные
