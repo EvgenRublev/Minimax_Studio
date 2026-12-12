@@ -27,6 +27,9 @@ import { useGenStore } from './gen-store'
 import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS } from './comfy/minimax-h3-template' // (правка 1096, 1186; правка 1208 убрала PHOTO_FRAMES)
 import { useControlNetTarget } from './controlnet-target-store' // (правка 502)
 import { usePhotoStore } from './photo-store' // (правка 1181) чат вкладки «Изображения»
+// (правка 1304) Пресеты-«добавки» вкладки: ассистент обязан видеть выбор и
+// не дублировать его в промпте (фрагменты доклеивает сервер).
+import { resolvePresetFragments, type PresetCategory } from './comfy/prompt-presets'
 // (правка 1178) Ассеты (RefMod), прикреплённые в полосе «Ассеты»: ассистент
 // обязан видеть их так же, как референсы — список + digest по превью ассета.
 import { useRefModSelection, type RefModMode } from './refmod-selection-store'
@@ -127,6 +130,43 @@ function buildAssetsBlock(assets: AssistantAssetEntry[], noPictureRefs: boolean)
  * мету исходника через /api/comfy/meta.
  * (правка 502) Режим 'controlnet' — свой системный промпт
  * (buildControlNetSystemMessage) и референсы вкладки «ControlNet». */
+/**
+ * (правка 1304) Пресеты активной вкладки — в системный промпт ассистента.
+ * Механика (правка 1273): выбранные во вкладке пресеты студия доклеивает к
+ * финальному промпту САМА, на сервере (/api/comfy/generate, body.promptPresets,
+ * порядок camera→motion→style→grade→film). В «Продлении» сервер пресеты не
+ * доклеивает — блок получают только чаты «Генерации» и «Изображений».
+ * Цель: ассистент видит, чем уже заданы стиль/цвет/оптика/ракурс/движение,
+ * пишет согласованно и НЕ переносит эти фрагменты в промпт — дубль того же
+ * стиля хвостом даёт конфликт формулировок (тот же класс, что «<Video 1>
+ * добавляется автоматически» в extend-спеке).
+ */
+function buildPresetBlock(chatMode: 'generate' | 'photo'): string {
+  const sel: Partial<Record<PresetCategory, string>> = chatMode === 'photo'
+    ? (() => {
+        const p = usePhotoStore.getState()
+        return { style: p.presetStyle, grade: p.presetGrade, film: p.presetFilm, camera: p.presetCamera }
+      })()
+    : (() => {
+        const v = useGenStore.getState().video
+        return { style: v.presetStyle, grade: v.presetGrade, film: v.presetFilm, camera: v.presetCamera, motion: v.presetMotion }
+      })()
+  const chosen = resolvePresetFragments(sel)
+  if (!chosen.length) return ''
+  const ruName: Partial<Record<PresetCategory, string>> = {
+    style: 'стиль', grade: 'колор-грейд', film: 'плёнка/оптика', camera: 'ракурс/композиция', motion: 'движение камеры',
+  }
+  const lines = chosen.map((p) => `  • ${ruName[p.category] ?? p.category} «${p.label}» — ${p.fragment}`).join('\n')
+  return (
+    '\n\n=== ПРЕСЕТЫ ВКЛАДКИ (студия доклеивает их к промпту САМА) ===\n' +
+    `Выбранные пресеты — они будут добавлены ПОСЛЕ твоего промпта, их фрагменты для согласия:\n${lines}\n` +
+    'НЕ пиши и НЕ пересказывай эти фрагменты в промпте — студия добавит их сама; дубль стиля/грейда/ракурса превращается в конфликтующий хвост.\n' +
+    'НО УЧИТЫВАЙ их: стиль, цвет, оптика, ракурс и движение камеры уже заданы — не противоречь им своими словами (не пиши «static camera», если включён пресет движения, и не описывай заново палитру, если включён грейд).\n' +
+    'Всё, что пресеты не покрывают — сюжет, персонажи, действие, атмосфера — пиши сам, в согласии с ними.\n' +
+    'Если пользователь просит сменить стиль/цвет/ракурс/движение — предложи переключить пресет во вкладке; словами в промпте замену не дублируй, если пользователь явно не попросит именно текстом.'
+  )
+}
+
 async function buildSystemMessage(
   videoVisionOn: boolean,
   chatMode: AssistantChatMode = 'generate',
@@ -450,6 +490,10 @@ async function buildSystemMessage(
       '3) СВЕТ И ЗВУК: постоянные на всём протяжении клипа — ровный эмбиент без нарастания («swells / builds up / fades in») и без разовых ударов.'
     : ''
 
+  // (правка 1304) Пресеты вкладки — только где сервер их реально доклеивает
+  // (не extend); пустой выбор → пустая строка, промпт не разрастается.
+  const presetBlock = isExtendMode ? '' : buildPresetBlock('generate')
+
   // (правка 1178) Ассеты (RefMod) — то, что модель держит латентом, но раньше
   // не видела даже списком: полоса «Ассеты» есть, а в контексте ассистента их
   // не было, и он писал промпт так, будто персонажа/локации в прогоне нет.
@@ -472,6 +516,7 @@ ${assetsBlock}${anchorBlock}${audioAnchorBlock}
 ${honestyBlock}
 ${cinematicBlock}
 ${guide3dBlock}
+${presetBlock}
 
 Перед КАЖДЫМ промптом сверься с ТЕКУЩИМ списком референсов выше (${rescanHint}), но НЕ пересказывай его пользователю и не повторяй список идей. Про длительность не спрашивай — она указана.`
 }
@@ -813,6 +858,11 @@ function buildPhotoSystemMessage(
   )
   lines.push(`Кадр: ${canvas}. Композицию и кадрирование подбирай под это соотношение.`)
   lines.push(`Режим цепочки: ${p.mode === 'ref' ? 'Референсы (Ref2VA) — картинки и ассеты доступны' : 'Текст (t2v) — референсов и ассетов НЕТ, только текстовое описание'}; качество: всегда два прохода (черновик в меньшем разрешении → детализация до цели).`)
+
+  // (правка 1304) пресеты вкладки «Изображения» (style/grade/film/camera) —
+  // студия доклеивает их сама; ассистент учитывает и не дублирует.
+  const presetBlock = buildPresetBlock('photo')
+  if (presetBlock) lines.push(presetBlock.trim())
 
   // ── ПРИКРЕПЛЁННЫЕ РЕФЕРЕНСЫ ──
   lines.push('')
