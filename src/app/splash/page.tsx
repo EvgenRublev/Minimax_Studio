@@ -91,7 +91,10 @@ interface SplashWork {
 
 const SPLASH_WORKS: SplashWork[] = [
   { src: '/splash-videos/show_01.mp4', author: 'Alex Artalize', url: 'https://t.me/artalize' },
-  { src: '/splash-videos/show_02.mp4', author: 'Pavel Gnilomedov', url: 'https://t.me/Rotten_Honey' },
+  // (правка 1294) show_02 — работа Denis Glukhikh (mufflerCGI); заменила ролик
+  // «prototype 3» (был Pavel Gnilomedov / Rotten_Honey). show_01 — новый ролик
+  // Alex Artalize (заменил старый «шрек»), подпись и ссылка того же автора.
+  { src: '/splash-videos/show_02.mp4', author: 'Denis Glukhikh', url: 'https://t.me/mufflerCGI' },
   { src: '/splash-videos/show_03.mp4', author: 'Anton Anikin', url: 'https://t.me/proffsystem' },
 ]
 

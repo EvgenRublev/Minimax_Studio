@@ -3889,6 +3889,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       { cwd: ROOT, encoding: 'utf8' }).stdout || ''
     expect(tracked.trim().length > 0,
       `splash: public/splash-videos/${file} не в git — не попадёт в update.zip и setup.exe`)
+    // (правка 1294) ролики сплэша едут в каждом апдейт-зипе — держим дисциплину
+    // размера: переконированный 1080p клип умещается в ~10 МБ (q ~6 Мбит/с).
+    const bytes = statSync(join(ROOT, 'public', 'splash-videos', file)).size
+    expect(bytes < 15 * 1024 * 1024,
+      `splash: ${file} — ${(bytes / 1048576).toFixed(1)} МБ, апдейт-зип раздувается (переконировать, правка 1294)`)
   }
   expect(/ref=\{clipRef\}/.test(splash) && !/src=\{SPLASH_CLIPS\[.*index.*\]\}/.test(splash),
     'splash: src клипа должен быть императивным (не из состояния) — иначе AbortError и провал очереди')
