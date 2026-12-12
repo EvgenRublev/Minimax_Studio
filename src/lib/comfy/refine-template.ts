@@ -956,18 +956,19 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       // audio обязателен позиционно), прогон падал в runtime:
       // «MiniMaxH3AudioOrSilent.execute() missing 1 required positional
       // arguments: 'audio'» — валидация-то пропускает (вход optional). Теперь
-      // тишина подаётся ЯВНО штатными узлами: EmptyAudio (минимум 1 с) режется
-      // TrimAudioDuration до длины гайда (22 кадра) — граф одинаково работает
-      // на обоих поколениях патча и не зависит от свежести синка.
+      // тишина подаётся ЯВНО штатным узлом ядра EmptyAudio. Его схема в 0.33 и
+      // 0.44 одинаковая: duration + sample_rate + channels — ВСЕ обязательные
+      // (дефолты схемы живут только в UI; через API их надо прислать — иначе
+      // HTTP 400 required_input_missing). Отдельный трим не нужен: EmptyAudio
+      // умеет дать ровно нужную длину — кадр картинки (22 кадра, правка 916).
       ...(photoMode ? {
         'r_sil': {
-          inputs: { seconds: 1.0 },
+          inputs: {
+            duration: Number((PHOTO_FRAMES / 24).toFixed(4)),
+            sample_rate: 44100,
+            channels: 2,
+          },
           class_type: 'EmptyAudio',
-          _meta: { title: 'Тишина (у картинки звука нет)' },
-        },
-        'r_siltr': {
-          inputs: { audio: ['r_sil', 0], start_index: 0.0, duration: Number((PHOTO_FRAMES / 24).toFixed(4)) },
-          class_type: 'TrimAudioDuration',
           _meta: { title: `Тишина — ${PHOTO_FRAMES} кадров` },
         },
       } : {}),
@@ -975,9 +976,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         // (правка 916) тишина-заглушка должна быть длиной с исходник, а не
         // 5 с: у беззвучного видео аудио-латент иначе не совпадает по
         // времени с видео-латентом (A/V-геометрия AV-латента).
-        // (правка 1288) фото-режим: audio ← явная тишина (r_siltr), см. выше.
+        // (правка 1288) фото-режим: audio ← явная тишина (r_sil), см. выше.
         inputs: {
-          audio: photoMode ? ['r_siltr', 0] : ['r_src', 2],
+          audio: photoMode ? ['r_sil', 0] : ['r_src', 2],
           fallback_seconds: photoMode
             ? Number((PHOTO_FRAMES / 24).toFixed(2))
             : Number((Math.max(1, p.sourceFrames ?? 120) / 24).toFixed(2)),
