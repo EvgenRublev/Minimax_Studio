@@ -517,13 +517,15 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       ) : item.type === 'text' ? (
         <TextBody item={item} textRef={textRef} editing={editing} setEditing={setEditing} />
       ) : item.type === 'shape' ? (
-        <ShapeBody item={item} uiFx={uiFx} />
+        <ShapeBody item={item} uiFx={uiFx} zoom={zoom} uiScale={uiScale || 1} />
       ) : item.type === 'arrow' ? (
         <ArrowBody
           item={item}
           width={Math.max(1, bounds.w)}
           height={Math.max(1, bounds.h)}
           selected={selected}
+          zoom={zoom}
+          uiScale={uiScale || 1}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
@@ -822,10 +824,24 @@ function TextBody({
   )
 }
 
-function ShapeBody({ item, uiFx }: { item: Extract<BoardItem, { type: 'shape' }>; uiFx: number }) {
+function ShapeBody({
+  item,
+  uiFx,
+  zoom,
+  uiScale,
+}: {
+  item: Extract<BoardItem, { type: 'shape' }>
+  uiFx: number
+  zoom: number
+  uiScale: number
+}) {
   // (правка 1231) ширина полосы попадания: сам штрих, но не меньше ~11 экран px
   // (uiFx уже переворачивает и зум мира, и CSS-zoom интерфейса)
   const hit = Math.max(11 * uiFx, item.strokeWidth * 2)
+  /* (правка 1299) толщина рамки фигуры — в ЭКРАННЫХ пикселях при любом зуме
+     (тот же boardUiPx, что у рамки выделения, правка 1255): раньше borderWidth
+     был в world-px, и при отдалении рамка становилась волосяной и исчезала. */
+  const strokeW = Math.max(1, boardUiPx(item.strokeWidth, zoom, uiScale))
   return (
     <>
       <div
@@ -835,7 +851,7 @@ function ShapeBody({ item, uiFx }: { item: Extract<BoardItem, { type: 'shape' }>
           item.shape === 'ellipse' && 'board-shape--ellipse',
           !item.filled && 'board-shape--empty',
         )}
-        style={{ borderWidth: item.strokeWidth }}
+        style={{ borderWidth: strokeW }}
       />
       {/* незаполненная рамка: клик берётся только за штрих, interior проваливается
           к объектам под ней (и к рамке выделения канваса) */}
@@ -868,6 +884,8 @@ function ArrowBody({
   width,
   height,
   selected,
+  zoom,
+  uiScale,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -877,6 +895,8 @@ function ArrowBody({
   width: number
   height: number
   selected: boolean
+  zoom: number
+  uiScale: number
   onPointerDown: (e: React.PointerEvent) => void
   onPointerMove: (e: React.PointerEvent) => void
   onPointerUp: (e: React.PointerEvent) => void
@@ -886,6 +906,10 @@ function ArrowBody({
   const y1 = item.y1 - Math.min(item.y1, item.y2)
   const x2 = item.x2 - Math.min(item.x1, item.x2)
   const y2 = item.y2 - Math.min(item.y1, item.y2)
+  /* (правка 1299) штрих стрелки — в экранных пикселях при любом зуме
+     (boardUiPx, как у рамки выделения и рамки фигуры). */
+  const lineW = boardUiPx(Math.max(1, item.strokeWidth + (selected ? 1.5 : 0)), zoom, uiScale)
+  const hitW = boardUiPx(Math.max(14, item.strokeWidth * 6), zoom, uiScale)
   return (
     <svg className="board-preview" width={width} height={height} style={{ overflow: 'visible' }}>
       <defs>
@@ -902,14 +926,14 @@ function ArrowBody({
         </marker>
       </defs>
       <g onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}>
-        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={Math.max(14, item.strokeWidth * 6)} />
+        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={hitW} />
         <line
           x1={x1}
           y1={y1}
           x2={x2}
           y2={y2}
           stroke={toneValue(item.tone)}
-          strokeWidth={selected ? item.strokeWidth + 1.5 : item.strokeWidth}
+          strokeWidth={lineW}
           strokeDasharray={item.dashed ? '6 4' : undefined}
           markerEnd={item.head ? `url(#bh-${item.id})` : undefined}
         />
