@@ -2052,6 +2052,41 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'release: офлайн-тест выбора размера карточки выпал из шагов verify')
   }
 
+  /* (правка 1317) LoRA в подпапке. Жалоба: «ошибка загрузки лоры в настройках,
+   * если она лежит в подпапке — приложение её видит, но не подключает».
+   * Разрыв был в двух местах, и чинятся они только вместе: список локальной
+   * папки снимался без вложенности, а PUT требовал плоское имя (basename) как
+   * защиту от проходки наружу. Защита теперь по существу: имя — относительный
+   * путь, а выход за корень отсекает resolveLoraFile/isInsideDir. */
+  {
+    const loraName = read('src/lib/lora-name.ts')
+    expect(/export function normalizeLoraName/.test(loraName),
+      'lora-name: нет проверки имени LoRA — у списка подпапок нет безопасной границы')
+    expect(/if \(!seg \|\| seg === '\.' \|\| seg === '\.\.'\) return null/.test(loraName),
+      'lora-name: сегменты «.»/«..» перестали отбиваться — имя снова может выйти за папку LoRA')
+    expect(/if \(\/\^\[A-Za-z\]:\/\.test\(slashed\) \|\| slashed\.startsWith\('\/'\)\) return null/.test(loraName),
+      'lora-name: абсолютный путь и буква диска перестали отбиваться')
+
+    const cfg = read('src/lib/loras-config.ts')
+    expect(/walkModelFiles\(lorasDir\(\), \['\.safetensors'\]\)/.test(cfg),
+      'loras-config: список локальной папки LoRA снова не рекурсивен — лоры из подпапок не видны в настройках')
+    expect(/export function resolveLoraFile/.test(cfg) && /export function loraFileIsStudioOwn/.test(cfg),
+      'loras-config: нет разделения «файл найден» и «файл принадлежит студии» — удаление чужой внешней коллекции возможно')
+
+    const route = read('src/app/api/loras/route.ts')
+    // прежний запрет (правка 928) — ровно та строка условия; в комментариях он
+    // может упоминаться, поэтому ищем именно код
+    const oldFlatGuard = /if \(!name \|\| typeof name !== 'string' \|\| path\.basename\(name\) !== name\)/
+    expect(/const normalized = normalizeLoraName\(name\)/.test(route) && !oldFlatGuard.test(route),
+      'api/loras: PUT снова требует плоское имя — лору из подпапки нельзя включить (правка 1317)')
+    expect(/loraFileIsStudioOwn\(name\)/.test(route) && /resolveLoraFile\(name\)/.test(route),
+      'api/loras: удаление/размер снова идут по basename — лора из подпапки удаляет не свой файл')
+    expect(/deleteFile: !lora\.external/.test(read('src/components/h3/lora-settings-panel.tsx')),
+      'lora-settings-panel: «Удалить» снова сносит файл внешней коллекции пользователя')
+    expect(/lora-name-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест имени LoRA выпал из шагов verify')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий

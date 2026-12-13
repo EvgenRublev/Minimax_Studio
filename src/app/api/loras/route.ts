@@ -9,7 +9,10 @@ import {
   checkSafetensorsFile,
   checkLoraFile,
   isRefinerLoraName,
+  resolveLoraFile,
+  loraFileIsStudioOwn,
 } from '@/lib/loras-config'
+import { normalizeLoraName } from '@/lib/lora-name'
 import { comfyBusy } from '@/lib/vram-arbiter'
 import {
   readFirstMultipartPart,
@@ -45,6 +48,9 @@ export async function GET(req: NextRequest) {
         enabled: s?.enabled ?? false,
         trigger: s?.trigger ?? '',
         size: getFileSize(name),
+        // (правка 1317) лора из внешней коллекции («Свои папки моделей»): её
+        // файл студии не принадлежит, поэтому «Удалить» снимает только настройку.
+        external: !loraFileIsStudioOwn(name),
       }
     })
 
@@ -225,12 +231,21 @@ export async function PUT(req: NextRequest) {
   if (blocked) return blocked
   try {
     const body = await req.json()
-    const { name, strength, enabled, trigger } = body as { name: string; strength?: number; enabled?: boolean; trigger?: string }
-    // (правка 928) Имя LoRA — только плоское имя файла: раньше «../../…/Local State»
-    // сохранялся в loras.json и getFileSize отдавал размер файла вне папки loras.
-    if (!name || typeof name !== 'string' || path.basename(name) !== name) {
+    const { strength, enabled, trigger } = body as { strength?: number; enabled?: boolean; trigger?: string }
+    let { name } = body as { name: string }
+    /* (правка 928 → 1317) Раньше требовалось ПЛОСКОЕ имя
+       (`path.basename(name) !== name` — защита от «../../…/Local State»). Из-за
+       этого лору из подпапки (`styles/my.safetensors`, штатная раскладка
+       ComfyUI) было нельзя ни включить, ни настроить: GET её показывал, а PUT
+       отвечал 400 «Invalid LoRA name» — «приложение видит, но не подключает».
+       Теперь имя проверяется по существу (normalizeLoraName): относительный путь
+       внутри папки LoRA, без «..», без буквы диска и без ведущих слэшей; выход
+       за корень дополнительно отсекает resolveLoraFile/isInsideDir. */
+    const normalized = normalizeLoraName(name)
+    if (normalized === null) {
       return NextResponse.json({ error: 'Invalid LoRA name' }, { status: 400 })
     }
+    name = normalized
     // (правка 1046) Включить повреждённую LoRA нельзя: ComfyUI упадёт на её
     // загрузке и оборвёт промпт. Причина — сразу в тосте, а не в логе.
     if (enabled === true) {
@@ -326,10 +341,11 @@ export async function DELETE(req: NextRequest) {
   if (blocked) return blocked
   try {
     const body = await req.json()
-    const { name, deleteFile } = body as { name: string; deleteFile?: boolean }
+    const { deleteFile } = body as { deleteFile?: boolean }
+    const name = normalizeLoraName((body as { name?: unknown }).name)
     // (правка 95) Лора удаляется наравне с остальными: файл исчезает
     // из папки → generate-роут сам не включит её в workflow.
-    if (!name) {
+    if (name === null) {
       return NextResponse.json({ error: 'Invalid LoRA name' }, { status: 400 })
     }
 
@@ -339,10 +355,17 @@ export async function DELETE(req: NextRequest) {
 
     // Delete file if requested
     if (deleteFile) {
-      const dir = lorasDir()
-      const filePath = path.join(dir, path.basename(name))
-      if (fs.existsSync(filePath)) {
-        fs.unlinkSync(filePath)
+      /* (правка 1317) Файл ищем по полному относительному имени, а не по
+         basename: лора из подпапки раньше удалялась «в никуда» (или, что хуже,
+         в мусорку попадал одноимённый файл из корня). Наружу из папки LoRA
+         выход запрещён (resolveLoraFile + isInsideDir), а файлы внешних
+         коллекций («Свои папки моделей») студия не удаляет вовсе — там живёт
+         чужая библиотека; для них снимается только запись в настройках. */
+      if (loraFileIsStudioOwn(name)) {
+        const target = resolveLoraFile(name)
+        if (target) {
+          try { fs.unlinkSync(target) } catch { /* файл мог быть занят — запись всё равно снята */ }
+        }
       }
     }
 
@@ -356,10 +379,12 @@ export async function DELETE(req: NextRequest) {
 /* ─── helper ─── */
 function getFileSize(name: string): number {
   try {
-    const dir = lorasDir()
-    // (правка 928) basename() — второй слой: стат только внутри папки loras.
-    const st = fs.statSync(path.join(dir, path.basename(name)))
-    return st.size
+    // (правка 928) стат только внутри папки LoRA / заявленных внешних папок —
+    // это делает resolveLoraFile (isInsideDir), а не basename: с правки 1317
+    // имя может быть относительным (`styles/my.safetensors`).
+    const full = resolveLoraFile(name)
+    if (!full) return 0
+    return fs.statSync(full).size
   } catch {
     return 0
   }

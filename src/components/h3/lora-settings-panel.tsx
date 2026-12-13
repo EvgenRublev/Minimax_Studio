@@ -18,6 +18,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
+import { loraDisplayName } from '@/lib/lora-name'
 import { useModelUploadStore } from '@/lib/model-upload-store'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -27,6 +28,8 @@ interface LoraItem {
   enabled: boolean
   trigger: string
   size: number
+  /** (правка 1317) файл вне папки LoRA студии (внешняя коллекция). */
+  external?: boolean
 }
 
 function formatSize(bytes: number): string {
@@ -36,9 +39,10 @@ function formatSize(bytes: number): string {
 }
 
 function shortName(name: string): string {
-  // Remove .safetensors extension and trim to reasonable length
-  const base = name.replace(/\.safetensors$/i, '')
-  return base.length > 35 ? base.slice(0, 32) + '…' : base
+  // (правка 1317) имя лоры теперь относительный путь (`styles/my.safetensors`) —
+  // подпапку показываем, иначе две лоры с одинаковым базовым именем
+  // неразличимы; расширение срезаем, длинное имя аккуратно обрезаем.
+  return loraDisplayName(name)
 }
 
 export function LoraSettingsPanel() {
@@ -196,23 +200,28 @@ export function LoraSettingsPanel() {
     schedulePut(`trigger:${name}`, { name, trigger })
   }
 
-  const handleDelete = async (name: string) => {
-    const msg = `Удалить LoRA "${name}"?\nФайл будет удалён из папки LoRAs.`
+  const handleDelete = async (lora: LoraItem) => {
+    /* (правка 1317) Лора из внешней коллекции («Свои папки моделей») — файл
+       принадлежит не студии, а папке пользователя: удаляем только запись
+       настройки, сам файл не трогаем. Для своих файлов — как раньше. */
+    const msg = lora.external
+      ? t('Снять LoRA "{{p1}}" с настройки? Файл останется в вашей папке моделей.', { p1: lora.name })
+      : t('Удалить LoRA "{{p1}}"? Файл будет удалён из папки LoRA.', { p1: lora.name })
     if (!confirm(msg)) return
     try {
       const r = await fetch('/api/loras', {
         method: 'DELETE',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, deleteFile: true }),
+        body: JSON.stringify({ name: lora.name, deleteFile: !lora.external }),
       })
       if (!r.ok) {
         const d = await r.json().catch(() => ({}))
         throw new Error(d.error || `HTTP ${r.status}`)
       }
-      toast.success(t("LoRA удалена"))
+      toast.success(lora.external ? t('LoRA снята с настройки') : t('LoRA удалена'))
       await refresh()
     } catch (err) {
-      toast.error(t("Ошибка удаления"), { description: err instanceof Error ? err.message : String(err) })
+      toast.error(t('Ошибка удаления'), { description: err instanceof Error ? err.message : String(err) })
     }
   }
 
@@ -294,7 +303,7 @@ export function LoraSettingsPanel() {
                   {lora.enabled ? <PowerIcon className="w-3.5 h-3.5" /> : <PowerOffIcon className="w-3.5 h-3.5" />}
                 </button>
                 <button
-                  onClick={() => handleDelete(lora.name)}
+                  onClick={() => handleDelete(lora)}
                   className="rounded-md p-1.5 text-muted-foreground/40 transition-colors hover:bg-destructive/10 hover:text-destructive"
                   title={t("Удалить")}
                 >

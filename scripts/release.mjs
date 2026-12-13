@@ -164,6 +164,8 @@ if (!run('attention autotune test', process.execPath, ['scripts/attention-autotu
 // шлюз разблокирует очередь, не трогая живые прогоны. GPU не нужен.
 if (!run('comfy-turn verdict test', process.execPath, ['scripts/comfy-turn-verdict-test.mjs'])) process.exit(1);
 
+if (!run('lora name test', process.execPath, ['scripts/lora-name-test.mjs'])) process.exit(1);
+
 // (правка 1316) Сколько пикселей просить для карточки медиа на «Доске»: таблица
 // выбора + настоящий ffmpeg-фильтр постера. GPU не нужен.
 if (!run('board media size test', process.execPath, ['scripts/board-media-size-test.mjs'])) process.exit(1);

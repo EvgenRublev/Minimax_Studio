@@ -1076,5 +1076,8 @@
   "Операция с папкой не удалась": "Folder operation failed",
   "Действия": "Actions",
   "Переименовать": "Rename",
-  ", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются.": ", so it can describe what is on them and pin the characters down in the prompt. The assistant knows the selected generation mode and will not add tags that are not supported."
+  ", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются.": ", so it can describe what is on them and pin the characters down in the prompt. The assistant knows the selected generation mode and will not add tags that are not supported.",
+  "Снять LoRA \"{{p1}}\" с настройки? Файл останется в вашей папке моделей.": "Remove LoRA “{{p1}}” from the settings? The file stays in your model folder.",
+  "Удалить LoRA \"{{p1}}\"? Файл будет удалён из папки LoRA.": "Delete LoRA “{{p1}}”? The file will be removed from the LoRA folder.",
+  "LoRA снята с настройки": "LoRA removed from the settings"
 }

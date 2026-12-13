@@ -192,13 +192,27 @@ export function listExternalModels(category: string): string[] {
     } catch {
       continue
     }
-    walk(root, root, 0, cat.exts, out)
+    for (const name of walkModelFiles(root, cat.exts)) out.push(name)
   }
   return out
 }
 
-function walk(root: string, dir: string, depth: number, exts: string[], out: string[]) {
-  if (depth > 4) return
+/**
+ * (правка 1317) Обход папки моделей: относительные пути с `/` (как их видит
+ * ComfyUI), рекурсия до 4 уровней, только нужные расширения. Экспортировано,
+ * потому что папка LoRA внутри студии обходит тем же кодом: раньше локальный
+ * список снимался НЕрекурсивно (`readdirSync` без вложенности), и лора,
+ * положенная в `models/loras/styles/`, исчезала из списка студии, хотя
+ * ComfyUI её видел.
+ */
+export function walkModelFiles(root: string, exts: string[], maxDepth = 4): string[] {
+  const out: string[] = []
+  walk(root, root, 0, exts, out, maxDepth)
+  return out
+}
+
+function walk(root: string, dir: string, depth: number, exts: string[], out: string[], maxDepth = 4) {
+  if (depth > maxDepth) return
   let entries
   try {
     entries = readdirSync(dir, { withFileTypes: true })

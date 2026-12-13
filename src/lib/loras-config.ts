@@ -11,8 +11,9 @@
 import fs from 'fs'
 import path from 'path'
 import { getAppConfig } from './app-config'
-import { listExternalModels } from './extra-model-paths'
+import { listExternalModels, walkModelFiles } from './extra-model-paths'
 import { REFINER_LORA_NAME } from './comfy/refiner-lora'
+import { normalizeLoraName } from './lora-name'
 
 /**
  * (правка 1153) Refiner-LoRA Open-Regenerate 2K не участвует в обычном списке
@@ -96,22 +97,21 @@ export function lorasDir(): string {
 /** List all .safetensors files in the LoRAs folder.
  *  (правка 1162) здесь нет никаких исключений по имени: любой .safetensors
  *  в models/loras — обычная пользовательская лора, её показывает панель LoRA,
- *  включается она или нет — решает пользователь. */
+ *  включается она или нет — решает пользователь.
+ *  (правка 1317) обход РЕКУРСИВНЫЙ, имена — относительные пути с `/`
+ *  (`styles/my_lora.safetensors`), ровно в том виде, в котором их принимает
+ *  нода `LoraLoaderModelOnly`. Прежний плоский `readdirSync` не показывал лоры
+ *  из подпапок: ComfyUI их видел, а студия — нет, и включить такую было
+ *  нельзя (PUT дополнительно отбивал имя со слэшем). */
 export function listLoraFiles(): string[] {
-  const dir = lorasDir()
-  try {
-    const local = fs
-      .readdirSync(dir)
-      .filter((f) => f.endsWith('.safetensors')) // (правка 82) убран дубль условия
-    // (правка 257) Внешние папки (Настройки → Свои папки моделей): лоры
-    // из коллекций вне студии — имена как их видит ComfyUI (yaml).
-    const external = listExternalModels('loras')
-      .filter((n) => n.toLowerCase().endsWith('.safetensors'))
-      .filter((n) => !local.includes(n))
-    return [...local, ...external].sort()
-  } catch {
-    return []
-  }
+  const local = walkModelFiles(lorasDir(), ['.safetensors'])
+  // (правка 257) Внешние папки (Настройки → Свои папки моделей): лоры
+  // из коллекций вне студии — имена как их видит ComfyUI (yaml).
+  const seen = new Set(local)
+  const external = listExternalModels('loras')
+    .filter((n) => n.toLowerCase().endsWith('.safetensors'))
+    .filter((n) => !seen.has(n))
+  return [...local, ...external].sort()
 }
 
 /** Предел шапки safetensors: у LoRA это десятки/сотни КБ, 64 МБ — с запасом. */
@@ -176,8 +176,10 @@ export function checkSafetensorsFile(fullPath: string): { ok: boolean; reason?: 
   }
 }
 
-/** Путь к файлу LoRA: локальная папка студии, затем внешние папки (правка 257). */
-function resolveLoraFile(name: string): string | null {
+/** Путь к файлу LoRA: локальная папка студии, затем внешние папки (правка 257).
+ *  (правка 1317) экспортировано: роуту /api/loras нужно и размер показать, и
+ *  файл удалить, не выходя за пределы папки. */
+export function resolveLoraFile(name: string): string | null {
   const rel = name.split('/').join(path.sep)
   const localRoot = path.resolve(lorasDir())
   const local = path.resolve(localRoot, rel)
@@ -191,15 +193,31 @@ function resolveLoraFile(name: string): string | null {
   return null
 }
 
+/**
+ * (правка 1317) Файл лежит именно в папке LoRA студии (а не во внешней
+ * коллекции из «Своих папок моделей»)? Удаление файла панели LoRA разрешено
+ * только для своих: чужую коллекцию трогать нельзя.
+ */
+export function loraFileIsStudioOwn(name: string): boolean {
+  const full = resolveLoraFile(name)
+  if (!full) return false
+  return isInsideDir(path.resolve(lorasDir()), path.resolve(full))
+}
+
 /** win32 — без учёта регистра (как в latent-file.ts). */
 function isInsideDir(root: string, full: string): boolean {
   const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p)
   return norm(full).startsWith(norm(root) + path.sep)
 }
 
-/** (правка 1046) Проверка LoRA по имени из loras.json: файл есть, шапка цела. */
+/** (правка 1046) Проверка LoRA по имени из loras.json: файл есть, шапка цела.
+ *  (правка 1317) имя сначала проходит normalizeLoraName: относительный путь из
+ *  подпапки — нормально, «..»/абсолютный путь/мусор — нет (записи из loras.json
+ *  старых версий могли прийти с обратными слэшами — их нормализуем тут же). */
 export function checkLoraFile(name: string): { ok: boolean; reason?: string } {
-  const full = resolveLoraFile(name)
+  const normalized = normalizeLoraName(name)
+  if (normalized === null) return { ok: false, reason: 'недопустимое имя файла' }
+  const full = resolveLoraFile(normalized)
   if (!full) return { ok: false, reason: 'файл не найден' }
   return checkSafetensorsFile(full)
 }
