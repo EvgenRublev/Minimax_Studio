@@ -86,6 +86,8 @@ export async function POST(req: NextRequest) {
       /** (правка 1312) Сервер: задача влезает без поблочного attention — шаблон
        *  не размножает группы голов и чанки FFN. */
       vramFitsFull?: boolean
+      /** (правка 1313) Настройка «не дробить ничего»: 'auto' | 'off'. */
+      h3Splitting?: 'auto' | 'off'
       /** (правка 1131) Авто-временные окна в «Генерации» (default true). */
       autoContextWindows?: boolean
       /**
@@ -683,6 +685,9 @@ export async function POST(req: NextRequest) {
     // дорогих лишних прогонов, и на 480p/коротких клипах они не окупаются.
     const autotuneSeq = genSeqTokens + (refModsSkipped ? 0 : resolvedMods.tokens)
     const loraPatchCount = loraEntries.length + ((body.refinerLoraStrength ?? 0) > 0 ? 1 : 0)
+    // (правка 1313) явный отказ от дробления — тогда обвязка модели не ставится
+    // вообще, а окна не предлагаются; прогноз в логе остаётся честным
+    const noSplit = body.h3Splitting === 'off'
     const autotune = autotuneH3Chunks({
       seqTokens: autotuneSeq,
       vramGb,
@@ -692,13 +697,15 @@ export async function POST(req: NextRequest) {
       headChunks: body.lowVramHeadChunks,
       ffChunks: body.chunkFFChunks,
       tokenChunk: body.boundedTokenChunk,
+      noSplitting: noSplit,
     })
     console.log(formatH3Autotune(autotune, autotuneSeq))
     for (const note of autotune.notes) console.log(`[vram-autotune] ${note}`)
     // явный выбор пользователя в настройках всегда главнее авто-профиля:
     // вместо подмены полей передаём шаблону и плану один флаг «задача влезает»
     body.vramFitsFull = autotune.profile !== 'safe'
-    body.boundedAttention = resolveBoundedAttention(
+    body.h3Splitting = noSplit ? 'off' : 'auto'
+    body.boundedAttention = noSplit ? false : resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,
       {
@@ -728,6 +735,7 @@ export async function POST(req: NextRequest) {
     const allowAutoWindow = body.mode !== 'extend' && body.mode !== 'flf'
       && body.loop !== true && body.autoContextWindows !== false
       && body.photoMode !== true // (правка 1186) клип картинки (22 кадра) окнами не режется
+      && !noSplit // (правка 1313) «не дробить ничего» отменяет и окна
     // (правка 1171) Считаем, сколько LoRA реально сядет в граф: пользовательские
     // (уже отфильтрованные «призраков»/битых) + refiner, если сила > 0. Патч
     // поверх int8-весов стоит резидентной VRAM, и без этого план недооценён.
@@ -741,6 +749,7 @@ export async function POST(req: NextRequest) {
       headroomGb: cfg.vramHeadroom,
       bounded: body.boundedAttention === true,
       fitsFull: body.vramFitsFull === true,
+      noSplitting: noSplit, // (правка 1313)
       headChunks: body.lowVramHeadChunks,
       tokenChunk: body.boundedTokenChunk,
       ffChunks: body.chunkFFChunks,

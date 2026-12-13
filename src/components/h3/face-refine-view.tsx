@@ -286,6 +286,7 @@ export function FaceRefineView() {
       audioGuide: params.audioGuide,
       // (правка 1089) bounded attention — выбор из общих настроек («Оптимизация VRAM»)
       boundedAttentionMode: useGenStore.getState().video.boundedAttention,
+      h3Splitting: useGenStore.getState().video.h3Splitting, // (правка 1313)
       // (правка 1095) token_chunk из общих настроек (0 = 4096)
       boundedTokenChunk: useGenStore.getState().video.boundedTokenChunk,
       // (правка 722) детектор человека — только если он реально есть в списке

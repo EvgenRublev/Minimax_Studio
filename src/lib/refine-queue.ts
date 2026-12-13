@@ -89,6 +89,9 @@ export interface RefineTask {
   chunkFFThreshold?: number
   /** (правка 1089) Bounded Attention из настроек: 'auto' | 'on' | 'off'. */
   boundedAttentionMode?: 'auto' | 'on' | 'off'
+  /** (правка 1313) Общий выключатель дробления: 'off' — LowVRAM/Bounded/ChunkFF
+   *  и авто-окна не ставятся вовсе. */
+  h3Splitting?: 'auto' | 'off'
   /** (правка 1095) head_chunks LowVRAM Attention и token_chunk bounded attention
    *  (0 = авторазмер по VRAM) — из общих настроек. */
   lowVramHeadChunks?: number
@@ -338,6 +341,8 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
       ...(task.chunkFFThreshold !== undefined && { chunkFFThreshold: task.chunkFFThreshold }),
       // (правка 1089) bounded attention — настройка из «Оптимизация VRAM»
       ...(task.boundedAttentionMode !== undefined && { boundedAttentionMode: task.boundedAttentionMode }),
+    // (правка 1313) общий выключатель дробления
+    ...(task.h3Splitting !== undefined && { h3Splitting: task.h3Splitting }),
       // (правка 1095) размеры кусков attention-цепочки из общих настроек
       ...(task.lowVramHeadChunks !== undefined && { lowVramHeadChunks: task.lowVramHeadChunks }),
       ...(task.boundedTokenChunk !== undefined && { boundedTokenChunk: task.boundedTokenChunk }),

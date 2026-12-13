@@ -118,6 +118,8 @@ export interface ControlNetGenParams {
   vramTotalGb?: number | null
   /** (правка 1312) задача влезает без поблочного attention — см. MiniMaxH3Params. */
   vramFitsFull?: boolean
+  /** (правка 1313) 'off' — не дробить ничего (прокидывается в стандартный билдер). */
+  h3Splitting?: 'auto' | 'off'
   /** (правка 806) 3D-апскейлер латентов между проходами (default true). */
   latentUpscaler3D?: boolean
   /** (правка 1262) чем апскейлить латент ('2d' default по правке 1263 | '3d') и
@@ -528,6 +530,7 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     boundedAttention: p.boundedAttention, // (правка 1089)
     lowVramHeadChunks: p.lowVramHeadChunks, // (правка 1095)
     vramFitsFull: p.vramFitsFull, // (правка 1312)
+    h3Splitting: p.h3Splitting, // (правка 1313)
     boundedTokenChunk: p.boundedTokenChunk,
     vramTotalGb: p.vramTotalGb,
     latentUpscaler3D: p.latentUpscaler3D, // (правка 806)

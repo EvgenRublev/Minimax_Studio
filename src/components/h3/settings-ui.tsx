@@ -264,6 +264,7 @@ export function SettingsChoice<T extends string>({
   onChange,
   cols,
   className,
+  disabled,
 }: {
   value: T
   options: Array<{ value: T; label: ReactNode; title?: string }>
@@ -271,17 +272,20 @@ export function SettingsChoice<T extends string>({
   /** Число колонок; по умолчанию — по числу вариантов (максимум 5). */
   cols?: 2 | 3 | 4 | 5
   className?: string
+  /** (правка 1313) Серые некликабельные кнопки — когда настройка перекрыта общей. */
+  disabled?: boolean
 }) {
   const columns = cols ?? (Math.min(options.length, 5) as 2 | 3 | 4 | 5)
   const gridCols =
     columns === 2 ? 'grid-cols-2' : columns === 3 ? 'grid-cols-3' : columns === 4 ? 'grid-cols-4' : 'grid-cols-5'
   return (
-    <div className={cn('grid gap-1.5', gridCols, className)}>
+    <div className={cn('grid gap-1.5', gridCols, disabled && 'opacity-50 pointer-events-none', className)}>
       {options.map((opt) => (
         <button
           key={opt.value}
           type="button"
           title={opt.title}
+          disabled={disabled}
           onClick={() => onChange(opt.value)}
           className={cn(
             'h-8 min-w-0 truncate rounded-md border px-2 text-xs font-medium transition-colors',

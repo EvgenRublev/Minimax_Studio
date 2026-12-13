@@ -28,7 +28,7 @@
 import { autoChunkFFChunks, boundedTokenChunk } from './minimax-h3-template'
 import { estimateH3Peak, h3ActivationsBudgetGb } from './h3-vram-plan'
 
-export type H3MemoryProfile = 'fast' | 'moderate' | 'safe'
+export type H3MemoryProfile = 'fast' | 'moderate' | 'safe' | 'off'
 
 /** Порог «влезает» для отказа от поблочного attention. строже, чем FIT_RATIO
  *  плана (0.98): здесь мы ОТКАЗЫВАЕМСЯ от защиты, а не включаем её. */
@@ -51,6 +51,12 @@ export interface H3AutotuneInput {
   headChunks?: number
   ffChunks?: number
   tokenChunk?: number
+  /**
+   * (правка 1313) Пользователь сказал «не дробить ничего» — тогда ни profile-
+   * эскалация, ни узлы attention/FFN, ни окна не нужны: отдаём «off» и честный
+   * прогноз, чтобы лог показал, какой пик ожидается без защиты.
+   */
+  noSplitting?: boolean
 }
 
 export interface H3Autotune {
@@ -82,6 +88,23 @@ export function autotuneH3Chunks(input: H3AutotuneInput): H3Autotune {
   const chunk = boundedTokenChunk(input.vramGb, seq, input.tokenChunk)
   const userFf = Math.round(Number(input.ffChunks) || 0)
   const userHead = Math.round(Number(input.headChunks) || 0)
+
+  // (правка 1313) явный запрет дробления — считаем только прогноз, чтобы в логе
+  // было видно, каким будет пик без защиты
+  if (input.noSplitting === true) {
+    const peak = estimateH3Peak(seq, false, chunk, 1).peakGb
+    return {
+      profile: 'off',
+      bounded: false,
+      headChunks: 1,
+      ffChunks: 1,
+      budgetGb: budget,
+      peakGb: peak,
+      notes: peak > budget
+        ? [`дробление выключено вручную: прогноз ${peak.toFixed(2)} ГБ выше бюджета ${budget.toFixed(2)} ГБ — на этой канве возможен выход в память диска или OOM`]
+        : [`дробление выключено вручную: прогноз ${peak.toFixed(2)} ГБ в бюджете ${budget.toFixed(2)} ГБ`],
+    }
+  }
   // 0 у пользователя означает «авто»: не подменяем его числом 2, иначе пол
   // чанков перестал бы считаться целью по чанку
   const ffUser = userFf > 0 ? userFf : undefined
@@ -131,6 +154,13 @@ export function autotuneH3Chunks(input: H3AutotuneInput): H3Autotune {
 
 /** Строка в лог стадии, чтобы выбор было видно из лога ComfyUI. */
 export function formatH3Autotune(a: H3Autotune, seq: number): string {
+  if (a.profile === 'off') {
+    return (
+      `[vram-autotune] профиль «off» (дробление выключено вручную): узлы LowVRAM / ` +
+      `Bounded / ChunkFF и авто-окна не ставятся, прогноз ${a.peakGb.toFixed(2)} из ` +
+      `${a.budgetGb.toFixed(2)} ГБ (seq ${seq})`
+    )
+  }
   return (
     `[vram-autotune] профиль «${a.profile}»: bounded=${a.bounded ? 'вкл' : 'выкл'}, ` +
     `групп голов ${a.headChunks || 'авто'}, чанков FFN ${a.ffChunks || 'авто'}, ` +

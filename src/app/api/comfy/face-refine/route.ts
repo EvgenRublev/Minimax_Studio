@@ -136,6 +136,8 @@ export async function POST(req: NextRequest) {
       facePoint?: { x?: number; y?: number; frame?: number }
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
+      /** (правка 1313) Общий выключатель дробления. */
+      h3Splitting?: 'auto' | 'off'
       /** (правка 1095) token_chunk bounded attention (0 = 4096). */
       boundedTokenChunk?: number
     }
@@ -334,12 +336,15 @@ export async function POST(req: NextRequest) {
       // Face Refine идёт на базовой модели без LoRA (правка 1162)
       loraPatches: 0,
       tokenChunk: body.boundedTokenChunk,
+      noSplitting: body.h3Splitting === 'off', // (правка 1313)
     })
-    const boundedAttention = resolveBoundedAttention(
-      normalizeBoundedAttentionMode(body.boundedAttentionMode),
-      vramGb,
-      { seqTokens: frSeq, fitsWithoutBounded: frTune.profile !== 'safe' },
-    )
+    const boundedAttention = body.h3Splitting === 'off'
+      ? false
+      : resolveBoundedAttention(
+        normalizeBoundedAttentionMode(body.boundedAttentionMode),
+        vramGb,
+        { seqTokens: frSeq, fitsWithoutBounded: frTune.profile !== 'safe' },
+      )
     console.log(formatH3Autotune(frTune, frSeq))
 
     // (правка 722) Детекторы берём из комбо живого ComfyUI: после регистрации

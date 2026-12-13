@@ -303,6 +303,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       chunkFFChunks: preset.ff,
       boundedAttention: 'auto',
       autoContextWindows: true,
+      // (правка 1313) пресет — согласованный набор, поэтому общий выключатель
+      // дробления тоже возвращается в «Авто»: иначе после «Не дробить ничего»
+      // пресет выглядел бы применённым, а защита бы не работала
+      h3Splitting: 'auto',
     })
     flushMirror()
     try {
@@ -339,7 +343,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       (v.lowVramHeadChunks ?? 0) === 0 &&
       (v.boundedTokenChunk ?? 0) === 0 &&
       (v.boundedAttention ?? 'auto') === 'auto' &&
-      v.autoContextWindows !== false
+      v.autoContextWindows !== false &&
+      // (правка 1313) при «Не дробить ничего» набор рычагов пресета не действует
+      v.h3Splitting !== 'off'
     // headroom намеренно не сравниваем: у старых установок он 0 (профиль
     // 7.2.x), а пресеты ставят 1 — иначе у обновившихся всегда было бы
     // «настроено вручную». Различаем пресеты по резерву и FFN-чанкам.
@@ -1246,7 +1252,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               </div>
               <div className="grid gap-2 px-3.5 py-3 sm:grid-cols-3">
                 {([
-                  ['weak', 'Слабые', '8–12 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, Bounded Attention = Авто (по бюджету задачи), FFN 4 чанка, авто-окна'],
+                  ['weak', 'Слабые', '8–12 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, дробление = Авто (по бюджету задачи), FFN 4 чанка, авто-окна'],
                   ['medium', 'Средние', '16–24 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, авто-размеры attention, FFN 2 чанка'],
                   ['strong', 'Мощные', '24+ ГБ', 'Резерв 4 ГБ + headroom 1 ГБ, без мелкого дробления, FFN 2 чанка'],
                 ] as const).map(([kind, name, vram, hint]) => {
@@ -1382,12 +1388,46 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               description={tt("Применяется ко всем новым генерациям сразу — без перезапуска ComfyUI.")}
             >
               {/* Low VRAM Attention */}
+              {/* (правка 1313) Ограничители дробления: раньше их было трое и все
+                  включались «по объёму карты», из-за чего 480p на 8 ГБ считался в
+                  2–2.5 раза дольше, чем нужно. Теперь сверху — общий выключатель:
+                  «Выкл» снимает и Low VRAM Attention, и Bounded, и Chunk FF, и
+                  авто-временные окна разом. Ниже — обычные рычаги, они работают
+                  только когда общий выключатель в положении «Авто». */}
+              <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] bg-[var(--surface-2)]/50 px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--muted-foreground)]">
+                    {tt("Ограничители дробления")}
+                  </p>
+                  <p className="mt-0.5 text-[11px] leading-snug text-[var(--muted-foreground)]">
+                    {tt("Обычно трогать не нужно: студия сама смотрит, влезает ли задача в память карты, и включает защиту только когда она правда нужна. Здесь можно запретить защиту совсем или, наоборот, включить её вручную.")}
+                  </p>
+                </div>
+                <SettingsToggle
+                  checked={video.h3Splitting === 'off'}
+                  onChange={(next) => patchVideo({ h3Splitting: next ? 'off' : 'auto' })}
+                  label={tt("Не дробить ничего")}
+                />
+              </div>
+
+              {video.h3Splitting === 'off' && (
+                <div className="mx-3.5 my-3 max-w-[560px] rounded-lg border border-amber-300/30 bg-amber-500/[0.07] p-3 text-[12px] leading-relaxed text-[var(--foreground)]">
+                  <p className="font-medium text-amber-200/90">{tt("Защита по памяти выключена вручную")}</p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4">
+                    <li>{tt("Рендер считается быстрее всего, потому что модель не дробится ни на группы голов, ни на чанки FFN, ни на блоки attention; длинная сцена идёт одним куском, без авто-временных окон.")}</li>
+                    <li>{tt("Но пик видеопамяти тоже максимальный: для 720p и выше прогноз почти всегда выше бюджета карты 8–12 ГБ — будет сброшен в память диска, а если и там не хватит, генерация остановится с ошибкой нехватки видеопамяти.")}</li>
+                    <li>{tt("Если после этого карточки начнут падать с «Out of memory», верните переключатель в «Авто» — студия снова подберёт дробление по бюджету задачи.")}</li>
+                  </ul>
+                </div>
+              )}
+
               <SettingsRow
                 label="Low VRAM Attention"
                 description={tt("Attention чанками по головам — экономит видеопамять, математика не меняется")}
                 right={
                   <SettingsToggle
-                    checked={video.lowVramAttention}
+                    checked={video.lowVramAttention && video.h3Splitting !== 'off'}
+                    disabled={video.h3Splitting === 'off'}
                     onChange={(next) => patchVideo({ lowVramAttention: next })}
                     label="Low VRAM Attention"
                   />
@@ -1396,7 +1436,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
               {/* (правка 1095) число групп голов: больше групп — меньше транзиенты
                   ядра attention при неизменной математике. */}
-              {video.lowVramAttention && (
+              {video.lowVramAttention && video.h3Splitting !== 'off' && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
                   <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
@@ -1419,18 +1459,20 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 description={tt("FeedForward чанками на длинных последовательностях — экономит VRAM. Число чанков автоматически поднимается, если транзиент FFN больше ~1.4 ГБ (математика не меняется)")}
                 right={
                   <SettingsToggle
-                    checked={video.chunkFeedForward}
+                    checked={video.chunkFeedForward && video.h3Splitting !== 'off'}
+                    disabled={video.h3Splitting === 'off'}
                     onChange={(next) => patchVideo({ chunkFeedForward: next })}
                     label="Chunk FeedForward"
                   />
                 }
               />
 
-              {video.chunkFeedForward && (
+              {video.chunkFeedForward && video.h3Splitting !== 'off' && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
                   <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Chunk FF: число чанков")}
+                      labelTitle={tt("На сколько кусков делить проход слоём кормёжки. Больше кусков — ниже пик памяти, медленнее. Меньше (1–2) — быстрее, но пик выше: если задача не влезает, студия сама поднимет число. «Не дробить ничего» снимает этот узел целиком.")}
                       value={typeof video.chunkFFChunks === 'number' ? video.chunkFFChunks : 2}
                       onChange={(v) => patchVideo({ chunkFFChunks: Math.round(v) })}
                       min={1}
@@ -1458,6 +1500,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 right={
                   <SettingsChoice
                     value={video.boundedAttention}
+                    disabled={video.h3Splitting === 'off'}
                     onChange={(next) => patchVideo({ boundedAttention: next })}
                     cols={3}
                     options={[
@@ -1469,9 +1512,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 }
               />
 
-              {/* (правка 1095) размер куска токенов bounded attention: на больших
-                  картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */}
-              {video.boundedAttention !== 'off' && (
+              {/* (правка 1313) Пока «Не дробить ничего» включено, узел не ставится
+                  вовсе — поле размера куска прячем, иначе оно обещает настройку,
+                  которой в графе нет. */}
+              {video.boundedAttention !== 'off' && video.h3Splitting !== 'off' && (
                 <div className="bg-[var(--surface-1)] px-3.5 py-3">
                   <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
@@ -1497,7 +1541,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 description={tt("Если клип не влезает в бюджет VRAM одним проходом, модель считает его окнами по 17n+5 кадров (слияние pyramid + FreeNoise, как в Refine «Частями»). Открывает 10+ секунд и 2K на 8–12 ГБ. Выключите, если нужен строго один проход.")}
                 right={
                   <SettingsToggle
-                    checked={video.autoContextWindows !== false}
+                    checked={video.autoContextWindows !== false && video.h3Splitting !== 'off'}
+                    disabled={video.h3Splitting === 'off'}
                     onChange={(next) => patchVideo({ autoContextWindows: next })}
                     label={tt("Авто-временные окна")}
                   />

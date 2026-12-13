@@ -209,6 +209,8 @@ export interface H3VramPlanInput {
   refTokens?: number
   /** false — не предлагать временные окна (настройка пользователя). */
   autoWindow?: boolean
+  /** (правка 1313) «не дробить ничего»: окна не предлагаются даже авто. */
+  noSplitting?: boolean
   /**
    * (правка 1312) Задача влезает без поблочного attention (вердикт
    * autotuneH3Chunks) — тогда группы голов не размножаем, а FFN режем по
@@ -282,8 +284,11 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   // лучше лишнее окно, чем OOM через пять минут.
   const fits = (peak: number) => peak <= budgetGb * FIT_RATIO
   const safeBudgetGb = budgetGb * FIT_RATIO
+  // (правка 1313) «не дробить ничего» отменяет и авто-временные окна: пользователь
+  // хочет один проход без всяких ограничителей.
+  const autoWindowOn = input.autoWindow !== false && input.noSplitting !== true
 
-  if (!fits(full.peakGb) && input.autoWindow !== false) {
+  if (!fits(full.peakGb) && autoWindowOn) {
     // Идём от длинного окна к короткому: длинное = меньше швов и меньше
     // повторной работы (нахлёст ~31.5% окна).
     const maxSeconds = Math.min(MAX_WINDOW_SECONDS, Math.ceil(input.seconds))
@@ -343,7 +348,9 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
     overBudget = true
     notes.push(
       `прогноз ${full.peakGb.toFixed(1)} ГБ выше бюджета ${budgetGb.toFixed(1)} ГБ, ` +
-      'а авто-окна выключены — возможен OOM',
+      (input.noSplitting === true
+        ? 'а дробление выключено вручную — возможен OOM'
+        : 'а авто-окна выключены — возможен OOM'),
     )
   }
 

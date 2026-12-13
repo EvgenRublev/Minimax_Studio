@@ -192,6 +192,7 @@ export function TileUpscaleView() {
       refinerDetail: params.detail,
       // (правка 1089) bounded attention — выбор из общих настроек («Оптимизация VRAM»)
       boundedAttentionMode: useGenStore.getState().video.boundedAttention,
+      h3Splitting: useGenStore.getState().video.h3Splitting, // (правка 1313)
       // (правка 1095) token_chunk из общих настроек (0 = 4096)
       boundedTokenChunk: useGenStore.getState().video.boundedTokenChunk,
     }

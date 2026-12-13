@@ -349,6 +349,7 @@ export function PhotoRefineView() {
       chunkFFChunks: video.chunkFFChunks,
       chunkFFThreshold: video.chunkFFThreshold,
       boundedAttentionMode: video.boundedAttention,
+      h3Splitting: video.h3Splitting, // (правка 1313)
       lowVramHeadChunks: video.lowVramHeadChunks,
       boundedTokenChunk: video.boundedTokenChunk,
       ...(video.vedaAttention === true && {

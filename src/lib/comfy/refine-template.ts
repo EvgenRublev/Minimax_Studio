@@ -208,9 +208,10 @@ export interface RefineParams {
   lowVramHeadChunks?: number
   boundedTokenChunk?: number
   vramTotalGb?: number | null
-  /** (правка 1312) задача влезает без поблочного attention — не размножаем
-   *  группы голов и чанки FFN (иначе 480p на 8 ГБ платит за ненужную защиту). */
+  /** (правка 1312) задача влезает без поблочного attention — см. MiniMaxH3Params. */
   vramFitsFull?: boolean
+  /** (правка 1313) 'off' — не дробить ничего: обвязка модели не ставится. */
+  h3Splitting?: 'auto' | 'off'
   /** (правка 1133) Живое превью шагов (false — узла превью в графе нет). */
   previewEnabled?: boolean
   /** MiniMaxSparseAttention / Sol-Attn (default true). */
@@ -536,10 +537,12 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   const needsPreviewClampNode = typeof previewFramesSrc !== 'number'
 
   // ─── Model optimization chain: UNET → [LowVRAM] → [Bounded] → [ChunkFF] ───
-  const lowVram = p.lowVramAttention !== false
+  // (правка 1313) «не дробить ничего» — обвязка модели не ставится целиком
+  const noSplit = p.h3Splitting === 'off'
+  const lowVram = !noSplit && p.lowVramAttention !== false
   // (правка 1088) Bounded attention — Refine «Целым» без тайловых швов:
   // на 8 ГБ QKV-буфер pass 2 не влезал, теперь режется по токенам.
-  const boundedAttn = p.boundedAttention === true
+  const boundedAttn = !noSplit && p.boundedAttention === true
   // (правка 1095) head_chunks и FFN-чанки — бесплатные по качеству рычаги, их
   // поднимаем автоматически по канве. token_chunk авто-только в режиме «Целый»:
   // в «Частями»/Tessera последовательность короче канвы, и крупный кусок просто
@@ -552,7 +555,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   const wholeGrid = p.windowed !== true
   const tokenChunk = Math.max(512, Math.min(32768, Math.round(p.boundedTokenChunk ?? 0)
     || (wholeGrid ? boundedTokenChunk(chainVramGb, transients.seq, undefined) : 4096)))
-  const chunkFF = p.chunkFeedForward !== false || boundedAttn
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
   const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
     p.vramFitsFull === true ? 1.4 : undefined) // (правка 1312)
   const modelNodes: Record<string, unknown> = {}
@@ -1642,6 +1645,8 @@ export interface ChunkedRefineParams {
   boundedTokenChunk?: number
   /** (правка 1312) задача влезает без поблочного attention — см. RefineParams. */
   vramFitsFull?: boolean
+  /** (правка 1313) 'off' — не дробить ничего. */
+  h3Splitting?: 'auto' | 'off'
   /** (правка 1095) VRAM карты (для авторазмера token_chunk в «Целом»). */
   vramTotalGb?: number | null
   /** (правка 1133) Живое превью шагов (false — узла превью в графе нет). */
@@ -1989,10 +1994,12 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
     }
   })
 
-  const lowVram = p.lowVramAttention !== false
+  // (правка 1313) «не дробить ничего» — см. режим «Целый»
+  const noSplit = p.h3Splitting === 'off'
+  const lowVram = !noSplit && p.lowVramAttention !== false
   // (правка 1088) Bounded attention — и в «Частями»: окна 3–5 с на 1080p всё
   // ещё дают 22–37 латент-кадров, QKV-буфер которых не влезает в 8 ГБ.
-  const boundedAttn = p.boundedAttention === true
+  const boundedAttn = !noSplit && p.boundedAttention === true
   // (правка 1095) head_chunks и FFN-чанки поднимаем автоматически (математика не
   // меняется), token_chunk — из настроек, по умолчанию 4096: последовательность
   // окна короче канвы, крупный кусок выключил бы узел.
@@ -2009,7 +2016,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   const ffChunks = autoChunkFFChunks(windowTransients.ffnGb, p.chunkFFChunks, vramGb,
     p.vramFitsFull === true ? 1.4 : undefined) // (правка 1312)
   const tokenChunk = Math.max(512, Math.min(32768, Math.round(p.boundedTokenChunk ?? 0) || 4096))
-  const chunkFF = p.chunkFeedForward !== false || boundedAttn
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
   const modelNodes: Record<string, unknown> = {}
   let modelSrc: [string, number] = ['46:30', 0]
   if (lowVram) {

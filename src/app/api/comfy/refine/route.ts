@@ -282,6 +282,8 @@ export async function POST(req: NextRequest) {
       chunkFFThreshold?: number
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
+      /** (правка 1313) Общий выключатель дробления: 'off' — обвязка модели не ставится. */
+      h3Splitting?: 'auto' | 'off'
       /** (правка 1095) head_chunks LowVRAM Attention и token_chunk bounded
        *  attention (0 = авторазмер по VRAM) — из настроек. */
       lowVramHeadChunks?: number
@@ -354,20 +356,24 @@ export async function POST(req: NextRequest) {
         headChunks: body.lowVramHeadChunks,
         ffChunks: body.chunkFFChunks,
         tokenChunk: body.boundedTokenChunk,
+        noSplitting: body.h3Splitting === 'off', // (правка 1313)
       })
       tuneCache.set(key, t)
       return t
     }
-    const boundedFor = (d: { genW: number; genH: number }, frames: number) => resolveBoundedAttention(
-      normalizeBoundedAttentionMode(body.boundedAttentionMode),
-      vramGb,
-      {
-        vedaAttention: body.vedaAttention === true,
-        genMP: (d.genW * d.genH) / 1e6,
-        seqTokens: h3TransientGB(d.genW, d.genH, frames).seq,
-        fitsWithoutBounded: tuneFor(d, frames).profile !== 'safe',
-      },
-    )
+    const boundedFor = (d: { genW: number; genH: number }, frames: number) => (
+      body.h3Splitting === 'off'
+        ? false // (правка 1313) «не дробить ничего» — узел не ставим никогда
+        : resolveBoundedAttention(
+          normalizeBoundedAttentionMode(body.boundedAttentionMode),
+          vramGb,
+          {
+            vedaAttention: body.vedaAttention === true,
+            genMP: (d.genW * d.genH) / 1e6,
+            seqTokens: h3TransientGB(d.genW, d.genH, frames).seq,
+            fitsWithoutBounded: tuneFor(d, frames).profile !== 'safe',
+          },
+        ))
     // (правка 1095) длина последовательности для авторешения: в «Частях» это окно,
     // в «Целом» — весь клип.
     // (правка 1144) Жёсткий потолок куска по VRAM: на 8–12 ГБ окно 1080p/5 с
@@ -637,6 +643,7 @@ export async function POST(req: NextRequest) {
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(args.dims, PHOTO_FRAMES),
         vramFitsFull: tuneFor(args.dims, PHOTO_FRAMES).profile !== 'safe', // (правка 1312)
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
           // 22 кадра картинки: апскейлер и тайловые/оконные режимы не нужны.
           latentUpscaler3D: body.latentUpscaler3D !== false,
           latentUpscalerBackend: body.latentUpscalerBackend,
@@ -808,6 +815,7 @@ export async function POST(req: NextRequest) {
               lowVram, // (правка 1076)
               boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
         vramFitsFull: tuneFor(dims, windowFrames).profile !== 'safe', // (правка 1312)
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
               sourceWidth: srcW,
               sourceHeight: srcH,
               sourceFrames: probe.frames,
@@ -893,6 +901,7 @@ export async function POST(req: NextRequest) {
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
         vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
           windowed: body.windowed === true,
           // (правка 1056) «Частями»: длина части → геометрия окон H3
           chunkSeconds: chunkSeconds,
@@ -1207,6 +1216,7 @@ export async function POST(req: NextRequest) {
             lowVram, // (правка 1076)
             boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
         vramFitsFull: tuneFor(dims, windowFrames).profile !== 'safe', // (правка 1312)
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
             videoFormat: getVideoFormatSettings(), // (правка 386)
             // (правка 382) lossless-ветка «Частями»: окна режутся токенами
             // из сохранённого латента; размеры = канва латента
@@ -1312,6 +1322,7 @@ export async function POST(req: NextRequest) {
         lowVram, // (правка 1076)
         boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
         vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
         windowed: body.windowed === true,
         // (правка 1056) «Частями»: длина части → геометрия окон H3
         chunkSeconds: chunkSeconds,

@@ -395,6 +395,7 @@ export function ControlNetView() {
           chunkFFChunks: v.chunkFFChunks,
           chunkFFThreshold: v.chunkFFThreshold,
           boundedAttentionMode: v.boundedAttention, // (правка 1089) 'auto' | 'on' | 'off'
+          h3Splitting: v.h3Splitting, // (правка 1313) общий выключатель дробления
           // (правка 1095) размеры кусков attention-цепочки из общих настроек
           lowVramHeadChunks: v.lowVramHeadChunks,
           boundedTokenChunk: v.boundedTokenChunk,

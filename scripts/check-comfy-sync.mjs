@@ -1918,6 +1918,63 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'release: офлайн-тест авто-профиля дробления выпал из шагов verify')
   }
 
+  /* (правка 1313) Общий выключатель дробления «Не дробить ничего». Класс регресса,
+   * который он открывает: пользователь просит максимум скорости, а код молча
+   * ставит защитные узлы, потому что они включены по умолчанию в трёх местах
+   * (Gen Store → payload → шаблон). Если любое из трёх звеньев пропадает,
+   * тумблер перестаёт на что-то влиять — и выглядит как «настройка не работает». */
+  {
+    const store = read('src/lib/gen-store.ts')
+    expect(/h3Splitting: 'auto' \| 'off'/.test(store),
+      'no-split: в Gen Store нет поля h3Splitting — настройка не сохранится между запусками')
+    expect(/h3Splitting: 'auto',/.test(store),
+      'no-split: нет дефолта «auto» — после обновления настройка стартует не с того значения')
+    expect(/result\.video\.h3Splitting/.test(store),
+      'no-split: старый персист без поля не мигрируется — в UI будет undefined')
+    const hook = read('src/hooks/use-video-gen.ts')
+    expect(/h3Splitting:\s*params\.h3Splitting/.test(hook),
+      'no-split: payload «Генерации» не везёт выключатель — тумблер ничего не меняет на сервере')
+    expect(/h3Splitting\?: 'auto' \| 'off'/.test(read('src/lib/refine-queue.ts'))
+      && /h3Splitting:\s*task\.h3Splitting/.test(read('src/lib/refine-queue.ts')),
+      'no-split: очередь Refine теряет выключатель — окна и узлы поедут, хотя пользователь их снял')
+    for (const rel of [
+      'src/app/api/comfy/generate/route.ts',
+      'src/app/api/comfy/refine/route.ts',
+      'src/app/api/comfy/controlnet/route.ts',
+      'src/app/api/comfy/face-refine/route.ts',
+      'src/app/api/comfy/tile-upscale/route.ts',
+    ]) {
+      expect(/h3Splitting/.test(read(rel)),
+        `no-split: ${rel} не читает выключатель — в этом режиме «не дробить ничего» не работает`)
+    }
+    for (const rel of ['src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts']) {
+      const t = read(rel)
+      expect(/const noSplit = p\.h3Splitting === 'off'/.test(t),
+        `no-split: ${rel} больше не снимает обвязку модели — тумблер в настройках бесполезен`)
+      expect(/lowVram = !noSplit &&/.test(t) && /chunkFF = !noSplit &&/.test(t),
+        `no-split: ${rel} оставляет часть ограничителей включённой при «не дробить ничего»`)
+    }
+    expect(/noSplitting\?: boolean/.test(read('src/lib/comfy/h3-vram-plan.ts'))
+      && /autoWindowOn/.test(read('src/lib/comfy/h3-vram-plan.ts')),
+      'no-split: VRAM-план по-прежнему сам нарезает окна, когда пользователь запретил дробление')
+    for (const rel of [
+      'src/components/h3/refine-view.tsx',
+      'src/components/h3/photo-refine-view.tsx',
+      'src/components/h3/controlnet-view.tsx',
+      'src/components/h3/tile-upscale-view.tsx',
+      'src/components/h3/face-refine-view.tsx',
+    ]) {
+      expect(/h3Splitting/.test(read(rel)),
+        `no-split: ${rel} не передаёт выключатель — в этом режиме защита включится независимо от настройки`)
+    }
+    const sd = read('src/components/h3/settings-dialog.tsx')
+    expect(/patchVideo\(\{ h3Splitting: next \? 'off' : 'auto' \}\)/.test(sd),
+      'no-split: в «Оптимизации» нет тумблера — функцией нельзя воспользоваться')
+    const tuneTest = read('scripts/attention-autotune-test.mjs')
+    expect(/noSplitting: true/.test(tuneTest) && /profile === 'off'/.test(tuneTest),
+      'autotune test: офлайн-тест не проверяет профиль «off» — регресс тумблера не поймать')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий

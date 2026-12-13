@@ -111,6 +111,8 @@ export async function POST(req: NextRequest) {
       latentUpscalerSharpness?: number // (правка 1262)
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
+      /** (правка 1313) Общий выключатель дробления: 'off' — обвязка модели не ставится. */
+      h3Splitting?: 'auto' | 'off'
       /** (правка 1095) head_chunks LowVRAM Attention и token_chunk bounded
        *  attention (0 = авторазмер по VRAM). */
       lowVramHeadChunks?: number
@@ -152,6 +154,7 @@ export async function POST(req: NextRequest) {
     // тормозит. cfg даёт резерв и headroom, loraPatches — сколько лор ляжет.
     const cnCfg = getAppConfig()
     const cnLoraPatches = enabledCustomLoras().length
+    const cnNoSplit = body.h3Splitting === 'off' // (правка 1313)
     const cnTune = (genW: number, genH: number, frames: number) => autotuneH3Chunks({
       seqTokens: h3TransientGB(genW, genH, frames).seq,
       vramGb: cnVramGb,
@@ -161,17 +164,19 @@ export async function POST(req: NextRequest) {
       headChunks: body.lowVramHeadChunks,
       ffChunks: body.chunkFFChunks,
       tokenChunk: body.boundedTokenChunk,
+      noSplitting: cnNoSplit,
     })
-    const boundedFor = (genW: number, genH: number, frames: number) => resolveBoundedAttention(
-      normalizeBoundedAttentionMode(body.boundedAttentionMode),
-      cnVramGb,
-      {
-        vedaAttention: body.vedaAttention === true,
-        genMP: (genW * genH) / 1e6,
-        seqTokens: h3TransientGB(genW, genH, frames).seq,
-        fitsWithoutBounded: cnTune(genW, genH, frames).profile !== 'safe',
-      },
-    )
+    const boundedFor = (genW: number, genH: number, frames: number) => (
+      cnNoSplit ? false : resolveBoundedAttention(
+        normalizeBoundedAttentionMode(body.boundedAttentionMode),
+        cnVramGb,
+        {
+          vedaAttention: body.vedaAttention === true,
+          genMP: (genW * genH) / 1e6,
+          seqTokens: h3TransientGB(genW, genH, frames).seq,
+          fitsWithoutBounded: cnTune(genW, genH, frames).profile !== 'safe',
+        },
+      ))
 
     // Пользовательские LoRA из настроек
     const customLoraEntries = enabledCustomLoras()
@@ -392,6 +397,7 @@ export async function POST(req: NextRequest) {
           vramTotalGb: cnVramGb,
           boundedAttention: boundedFor(size.genW, size.genH, probe.frames), // (правки 1089, 1092, 1095)
           vramFitsFull: cnTune(size.genW, size.genH, probe.frames).profile !== 'safe', // (правка 1312)
+          h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
           latentUpscaler3D: body.latentUpscaler3D, // (правка 806)
           // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
           latentUpscalerBackend: body.latentUpscalerBackend,

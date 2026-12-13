@@ -468,6 +468,8 @@ export function RefineView() {
       chunkFFThreshold: useGenStore.getState().video.chunkFFThreshold,
       // (правка 1089) bounded attention — тот же выбор, что на «Генерации»
       boundedAttentionMode: useGenStore.getState().video.boundedAttention,
+      // (правка 1313) общий выключатель дробления (LowVRAM/Bounded/ChunkFF/окна)
+      h3Splitting: useGenStore.getState().video.h3Splitting,
       // (правка 1095) head_chunks / token_chunk — общие для всех вкладок
       lowVramHeadChunks: useGenStore.getState().video.lowVramHeadChunks,
       boundedTokenChunk: useGenStore.getState().video.boundedTokenChunk,

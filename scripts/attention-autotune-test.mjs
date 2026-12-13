@@ -129,6 +129,52 @@ const seqOf = (w, h, frames) => tpl.h3TransientGB(w, h, frames).seq
     `ручные значения (12 групп, 6 чанков) не затираются: ${userHead.headChunks}/${userHead.ffChunks}`)
 }
 
+/* ── 6. «не дробить ничего» (правка 1313): явный отказ от защиты ── */
+{
+  const seq = seqOf(1920, 1080, 128)
+  const off = tune.autotuneH3Chunks({ seqTokens: seq, vramGb: 8, reserveGb: 2, headroomGb: 1, loraPatches: 1, noSplitting: true })
+  const safe = tune.autotuneH3Chunks({ seqTokens: seq, vramGb: 8, reserveGb: 2, headroomGb: 1, loraPatches: 1 })
+  console.log(`\n[1080p / 5 с, «не дробить ничего»] профиль «${off.profile}», пик ${off.peakGb.toFixed(2)} `
+    + `из ${off.budgetGb.toFixed(2)} ГБ (обычный выбор — «${safe.profile}»)`)
+  check(off.profile === 'off' && off.bounded === false, 'явный отказ от дробления даёт профиль «off» без bounded')
+  check(
+    /дробление выключено вручную/.test(off.notes.join(' ')) && /не ставятся/.test(tune.formatH3Autotune(off, seq)),
+    'в логе прямо сказано, что узлы не ставятся и почему',
+  )
+  const pNoSplit = plan.planH3Vram({
+    width: 1920, height: 1080, seconds: 128 / 24, vramGb: 8, reserveGb: 2, headroomGb: 1,
+    bounded: false, loraPatches: 1, autoWindow: true, noSplitting: true,
+  })
+  const pNormal = plan.planH3Vram({
+    width: 1920, height: 1080, seconds: 128 / 24, vramGb: 8, reserveGb: 2, headroomGb: 1,
+    bounded: true, loraPatches: 1, autoWindow: true,
+  })
+  check(pNoSplit.window === null && pNormal.window !== null,
+    'окна: обычный план нарезает, «не дробить ничего» — нет')
+  check(pNoSplit.overBudget === true,
+    'при этом план честно говорит «прогноз выше бюджета» (возможен OOM), а не молчит')
+
+  // Настоящий граф: при «off» в нём не должно быть ни одного узла-ограничителя.
+  const base = {
+    prompt: 't', refImages: [], aspectRatio: '16:9', duration: 5, seed: 7,
+    finalResolution: 1080, diffusionModel: 'model.safetensors', outputSubfolder: '',
+    latentUpscalerBackend: '2d', latentUpscalerSharpness: 1, previewEnabled: false,
+    vramTotalGb: 8, lowVramAttention: true, chunkFeedForward: true, boundedAttention: true,
+  }
+  const LIMITERS = ['MiniMaxLowVRAMAttention', 'MiniMaxStudioBoundedAttention', 'MiniMaxChunkFeedForward']
+  const hasCls = (g, cls) => Object.values(g).some((n) => n && n.class_type === cls)
+  try {
+    const gAuto = tpl.buildMiniMaxH3Workflow(base)
+    const gOff = tpl.buildMiniMaxH3Workflow({ ...base, h3Splitting: 'off' })
+    for (const cls of LIMITERS) {
+      check(hasCls(gAuto, cls), `граф «авто»: узел ${cls} на месте`)
+      check(!hasCls(gOff, cls), `граф «не дробить ничего»: узла ${cls} нет`)
+    }
+  } catch (err) {
+    check(false, `построение графа не удалось: ${String(err && err.message).slice(0, 140)}`)
+  }
+}
+
 /* ── 5. таблица для лога: как менялся профиль по канвам на 8 ГБ ── */
 console.log('\n--- матрица на 8 ГБ (reserve 2, headroom 1, 1 LoRA) ---')
 for (const [w, h, seconds] of [[854, 480, 5], [854, 480, 15], [1280, 720, 5], [1280, 720, 15], [1920, 1080, 5], [1920, 1080, 15]]) {

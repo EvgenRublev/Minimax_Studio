@@ -1410,6 +1410,9 @@ export function useVideoGen() {
           // (правка 1131) авто-временные окна: длинный клип сам режется на окна,
           // если прогноз пика VRAM выше бюджета карты.
           autoContextWindows: params.autoContextWindows !== false,
+          // (правка 1313) «не дробить ничего» — сервер снимает узлы LowVRAM /
+          // Bounded / ChunkFF и авто-окна целиком
+          h3Splitting: params.h3Splitting === 'off' ? 'off' : 'auto',
           latentUpscaler3D: params.latentUpscaler3D !== false, // (правка 806)
           // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
           latentUpscalerBackend: normalizeLatentUpscalerBackend(params.latentUpscalerBackend),

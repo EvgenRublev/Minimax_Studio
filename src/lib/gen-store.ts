@@ -226,6 +226,16 @@ export interface VideoGenState {
    *  выше бюджета карты, сервер сам режет клип на окна 17n+5 кадров
    *  (MiniMaxH3ContextWindows). true (default) — включено. */
   autoContextWindows: boolean
+  /**
+   * (правка 1313) Главный выключатель дробления: 'auto' (по умолчанию) — студия
+   * сама решает, нужно ли резать attention/FFN/клип на куски, по бюджету задачи;
+   * 'off' — НЕ резать ничего: в графе нет ни MiniMaxLowVRAMAttention, ни
+   * MiniMaxStudioBoundedAttention, ни MiniMaxChunkFeedForward, ни авто-временных
+   * окон. Максимальная скорость и минимальный расход VRAM-«накладных», но на
+   * большой канве пик может не влезть — будет OOM. Поле 'off' перекрывает
+   * boundedAttention, lowVramHeadChunks, chunkFFChunks и autoContextWindows.
+   */
+  h3Splitting: 'auto' | 'off'
   /** (правка 806) MinimaxH3LatentUpscaler3D между pass 1 и pass 2.
    *  true (default) — обученный 3D-апскейлер латентов; false — простое
    *  растягивание латента (LatentUpscale): быстрее, легче по VRAM, хуже качество. */
@@ -325,6 +335,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   lowVramHeadChunks: 0, // (правка 1131) 0 = авто по VRAM (4/6/8/16 групп); было 4
   boundedTokenChunk: 0, // (правка 1095) 0 = авторазмер по VRAM карты
   autoContextWindows: true, // (правка 1131) длинный клип сам режется на окна
+  h3Splitting: 'auto', // (правка 1313) по умолчанию дробление решает студия
   latentUpscaler3D: true, // (правка 806)
   // (правка 1263) по умолчанию — 2D-апскейлер (DEFAULT_BACKEND); 3D остаётся
   // в настройках и обязателен в реестре: он fallback когда 2D-весов нет на
@@ -711,6 +722,10 @@ export const useGenStore = create<GenStoreState>()(
             : 0
           if (typeof result.video.autoContextWindows !== 'boolean') {
             result.video.autoContextWindows = DEFAULT_VIDEO_STATE.autoContextWindows
+          }
+          // (правка 1313) старого персиста у поля нет — «auto», как и до правки
+          if (result.video.h3Splitting !== 'off') {
+            result.video.h3Splitting = DEFAULT_VIDEO_STATE.h3Splitting
           }
           if (typeof result.video.latentUpscaler3D !== 'boolean') {
             result.video.latentUpscaler3D = DEFAULT_VIDEO_STATE.latentUpscaler3D

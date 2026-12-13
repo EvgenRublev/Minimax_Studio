@@ -67,6 +67,8 @@ export async function POST(req: NextRequest) {
       tiledDiffusionMethod?: 'gaussian' | 'uniform'
       /** (правка 1089) «Bounded Attention» из настроек: 'auto' | 'on' | 'off'. */
       boundedAttentionMode?: unknown
+      /** (правка 1313) Общий выключатель дробления. */
+      h3Splitting?: 'auto' | 'off'
       /** (правка 1095) token_chunk bounded attention (0 = 4096). */
       boundedTokenChunk?: number
       /** (правка 1158) Сила refiner-LoRA «Детализация» (0..2), своя для вкладки. */
@@ -100,12 +102,15 @@ export async function POST(req: NextRequest) {
       reserveGb: cfg.reserveGb,
       headroomGb: cfg.vramHeadroom,
       loraPatches: enabledCustomLoras().length,
+      noSplitting: body.h3Splitting === 'off', // (правка 1313)
     })
-    const boundedAttention = resolveBoundedAttention(
-      normalizeBoundedAttentionMode(body.boundedAttentionMode),
-      vramGb,
-      { seqTokens: tuSeq, fitsWithoutBounded: tuTune.profile !== 'safe' },
-    )
+    const boundedAttention = body.h3Splitting === 'off'
+      ? false
+      : resolveBoundedAttention(
+        normalizeBoundedAttentionMode(body.boundedAttentionMode),
+        vramGb,
+        { seqTokens: tuSeq, fitsWithoutBounded: tuTune.profile !== 'safe' },
+      )
     console.log(formatH3Autotune(tuTune, tuSeq))
 
     // (правка 1135) 3D-апскейлер на GPU — главный пик VRAM в тайловом тракте:

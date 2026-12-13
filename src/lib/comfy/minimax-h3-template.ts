@@ -367,6 +367,12 @@ export interface MiniMaxH3Params {
    * защищённый» профиль даже на 480p.
    */
   vramFitsFull?: boolean
+  /**
+   * (правка 1313) Общий выключатель дробления из настроек: 'off' — в граф не
+   * ставятся ни MiniMaxLowVRAMAttention, ни MiniMaxStudioBoundedAttention, ни
+   * MiniMaxChunkFeedForward (авто-временные окна снимает роут).
+   */
+  h3Splitting?: 'auto' | 'off'
   /** (правка 1095) MiniMaxStudioBoundedAttention: размер куска токенов
    *  (token_chunk). 0/undefined — авторазмер по VRAM (boundedTokenChunk): на
    *  больших картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */
@@ -1518,12 +1524,16 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // UNET → [LowVRAM] → [ChunkFF] → (LoRA input). `modelSrc` walks down
   // the chain as nodes get enabled, so the LoRA always receives the
   // last patch in the chain (or the raw UNET when both are off).
-  const lowVram = p.lowVramAttention !== false
+  // (правка 1313) «не дробить ничего» — вся защитная обвязка модели снимается:
+  // ни LowVRAM-attention, ни Bounded, ни ChunkFF. Математика модели остаётся
+  // сырой, скорость максимальная, пик VRAM — на совести пользователя.
+  const noSplit = p.h3Splitting === 'off'
+  const lowVram = !noSplit && p.lowVramAttention !== false
   // (правка 1088) Bounded attention — обёртка над уже пропатченным forward:
   // на длинной последовательности режет QKV/attention/out_proj по токенам,
   // на короткой отдаёт управление LowVRAM. В этом режиме FFN обязан быть
   // порезан, иначе его пик (4,3 ГБ на 1080p) съедает выигрыш.
-  const boundedAttn = p.boundedAttention === true
+  const boundedAttn = !noSplit && p.boundedAttention === true
   // (правка 1095) Размеры кусков подбираем по канве: head_chunks, token_chunk и
   // число FFN-чанков — бесплатные по качеству рычаги (математика не меняется),
   // а FFN-чанки поднимаем автоматически, если транзиент FFN больше ~1.4 ГБ.
@@ -1558,7 +1568,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
     : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
   const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
-  const chunkFF = p.chunkFeedForward !== false || boundedAttn
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
   const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
     // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
     p.vramFitsFull === true ? 1.4 : undefined)
@@ -2412,10 +2422,13 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   const pass2Sampler = p.pass2Sampler || 'euler'
 
   // Model chain: UNET → [LowVRAM] → [Bounded] → [ChunkFF] → [custom LoRAs] → SigmaShift → [Sparse] → Attention
-  const lowVram = p.lowVramAttention !== false
+  // (правка 1313) «не дробить ничего» — см. «Генерацию», продление живёт той же
+  // цепочкой.
+  const noSplit = p.h3Splitting === 'off'
+  const lowVram = !noSplit && p.lowVramAttention !== false
   // (правка 1089) Bounded attention и в продлении: pass 1 гоняет окна той же
   // геометрии, что «Генерация», и на 8 ГБ упирался в тот же QKV-пик.
-  const boundedAttn = p.boundedAttention === true
+  const boundedAttn = !noSplit && p.boundedAttention === true
   // (правка 1095) Те же авторазмеры кусков, что и в «Генерации» (бесплатно по
   // качеству): pass 2 продления идёт по финальной канве, pass 1 — по окнам.
   const chainVramGb = typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null
@@ -2427,7 +2440,7 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
     : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
   const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
-  const chunkFF = p.chunkFeedForward !== false || boundedAttn
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
   const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
     // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
     p.vramFitsFull === true ? 1.4 : undefined)
