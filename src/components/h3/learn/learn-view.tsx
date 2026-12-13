@@ -259,6 +259,9 @@ function TutorialContent() {
                   <p><kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Space · M · Esc</kbd> {' '}{tt("— плеер")}</p>
                   <p><kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Esc · Enter</kbd> {' '}{tt("— в галерее: снять выделение / сравнить пару")}</p>
                   <p><kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">← →</kbd> {' '}{tt("— листать шаги обучения")}</p>
+                  {/* (правка 1310) клавиши «Монтажа» и «Доски» — их в списке не было */}
+                  <p><kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Space · S · D · Del</kbd> {' '}{tt("— «Монтаж»: играть, резать по плейхеду, дубликат, удалить")}</p>
+                  <p><kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">N · T · A · F · G</kbd> {' '}{tt("— «Доска»: заметка, текст, стрелка, вписать вид, точки фона")}</p>
                 </div>
               </div>
 
@@ -272,6 +275,9 @@ function TutorialContent() {
                   <p><span className="text-foreground font-medium">{tt("Промпт")}</span> {' '}{tt("— текстовое описание сцены.")}</p>
                   <p><span className="text-foreground font-medium">Pass 1 / Pass 2</span> {' '}{tt("— черновой и финальный проходы генерации.")}</p>
                   <p><span className="text-foreground font-medium">{tt("Точка сплита")}</span> {' '}{tt("— сколько шагов забирает черновик из общего расписания.")}</p>
+                  {/* (правка 1310) два слова, которых в словарике не хватало */}
+                  <p><span className="text-foreground font-medium">Ассет (RefMod)</span> {' '}{tt("— закреплённый референс одним файлом: персонаж, локация или предмет.")}</p>
+                  <p><span className="text-foreground font-medium">{tt("Доска")}</span> {' '}{tt("— бесконечный холст для готовых работ; ничего не генерирует.")}</p>
                 </div>
               </div>
             </div>

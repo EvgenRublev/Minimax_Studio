@@ -78,7 +78,14 @@ export function MockBar({ pct, className }: { pct: number; className?: string })
 
 /* ──────────────────── Sidebar replica ──────────────────── */
 
-export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'photo' | 'assets' | 'upscale' | 'gallery' | 'learn' }) {
+/**
+ * (правка 1310) Раньше мок рисовал прежний плоский сайдбар из 13 пунктов, а
+ * по правке 1242 разделов семь: восемь видеорежимов — подвкладки раздела
+ * «Видео» в верхней панели окна, плюс появилась «Доска». Моки тура обязаны
+ * показывать то, что человек видит на экране, иначе картинка противоречит
+ * тексту шага («Семь разделов»).
+ */
+export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'photo' | 'assets' | 'upscale' | 'gallery' | 'montage' | 'board' | 'learn' }) {
   const { t: tt } = useTranslation() // (правка 955)
 
   const item = (label: string, color: string, isActive: boolean) => (
@@ -93,6 +100,12 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'ph
       <span className={cn('text-xs truncate', isActive ? 'text-foreground font-medium' : 'text-muted-foreground')}>{tt(label)}</span>
     </div>
   )
+  /** Цвета восьми подвкладок «Видео» — той же кодировки, что и разделы. */
+  const videoSubs = [
+    MODE_COLOR.generate, MODE_COLOR.extend, MODE_COLOR.refine, MODE_COLOR.upscale,
+    MODE_COLOR.controlnet, MODE_COLOR['tile-upscale'], MODE_COLOR.fps, MODE_COLOR['face-refine'],
+  ]
+  const videoActive = active === 'generate' || active === 'upscale'
   return (
     <div className="w-[150px] shrink-0 rounded-lg border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
       <div className="flex items-center gap-2 px-3 h-10 border-b border-border shrink-0">
@@ -102,18 +115,19 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'ph
         <span className="text-[10px] font-semibold text-foreground truncate">MiniMax H3 Studio 7</span>
       </div>
       <div className="flex-1 px-1.5 py-2 space-y-1">
-        {item('Генерация', MODE_COLOR.generate, active === 'generate')}
+        {item('Видео', MODE_COLOR.generate, videoActive)}
+        {/* подвкладки раздела: в реальной программе они вверху окна, здесь —
+            только чтобы было видно, что внутри «Видео» восемь режимов */}
+        <div className="flex flex-wrap gap-1 pl-[26px] pb-1">
+          {videoSubs.map((c, i) => (
+            <span key={i} className="w-2 h-2 rounded-sm" style={{ backgroundColor: c }} />
+          ))}
+        </div>
         {item('Изображения', MODE_COLOR.photo, active === 'photo')}
-        {item('Продление', MODE_COLOR.extend, false)}
-        {item('Refine', MODE_COLOR.refine, false)}
-        {item('ControlNet', MODE_COLOR.controlnet, false)}
-        {item('Tile Upscale', MODE_COLOR['tile-upscale'], false)}
-        {item('FPS', MODE_COLOR.fps, false)}
-        {item('Face Refine', MODE_COLOR['face-refine'], false)}
-        {item('DLSS', MODE_COLOR.upscale, active === 'upscale')}
         {item('Ассеты', MODE_COLOR.assets, active === 'assets')}
         {item('Галерея', MODE_COLOR.gallery, active === 'gallery')}
-        {item('Монтаж', MODE_COLOR.montage, false)}
+        {item('Монтаж', MODE_COLOR.montage, active === 'montage')}
+        {item('Доска', MODE_COLOR.board, active === 'board')}
         {item('Обучение', MODE_COLOR.learn, active === 'learn')}
       </div>
       <div className="px-2.5 py-2 border-t border-border space-y-1.5">
@@ -441,20 +455,29 @@ export function MockSettingsGeneral() {
   )
 }
 
-/** (правка 114) «Внешний вид» — отдельная вкладка настроек (правка 111): тема (серая/чёрная) + звук. */
+/**
+ * (правка 114) «Внешний вид» — отдельная вкладка настроек (правка 111).
+ * (правка 1310) сверено с settings-dialog: карточка «Оформление» — тема
+ * (Серая / Чёрная / Студия, правка 441), масштаб интерфейса и ЯЗЫК интерфейса
+ * (правка 955); дальше — звук завершения.
+ */
 export function MockSettingsAppearance() {
   const { t: tt } = useTranslation() // (правка 955)
 
   return (
     <div className="w-[260px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
-      <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Внешний вид")}</p>
+      <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Оформление")}</p>
       <div className="py-1.5 border-b border-border/50">
         <p className="text-[10px] text-foreground/90 mb-1.5">{tt("Тема оформления")}</p>
         <div className="flex gap-1.5">
           <span className="flex-1 px-2 py-1 rounded-md text-[10px] font-medium text-center border border-mode/50 bg-mode/15 text-mode">{tt("Серая")}</span>
           <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Чёрная")}</span>
+          <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Студия")}</span>
         </div>
       </div>
+      <SettingsRow label={tt("Масштаб интерфейса")} sub={tt("панели, кнопки, шрифт")} right={<MockButton>100%</MockButton>} />
+      {/* (правка 1310) про переключатель языка в моке не было ни строки */}
+      <SettingsRow label={tt("Язык интерфейса")} sub={tt("Русский / English")} right={<MockButton>{tt("Русский")}</MockButton>} />
       <div className="flex items-center justify-between gap-3 py-1.5">
         <div className="min-w-0">
           <p className="text-[10px] text-foreground/90">{tt("Звук при завершении")}</p>
@@ -532,19 +555,44 @@ export function MockSettingsVoice() {
 }
 
 /** (правка 114) Вкладка «Оптимизация» — VRAM ComfyUI + режимы генерации. */
+/**
+ * (правка 1310) Дефолты сверены с settings-dialog: резерв VRAM — 2 ГБ
+ * (правка 1131), запас headroom — 1 ГБ (правка 1141), есть три пресета памяти
+ * «Слабые / Средние / Мощные» (правки 1131/1139/1150).
+ */
 export function MockSettingsOpt() {
   const { t: tt } = useTranslation() // (правка 955)
 
   return (
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
       <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Оптимизация")}</p>
+      <div className="flex gap-1.5 pb-1.5 border-b border-border/50">
+        {['Слабые (8–12 ГБ)', 'Средние (16–24 ГБ)', 'Мощные (24+ ГБ)'].map((p, i) => (
+          <span
+            key={p}
+            className={cn(
+              'flex-1 px-1.5 py-1 rounded-md text-[10px] text-center border',
+              i === 1 ? 'border-mode/50 bg-mode/15 text-mode font-medium' : 'border-border text-muted-foreground',
+            )}
+          >
+            {tt(p)}
+          </span>
+        ))}
+      </div>
       <div className="space-y-1 py-1.5 border-b border-border/50">
         <div className="flex items-center justify-between">
           <span className="text-[10px] text-foreground/90">{tt("Резерв VRAM")}</span>
-          <span className="text-[10px] font-mono text-foreground/80">{tt("3 ГБ")}</span>
+          <span className="text-[10px] font-mono text-foreground/80">{tt("2 ГБ")}</span>
         </div>
         <MockSlider value={25} max={100} />
         <p className="text-[10px] text-muted-foreground/70">{tt("1–16 ГБ · применяется после перезапуска ComfyUI")}</p>
+      </div>
+      <div className="flex items-center justify-between gap-3 py-1.5 border-b border-border/50">
+        <div className="min-w-0">
+          <p className="text-[10px] text-foreground/90">{tt("Запас свободной VRAM")}</p>
+          <p className="text-[10px] text-muted-foreground/80">0–8 ГБ · 1</p>
+        </div>
+        <div className="w-[70px]"><MockSlider value={12} max={100} /></div>
       </div>
       <SettingsRow label="Dynamic VRAM" sub="динамическое управление VRAM" right={<TogglePill on />} />
       <SettingsRow label="Low VRAM Attention" sub="экономия памяти генерации" right={<TogglePill on />} />

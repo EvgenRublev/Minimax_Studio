@@ -1828,6 +1828,61 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       `learn: сценариев пять (сейчас ${scenarioCount}) — «Картинка → ассет» и «Править картинку» добавлены в 1215`)
   }
 
+  /* (правка 1310) «Обучение» сверено с интерфейсом целиком. Класс рассинхрона
+   * тот же, что правка 1215: UI уехал, текст остался. Здесь ловятся три вещи:
+   *  1) пропавшие разделы программы в турах и моках (было: «Монтаж» и «Доска»
+   *     есть в сайдбаре, но шагов про них не было, а мок сайдбара рисовал
+   *     прежние 13 плоских пунктов);
+   *  2) протухшие числа (дефолты «Оптимизации», LLM по умолчанию);
+   *  3) битая разметка шага: у пояснения нет подсвеченной зоны <Hl> — в
+   *     «ФPS» так и было (callout 4 без Hl 4). */
+  {
+    const steps = read('src/components/h3/learn/learn-steps.tsx')
+    const quick = read('src/components/h3/learn/learn-quickstart.tsx')
+    const mocks = read('src/components/h3/learn/learn-mockups.tsx')
+    const learnEn = JSON.parse(read('src/lib/i18n/messages/en/learn.json'))
+
+    for (const id of ['montage', 'board', 'update']) {
+      expect(new RegExp(`^    id: '${id}',$`, 'm').test(steps),
+        `learn: в туре нет шага «${id}» — раздел программы без объяснения (правка 1310)`)
+    }
+    // инвариант каждого шага: множество номеров <Hl> = множество номеров callout
+    const stepChunks = steps.split(/\n  \{\n    id: '/).slice(1)
+    const broken = stepChunks
+      .map((chunk) => {
+        const id = chunk.slice(0, chunk.indexOf(',')).replace(/'$/, '')
+        const hl = new Set([...chunk.matchAll(/<Hl n=\{(\d+)\}>/g)].map((m) => m[1]))
+        const co = new Set([...chunk.matchAll(/\{ n: (\d+),/g)].map((m) => m[1]))
+        const diff = [...new Set([...hl].filter((x) => !co.has(x)).concat([...co].filter((x) => !hl.has(x))))]
+        return diff.length ? `${id}:[${diff.join(',')}]` : ''
+      })
+      .filter(Boolean)
+    expect(broken.length === 0,
+      `learn: у шагов подсказки без подсвеченной зоны (или наоборот): ${broken.join(' ')} — нумерация тура разъедется (правка 1310)`)
+
+    expect(/item\('Доска'/.test(mocks) && !/item\('Продление'/.test(mocks),
+      'learn: мок сайдбара рисует семь разделов с «Доской», а не прежний плоский список (правка 1310)')
+    expect(/tt\("2 ГБ"\)/.test(mocks) && !/tt\("3 ГБ"\)/.test(mocks),
+      'learn: в моке «Оптимизации» резерв VRAM 2 ГБ — дефолт правки 1131, а не прежние 3')
+    expect(/Язык интерфейса/.test(mocks) && /язык интерфейса/i.test(steps),
+      'learn: переключатель языка интерфейса описан и в тексте, и в моке настроек (правка 955)')
+    expect(!/по умолчанию 3\)/.test(steps) && /по умолчанию 2\)/.test(steps) && /по умолчанию 1\)/.test(steps),
+      'learn: дефолты «Оптимизации» в туре — резерв 2 ГБ и headroom 1 ГБ (правки 1131/1141)')
+    expect(!/short: 'Локальная LLM \(Bonsai/.test(steps) && /Qwen3\.5 9B/.test(steps),
+      'learn: LLM по умолчанию в турах — Qwen3.5 9B (правка 52), Bonsai больше не дефолт')
+    expect(/Работает одинаково на всех вкладках|«FPS», «Upscale»/.test(steps) === false,
+      'learn: тур не обещает референсы на «FPS» и «DLSS» — их там нет')
+    expect(/Доска/.test(quick) && /Как обновить программу/.test(quick),
+      'learn: «Быстрый старт» знает про «Доску» и про обновление программы (правка 1310)')
+    // каждый заголовок и short шага обязан иметь перевод — иначе англоязычный
+    // пользователь видит кириллицу в середине тура
+    const ruTexts = [...steps.matchAll(/^\s{4}(?:title|short):\s*'((?:[^'\\]|\\.)*)',$/gm)]
+      .map((m) => m[1]).filter((s) => /[А-Яа-яЁё]/.test(s))
+    const noEn = ruTexts.filter((s) => !(s in learnEn))
+    expect(noEn.length === 0,
+      `learn: en/learn.json не хватает ${noEn.length} переводов шагов: ${noEn.slice(0, 2).map((s) => s.slice(0, 40)).join(' | ')} (правка 1310)`)
+  }
+
   /* (правка 1242) Группировка UI: сайдбар — 7 разделов, видеорежимы — подвкладки
    * раздела «Видео» в верхней панели, сводка генерации — в нижнем баре. Правки
    * текстом, потому что это каркас окна: если он разъедется, вкладки просто
