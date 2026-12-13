@@ -217,8 +217,8 @@ try {
 /* ── 5. план автоустановки: что и в каком порядке ставит программа ── */
 {
   const steps = ref.codecRefsNeededSteps
-  check(JSON.stringify(steps({})) === JSON.stringify(['pack', 'reader', 'imageio', 'weights']),
-    'ничего нет → ставим всё, и в правильном порядке (ноды → читатель → FFmpeg → веса)')
+  check(JSON.stringify(steps({})) === JSON.stringify(['weights', 'pack', 'reader', 'imageio']),
+    'ничего нет → ставим всё, и веса ПЕРВЫМИ (длинная часть сразу видна пользователю)')
   check(JSON.stringify(steps({
     nodesReady: true, readerReady: true, imageioReady: true, loraReady: true,
   })) === '[]', 'всё на месте → установка ничего не делает')
@@ -226,9 +226,9 @@ try {
     === JSON.stringify(['reader']),
     'не хватает только читателя → чиним только его (идемпотентность)')
   check(JSON.stringify(steps({ nodesReady: true, readerReady: true, imageioReady: false, loraReady: false }))
-    === JSON.stringify(['imageio', 'weights']),
-    'не хватает FFmpeg и весов → докачиваем их, ноды не трогаем')
-  check(JSON.stringify(ref.CODEC_REFS_STEP_ORDER) === JSON.stringify(['pack', 'reader', 'imageio', 'weights']),
+    === JSON.stringify(['weights', 'imageio']),
+    'не хватает весов и FFmpeg → докачиваем веса раньше мелких пакетов')
+  check(JSON.stringify(ref.CODEC_REFS_STEP_ORDER) === JSON.stringify(['weights', 'pack', 'reader', 'imageio']),
     'порядок шагов зафиксирован (UI и установщик идут по нему)')
 }
 

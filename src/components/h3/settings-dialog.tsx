@@ -451,15 +451,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     void tick()
   }, [refreshCodecStatus])
 
-  /* (правка 1319) Одна кнопка на всё: программа сама скачивает и ставит ноды
-     автора, пакет-читатель кодека и веса. Согласие спрашиваем явно, потому что
-     это сторонний код и изменение окружения бэкенда (принцип новичка: человеку
-     не нужно ничего копировать или запускать самому). */
+  /* (правка 1320) Одна кнопка и без системного окна: нажал — и установка сразу
+     начинается (веса первыми). Про сторонний код и его лицензию сказано в самой
+     карточке настройки, отдельного модального вопроса не поднимаем: белое окно
+     Electron выглядело костылём и пугало новичка. */
   const installCodec = useCallback(async () => {
-    const agree = confirm(tt(
-      "Установить ускорение видео-референсов? Программа сама скачает и поставит: ноды ComfyUI-CodecOPSD (сторонний код автора, лицензия CodecOPSD), пакет-читатель кодека и веса ~2.6 ГБ. Понадобится перезапуск ComfyUI — студия предложит его сама.",
-    ))
-    if (!agree) return
     try {
       const res = await fetch('/api/config/codec-refs/install', {
         method: 'POST',
@@ -470,7 +466,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         const d = await res.json().catch(() => ({}))
         throw new Error(d.error || `HTTP ${res.status}`)
       }
-      toast.info(tt("Устанавливаю ускорение видео-референсов…"))
+      setCodecInstall({ running: true, step: 'weights', percent: 0 })
       pollCodecInstall()
     } catch (err) {
       toast.error(tt("Не удалось начать установку: {{p1}}", { p1: String(err) }))
@@ -1701,93 +1697,6 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 }
               />
 
-              {/* (правка 1318) Ускорение видео-референсов CodecOPSD. Чужие ноды
-                  (ComfyUI-CodecOPSD) студия не устанавливает и не раздаёт — их
-                  лицензия требует отдельного разрешения авторов на использование
-                  в продукте. Студия подстраивает граф, если пользователь поставил
-                  пакет сам. Статус ниже объясняет, почему функция не работает,
-                  когда галочка стоит. */}
-              <SettingsRow
-                label={tt("Ускорять видео-референсы (CodecOPSD)")}
-                description={tt("Режимы «Референсы» и «ControlNet»: референсное видео перекодируется кодеком, его лишние (предсказуемые) токены не попадают в модель — до ~3× быстрее при почти том же качестве. Нужны сторонние ноды CodecOPSD, читатель кодека и веса ~2.6 ГБ — студия ставит всё сама по кнопке «Поставить всё автоматически». Действует только когда у задачи есть видео-референс. Выключено по умолчанию. Важно: их патч блоков DiT обходит наши узлы экономии памяти (LowVRAM/bounded attention), поэтому на картах 8–12 ГБ пик может быть выше расчётного.")}
-                right={
-                  <SettingsToggle
-                    checked={codecRefs}
-                    onChange={(next) => { void persistCodecRefs(next) }}
-                    label={tt("Ускорять видео-референсы (CodecOPSD)")}
-                  />
-                }
-              />
-              {/* (правка 1318/1319) Что не так с ускорением и одна кнопка на всё:
-                  студия сама качает и ставит ноды автора, читатель кодека и веса. */}
-              {(codecRefs || codecMissing.length > 0) && (
-                <div className="px-3.5 pb-2 flex flex-col gap-2">
-                  {codecRefs && codecStatus && (
-                    <div className={codecStatus.code === 'on'
-                      ? 'text-[11px] text-muted-foreground'
-                      : 'text-[11px] text-amber-500'}>
-                      {codecStatus.code === 'on'
-                        ? tt("Готово: ускорение применится к задачам с видео-референсом.")
-                        : codecStatus.code === 'noNodes'
-                          ? tt("Не хватает нод CodecOPSD — нажмите «Поставить всё автоматически».")
-                          : codecStatus.code === 'noReader'
-                            ? tt("Не хватает читателя кодека — нажмите «Поставить всё автоматически».")
-                            : codecStatus.code === 'noLora'
-                              ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
-                              : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
-                    </div>
-                  )}
-                  {codecMissing.length > 0 && !codecInstall?.running && (
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" variant="secondary" onClick={() => void installCodec()}>
-                        {tt("Поставить всё автоматически")}
-                      </Button>
-                      <span className="text-[11px] text-muted-foreground">
-                        {tt("Нужно: {{p1}}", {
-                          p1: codecMissing.map((s) =>
-                            s === 'pack' ? tt("ноды") : s === 'reader' ? tt("читатель кодека")
-                              : s === 'imageio' ? tt("FFmpeg") : tt("веса ~2.6 ГБ")).join(', '),
-                        })}
-                      </span>
-                    </div>
-                  )}
-                  {codecInstall?.running && (
-                    <div className="text-[11px] text-muted-foreground">
-                      {tt("Устанавливаю: {{p1}} — {{p2}}%", {
-                        p1: codecInstall.step === 'pack' ? tt("ноды автора")
-                          : codecInstall.step === 'reader' ? tt("читатель кодека")
-                            : codecInstall.step === 'imageio' ? tt("FFmpeg")
-                              : codecInstall.step === 'weights' ? tt("веса") : tt("готовлю"),
-                        p2: String(codecInstall.percent ?? 0),
-                      })}
-                    </div>
-                  )}
-                  {codecInstall && !codecInstall.running && codecInstall.errorCode && (
-                    <div className="text-[11px] text-red-400">
-                      {codecInstall.errorCode === 'network'
-                        ? tt("Установка не получилась: нет доступа к сайту автора. Попробуйте позже.")
-                        : codecInstall.errorCode === 'checksum'
-                          ? tt("Установка прервана: скачанный файл не совпал с контрольной суммой. Ничего не изменено.")
-                          : codecInstall.errorCode === 'pip' || codecInstall.errorCode === 'python'
-                            ? tt("Установка прервана: Python бэкенда не принял пакет. Попробуйте снова или проверьте антивирус.")
-                            : codecInstall.errorCode === 'weights'
-                              ? tt("Установка прервана: веса не скачались. Попробуйте снова.")
-                              : tt("Установка прервана. Попробуйте ещё раз.")}
-                    </div>
-                  )}
-                  {codecInstall?.needsRestart && !codecInstall.running && (
-                    <div className="flex items-center gap-2">
-                      <Button size="sm" onClick={() => void restartComfyForCodec()} disabled={codecRestarting}>
-                        {codecRestarting ? tt("Перезапускаю…") : tt("Перезапустить ComfyUI")}
-                      </Button>
-                      <span className="text-[11px] text-muted-foreground">
-                        {tt("Ноды установлены: чтобы ускорение заработало, нужен перезапуск ComfyUI.")}
-                      </span>
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* Апскейлер латентов (правка 806) — тумблер «обученный апскейлер
                   вообще»; правка 1263 переименовала подпись с «3D-…», потому что
                   заводским стал 2D и цифра в общем тумблере врёт. */}
@@ -2017,6 +1926,106 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   </div>
                 )}
                 </>)}
+                {/* (правка 1320) Ускорение видео-референсов — в «Ускорителях»:
+                    это такой же рычаг скорости, как Sol-Attn и Veda, а не
+                    «оптимизация памяти». Установка без системного окна: кнопка
+                    сразу начинает качать (веса первыми — самая долгая часть),
+                    прогресс и статус живут здесь же, в теме приложения. */}
+                <SettingsRow
+                  label={tt("Ускорять видео-референсы (CodecOPSD)")}
+                  description={tt("Референсное видео перекодируется кодеком, и его предсказуемые токены не доходят до модели — до ~3× быстрее при почти том же качестве. Применяется в «Референсах» и «ControlNet», только когда у задачи есть видео-референс. Компоненты (ноды автора, читатель кодека, веса ~2.6 ГБ) студия ставит сама кнопкой ниже. На картах 8–12 ГБ пик VRAM может быть выше расчётного: их патч блоков DiT обходит наши узлы экономии памяти.")}
+                  right={
+                    <SettingsToggle
+                      checked={codecRefs}
+                      onChange={(next) => { void persistCodecRefs(next) }}
+                      label={tt("Ускорять видео-референсы (CodecOPSD)")}
+                    />
+                  }
+                />
+                {(codecRefs || codecMissing.length > 0) && (
+                  <div className="rounded-lg border border-border bg-[var(--surface-1)] px-3.5 py-3 flex flex-col gap-2">
+                    {codecInstall?.running ? (
+                      <>
+                        <div className="flex items-center justify-between gap-2 text-[11px]">
+                          <span className="text-foreground">
+                            {tt("Устанавливаю: {{p1}}", {
+                              p1: codecInstall.step === 'pack' ? tt("ноды автора")
+                                : codecInstall.step === 'reader' ? tt("читатель кодека")
+                                  : codecInstall.step === 'imageio' ? tt("FFmpeg")
+                                    : codecInstall.step === 'weights' ? tt("веса") : tt("готовлю"),
+                            })}
+                          </span>
+                          <span className="text-muted-foreground tabular-nums">{codecInstall.percent ?? 0}%</span>
+                        </div>
+                        <div className="h-1 overflow-hidden rounded-full bg-[var(--surface-2)]">
+                          <div
+                            className="h-full rounded-full bg-mode transition-all duration-500"
+                            style={{ width: `${Math.max(2, codecInstall.percent ?? 0)}%` }}
+                          />
+                        </div>
+                        <span className="text-[10px] leading-snug text-muted-foreground">
+                          {tt("Сначала качаются веса (~2.6 ГБ) — это самая долгая часть, потом ноды и пакеты.")}
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        {codecRefs && codecStatus && (
+                          <div className={codecStatus.code === 'on'
+                            ? 'text-[11px] text-muted-foreground'
+                            : 'text-[11px] text-amber-500'}>
+                            {codecStatus.code === 'on'
+                              ? tt("Готово: ускорение применится к задачам с видео-референсом.")
+                              : codecStatus.code === 'noNodes'
+                                ? tt("Не хватает нод CodecOPSD — нажмите «Поставить всё автоматически».")
+                                : codecStatus.code === 'noReader'
+                                  ? tt("Не хватает читателя кодека — нажмите «Поставить всё автоматически».")
+                                  : codecStatus.code === 'noLora'
+                                    ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
+                                    : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                          </div>
+                        )}
+                        <div className="flex items-center gap-2 flex-wrap">
+                          {codecMissing.length > 0 && (
+                            <Button size="sm" onClick={() => void installCodec()}>
+                              {tt("Поставить всё автоматически")}
+                            </Button>
+                          )}
+                          {codecMissing.length > 0 && (
+                            <span className="text-[11px] text-muted-foreground">
+                              {tt("Нужно: {{p1}}", {
+                                p1: codecMissing.map((s) =>
+                                  s === 'weights' ? tt("веса ~2.6 ГБ")
+                                    : s === 'pack' ? tt("ноды")
+                                      : s === 'reader' ? tt("читатель кодека") : tt("FFmpeg")).join(', '),
+                              })}
+                            </span>
+                          )}
+                          {codecInstall?.needsRestart && (
+                            <Button size="sm" variant="secondary" onClick={() => void restartComfyForCodec()} disabled={codecRestarting}>
+                              {codecRestarting ? tt("Перезапускаю…") : tt("Перезапустить ComfyUI")}
+                            </Button>
+                          )}
+                        </div>
+                        {codecInstall && !codecInstall.running && codecInstall.errorCode && (
+                          <div className="text-[11px] text-red-400">
+                            {codecInstall.errorCode === 'network'
+                              ? tt("Установка не получилась: нет доступа к сайту автора. Попробуйте позже.")
+                              : codecInstall.errorCode === 'checksum'
+                                ? tt("Установка прервана: скачанный файл не совпал с контрольной суммой. Ничего не изменено.")
+                                : codecInstall.errorCode === 'pip' || codecInstall.errorCode === 'python'
+                                  ? tt("Установка прервана: Python бэкенда не принял пакет. Попробуйте снова или проверьте антивирус.")
+                                  : codecInstall.errorCode === 'weights'
+                                    ? tt("Установка прервана: веса не скачались. Попробуйте снова.")
+                                    : tt("Установка прервана. Попробуйте ещё раз.")}
+                          </div>
+                        )}
+                        <span className="text-[10px] leading-snug text-muted-foreground">
+                          {tt("Компоненты ставит сама программа: ноды автора качаются с их репозитория (лицензия CodecOPSD), веса — с Hugging Face под лицензию MiniMax H3.")}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
               </SettingsCard>
               )}
             </div>

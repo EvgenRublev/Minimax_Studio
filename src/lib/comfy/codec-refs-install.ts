@@ -208,7 +208,7 @@ async function installPack(): Promise<void> {
     fs.writeFileSync(dest, buf)
     done++
     if (done % 8 === 0 || done === want.length) {
-      state.percent = Math.min(10, Math.round((done / want.length) * 10))
+      state.percent = 60 + Math.min(15, Math.round((done / want.length) * 15))
       pushLog(`файлов пакета: ${done}/${want.length}`)
     }
   }
@@ -263,7 +263,7 @@ async function installReader(): Promise<void> {
   }
   const tmp = path.join(os.tmpdir(), path.basename(new URL(CODEC_REFS_READER_WHEEL_URL).pathname))
   fs.writeFileSync(tmp, wheel)
-  state.percent = 20
+  state.percent = 78
   try {
     const py = getAppConfig().pythonExe
     // --no-deps: у окружения ComfyUI свои пины (comfy-aimdo, torch); тянуть
@@ -284,7 +284,7 @@ async function installImageio(): Promise<void> {
     pushLog(`${CODEC_REFS_IMAGEIO_PIN} уже есть в окружении`)
     return
   }
-  state.percent = 25
+  state.percent = 88
   const r = await run(
     getAppConfig().pythonExe,
     ['-m', 'pip', 'install', '--no-deps', '--disable-pip-version-check', CODEC_REFS_IMAGEIO_PIN],
@@ -313,7 +313,7 @@ async function installWeights(): Promise<void> {
     const entry = getAllModelsStatus().find((m) => m.id === CODEC_REFS_MODEL_ID)
     if (entry && entry.status === 'downloading' && entry.totalBytes) {
       const got = entry.bytesReceived ?? 0
-      state.percent = 30 + Math.round((got / entry.totalBytes) * 65)
+      state.percent = 5 + Math.round((got / entry.totalBytes) * 55)
       if (Date.now() - lastLog > 10_000) {
         lastLog = Date.now()
         pushLog(`веса: ${(got / 2 ** 20).toFixed(0)} из ${(entry.totalBytes / 2 ** 20).toFixed(0)} МиБ`)
@@ -351,7 +351,7 @@ export async function codecRefsMissingParts() {
  */
 export function startCodecRefsInstall(): { ok: boolean; error?: string; nothingNeeded?: boolean } {
   if (state.running) return { ok: false, error: 'busy' }
-  state = { running: true, step: 'pack', percent: 0, message: '', log: [], startedAt: Date.now() }
+  state = { running: true, step: 'weights', percent: 0, message: '', log: [], startedAt: Date.now() }
   void runInstall()
   return { ok: true }
 }
@@ -367,10 +367,12 @@ async function runInstall(): Promise<void> {
       return
     }
     pushLog(`нужно поставить: ${missing.join(', ')}`)
+    // Порядок задаёт план установки (codecRefsNeededSteps): первым самое
+    // долгое — веса, чтобы прогресс был заметен сразу.
+    if (missing.includes('weights')) { state.step = 'weights'; await installWeights() }
     if (missing.includes('pack')) { state.step = 'pack'; await installPack() }
     if (missing.includes('reader')) { state.step = 'reader'; await installReader() }
     if (missing.includes('imageio')) { state.step = 'imageio'; await installImageio() }
-    if (missing.includes('weights')) { state.step = 'weights'; await installWeights() }
 
     // Настройку включаем сами: пользователь нажал «установить», значит функция
     // ему нужна. Но граф изменится только когда ComfyUI увидит новые ноды.

@@ -2126,6 +2126,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'codec-refs-state: готовность нод проверяется не по /object_info (появился путь к custom_nodes) — по папке можно поставить в граф несуществующий класс')
     expect(/codecRefsReaderReady\(\)/.test(state),
       'codec-refs-state: пропала проверка пакета-читателя кодека — ускорение включится и упадёт уже внутри запуска')
+    expect(/CODEC_REFS_STEP_ORDER: CodecRefsStep\[\] = \['weights', 'pack', 'reader', 'imageio'\]/.test(refs),
+      'codec-refs: порядок установки сбит — веса перестали качаться первыми, и пользователь видит «установка зависла»')
 
     const appCfg = read('src/lib/app-config.ts')
     expect(/codecRefs: ini\['comfy\.codec_refs'\] === '1'/.test(appCfg),
@@ -2162,6 +2164,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/pythonImportCached\(/.test(installer)
       && /imageioReady: await pythonImportCached/.test(installer),
       'codec-refs-install: проверка окружения снова гоняет Python на каждый опрос панели — настройка тормозит интерфейс')
+    expect(/missing\.includes\('weights'\)[\s\S]*?missing\.includes\('pack'\)/.test(installer),
+      'codec-refs-install: установщик снова начинает с мелочёвки — веса должны качаться первыми')
 
     expect(/accept === true/.test(read('src/app/api/config/codec-refs/install/route.ts')),
       'api/config/codec-refs/install: установка стороннего кода идёт без явного согласия пользователя')
@@ -2169,6 +2173,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const dialog = read('src/components/h3/settings-dialog.tsx')
     expect(/Поставить всё автоматически/.test(dialog),
       'Настройки: кнопка автоустановки ускорения пропала — функция снова требует ручных шагов')
+    expect(!/const agree = confirm\(/.test(dialog),
+      'Настройки: установка ускорения снова спрашивается системным окном Electron (белое окно вместо темы приложения)')
+    expect(dialog.indexOf('showAccelerators && (') < dialog.indexOf('Ускорять видео-референсы (CodecOPSD)'),
+      'Настройки: переключатель ускорения референсов уехал из секции «Ускорители» в «Оптимизацию»')
     expect(!/CodecOPSD[^\n]{0,200}(вручную|скопируйте|положите)/.test(dialog)
       && !/(вручную|скопируйте)[^\n]{0,120}CodecOPSD/.test(dialog),
       'Настройки: подсказка CodecOPSD снова отправляет пользователя ставить что-то руками')

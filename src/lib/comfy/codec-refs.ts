@@ -192,8 +192,9 @@ export interface CodecRefsInventory {
 
 /**
  * Что именно и в каком порядке нужно поставить, чтобы ускорение заработало.
- * Порядок не случайный: без читателя кодека ноды пакета бесполезны, а без
- * весов нечего вешать на модель. Пустой список = всё уже на месте.
+ * Первыми — веса: это самая длинная и самая вероятная часть (2.6 ГБ), человек
+ * сразу видит движущийся прогресс, а не «крутилку без результата». Ноды и
+ * pip-пакеты — маленькие, их догружаем следом.
  *
  * Это единственная точка, которая решает состав установки; кнопка в Настройках
  * и тест опираются на неё (правило новичка: пользователь нажимает одну кнопку,
@@ -201,15 +202,15 @@ export interface CodecRefsInventory {
  */
 export function codecRefsNeededSteps(inv: CodecRefsInventory): CodecRefsStep[] {
   const out: CodecRefsStep[] = []
+  if (inv.loraReady !== true) out.push('weights')
   if (inv.nodesReady !== true) out.push('pack')
   if (inv.readerReady !== true) out.push('reader')
   if (inv.imageioReady !== true) out.push('imageio')
-  if (inv.loraReady !== true) out.push('weights')
   return out
 }
 
-/** Порядок шагов отражает зависимость результата от них (см. выше). */
-export const CODEC_REFS_STEP_ORDER: CodecRefsStep[] = ['pack', 'reader', 'imageio', 'weights']
+/** Порядок шагов: сначала то, что качается дольше всего. */
+export const CODEC_REFS_STEP_ORDER: CodecRefsStep[] = ['weights', 'pack', 'reader', 'imageio']
 
 /** Годится ли имя файла под LoRA CodecOPSD (чтобы не показывать её в панели LoRA). */
 export function isCodecRefsLoraName(name: string): boolean {
