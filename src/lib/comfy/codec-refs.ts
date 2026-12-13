@@ -39,6 +39,13 @@ export const CODEC_REFS_LORA_NODE = 'CodecOPSDLoRA'
 /** Файл весов (2.6 ГБ, FP32 rank 128) в ComfyUI/models/loras. */
 export const CODEC_REFS_LORA_FILE = 'codecopsd_minimax_h3_ref2va.safetensors'
 
+/** pip-пакет читателя кодека (перекодировка x264 + FFmpeg с патчем, отдающий
+ *  векторы движения и остаток). Без него ноды пакета регистрируются и
+ *  работают, но прореживание падает уже в ране — поэтому студия проверяет
+ *  пакет заранее. Имя импорта (`codecopsd_codec`) и имя дистрибутива
+ *  (`codecopsd-codec`) различаются — как всегда у pip. */
+export const CODEC_REFS_READER_PACKAGE = 'codecopsd_codec'
+
 /** id узла LoRA в нашем графе: рядом с '46:11' (encode), чтобы читалось связкой. */
 export const CODEC_REFS_LORA_NODE_ID = '46:11cd'
 
@@ -91,6 +98,8 @@ export interface CodecRefsFacts {
   enabled?: boolean
   /** Обе ноды зарегистрированы в запущенном ComfyUI. */
   nodesReady?: boolean
+  /** Установлен ли пакет-читатель кодека (`codecopsd-codec`) в Python бэкенда. */
+  readerReady?: boolean
   /** Файл LoRA лежит в папке LoRA (своей или внешней). */
   loraReady?: boolean
   /** Сколько видео-референсов у задачи (ControlNet = 1: карта как ref_video_0). */
@@ -100,7 +109,7 @@ export interface CodecRefsFacts {
 export interface CodecRefsVerdict {
   use: boolean
   /** Машинный код состояния — UI переводит его сам (строки пользователя). */
-  code: 'off' | 'noVideoRef' | 'noNodes' | 'noLora' | 'on'
+  code: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noLora' | 'on'
   /** Причина отказа по-русски — она уходит в лог прогона. */
   why: string
 }
@@ -109,6 +118,10 @@ export interface CodecRefsVerdict {
  * Единственная точка, решающая «подменять или нет». Порядок проверок важен:
  * сначала воля пользователя, потом техготовность — иначе отказ выглядит как
  * «галочка стоит, а ускорения нет» без объяснения.
+ *
+ * Читатель кодека проверяется отдельно от нод: пакет намеренно регистрирует
+ * узлы и без него (нодаencode упадёт только при запуске с прореживанием),
+ * поэтому «ноды есть» ≠ «прореживание работает».
  */
 export function decideCodecRefs(f: CodecRefsFacts): CodecRefsVerdict {
   if (f.enabled !== true) return { use: false, code: 'off', why: 'функция выключена в Настройках' }
@@ -120,6 +133,13 @@ export function decideCodecRefs(f: CodecRefsFacts): CodecRefsVerdict {
       use: false,
       code: 'noNodes',
       why: `ноды ${CODEC_REFS_PACK} не установлены или не загрузились в ComfyUI`,
+    }
+  }
+  if (f.readerReady !== true) {
+    return {
+      use: false,
+      code: 'noReader',
+      why: `в Python бэкенда нет пакета ${CODEC_REFS_READER_PACKAGE} (читатель кодека)`,
     }
   }
   if (f.loraReady !== true) {

@@ -2099,7 +2099,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   {
     const refs = read('src/lib/comfy/codec-refs.ts')
     expect(/export function decideCodecRefs/.test(refs)
-      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noLora' \| 'on'/.test(refs),
+      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noReader' \| 'noLora' \| 'on'/.test(refs),
       'codec-refs: нет единого решения о подмене — правила начнут расходиться по роутам')
 
     const tpl = read('src/lib/comfy/minimax-h3-template.ts')
@@ -2122,8 +2122,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'api/comfy/controlnet: то же для ControlNet')
 
     const state = read('src/lib/comfy/codec-refs-state.ts')
-    expect(/object_info\//.test(state) && !/from ['"](?:node:)?fs['"]/.test(state),
-      'codec-refs-state: готовность нод проверяется не по /object_info (появился прямой fs) — по папке можно поставить в граф несуществующий класс')
+    expect(/object_info\//.test(state) && !/join\([^)]*custom_nodes/.test(state),
+      'codec-refs-state: готовность нод проверяется не по /object_info (появился путь к custom_nodes) — по папке можно поставить в граф несуществующий класс')
+    expect(/codecRefsReaderReady\(\)/.test(state),
+      'codec-refs-state: пропала проверка пакета-читателя кодека — ускорение включится и упадёт уже внутри запуска')
 
     const appCfg = read('src/lib/app-config.ts')
     expect(/codecRefs: ini\['comfy\.codec_refs'\] === '1'/.test(appCfg),

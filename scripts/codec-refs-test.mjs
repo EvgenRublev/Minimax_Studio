@@ -73,20 +73,24 @@ const check = (cond, msg) => {
     'нет видео-референса → не подменяем (прореживать видеотокены нечего)')
   check(d({ enabled: true, videoRefs: 1 }).use === false,
     'ноды не проверены (нет в ComfyUI) → не подменяем')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: true }).use === false,
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true }).code === 'noReader',
+    'ноды есть, а пакета-читателя кодека нет → не подменяем (иначе прогон упадёт внутри запуска)')
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true }).use === false,
     'нет файла LoRA → не подменяем')
-  const ok = d({ enabled: true, videoRefs: 1, nodesReady: true, loraReady: true })
+  const ok = d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: true })
   check(ok.use === true, 'всё готово + видео-референс → ускорение включается')
   check(ok.code === 'on', 'состояние «готово» имеет машинный код (UI переводит сам)')
   check(d({ enabled: true, videoRefs: 0 }).code === 'noVideoRef',
     'код состояния: нет видео-референса')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: false, loraReady: true }).code === 'noNodes',
+  check(d({ enabled: true, videoRefs: 1, nodesReady: false, readerReady: true, loraReady: true }).code === 'noNodes',
     'код состояния: нет нод пакета')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: true, loraReady: false }).code === 'noLora',
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: false }).code === 'noLora',
     'код состояния: нет весов')
-  check(/ноды|LoRA/i.test(d({ enabled: true, videoRefs: 1, nodesReady: false, loraReady: true }).why),
+  check(/читателя|codecopsd/.test(d({ enabled: true, videoRefs: 1, nodesReady: true }).why),
+    'отказ «нет читателя кодека» назван по имени пакета (его и просит pip)')
+  check(/ноды|LoRA/i.test(d({ enabled: true, videoRefs: 1, nodesReady: false, readerReady: true, loraReady: true }).why),
     'причина отказа формулируется явно (её видно в логе и в Настройках)')
-  check(d({ enabled: false, videoRefs: 3, nodesReady: true, loraReady: true }).use === false,
+  check(d({ enabled: false, videoRefs: 3, nodesReady: true, readerReady: true, loraReady: true }).use === false,
     'выключенная настройка не включается даже при полной готовности')
 }
 

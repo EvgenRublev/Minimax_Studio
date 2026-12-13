@@ -14,12 +14,15 @@
  * чтобы поднявшийся после установки нод бэкенд подхватился сам.
  */
 import { COMFY_URL } from './minimax-h3-client'
+import { existsSync, readdirSync } from 'fs'
+import { dirname, join } from 'path'
 import { getAppConfig } from '../app-config'
 import { resolveLoraFile } from '../loras-config'
 import {
   CODEC_REFS_ENCODE_NODE,
   CODEC_REFS_LORA_FILE,
   CODEC_REFS_LORA_NODE,
+  CODEC_REFS_READER_PACKAGE,
   decideCodecRefs,
   type CodecRefsVerdict,
 } from './codec-refs'
@@ -64,7 +67,41 @@ export function codecRefsLoraReady(): boolean {
   }
 }
 
-/** Вердикт для задачи: настройка + ноды + веса + наличие видео-референсов. */
+/** Каталог site-packages портативного Python: плоская раскладка и старая,
+ *  где python_embeded лежал рядом с ядром ComfyUI/. */
+function sitePackagesCandidates(): string[] {
+  const cfg = getAppConfig()
+  const out = [join(dirname(cfg.pythonExe), 'Lib', 'site-packages')]
+  if (cfg.comfyCore && cfg.comfyCore !== cfg.comfyRoot) {
+    out.push(join(cfg.comfyRoot, 'python_embeded', 'Lib', 'site-packages'))
+    out.push(join(cfg.comfyCore, 'python_embeded', 'Lib', 'site-packages'))
+  }
+  return out
+}
+
+/**
+ * Установлен ли в Python бэкенда читатель кодека (`codecopsd_codec`).
+ *
+ * Проверка нужна отдельно от нод: пакет регистрирует узлы и без этого
+ * зависимого пакета (о проблеме он сообщает только предупреждением в логе, а
+ * падает уже внутри запуска). Для пользователя это выглядело бы как
+ * «ускорение включили — генерация упала», поэтому отказ предсказываем заранее
+ * и называем по имени.
+ */
+export function codecRefsReaderReady(): boolean {
+  for (const sp of sitePackagesCandidates()) {
+    if (existsSync(join(sp, CODEC_REFS_READER_PACKAGE))) return true
+    try {
+      // pip пишет `codecopsd_codec-<версия>.dist-info`
+      if (readdirSync(sp).some((n) => n.startsWith(CODEC_REFS_READER_PACKAGE) && n.endsWith('-info'))) return true
+    } catch {
+      /* нет site-packages — портативного Python здесь нет, пакет тем более */
+    }
+  }
+  return false
+}
+
+/** Вердикт для задачи: настройка + ноды + читатель кодека + веса + видео-рефы. */
 export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerdict> {
   const enabled = getAppConfig().codecRefs === true
   // Дешёвые проверки раньше дорогих: выключенная настройка не должна гонять
@@ -74,6 +111,7 @@ export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerd
   return decideCodecRefs({
     enabled,
     nodesReady: missing.length === 0,
+    readerReady: codecRefsReaderReady(),
     loraReady: codecRefsLoraReady(),
     videoRefs,
   })
@@ -83,10 +121,12 @@ export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerd
 export async function codecRefsStatus() {
   const enabled = getAppConfig().codecRefs === true
   const missing = await codecRefsMissingNodes()
+  const readerReady = codecRefsReaderReady()
   const loraReady = codecRefsLoraReady()
   const verdict = decideCodecRefs({
     enabled,
     nodesReady: missing.length === 0,
+    readerReady,
     loraReady,
     videoRefs: 1,
   })
@@ -94,6 +134,7 @@ export async function codecRefsStatus() {
     enabled,
     nodes_ready: missing.length === 0,
     missing_nodes: missing,
+    reader_ready: readerReady,
     lora_ready: loraReady,
     lora_file: CODEC_REFS_LORA_FILE,
     code: verdict.code,

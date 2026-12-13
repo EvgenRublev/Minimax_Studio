@@ -271,8 +271,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
      обычный прогон выглядят одинаково, и пользователь не понимает, что ждать. */
   const [codecRefs, setCodecRefs] = useState(false)
   const [codecStatus, setCodecStatus] = useState<{
-    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noLora' | 'on'
+    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noLora' | 'on'
     nodes_ready?: boolean
+    reader_ready?: boolean
     lora_ready?: boolean
     reason?: string
     pack?: string
@@ -1636,9 +1637,11 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     ? tt("Готово: ускорение применится к задачам с видео-референсом.")
                     : codecStatus.code === 'noNodes'
                       ? tt("Ноды ComfyUI-CodecOPSD не найдены в запущенном ComfyUI: поставьте пакет вручную и перезапустите студию.")
-                      : codecStatus.code === 'noLora'
-                        ? tt("Не найден файл codecopsd_minimax_h3_ref2va.safetensors — скачайте его во вкладке «Модели».")
-                        : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                      : codecStatus.code === 'noReader'
+                        ? tt("В Python бэкенда нет пакета codecopsd-codec (читатель кодека): установите его python_embeded\\python.exe -m pip install — без него прореживание не работает.")
+                        : codecStatus.code === 'noLora'
+                          ? tt("Не найден файл codecopsd_minimax_h3_ref2va.safetensors — скачайте его во вкладке «Модели».")
+                          : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
                 </div>
               )}
 
