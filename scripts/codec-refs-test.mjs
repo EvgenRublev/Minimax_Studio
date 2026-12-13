@@ -1,0 +1,216 @@
+#!/usr/bin/env node
+/**
+ * (правка 1318) Регресс-тест ускорения видео-референсов CodecOPSD.
+ *
+ * Функция по определению НЕ должна менять то, что уже работает: она выключена
+ * по умолчанию и подменяет узлы только когда включена, когда у задачи есть
+ * видео-референс и когда ноды реально зарегистрированы в ComfyUI. Значит
+ * проверяем обе стороны: выключено — граф байт-в-байт прежний, включено —
+ * подмена на месте и цепочка модели не порвана.
+ *
+ * Класс поломки, который тут дороже всего: `unknown_node_type` (исторические
+ * правки 866 и 1175) — граф с узлом, которого в ядре нет, ComfyUI отклоняет
+ * целиком, и пользователь не может генерировать вообще.
+ *
+ * Тест компилирует настоящие модули (swc из Next), ничего не рендерит, GPU и
+ * ComfyUI не нужны.
+ */
+import fs from 'fs'
+import path from 'path'
+import { createRequire } from 'module'
+
+const require = createRequire(import.meta.url)
+const ROOT = path.resolve(import.meta.dirname, '..')
+const { transformSync } = require(path.join(ROOT, 'node_modules/next/dist/build/swc'))
+
+const cache = new Map()
+function loadTs(absFile) {
+  absFile = path.resolve(absFile)
+  if (cache.has(absFile)) return cache.get(absFile)
+  const mod = { exports: {} }
+  cache.set(absFile, mod)
+  const out = transformSync(fs.readFileSync(absFile, 'utf-8'), {
+    filename: absFile,
+    jsc: { parser: { syntax: 'typescript', tsx: absFile.endsWith('.tsx') }, target: 'es2022' },
+    module: { type: 'commonjs' },
+    sourceMaps: 'inline',
+  })
+  const code = typeof out === 'string' ? out : out.code
+  const req = (r) => {
+    let target = r
+    if (r.startsWith('@/')) target = path.join(ROOT, 'src', r.slice(2))
+    else if (r.startsWith('./') || r.startsWith('../')) target = path.resolve(path.dirname(absFile), r)
+    else return require(r)
+    if (fs.existsSync(target) && fs.statSync(target).isDirectory()) target = path.join(target, 'index')
+    for (const ext of ['.ts', '.tsx', '.js', '']) {
+      const cand = target + ext
+      if (fs.existsSync(cand) && fs.statSync(cand).isFile()) return ext ? loadTs(cand).exports : require(cand)
+    }
+    throw new Error(`not found from ${absFile}: ${r}`)
+  }
+  req.resolve = (r) => r
+  new Function('exports', 'require', 'module', '__filename', '__dirname', code)(
+    mod.exports, req, mod, absFile, path.dirname(absFile),
+  )
+  return mod
+}
+
+const ref = loadTs(path.join(ROOT, 'src/lib/comfy/codec-refs.ts')).exports
+const tpl = loadTs(path.join(ROOT, 'src/lib/comfy/minimax-h3-template.ts')).exports
+const cnet = loadTs(path.join(ROOT, 'src/lib/comfy/controlnet-template.ts')).exports
+
+let fails = 0
+const check = (cond, msg) => {
+  console.log((cond ? 'PASS  ' : 'FAIL  ') + msg)
+  if (!cond) fails++
+}
+
+/* ── 1. правила выбора: включённая галочка сама по себе ничего не включает ── */
+{
+  const d = ref.decideCodecRefs
+  check(d({}).use === false, 'настройка не включена → обычный граф')
+  check(d({ enabled: true, videoRefs: 0 }).use === false,
+    'нет видео-референса → не подменяем (прореживать видеотокены нечего)')
+  check(d({ enabled: true, videoRefs: 1 }).use === false,
+    'ноды не проверены (нет в ComfyUI) → не подменяем')
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true }).use === false,
+    'нет файла LoRA → не подменяем')
+  const ok = d({ enabled: true, videoRefs: 1, nodesReady: true, loraReady: true })
+  check(ok.use === true, 'всё готово + видео-референс → ускорение включается')
+  check(ok.code === 'on', 'состояние «готово» имеет машинный код (UI переводит сам)')
+  check(d({ enabled: true, videoRefs: 0 }).code === 'noVideoRef',
+    'код состояния: нет видео-референса')
+  check(d({ enabled: true, videoRefs: 1, nodesReady: false, loraReady: true }).code === 'noNodes',
+    'код состояния: нет нод пакета')
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, loraReady: false }).code === 'noLora',
+    'код состояния: нет весов')
+  check(/ноды|LoRA/i.test(d({ enabled: true, videoRefs: 1, nodesReady: false, loraReady: true }).why),
+    'причина отказа формулируется явно (её видно в логе и в Настройках)')
+  check(d({ enabled: false, videoRefs: 3, nodesReady: true, loraReady: true }).use === false,
+    'выключенная настройка не включается даже при полной готовности')
+}
+
+/* ── 2. панель LoRA: веса CodecOPSD не должны попасть в пользовательский список ── */
+{
+  check(ref.isCodecRefsLoraName('codecopsd_minimax_h3_ref2va.safetensors'),
+    'файл CodecOPSD опознан и будет исключён из панели LoRA')
+  check(ref.isCodecRefsLoraName('styles/codecopsd_minimax_h3_ref2va.safetensors'),
+    'исключение работает и для подпапки (правка 1317)')
+  check(!ref.isCodecRefsLoraName('my_style.safetensors'),
+    'обычная лора остаётся в панели')
+  check(!ref.isCodecRefsLoraName('codec_notes.txt'),
+    'не safetensors — не считается лорой CodecOPSD')
+}
+
+/* ── 3. сам граф: выключено = как раньше, включено = подмена + цепочка цела ── */
+const base = {
+  prompt: 't', refImages: ['a.png'], aspectRatio: '16:9', duration: 5, seed: 7,
+  finalResolution: 1080, diffusionModel: 'model.safetensors', outputSubfolder: '',
+  latentUpscalerBackend: '2d', latentUpscalerSharpness: 1, previewEnabled: false,
+  vramTotalGb: 24, lowVramAttention: true, chunkFeedForward: true, boundedAttention: true,
+  customLoras: [{ name: 'user_a.safetensors', strength: 1 }, { name: 'user_b.safetensors', strength: 0.7 }],
+}
+const videoRef = [{ path: 'input/ref.mp4', includeAudio: false }]
+
+const hasCls = (g, cls) => Object.values(g).some((n) => n && n.class_type === cls)
+const condNode = (g) => g['46:11']
+const loraChainTail = (g) => {
+  const shift = g['46:38']
+  return shift && shift.inputs ? shift.inputs.model : null
+}
+
+try {
+  const gOff = tpl.buildMiniMaxH3Workflow({ ...base, refVideos: videoRef })
+  const gOn = tpl.buildMiniMaxH3Workflow({ ...base, refVideos: videoRef, codecRefs: true })
+
+  check(condNode(gOff).class_type === 'MiniMaxH3ReferenceToVideo',
+    'выключенная настройка: узел encode остался штатным')
+  check(condNode(gOff).inputs.ref_image_size !== undefined,
+    'выключенная настройка: наш ref_image_size на месте')
+  check(!hasCls(gOff, ref.CODEC_REFS_ENCODE_NODE) && !hasCls(gOff, ref.CODEC_REFS_LORA_NODE),
+    'выключенная настройка: нод CodecOPSD в графе нет вообще')
+  check(JSON.stringify(loraChainTail(gOff)) === JSON.stringify(['46:36_2', 0]),
+    'выключенная настройка: SigmaShift по-прежнему берёт хвост цепочки пользовательских LoRA')
+
+  check(condNode(gOn).class_type === ref.CODEC_REFS_ENCODE_NODE,
+    'включено + видео-референс: encode заменён на ноду CodecOPSD')
+  check(condNode(gOn).inputs.ref_image_size === undefined,
+    'у ноды CodecOPSD нет входа ref_image_size — его быть не должно')
+  check(condNode(gOn).inputs.codec_pruning === 'default' && condNode(gOn).inputs.vlm_drop === true,
+    'прореживание по порогу кодека + VLM читает только оставшиеся токены')
+  check(condNode(gOn).inputs.picture_size === ref.CODEC_REFS_SIZE_ADJUSTED
+    && condNode(gOn).inputs.video_size === ref.CODEC_REFS_SIZE_ADJUSTED,
+    'размеры референсов — «Adjusted»: в этой раскладке LoRA обучена')
+  check(condNode(gOn).inputs['ref_videos.ref_video_0'] !== undefined
+    && condNode(gOn).inputs['ref_images.ref_image_0'] !== undefined,
+    'линки референсов переехали в новый узел без изменений')
+
+  const loraNode = gOn[ref.CODEC_REFS_LORA_NODE_ID]
+  check(!!loraNode && loraNode.class_type === ref.CODEC_REFS_LORA_NODE,
+    'нода LoRA CodecOPSD добавлена')
+  check(loraNode && JSON.stringify(loraNode.inputs.model) === JSON.stringify(['46:36_2', 0]),
+    'LoRA CodecOPSD идёт ПОСЛЕ пользовательских LoRA (как в графах автора)')
+  check(loraNode && loraNode.inputs.lora_name === ref.CODEC_REFS_LORA_FILE,
+    'LoRA берёт файл автора по имени из папки LoRA')
+  check(JSON.stringify(loraChainTail(gOn)) === JSON.stringify([ref.CODEC_REFS_LORA_NODE_ID, 0]),
+    'SigmaShift подключён к хвосту цепочки, то есть после LoRA CodecOPSD — обрывов нет')
+
+  /* ссылки whole-graph: каждая ссылка ведёт на существующий узел */
+  const ids = new Set(Object.keys(gOn))
+  const dangling = []
+  for (const [id, node] of Object.entries(gOn)) {
+    const inputs = (node && node.inputs) || {}
+    for (const [k, v] of Object.entries(inputs)) {
+      if (Array.isArray(v) && typeof v[0] === 'string' && Number.isInteger(v[1]) && !ids.has(v[0])) {
+        dangling.push(`${id}.${k} → ${v[0]}`)
+      }
+    }
+  }
+  check(dangling.length === 0, `в графе с ускорением нет висячих ссылок${dangling.length ? ': ' + dangling.join(', ') : ''}`)
+
+  /* видеореференса нет → подмены нет, даже когда настройка включена и роут
+     по какой-то причине послал флаг */
+  const gNoVideo = tpl.buildMiniMaxH3Workflow({ ...base, refVideos: [], codecRefs: true })
+  check(condNode(gNoVideo).class_type === 'MiniMaxH3ReferenceToVideo',
+    'флаг включён, но видео-референса нет → граф штатный (картинки не прореживаем)')
+
+  /* режимы без видео-референсов (t2v) подмену не получают вовсе */
+  const gT2v = tpl.buildMiniMaxH3Workflow({ ...base, mode: 't2v', refVideos: videoRef, codecRefs: true })
+  check(condNode(gT2v) === undefined || condNode(gT2v).class_type !== ref.CODEC_REFS_ENCODE_NODE,
+    't2v: узел CodecOPSD не ставится (у этого режима нет видео-рефов)')
+} catch (err) {
+  check(false, `построение графа не удалось: ${String(err && err.message).slice(0, 200)}`)
+}
+
+/* ── 4. ControlNet: контрольное видео подключают ПОСЛЕ сборки, подмена всё равно ставится ── */
+try {
+  const cnBase = {
+    sourceVideo: 'input/src.mp4',
+    diffusionModel: 'model.safetensors',
+    sourceWidth: 854, sourceHeight: 480, sourceFrames: 121,
+    controlType: 'depth', duration: 5, targetShortSide: 480,
+    prompt: 't', seed: 3, outputSubfolder: '', cnRefPrefix: 'cn_test',
+    latentUpscalerBackend: '2d', latentUpscalerSharpness: 1, previewEnabled: false,
+    vramTotalGb: 24,
+  }
+  const cnOff = cnet.buildControlNetWorkflow({ ...cnBase })
+  const cnOn = cnet.buildControlNetWorkflow({ ...cnBase, codecRefs: true })
+  const encode = (g) => g['46:11']
+  check(encode(cnOff) && encode(cnOff).class_type === 'MiniMaxH3ReferenceToVideo',
+    'ControlNet, настройка выключена: штатный encode')
+  check(encode(cnOn) && encode(cnOn).class_type === ref.CODEC_REFS_ENCODE_NODE,
+    'ControlNet, настройка включена: encode заменён (он же и есть «video to video»)')
+  check(!!cnOn[ref.CODEC_REFS_LORA_NODE_ID],
+    'ControlNet: LoRA CodecOPSD в цепочке модели тоже стоит')
+  const cnRefs = (g) => (g['46:11'] || {}).inputs || {}
+  check(cnRefs(cnOn)['ref_videos.ref_video_0'] === undefined
+    || Array.isArray(cnRefs(cnOn)['ref_videos.ref_video_0']),
+    'ControlNet: ref_video_0 подключается после сборки и остаётся ссылкой')
+} catch (err) {
+  check(false, `построение ControlNet-графа не удалось: ${String(err && err.message).slice(0, 200)}`)
+}
+
+console.log(fails === 0
+  ? '\n[codec-refs] OK — по умолчанию граф не меняется, ускорение ставится только для видео-референсов.'
+  : `\n[codec-refs] ПРОВАЛ: ${fails}`)
+process.exit(fails === 0 ? 0 : 1)

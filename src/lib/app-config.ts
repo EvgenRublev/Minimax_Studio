@@ -58,6 +58,14 @@ export interface AppConfig {
   pythonExe: string
   /** Custom diffusion model filename (empty = default). */
   diffusionModel: string
+  /**
+   * (правка 1318) Ускорение видео-референсов CodecOPSD ([comfy] codec_refs).
+   * По умолчанию ВЫКЛЮЧЕНО: граф остаётся ровно таким, как был до правки.
+   * Само включение ничего не делает — подмена узлов ставится только когда
+   * ноды пакета зарегистрированы в запущенном ComfyUI, файл LoRA на месте и
+   * у задачи есть видео-референс (см. src/lib/comfy/codec-refs.ts).
+   */
+  codecRefs: boolean
   /** Custom LLM model filename (empty = default Q4_K_M). */
   llmModel: string
   /** (правка 136 / Bonsai) Папка портативной сборки Bonsai 2 27B (llama.cpp\
@@ -286,6 +294,9 @@ export function getAppConfig(): AppConfig {
     inputDir: join(comfyCore, 'input'),
     pythonExe: join(comfyRoot, 'python_embeded', 'python.exe'),
     diffusionModel: (ini['comfy.diffusion_model'] ?? '').trim(),
+    // (правка 1318) CodecOPSD — только по явному «1»: по умолчанию функция
+    // выключена, чтобы граф и время генерации не менялись ни у кого.
+    codecRefs: ini['comfy.codec_refs'] === '1',
     llmModel: (ini['llm.model'] ?? '').trim(),
     // (правка 136) Bonsai теперь живёт ВНУТРИ проекта (<проект>/Bonsai_2_27B)
     // — дефолт относительный, проект переносим. Внешний путь при желании

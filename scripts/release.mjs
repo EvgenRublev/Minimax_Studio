@@ -166,6 +166,10 @@ if (!run('comfy-turn verdict test', process.execPath, ['scripts/comfy-turn-verdi
 
 if (!run('lora name test', process.execPath, ['scripts/lora-name-test.mjs'])) process.exit(1);
 
+// (правка 1318) Ускорение видео-референсов CodecOPSD: выключено = прежний граф,
+// включено = подмена узлов только при видео-референсе и зарегистрированных нодах.
+if (!run('codec refs test', process.execPath, ['scripts/codec-refs-test.mjs'])) process.exit(1);
+
 // (правка 1316) Сколько пикселей просить для карточки медиа на «Доске»: таблица
 // выбора + настоящий ffmpeg-фильтр постера. GPU не нужен.
 if (!run('board media size test', process.execPath, ['scripts/board-media-size-test.mjs'])) process.exit(1);

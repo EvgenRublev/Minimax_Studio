@@ -8,6 +8,8 @@ import { submitVideo, uploadImage, uploadExtenderRef, COMFY_URL } from '@/lib/co
 import { resolveRefMods } from '@/lib/refmod-select'
 import { appendRefModHint } from '@/lib/comfy/refmod-graph'
 import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
+// (правка 1318) Ускорение видео-референсов CodecOPSD: вердикт по живому бэкенду.
+import { codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
 import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 // (правка 1273) пресеты-добавки вкладки «Изображения» — серверный резолвер
@@ -767,7 +769,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    /* (правка 1262) 2D-апскейлер включается в настройках, но его чекпоинт
+    /* (правка 1318) 2D-апскейлер включается в настройках, но его чекпоинт
        опциональный (364 МБ, скачивается вручную). Без весов узел падал бы в
        середине прогона ошибкой ComfyUI, поэтому если файла нет — возвращаемся
        на 3D: он есть в любой установленной студии. Правим ДО submitVideo и ДО
@@ -775,6 +777,22 @@ export async function POST(req: NextRequest) {
     if (body.latentUpscalerBackend === '2d' && !modelExists('upscaler2d')) {
       console.warn('[upscaler] 2D выбран в настройках, но чекпоинт «Latent Upscaler 2D» не найден — апскейлим 3D')
       body.latentUpscalerBackend = '3d'
+    }
+
+    /* (правка 1318) Ускорение видео-референсов CodecOPSD. По умолчанию
+       ВЫКЛЮЧЕНО, и включённая настройка сама по себе граф не меняет: узлы
+       подменяются только если пакет нод зарегистрирован в запущенном ComfyUI,
+       файл LoRA на месте и у задачи есть видео-референс. Причина отказа
+       пишется в лог — иначе «галочка стоит, а ускорения нет» неотличимо от
+       штатного режима. */
+    const codec = await codecRefsVerdict(refVideosForSubmit?.length ?? 0)
+    body.codecRefs = codec.use
+    console.log(`[codec-refs] ${codec.use ? 'прореживание видео-референсов' : 'штатный граф'} — ${codec.why}`)
+    if (codec.use && (body.lowVramAttention === true || body.boundedAttention === true)) {
+      // Их LoRA меняет forward самих блоков DiT и зовёт attention напрямую,
+      // поэтому наши object_patches на attn.forward могут не сработать. Честно
+      // предупреждаем: план VRAM в этом случае недооценён.
+      console.warn('[codec-refs] включено ускорение референсов: узлы LowVRAM/bounded attention могут не применяться — пик VRAM выше расчётного')
     }
 
     // VRAM arbitration: LLM должен ПОЛНОСТЬЮ покинуть VRAM до загрузки MiniMax.

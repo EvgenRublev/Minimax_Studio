@@ -2087,6 +2087,61 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'release: офлайн-тест имени LoRA выпал из шагов verify')
   }
 
+  /* (правка 1318) Ускорение видео-референсов CodecOPSD. Функция живёт по трём
+   * инвариантам, и каждый из них уже был классической поломкой:
+   *   1) по умолчанию ВЫКЛ и без видео-референса граф не меняется ни в одном
+   *      режиме — иначе «ускорение» тихо переписывает генерацию у всех;
+   *   2) узлы подставляются только по факту регистрации в ComfyUI (/object_info),
+   *      а не по наличию папки: граф с неизвестным классом ComfyUI отклоняет
+   *      целиком (правки 866, 1175);
+   *   3) код пакета мы НЕ распространяем — его лицензия требует отдельного
+   *      разрешения авторов на использование в продукте. */
+  {
+    const refs = read('src/lib/comfy/codec-refs.ts')
+    expect(/export function decideCodecRefs/.test(refs)
+      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noLora' \| 'on'/.test(refs),
+      'codec-refs: нет единого решения о подмене — правила начнут расходиться по роутам')
+
+    const tpl = read('src/lib/comfy/minimax-h3-template.ts')
+    expect(/p\.codecRefs === true && \(refVideoCount > 0 \|\| p\.codecRefsVideoRef === true\)/.test(tpl),
+      'minimax-h3-template: подмена encode-узла больше не требует видео-референса — ускорение полезло бы в t2v/flf/картинки')
+    expect(/class_type: CODEC_REFS_LORA_NODE/.test(tpl)
+      && /model: codecRefsOn/.test(tpl),
+      'minimax-h3-template: LoRA CodecOPSD выпала из цепочки модели (её токен-drop обязан идти до SigmaShift)')
+
+    const cnet = read('src/lib/comfy/controlnet-template.ts')
+    expect(/codecRefs: p\.codecRefs === true/.test(cnet)
+      && /codecRefsVideoRef: p\.codecRefs === true/.test(cnet),
+      'controlnet-template: флаг ускорения не прокинут в стандартный билдер — в ControlNet подмена не включится')
+
+    const gen = read('src/app/api/comfy/generate/route.ts')
+    const cnRoute = read('src/app/api/comfy/controlnet/route.ts')
+    expect(/body\.codecRefs = codec\.use/.test(gen) && /codecRefsVerdict\(/.test(gen),
+      'api/comfy/generate: решение о подмене принято не по вердикту готовности — возможен unknown_node_type')
+    expect(/codecRefs: codec\.use/.test(cnRoute) && /codecRefsVerdict\(1\)/.test(cnRoute),
+      'api/comfy/controlnet: то же для ControlNet')
+
+    const state = read('src/lib/comfy/codec-refs-state.ts')
+    expect(/object_info\//.test(state) && !/from ['"](?:node:)?fs['"]/.test(state),
+      'codec-refs-state: готовность нод проверяется не по /object_info (появился прямой fs) — по папке можно поставить в граф несуществующий класс')
+
+    const appCfg = read('src/lib/app-config.ts')
+    expect(/codecRefs: ini\['comfy\.codec_refs'\] === '1'/.test(appCfg),
+      'app-config: ускорение референсов перестало быть выключенным по умолчанию')
+    expect(/setConfigValue\('comfy', 'codec_refs'/.test(read('src/app/api/config/route.ts')),
+      'api/config: настройка codec_refs не сохраняется — галочка в Настройках ничего не пишет')
+
+    expect(/isCodecRefsLoraName/.test(read('src/lib/loras-config.ts'))
+      && /isCodecRefsLoraName/.test(read('src/app/api/loras/route.ts')),
+      'loras: веса CodecOPSD снова видны в панели LoRA — их можно включить вторым патчем поверх своих же')
+
+    expect(!existsSync(join(process.cwd(), 'custom nodes', 'ComfyUI-CodecOPSD'))
+      && !/CodecOPSD/i.test(read('install/nodes.json')),
+      'в репозитории появились ноды CodecOPSD: их лицензия запрещает раздавать код в продукте — ставить должен пользователь')
+    expect(/codec-refs-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест ускорения видео-референсов выпал из шагов verify')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий

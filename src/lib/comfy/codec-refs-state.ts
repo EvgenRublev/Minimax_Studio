@@ -1,0 +1,107 @@
+/**
+ * (правка 1318) Готовность ускорения видео-референсов CodecOPSD на живом
+ * бэкенде. Здесь только «спросить ComfyUI и посмотреть на диск»; все правила
+ * выбора — в codec-refs.ts, его исполняет офлайн-тест.
+ *
+ * Проверка идёт по /object_info, а НЕ по папке в custom_nodes: пакет нод может
+ * не зарегистрироваться — не то ядро (ему нужен ComfyUI 0.37+, а откатной
+ * канал студии — 0.33.x), не установлены его pip-зависимости (`codecopsd-codec`,
+ * `imageio-ffmpeg`), не та платформа. Поставить узлы в граф по факту папки —
+ * значит получить HTTP 400 unknown_node_type, тот же класс поломки, что был с
+ * MiniMaxStudioLoop (правка 866) и RefMod (правка 1175).
+ *
+ * Кэш асимметричный, как у refmod-nodes: успех держим долго, отказ — коротко,
+ * чтобы поднявшийся после установки нод бэкенд подхватился сам.
+ */
+import { COMFY_URL } from './minimax-h3-client'
+import { getAppConfig } from '../app-config'
+import { resolveLoraFile } from '../loras-config'
+import {
+  CODEC_REFS_ENCODE_NODE,
+  CODEC_REFS_LORA_FILE,
+  CODEC_REFS_LORA_NODE,
+  decideCodecRefs,
+  type CodecRefsVerdict,
+} from './codec-refs'
+
+export const CODEC_REFS_NODE_CLASSES = [CODEC_REFS_ENCODE_NODE, CODEC_REFS_LORA_NODE] as const
+
+const OK_TTL_MS = 60_000
+const FAIL_TTL_MS = 10_000
+
+let cache: { at: number; missing: string[] } | null = null
+
+/** Классы нод пакета, которых НЕТ в запущенном ComfyUI. */
+export async function codecRefsMissingNodes(): Promise<string[]> {
+  if (cache) {
+    const ttl = cache.missing.length === 0 ? OK_TTL_MS : FAIL_TTL_MS
+    if (Date.now() - cache.at < ttl) return cache.missing
+  }
+  let missing: string[] = []
+  try {
+    const checks = await Promise.all(
+      CODEC_REFS_NODE_CLASSES.map(async (cls) => {
+        const res = await fetch(`${COMFY_URL}/object_info/${cls}`, { signal: AbortSignal.timeout(4000) })
+        if (!res.ok) return false
+        const info = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        return Boolean(info && info[cls])
+      }),
+    )
+    missing = CODEC_REFS_NODE_CLASSES.filter((_, i) => !checks[i])
+  } catch {
+    missing = [...CODEC_REFS_NODE_CLASSES]
+  }
+  cache = { at: Date.now(), missing }
+  return missing
+}
+
+/** Файл LoRA на месте — в своей папке LoRA или во внешней коллекции (правка 257)? */
+export function codecRefsLoraReady(): boolean {
+  try {
+    return resolveLoraFile(CODEC_REFS_LORA_FILE) !== null
+  } catch {
+    return false
+  }
+}
+
+/** Вердикт для задачи: настройка + ноды + веса + наличие видео-референсов. */
+export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerdict> {
+  const enabled = getAppConfig().codecRefs === true
+  // Дешёвые проверки раньше дорогих: выключенная настройка не должна гонять
+  // HTTP к бэкенду на каждую задачу.
+  if (!enabled || !videoRefs) return decideCodecRefs({ enabled, videoRefs })
+  const missing = await codecRefsMissingNodes()
+  return decideCodecRefs({
+    enabled,
+    nodesReady: missing.length === 0,
+    loraReady: codecRefsLoraReady(),
+    videoRefs,
+  })
+}
+
+/** Полный статус для панели Настроек. */
+export async function codecRefsStatus() {
+  const enabled = getAppConfig().codecRefs === true
+  const missing = await codecRefsMissingNodes()
+  const loraReady = codecRefsLoraReady()
+  const verdict = decideCodecRefs({
+    enabled,
+    nodesReady: missing.length === 0,
+    loraReady,
+    videoRefs: 1,
+  })
+  return {
+    enabled,
+    nodes_ready: missing.length === 0,
+    missing_nodes: missing,
+    lora_ready: loraReady,
+    lora_file: CODEC_REFS_LORA_FILE,
+    code: verdict.code,
+    reason: verdict.why,
+  }
+}
+
+/** Для тестов: сброс кэша, чтобы смена ядра/установка нод не требовали рестарта. */
+export function resetCodecRefsCache(): void {
+  cache = null
+}

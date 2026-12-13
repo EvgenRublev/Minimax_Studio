@@ -265,6 +265,18 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const [soundOn, setSoundOn] = useState(true)
   // (правка 1133) Живое превью шагов во всех режимах (config.ini [ui] live_preview).
   const [livePreview, setLivePreview] = useState(true)
+  /* (правка 1318) Ускорение видео-референсов CodecOPSD (config.ini [comfy]
+     codec_refs). По умолчанию выкл. Статус — почему функция сейчас работает
+     или нет (ноды в ComfyUI, файл LoRA): без этой строки включённая галочка и
+     обычный прогон выглядят одинаково, и пользователь не понимает, что ждать. */
+  const [codecRefs, setCodecRefs] = useState(false)
+  const [codecStatus, setCodecStatus] = useState<{
+    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noLora' | 'on'
+    nodes_ready?: boolean
+    lora_ready?: boolean
+    reason?: string
+    pack?: string
+  } | null>(null)
   // (правка 386) формат сохранения видео ([video] в config.ini)
   const [videoCodec, setVideoCodec] = useState<'h264' | 'h265' | 'nvenc_h264' | 'nvenc_h265'>('h264')
   const [videoCrf, setVideoCrf] = useState(12)
@@ -391,6 +403,38 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       toast.error(tt("Не удалось сохранить настройку превью: {{p1}}", { p1: String(err) }))
     }
   }, [tt])
+
+  /* (правка 1318) Статус CodecOPSD: спрашиваем сервер (он смотрит /object_info
+     живого ComfyUI и папку LoRA). */
+  const refreshCodecStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/config/codec-refs')
+      if (res.ok) setCodecStatus(await res.json())
+    } catch { /* статус не критичен: галочка остаётся */ }
+  }, [])
+
+  /* (правка 1318) Включение/выключение ускорения видео-референсов. Пишется
+     сразу в config.ini — сервер решает на каждую задачу, перезапуск ComfyUI не
+     нужен (в отличие от установки самих нод). */
+  const persistCodecRefs = useCallback(async (next: boolean) => {
+    setCodecRefs(next)
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ codec_refs: next }),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      toast.success(next
+        ? tt("Ускорение видео-референсов включено: действует в «Референсах» и «ControlNet», если у задачи есть видео-референс.")
+        : tt("Ускорение видео-референсов выключено: граф строится как раньше."))
+      void refreshCodecStatus()
+    } catch (err) {
+      setCodecRefs(!next)
+      toast.error(tt("Не удалось сохранить настройку ускорения: {{p1}}", { p1: String(err) }))
+    }
+  }, [tt, refreshCodecStatus])
+
   // (правка 1115) Какие настройки вообще имеют смысл на текущем ядре.
   // Veda требует ComfyUI >= 0.38: на откатном 0.33 её блок не показываем.
   const { info: coreInfo } = useCoreVersion(5000)
@@ -454,6 +498,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           if (typeof d.sound_on === 'boolean') setSoundOn(d.sound_on)
           // (правка 1133)
           if (typeof d.live_preview === 'boolean') setLivePreview(d.live_preview)
+          // (правка 1318) ускорение видео-референсов + его готовность
+          if (typeof d.codec_refs === 'boolean') setCodecRefs(d.codec_refs)
+          void refreshCodecStatus()
           // (правка 386)
           if (['h264', 'h265', 'nvenc_h264', 'nvenc_h265'].includes(d.video_codec)) setVideoCodec(d.video_codec)
           if (typeof d.video_crf === 'number') setVideoCrf(d.video_crf)
@@ -710,6 +757,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             llm_sampling_override: false,
             sound_on: true,          // звук → вкл
             live_preview: true,      // (правка 1133) живое превью → вкл
+            codec_refs: false,       // (правка 1318) ускорение референсов → заводское «выкл»
             llm_model: 'Qwen3.5-9B-Q4_K_M.gguf', // модель ассистента по умолчанию
             diffusion_model: '',     // базовая модель → дефолтная
             // (правка 311) своя LLM и внешние папки моделей — тоже сбрасываются
@@ -1562,6 +1610,37 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   />
                 }
               />
+
+              {/* (правка 1318) Ускорение видео-референсов CodecOPSD. Чужие ноды
+                  (ComfyUI-CodecOPSD) студия не устанавливает и не раздаёт — их
+                  лицензия требует отдельного разрешения авторов на использование
+                  в продукте. Студия подстраивает граф, если пользователь поставил
+                  пакет сам. Статус ниже объясняет, почему функция не работает,
+                  когда галочка стоит. */}
+              <SettingsRow
+                label={tt("Ускорять видео-референсы (CodecOPSD)")}
+                description={tt("Режимы «Референсы» и «ControlNet»: референсное видео перекодируется кодеком, его лишние (предсказуемые) токены не попадают в модель — до ~3× быстрее при почти том же качестве. Нужны ноды ComfyUI-CodecOPSD (ставятся вручную: их лицензия не позволяет студии раздавать их) и файл codecopsd_minimax_h3_ref2va.safetensors в папке LoRA. Действует только когда у задачи есть видео-референс. Выключено по умолчанию. Важно: их патч блоков DiT обходит наши узлы экономии памяти (LowVRAM/bounded attention), поэтому на картах 8–12 ГБ пик может быть выше расчётного.")}
+                right={
+                  <SettingsToggle
+                    checked={codecRefs}
+                    onChange={(next) => { void persistCodecRefs(next) }}
+                    label={tt("Ускорять видео-референсы (CodecOPSD)")}
+                  />
+                }
+              />
+              {codecRefs && codecStatus && (
+                <div className={codecStatus.code === 'on'
+                  ? 'px-3.5 pb-2 text-[11px] text-muted-foreground'
+                  : 'px-3.5 pb-2 text-[11px] text-amber-500'}>
+                  {codecStatus.code === 'on'
+                    ? tt("Готово: ускорение применится к задачам с видео-референсом.")
+                    : codecStatus.code === 'noNodes'
+                      ? tt("Ноды ComfyUI-CodecOPSD не найдены в запущенном ComfyUI: поставьте пакет вручную и перезапустите студию.")
+                      : codecStatus.code === 'noLora'
+                        ? tt("Не найден файл codecopsd_minimax_h3_ref2va.safetensors — скачайте его во вкладке «Модели».")
+                        : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                </div>
+              )}
 
               {/* Апскейлер латентов (правка 806) — тумблер «обученный апскейлер
                   вообще»; правка 1263 переименовала подпись с «3D-…», потому что

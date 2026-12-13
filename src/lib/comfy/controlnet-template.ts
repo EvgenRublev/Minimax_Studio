@@ -120,6 +120,10 @@ export interface ControlNetGenParams {
   vramFitsFull?: boolean
   /** (правка 1313) 'off' — не дробить ничего (прокидывается в стандартный билдер). */
   h3Splitting?: 'auto' | 'off'
+  /** (правка 1318) Ускорение видео-референсов CodecOPSD. В ControlNet его даёт
+   *  контрольное видео: оно подключается в ref_video_0 ПОСЛЕ сборки стандартного
+   *  графа, поэтому вместе с флагом передаётся и codecRefsVideoRef. */
+  codecRefs?: boolean
   /** (правка 806) 3D-апскейлер латентов между проходами (default true). */
   latentUpscaler3D?: boolean
   /** (правка 1262) чем апскейлить латент ('2d' default по правке 1263 | '3d') и
@@ -531,6 +535,11 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     lowVramHeadChunks: p.lowVramHeadChunks, // (правка 1095)
     vramFitsFull: p.vramFitsFull, // (правка 1312)
     h3Splitting: p.h3Splitting, // (правка 1313)
+    // (правка 1318) CodecOPSD: контрольное видео становится ref_video_0 ПОСЛЕ
+    // сборки стандартного графа, поэтому билдеру явно говорим, что
+    // видео-референс у задачи будет — иначе подмена не включилась бы.
+    codecRefs: p.codecRefs === true,
+    codecRefsVideoRef: p.codecRefs === true,
     boundedTokenChunk: p.boundedTokenChunk,
     vramTotalGb: p.vramTotalGb,
     latentUpscaler3D: p.latentUpscaler3D, // (правка 806)

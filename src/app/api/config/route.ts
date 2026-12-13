@@ -160,6 +160,8 @@ export async function GET() {
       sound_on: config.soundOn,
       // (правка 1133) живое превью шагов во всех режимах
       live_preview: config.livePreview,
+      // (правка 1318) ускорение видео-референсов CodecOPSD — по умолчанию выкл
+      codec_refs: config.codecRefs,
       // (правка 65) голосовой ввод — whisper STT (CPU)
       stt_enabled: config.sttEnabled,
       stt_dir: config.sttDir,
@@ -178,7 +180,7 @@ export async function GET() {
     // чтобы контракт GET при ошибке совпадал с обычным ответом.
     // (правка 1131) reserve 1 / headroom 0 — единый дефолт под 8–12 ГБ
     // (см. app-config.ts). Headroom складывается с reserve в DynamicVRAM.
-    return NextResponse.json({ reserve_gb: 2, dynamic_vram: true, vram_headroom: 1, fast_disk: false, llm_device: 'auto', llm_context_size: 25600, llm_max_output_tokens: 4096, comfy_dir: '', diffusion_model: '', llm_model: '', llm_bonsai_dir: '', llm_custom_model: '', llm_custom_mmproj: '', model_extra_paths: [], llm_video_vision: false, llm_kv_cache: 'q4_0', llm_sampling_override: false, llm_temperature: 0.7, llm_top_p: 0.95, llm_top_k: 40, llm_min_p: 0.05, llm_presence_penalty: 0.0, llm_frequency_penalty: 0.0, llm_repeat_penalty: 1.0, sound_on: true, live_preview: true, stt_enabled: true, stt_dir: '', stt_model: '', stt_language: 'ru', stt_threads: 0, video_codec: 'h264', video_crf: 12, video_nvenc_bitrate: 16 })
+    return NextResponse.json({ reserve_gb: 2, dynamic_vram: true, vram_headroom: 1, fast_disk: false, llm_device: 'auto', llm_context_size: 25600, llm_max_output_tokens: 4096, comfy_dir: '', diffusion_model: '', llm_model: '', llm_bonsai_dir: '', llm_custom_model: '', llm_custom_mmproj: '', model_extra_paths: [], llm_video_vision: false, llm_kv_cache: 'q4_0', llm_sampling_override: false, llm_temperature: 0.7, llm_top_p: 0.95, llm_top_k: 40, llm_min_p: 0.05, llm_presence_penalty: 0.0, llm_frequency_penalty: 0.0, llm_repeat_penalty: 1.0, sound_on: true, live_preview: true, codec_refs: false, stt_enabled: true, stt_dir: '', stt_model: '', stt_language: 'ru', stt_threads: 0, video_codec: 'h264', video_crf: 12, video_nvenc_bitrate: 16 })
   }
 }
 
@@ -496,6 +498,15 @@ export async function POST(request: Request) {
       setConfigValue('ui', 'live_preview', body.live_preview ? '1' : '0')
     }
 
+    /* (правка 1318) Ускорение видео-референсов CodecOPSD ([comfy] codec_refs).
+       По умолчанию выключено. Запись одна: фактическую готовность (ноды в
+       /object_info, файл LoRA) студия проверяет при каждой задаче — включать
+       функцию «про запас» безопасно, просто пока нод нет, граф остаётся
+       штатным. */
+    if (typeof body.codec_refs === 'boolean') {
+      setConfigValue('comfy', 'codec_refs', body.codec_refs ? '1' : '0')
+    }
+
     // (правка 65) Голосовой ввод (whisper STT). Изменения применяются со
     // следующего диктата: запущенный сервис останавливаем (перезапустится
     // сам при первом же использовании с новыми параметрами).
@@ -559,6 +570,8 @@ export async function POST(request: Request) {
       sound_on: config.soundOn,
       // (правка 1133) живое превью шагов во всех режимах
       live_preview: config.livePreview,
+      // (правка 1318) ускорение видео-референсов CodecOPSD
+      codec_refs: config.codecRefs,
       stt_enabled: config.sttEnabled,
       stt_dir: config.sttDir,
       stt_model: config.sttModel,

@@ -7,6 +7,8 @@ import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
 import { resolveConfiguredDiffusionModel, modelExists, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1262) проверка чекпоинта 2D-апскейлера; (правка 1282) — имя UNet и предиктор Veda
 import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1282)
+// (правка 1318) Ускорение видео-референсов CodecOPSD: вердикт по живому бэкенду.
+import { codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
 import { sanitizeFolderPath } from '@/lib/gallery-folders'
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import {
@@ -323,6 +325,14 @@ export async function POST(req: NextRequest) {
       const resolvedPrompt = userPrompt || draftPrompt || undefined
       const promptSource = userPrompt ? 'user' : draftPrompt ? 'draft-meta' : 'default'
 
+      /* (правка 1318) Ускорение видео-референсов CodecOPSD. В ControlNet роль
+         видео-референса играет контрольное видео (оно и станет ref_video_0),
+         поэтому он считается присутствующим всегда; узлы подменяются только
+         при включённой настройке + установленных нодах + файле LoRA, иначе
+         граф остаётся штатным. */
+      const codec = await codecRefsVerdict(1)
+      console.log(`[codec-refs] ControlNet: ${codec.use ? 'прореживание контрольного видео' : 'штатный граф'} — ${codec.why}`)
+
       let workflow: Record<string, unknown>
       let stages: string[][]
       // (правка 716) Префикс временной карты референса — уникален на задачу.
@@ -347,6 +357,7 @@ export async function POST(req: NextRequest) {
         workflow = buildControlNetWorkflow({
           sourceVideo: inputName,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
+          codecRefs: codec.use, // (правка 1318)
           sourceWidth: probe.width,
           sourceHeight: probe.height,
           sourceFrames: probe.frames,

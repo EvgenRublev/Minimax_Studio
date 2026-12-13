@@ -334,6 +334,21 @@ export const MODELS: ModelDef[] = [
     category: 'veda',
     optional: true,
   },
+  /* (правка 1318) LoRA ускорения видео-референсов CodecOPSD. Нужна ТОЛЬКО если
+     пользователь включил «Ускорять видео-референсы» и сам поставил ноды
+     ComfyUI-CodecOPSD (их лицензия запрещает студии раздавать этот код),
+     поэтому модель опциональная. Весов студия не каскадирует: файл качается с
+     Hugging Face автора под лицензией MiniMax H3 Community License. */
+  {
+    id: 'lora_codecopsd_ref2va',
+    label: 'CodecOPSD LoRA (ускорение видео-референсов, FP32 rank 128)',
+    relPath: 'loras/codecopsd_minimax_h3_ref2va.safetensors',
+    url: 'https://huggingface.co/HikariDawn/CodecOPSD-H3-Ref2VA/resolve/main/codecopsd_minimax_h3_ref2va.safetensors?download=true',
+    sizeBytes: 2620463888,
+    sizeLabel: '~2.6 GB',
+    category: 'lora',
+    optional: true,
+  },
   // Depth-препроцессор вкладки «ControlNet» (Depth Anything V2 Small).
   // Нода comfyui_controlnet_aux ищет его в СВОЕЙ папке ckpts/<repo>/<файл>
   // (custom_hf_download), НЕ в ComfyUI/models — поэтому target='custom'.

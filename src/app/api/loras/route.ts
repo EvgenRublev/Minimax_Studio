@@ -13,6 +13,8 @@ import {
   loraFileIsStudioOwn,
 } from '@/lib/loras-config'
 import { normalizeLoraName } from '@/lib/lora-name'
+// (правка 1318) LoRA CodecOPSD исключена из панели LoRA (ставится графом сама).
+import { isCodecRefsLoraName } from '@/lib/comfy/codec-refs'
 import { comfyBusy } from '@/lib/vram-arbiter'
 import {
   readFirstMultipartPart,
@@ -34,7 +36,9 @@ export async function GET(req: NextRequest) {
     // лоры из loras.json (refiner-LoRA отсекает isRefinerLoraName).
     void req
     // (правка 1153) refiner-LoRA управляется ползунком «Детализация», не списком
-    const files = listLoraFiles().filter((n) => !isRefinerLoraName(n))
+    // (правка 1318) LoRA CodecOPSD ставится в граф автоматически при включённом
+    // ускорении видео-референсов — в пользовательском списке её быть не должно.
+    const files = listLoraFiles().filter((n) => !isRefinerLoraName(n) && !isCodecRefsLoraName(n))
     const settings = loadLoras()
     const settingsMap = new Map(settings.map((e) => [e.name, e]))
 

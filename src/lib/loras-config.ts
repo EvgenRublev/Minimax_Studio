@@ -13,6 +13,8 @@ import path from 'path'
 import { getAppConfig } from './app-config'
 import { listExternalModels, walkModelFiles } from './extra-model-paths'
 import { REFINER_LORA_NAME } from './comfy/refiner-lora'
+// (правка 1318) LoRA ускорения референсов — тоже вне пользовательского списка.
+import { isCodecRefsLoraName } from './comfy/codec-refs'
 import { normalizeLoraName } from './lora-name'
 
 /**
@@ -52,7 +54,12 @@ export function loadLoras(): LoraEntry[] {
           typeof e.name === 'string' &&
           // refiner-LoRA живёт ползунком «Детализация», а не этим списком,
           // иначе она легла бы в Tile/Extend/Face, где её быть не должно.
-          !isRefinerLoraName(e.name),
+          !isRefinerLoraName(e.name) &&
+          /* (правка 1318) LoRA CodecOPSD ставится в граф сама, когда включено
+             ускорение видео-референсов. Если разрешить её и в панели, она легла
+             бы вторым патчем поверх своей же — поэтому она исключена из
+             пользовательского списка на тех же правах, что и refiner. */
+          !isCodecRefsLoraName(e.name),
       )
     }
   } catch {
@@ -77,7 +84,7 @@ export function saveLoras(entries: LoraEntry[]): void {
 export function resetLorasToDefaults(): LoraEntry[] {
   const files = listLoraFiles()
   const defaults: LoraEntry[] = files
-    .filter((n) => !isRefinerLoraName(n))
+    .filter((n) => !isRefinerLoraName(n) && !isCodecRefsLoraName(n)) // (правка 1318)
     .map((name) => ({
       name,
       strength: 1.0,

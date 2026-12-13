@@ -2,6 +2,14 @@ import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { PREVIEW_MAX_FRAMES } from './preview-limit'
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora'
+// (правка 1318) Ускорение видео-референсов: константы и подмена узлов CodecOPSD.
+import {
+  CODEC_REFS_ENCODE_NODE,
+  CODEC_REFS_LORA_NODE,
+  CODEC_REFS_LORA_NODE_ID,
+  codecRefsLoRAInputs,
+  codecRefsSwapEncodeInputs,
+} from './codec-refs'
 // (правка 1175) Ассеты (RefMod): узлы вставки готовых референс-адаптеров.
 import { insertRefMods, type RefModSelection } from './refmod-graph'
 // (правка 1164) Тиры разрешений и границы по VRAM — общий справочник API и UI.
@@ -373,6 +381,24 @@ export interface MiniMaxH3Params {
    * MiniMaxChunkFeedForward (авто-временные окна снимает роут).
    */
   h3Splitting?: 'auto' | 'off'
+  /**
+   * (правка 1318) Ускорение видео-референсов CodecOPSD (внешние ноды, ставит
+   * пользователь). true — в режиме «ref» вместо MiniMaxH3ReferenceToVideo
+   * ставится CodecOPSDRef2VAEncode, а в цепочку патчей модели ПОСЛЕ
+   * пользовательских LoRA добавляется CodecOPSDLoRA. Решает роут
+   * (`decideCodecRefs`): настройка включена + у задачи есть видео-референс +
+   * обе ноды зарегистрированы в запущенном ComfyUI + файл LoRA на месте.
+   * Без видео-референса узел не подменяется никогда.
+   */
+  codecRefs?: boolean
+  /**
+   * (правка 1318) «Видео-референс подключат ПОСЛЕ сборки графа». Нужно
+   * режиму ControlNet: его контрольное видео становится `ref_video_0` уже в
+   * controlnet-template (файл карты рождается внутри графа), поэтому на момент
+   * сборки счётчик видео-рефов пустой, но прореживать всё равно есть что.
+   * Без этого флага подмена в ControlNet никогда бы не включилась.
+   */
+  codecRefsVideoRef?: boolean
   /** (правка 1095) MiniMaxStudioBoundedAttention: размер куска токенов
    *  (token_chunk). 0/undefined — авторазмер по VRAM (boundedTokenChunk): на
    *  больших картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */
@@ -1433,6 +1459,11 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   let h3Class = 'MiniMaxH3ReferenceToVideo'
   let h3Title = 'MiniMax H3 Reference to Video'
   let h3Inputs: Record<string, unknown>
+  // (правка 1318) Флаг подмены encode-узла на CodecOPSD. Ставится ТОЛЬКО здесь,
+  // в режиме «ref» и только при наличии видео-референса: прореживание кодека
+  // работает по видеотокенам, а без видео-референса подмена лишь поменяла бы
+  // правила размера картинок (у их ноды нет нашего ref_image_size).
+  let codecRefsOn = false
   if (mode === 'ref') {
     h3Inputs = {
       prompt: p.prompt,
@@ -1446,6 +1477,12 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       ...refImageLinks,
       ...refVideoLinks,
       ...refAudioLinks,
+    }
+    if (p.codecRefs === true && (refVideoCount > 0 || p.codecRefsVideoRef === true)) {
+      codecRefsOn = true
+      h3Class = CODEC_REFS_ENCODE_NODE
+      h3Title = 'MiniMax H3 Reference to Video (CodecOPSD)'
+      h3Inputs = codecRefsSwapEncodeInputs(h3Inputs)
     }
   } else {
     h3Class = 'MiniMaxH3ImageToVideo'
@@ -1735,12 +1772,28 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     // (правка 1162) встроенных лор нет — в цепочке только пользовательские LoRA;
     // порядок задаёт loras.json.
     ...buildCustomLoraNodes(p.customLoras, modelSrc),
+    // (правка 1318) LoRA CodecOPSD — ПОСЛЕ пользовательских LoRA и ПЕРЕД
+    // SigmaShift: она патчит блоки DiT под прореженные строки-условия и ставит
+    // обёртку_drop токенов. Порядок как в рабочих графах автора
+    // (LoraLoaderModelOnly → CodecOPSDLoRA → guider).
+    ...(codecRefsOn ? {
+      [CODEC_REFS_LORA_NODE_ID]: {
+        inputs: {
+          model: getLastLoraOutput(p.customLoras, modelSrc),
+          ...codecRefsLoRAInputs(),
+        },
+        class_type: CODEC_REFS_LORA_NODE,
+        _meta: { title: 'CodecOPSD LoRA (прореженные видео-референсы)' },
+      },
+    } : {}),
     // Sigma Shift (receives last node in the LoRA chain)
     '46:38': {
       inputs: {
         shift_video: 12,
         shift_audio: 3,
-        model: getLastLoraOutput(p.customLoras, modelSrc),
+        model: codecRefsOn
+          ? [CODEC_REFS_LORA_NODE_ID, 0]
+          : getLastLoraOutput(p.customLoras, modelSrc),
       },
       class_type: 'MiniMaxH3SigmaShift',
       _meta: { title: 'Sigma Shift' },
