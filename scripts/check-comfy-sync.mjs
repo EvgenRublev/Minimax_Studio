@@ -1883,6 +1883,41 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       `learn: en/learn.json не хватает ${noEn.length} переводов шагов: ${noEn.slice(0, 2).map((s) => s.slice(0, 40)).join(' | ')} (правка 1310)`)
   }
 
+  /* (правка 1312) Дробление DiT (bounded attention, группы голов, чанки FFN)
+   * выбирается по бюджету КОНКРЕТНОЙ задачи. Класс регресса, из-за которого это
+   * вообще понадобилось: на 8–12 ГБ узел ставился всегда, и 480p на RTX 3050
+   * считался 25 минут вместо прежних 10 — при том что прогноз пика без
+   * дробления влезает в карту. */
+  {
+    const tune = read('src/lib/comfy/h3-attention-autotune.ts')
+    expect(/export function autotuneH3Chunks/.test(tune) && /export function formatH3Autotune/.test(tune),
+      'autotune: модуль h3-attention-autotune.ts пропал или потерял экспорт — авто-профиль дробления негде брать')
+    expect(/fitsWithoutBounded\?: boolean/.test(read('src/lib/comfy/gpu-vram.ts')),
+      'autotune: resolveBoundedAttention больше не принимает вердикт «задача влезает» — bounded снова будет включаться по объёму карты')
+    for (const rel of [
+      'src/app/api/comfy/generate/route.ts',
+      'src/app/api/comfy/refine/route.ts',
+      'src/app/api/comfy/controlnet/route.ts',
+      'src/app/api/comfy/face-refine/route.ts',
+      'src/app/api/comfy/tile-upscale/route.ts',
+    ]) {
+      expect(/fitsWithoutBounded/.test(read(rel)),
+        `autotune: ${rel} больше не сверяет bounded-решение с бюджетом — регресс скорости на 8–12 ГБ вернётся`)
+    }
+    for (const rel of ['src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts']) {
+      const t = read(rel)
+      expect(/autoHeadChunks\([^)]*p\.vramFitsFull\)/.test(t),
+        `autotune: ${rel} игнорирует флаг «влезает» — группы голов снова возьмутся только из объёма карты`)
+      expect(/autoChunkFFChunks\([\s\S]{0,240}?p\.vramFitsFull === true \? 1\.4 : undefined\)/.test(t),
+        `autotune: ${rel} игнорирует флаг «влезает» — FFN останется на цели слабой карты`)
+    }
+    expect(/fitsFull\?: boolean/.test(read('src/lib/comfy/h3-vram-plan.ts'))
+      && /autoHeadChunks\(vramGb, seq, input\.fitsFull\)/.test(read('src/lib/comfy/h3-vram-plan.ts')),
+      'autotune: VRAM-план больше не знает про профиль «влезает» — в логе и в графе поедут разные числа')
+    expect(/attention-autotune-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест авто-профиля дробления выпал из шагов verify')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий

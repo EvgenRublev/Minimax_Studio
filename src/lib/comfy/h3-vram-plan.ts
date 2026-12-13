@@ -115,6 +115,39 @@ function seqFor(width: number, height: number, frames: number): number {
   return h3TransientGB(width, height, frames).seq
 }
 
+/**
+ * (правка 1312) Бюджет активаций в одном месте: и для плана, и для авторешения
+ * «дробить ли DiT». reserve и headroom вычитаются по-разному (правка 1131):
+ * простой бюджет aimdo получает только reserve, headroom уходит per-device,
+ * но для оценки «сколько осталось под активации» они складываются — так же,
+ * как это делает шаблон.
+ */
+export function h3ActivationsBudgetGb(input: {
+  vramGb: number | null
+  reserveGb?: number
+  headroomGb?: number
+  loraPatches?: number
+}): number {
+  const vramGb = typeof input.vramGb === 'number' && input.vramGb > 0 ? input.vramGb : 8
+  const reserveGb = Math.max(0, Number(input.reserveGb) || 0)
+  const headroomGb = Math.max(0, Number(input.headroomGb) || 0)
+  const loraPatches = Math.max(0, Math.min(LORA_PATCH_COUNT_CAP, Math.round(Number(input.loraPatches) || 0)))
+  return Math.max(
+    MIN_BUDGET_GB,
+    vramGb - reserveGb - headroomGb - STREAM_OVERHEAD_GB - loraPatches * LORA_PATCH_GB_PER_LORA,
+  )
+}
+
+/** (правка 1312) Тот же прогноз пика, что использует план — для внешних решений. */
+export function estimateH3Peak(
+  seq: number,
+  bounded: boolean,
+  tokenChunk: number,
+  ffChunks: number,
+): H3PeakEstimate {
+  return estimatePeak(seq, bounded, tokenChunk, ffChunks)
+}
+
 /** Пик активаций pass 2 для последовательности из `seq` токенов. */
 function estimatePeak(
   seq: number,
@@ -176,6 +209,12 @@ export interface H3VramPlanInput {
   refTokens?: number
   /** false — не предлагать временные окна (настройка пользователя). */
   autoWindow?: boolean
+  /**
+   * (правка 1312) Задача влезает без поблочного attention (вердикт
+   * autotuneH3Chunks) — тогда группы голов не размножаем, а FFN режем по
+   * цели 1.4 ГБ, а не по цели слабой карты.
+   */
+  fitsFull?: boolean
 }
 
 /**
@@ -185,7 +224,6 @@ export interface H3VramPlanInput {
 export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   const notes: string[] = []
   const vramGb = typeof input.vramGb === 'number' && input.vramGb > 0 ? input.vramGb : null
-  const effectiveVram = vramGb ?? 8
   if (vramGb === null) notes.push('VRAM карты не определилась — считаем бюджет как для 8 ГБ')
 
   const reserveGb = Math.max(0, Number(input.reserveGb) || 0)
@@ -194,14 +232,12 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   // материализует плотные bf16-копии, которые DynamicVRAM не вытесняет.
   const loraPatches = Math.max(0, Math.min(LORA_PATCH_COUNT_CAP, Math.round(Number(input.loraPatches) || 0)))
   const loraPatchGb = loraPatches * LORA_PATCH_GB_PER_LORA
+  // (правка 1312) Формула бюджета одна на всех — h3ActivationsBudgetGb().
+  const budgetGb = h3ActivationsBudgetGb({ vramGb, reserveGb, headroomGb, loraPatches })
   // (правка 1175) Токены ассетов (RefMod) прибавляются к последовательности:
   // референс живёт в упакованной секвенции в каждом блоке, как и кадры клипа.
   const refTokens = Math.max(0, Math.round(Number(input.refTokens) || 0))
   const seqWithRefs = (w: number, h: number, frames: number) => seqFor(w, h, frames) + refTokens
-  const budgetGb = Math.max(
-    MIN_BUDGET_GB,
-    effectiveVram - reserveGb - headroomGb - STREAM_OVERHEAD_GB - loraPatchGb,
-  )
   if (loraPatches > 0) {
     notes.push(
       `${loraPatches} LoRA в графе снимают с бюджета ${loraPatchGb.toFixed(1)} ГБ ` +
@@ -218,18 +254,22 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   }
 
   // Размеры кусков — те же функции, что использует шаблон (один источник истины).
+  // (правка 1312) в «быстром» профиле цель по FFN-чанку крупнее, а группы голов
+  // не размножаются — иначе план рисовал бы не тот профиль, что пойдёт в граф.
+  const ffTarget = input.fitsFull === true ? 1.4 : undefined
   let tokenChunk = boundedTokenChunk(vramGb, fullSeq, input.tokenChunk)
   let ffChunks = autoChunkFFChunks(
     (fullSeq * 2 * 14336 * 2) / GIB,
     input.ffChunks,
     vramGb,
+    ffTarget,
   )
   // Шаблон при bounded attention поднимает чанки FFN минимум до 8 — без этого
   // его пик (4.5 ГБ на 1080p/5 с) съел бы выигрыш. Для прогноза берём то же.
   const ffForPeak = input.bounded ? Math.max(8, ffChunks) : ffChunks
   const pickHead = (seq: number) => (input.headChunks && input.headChunks > 0
     ? Math.max(1, Math.min(56, Math.round(input.headChunks)))
-    : autoHeadChunks(vramGb, seq))
+    : autoHeadChunks(vramGb, seq, input.fitsFull))
   let headChunks = pickHead(fullSeq)
   const full = estimatePeak(fullSeq, input.bounded, tokenChunk, ffForPeak)
   // В лог и в ответ — фактическое число чанков шаблона (с полом 8 при bounded).
@@ -252,7 +292,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
       if (geo.context_length >= frames) continue
       const seq = seqWithRefs(input.width, input.height, geo.context_length)
       const chunk = boundedTokenChunk(vramGb, seq, input.tokenChunk)
-      const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb)
+      const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb, ffTarget)
       const est = estimatePeak(seq, input.bounded, chunk, input.bounded ? Math.max(8, chunks) : chunks)
       if (fits(est.peakGb)) {
         window = { seconds: sec, length: geo.context_length, overlap: geo.context_overlap }
@@ -273,7 +313,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
         window = { seconds: MIN_WINDOW_SECONDS, length: geo.context_length, overlap: geo.context_overlap }
         const seq = seqFor(input.width, input.height, geo.context_length)
         const chunk = boundedTokenChunk(vramGb, seq, input.tokenChunk)
-        const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb)
+        const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb, ffTarget)
         const est = estimatePeak(seq, input.bounded, chunk, input.bounded ? Math.max(8, chunks) : chunks)
         peakGb = est.peakGb
         tokenChunk = chunk

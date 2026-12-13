@@ -360,6 +360,13 @@ export interface MiniMaxH3Params {
    *  дефолт 4, максимум 56). Больше групп — меньше транзиенты ядра attention при
    *  той же математике; платим числом запусков ядра. */
   lowVramHeadChunks?: number
+  /**
+   * (правка 1312) Вердикт autotuneH3Chunks: задача влезает без поблочного
+   * attention. Тогда авто-группы голов остаются 4, а FFN режется по цели
+   * 1.4 ГБ — на 8–12 ГБ это и есть та цена, которую платили за «всегда
+   * защищённый» профиль даже на 480p.
+   */
+  vramFitsFull?: boolean
   /** (правка 1095) MiniMaxStudioBoundedAttention: размер куска токенов
    *  (token_chunk). 0/undefined — авторазмер по VRAM (boundedTokenChunk): на
    *  больших картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */
@@ -881,8 +888,12 @@ export function boundedTokenChunk(
  *  Головы независимы — математика не меняется, платим только числом запусков
  *  ядра. 8–16 групп на 8–12 ГБ режут транзиенты attention в 2–4 раза, а
  *  именно они вместе с FFN и определяют пик pass 2. */
-export function autoHeadChunks(vramGb: number | null, seq: number): number {
+export function autoHeadChunks(vramGb: number | null, seq: number, fitsFull?: boolean): number {
   if (!vramGb || vramGb <= 0) return 4
+  // (правка 1312) если прогноз пика влезает без поблочного attention, группы
+  // голов тоже не размножаем: 16 групп на 480p — это тысячи лишних запусков
+  // ядра на слабой карте при том, что памяти хватает
+  if (fitsFull === true) return 4
   if (vramGb < 10) return seq >= 20000 ? 16 : 8
   if (vramGb < 12) return 8
   if (vramGb < 16) return 6
@@ -897,8 +908,13 @@ export function autoChunkFFChunks(
   ffnGb: number,
   userChunks: number | undefined,
   vramGb: number | null = null,
+  // (правка 1312) явная цель по чанку: для «быстрого» профиля 1.4 ГБ независимо
+  // от объёма карты — там мы сознательно не дробим, потому что пик влезает
+  targetGb?: number,
 ): number {
-  const target = !vramGb || vramGb >= 16 ? 1.4 : vramGb < 10 ? 0.8 : vramGb < 12 ? 0.9 : 1.4
+  const target = targetGb && targetGb > 0
+    ? targetGb
+    : (!vramGb || vramGb >= 16 ? 1.4 : vramGb < 10 ? 0.8 : vramGb < 12 ? 0.9 : 1.4)
   const need = Math.ceil(ffnGb / target)
   return Math.max(1, Math.min(32, Math.max(Math.round(userChunks ?? 2), need)))
 }
@@ -1540,10 +1556,12 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // значение >0 по-прежнему главнее.
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(chainVramGb, transients.seq)
+    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
   const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
   const chunkFF = p.chunkFeedForward !== false || boundedAttn
-  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb)
+  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
+    // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
+    p.vramFitsFull === true ? 1.4 : undefined)
   const modelNodes: Record<string, unknown> = {}
   let modelSrc: [string, number] = ['46:30', 0]
   if (lowVram) {
@@ -2407,10 +2425,12 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   // значение >0 по-прежнему главнее.
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(chainVramGb, transients.seq)
+    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
   const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
   const chunkFF = p.chunkFeedForward !== false || boundedAttn
-  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb)
+  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
+    // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
+    p.vramFitsFull === true ? 1.4 : undefined)
   const modelNodes: Record<string, unknown> = {}
   let modelSrc: [string, number] = ['46:30', 0]
 

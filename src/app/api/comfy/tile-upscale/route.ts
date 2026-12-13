@@ -9,6 +9,8 @@ import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { buildTileUpscaleWorkflow, computeTileGeometry, DEFAULT_TILE_UPSCALE_PROMPT } from '@/lib/comfy/tile-upscale-template'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
+import { h3TransientGB } from '@/lib/comfy/minimax-h3-template' // (правка 1312)
+import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
 import { readPromptChain, readMetaImageRefs, resolveSourceLatent } from '@/lib/refine-meta'
 import { probeVideoFile } from '@/lib/video-probe'
@@ -86,10 +88,25 @@ export async function POST(req: NextRequest) {
     // auto/on/off. Veda/Sparse в этом режиме не задействованы.
     // (правка 1132) VRAM нужна и шаблону — от неё бюджет кадров превью.
     const vramGb = await gpuVramTotalGb()
+    // (правка 1312) В тайловом тракте последовательность задаёт один тайл
+    // (tile_size × chunk_frames), а не весь клип: для типовой плитки 768 и куска
+    // 136 кадров поблочный attention нужен далеко не всегда.
+    const tuTile = Math.max(128, Number(body.tileSize) || 768)
+    const tuFrames = Math.max(5, Number(body.chunkFrames) || 136)
+    const tuSeq = h3TransientGB(tuTile, tuTile, tuFrames).seq
+    const tuTune = autotuneH3Chunks({
+      seqTokens: tuSeq,
+      vramGb,
+      reserveGb: cfg.reserveGb,
+      headroomGb: cfg.vramHeadroom,
+      loraPatches: enabledCustomLoras().length,
+    })
     const boundedAttention = resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,
+      { seqTokens: tuSeq, fitsWithoutBounded: tuTune.profile !== 'safe' },
     )
+    console.log(formatH3Autotune(tuTune, tuSeq))
 
     // (правка 1135) 3D-апскейлер на GPU — главный пик VRAM в тайловом тракте:
     // его активации растут площадью кадра, а не числом тайлов. На 8–12 ГБ

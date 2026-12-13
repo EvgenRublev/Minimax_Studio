@@ -24,6 +24,7 @@ import type { LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 // воркфлоу, и для сайдкара (по мете видно, с какими настройками считали).
 import { resolveTesseraTiles, type TesseraTileParams } from '@/lib/comfy/tessera-params'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1076, 1089)
+import { autotuneH3Chunks } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { st } from '@/lib/i18n/server'
 // (правка 1175) Ассеты (RefMod): разбор выбора + доступность нод пака.
 import { resolveRefMods } from '@/lib/refmod-select'
@@ -336,6 +337,27 @@ export async function POST(req: NextRequest) {
     // после probe/resolve источника), поэтому это функция, а не константа.
     // (правка 1095) туда же передаётся длина последовательности: короткие окна
     // «Частями» и маленькие канвы поблочный attention только тормозят.
+    // (правка 1312) Авто-профиль дробления DiT по бюджету задачи. Считается на
+    // ту же канву и число кадров, что и bounded-решение, и запоминается: один
+    // прогон на пару (канва, кадры).
+    const tuneCache = new Map<string, ReturnType<typeof autotuneH3Chunks>>()
+    const tuneFor = (d: { genW: number; genH: number }, frames: number) => {
+      const key = `${d.genW}x${d.genH}:${frames}`
+      const hit = tuneCache.get(key)
+      if (hit) return hit
+      const t = autotuneH3Chunks({
+        seqTokens: h3TransientGB(d.genW, d.genH, frames).seq + (refModsSkipped ? 0 : resolvedMods.tokens),
+        vramGb,
+        reserveGb: cfg.reserveGb,
+        headroomGb: cfg.vramHeadroom,
+        loraPatches: customLoraEntries.length + (refinerOn ? 1 : 0),
+        headChunks: body.lowVramHeadChunks,
+        ffChunks: body.chunkFFChunks,
+        tokenChunk: body.boundedTokenChunk,
+      })
+      tuneCache.set(key, t)
+      return t
+    }
     const boundedFor = (d: { genW: number; genH: number }, frames: number) => resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,
@@ -343,6 +365,7 @@ export async function POST(req: NextRequest) {
         vedaAttention: body.vedaAttention === true,
         genMP: (d.genW * d.genH) / 1e6,
         seqTokens: h3TransientGB(d.genW, d.genH, frames).seq,
+        fitsWithoutBounded: tuneFor(d, frames).profile !== 'safe',
       },
     )
     // (правка 1095) длина последовательности для авторешения: в «Частях» это окно,
@@ -613,6 +636,7 @@ export async function POST(req: NextRequest) {
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(args.dims, PHOTO_FRAMES),
+        vramFitsFull: tuneFor(args.dims, PHOTO_FRAMES).profile !== 'safe', // (правка 1312)
           // 22 кадра картинки: апскейлер и тайловые/оконные режимы не нужны.
           latentUpscaler3D: body.latentUpscaler3D !== false,
           latentUpscalerBackend: body.latentUpscalerBackend,
@@ -783,6 +807,7 @@ export async function POST(req: NextRequest) {
               diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
               lowVram, // (правка 1076)
               boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
+        vramFitsFull: tuneFor(dims, windowFrames).profile !== 'safe', // (правка 1312)
               sourceWidth: srcW,
               sourceHeight: srcH,
               sourceFrames: probe.frames,
@@ -867,6 +892,7 @@ export async function POST(req: NextRequest) {
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
+        vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
           windowed: body.windowed === true,
           // (правка 1056) «Частями»: длина части → геометрия окон H3
           chunkSeconds: chunkSeconds,
@@ -1180,6 +1206,7 @@ export async function POST(req: NextRequest) {
             diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
             lowVram, // (правка 1076)
             boundedAttention: boundedFor(dims, windowFrames), // (правки 1088, 1092, 1095)
+        vramFitsFull: tuneFor(dims, windowFrames).profile !== 'safe', // (правка 1312)
             videoFormat: getVideoFormatSettings(), // (правка 386)
             // (правка 382) lossless-ветка «Частями»: окна режутся токенами
             // из сохранённого латента; размеры = канва латента
@@ -1284,6 +1311,7 @@ export async function POST(req: NextRequest) {
         diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
         lowVram, // (правка 1076)
         boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
+        vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
         windowed: body.windowed === true,
         // (правка 1056) «Частями»: длина части → геометрия окон H3
         chunkSeconds: chunkSeconds,

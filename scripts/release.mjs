@@ -154,6 +154,12 @@ if (!run('latent slice trim test', process.execPath, ['scripts/latent-slice-test
 // models/refmods. Прогоняет refmod-config.ts на swc против временного ядра.
 if (!run('refmod folders test', process.execPath, ['scripts/refmod-folders-test.mjs'])) process.exit(1);
 
+// (правка 1312) Авто-профиль дробления DiT: bounded attention, группы голов и
+// чанки FFN включаются по бюджету задачи, а не по объёму карты. Прогон
+// настоящих h3-vram-plan / gpu-vram / h3-attention-autotune на матрице канв и
+// длин; регресс «480p на 8 ГБ считается вдвое дольше» ловится здесь. GPU не нужен.
+if (!run('attention autotune test', process.execPath, ['scripts/attention-autotune-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

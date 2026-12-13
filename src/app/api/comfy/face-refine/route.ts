@@ -24,6 +24,8 @@ import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server'
 import { resolveFaceDetectors } from '@/lib/comfy/face-detectors'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
+import { h3TransientGB } from '@/lib/comfy/minimax-h3-template' // (правка 1312)
+import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 // (правка 1162) Face Refine не подставляет лоры: встроенных лор в студии нет.
 import { st } from '@/lib/i18n/server'
 import { promisify } from 'util'
@@ -320,10 +322,25 @@ export async function POST(req: NextRequest) {
     // auto/on/off (Face Refine не использует Veda, поэтому исключение не нужно).
     // (правка 1133) VRAM нужна шаблону: бюджет кадров живого превью.
     const vramGb = await gpuVramTotalGb()
+    // (правка 1312) Face Refine перегенерирует кроп (канва 512–1344) горсткой
+    // кадров: решение «дробить ли attention» считается по бюджету этой канвы,
+    // а не по факту «карта меньше 12 ГБ».
+    const frSeq = h3TransientGB(canvas, canvas, Math.max(5, probe.frames)).seq
+    const frTune = autotuneH3Chunks({
+      seqTokens: frSeq,
+      vramGb,
+      reserveGb: cfg.reserveGb,
+      headroomGb: cfg.vramHeadroom,
+      // Face Refine идёт на базовой модели без LoRA (правка 1162)
+      loraPatches: 0,
+      tokenChunk: body.boundedTokenChunk,
+    })
     const boundedAttention = resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,
+      { seqTokens: frSeq, fitsWithoutBounded: frTune.profile !== 'safe' },
     )
+    console.log(formatH3Autotune(frTune, frSeq))
 
     // (правка 722) Детекторы берём из комбо живого ComfyUI: после регистрации
     // папки models/ultralytics имена приходят с подпапкой (bbox\face_yolov8m.pt),

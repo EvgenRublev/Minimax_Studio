@@ -104,7 +104,7 @@ export const BOUNDED_ATTN_MIN_SEQ_TOKENS = 20000
 export function resolveBoundedAttention(
   mode: BoundedAttentionMode | undefined,
   vramGb: number | null,
-  opts?: { vedaAttention?: boolean; genMP?: number; seqTokens?: number },
+  opts?: { vedaAttention?: boolean; genMP?: number; seqTokens?: number; fitsWithoutBounded?: boolean },
 ): boolean {
   const env = process.env.MINIMAX_BOUNDED_ATTN
   if (env === '1') return true
@@ -112,6 +112,10 @@ export function resolveBoundedAttention(
   if (opts?.vedaAttention === true) return false
   if (mode === 'on') return true
   if (mode === 'off') return false
+  // (правка 1312) «auto» больше не зависит только от объёма карты: если прогноз
+  // пика без поблочного attention влезает в бюджет задачи, узел не нужен —
+  // он стоит лишних прогонов проекций и тормозит слабую карту на 480p.
+  if (opts?.fitsWithoutBounded === true) return false
   if (vramGb !== null && vramGb > 0 && vramGb < 12) {
     // (правка 1095) 480p/короткие клипы: поблочный attention не окупается.
     return opts?.seqTokens === undefined || opts.seqTokens >= BOUNDED_ATTN_MIN_SEQ_TOKENS

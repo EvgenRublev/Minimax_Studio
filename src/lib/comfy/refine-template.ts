@@ -208,6 +208,9 @@ export interface RefineParams {
   lowVramHeadChunks?: number
   boundedTokenChunk?: number
   vramTotalGb?: number | null
+  /** (правка 1312) задача влезает без поблочного attention — не размножаем
+   *  группы голов и чанки FFN (иначе 480p на 8 ГБ платит за ненужную защиту). */
+  vramFitsFull?: boolean
   /** (правка 1133) Живое превью шагов (false — узла превью в графе нет). */
   previewEnabled?: boolean
   /** MiniMaxSparseAttention / Sol-Attn (default true). */
@@ -545,12 +548,13 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   const transients = h3TransientGB(final.genW, final.genH, framesGrid)
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(chainVramGb, transients.seq)
+    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
   const wholeGrid = p.windowed !== true
   const tokenChunk = Math.max(512, Math.min(32768, Math.round(p.boundedTokenChunk ?? 0)
     || (wholeGrid ? boundedTokenChunk(chainVramGb, transients.seq, undefined) : 4096)))
   const chunkFF = p.chunkFeedForward !== false || boundedAttn
-  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb)
+  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
+    p.vramFitsFull === true ? 1.4 : undefined) // (правка 1312)
   const modelNodes: Record<string, unknown> = {}
   let modelSrc: [string, number] = ['46:30', 0]
   if (lowVram) {
@@ -1636,6 +1640,8 @@ export interface ChunkedRefineParams {
    *  (0 = 4096 в «Частях»: последовательность окна короче канвы). */
   lowVramHeadChunks?: number
   boundedTokenChunk?: number
+  /** (правка 1312) задача влезает без поблочного attention — см. RefineParams. */
+  vramFitsFull?: boolean
   /** (правка 1095) VRAM карты (для авторазмера token_chunk в «Целом»). */
   vramTotalGb?: number | null
   /** (правка 1133) Живое превью шагов (false — узла превью в графе нет). */
@@ -1999,8 +2005,9 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   const previewOn = p.previewEnabled !== false
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(vramGb, windowTransients.seq)
-  const ffChunks = autoChunkFFChunks(windowTransients.ffnGb, p.chunkFFChunks, vramGb)
+    : autoHeadChunks(vramGb, windowTransients.seq, p.vramFitsFull)
+  const ffChunks = autoChunkFFChunks(windowTransients.ffnGb, p.chunkFFChunks, vramGb,
+    p.vramFitsFull === true ? 1.4 : undefined) // (правка 1312)
   const tokenChunk = Math.max(512, Math.min(32768, Math.round(p.boundedTokenChunk ?? 0) || 4096))
   const chunkFF = p.chunkFeedForward !== false || boundedAttn
   const modelNodes: Record<string, unknown> = {}

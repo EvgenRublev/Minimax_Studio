@@ -281,8 +281,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
    * после перезапуска ComfyUI; остальное — сразу, без перезапуска.
    *
    *   • Слабые (8–12 ГБ): резерв 2 + headroom 1 (3 ГБ не отдаются моделям),
-   *     bounded auto, head_chunks авто (16/8), мелкие чанки FFN (мин. 4),
-   *     авто-окна включены.
+   *     bounded auto, head_chunks авто, мелкие чанки FFN (мин. 4),
+   *     авто-окна включены. С правки 1312 «auto» означает не «всегда дробить»,
+   *     а «дробить по бюджету задачи»: see src/lib/comfy/h3-attention-autotune.ts.
    *   • Средние (16–24 ГБ): резерв 2, те же авто-рычаги, но FFN-чанков
    *     меньше (2): память уже позволяет.
    *   • Мощные (24+ ГБ): резерв 4 (браузер/рабочий стол), без агрессивного
@@ -1245,7 +1246,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               </div>
               <div className="grid gap-2 px-3.5 py-3 sm:grid-cols-3">
                 {([
-                  ['weak', 'Слабые', '8–12 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, Bounded Attention = Авто, 16/8 групп голов, FFN 4 чанка, авто-окна'],
+                  ['weak', 'Слабые', '8–12 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, Bounded Attention = Авто (по бюджету задачи), FFN 4 чанка, авто-окна'],
                   ['medium', 'Средние', '16–24 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, авто-размеры attention, FFN 2 чанка'],
                   ['strong', 'Мощные', '24+ ГБ', 'Резерв 4 ГБ + headroom 1 ГБ, без мелкого дробления, FFN 2 чанка'],
                 ] as const).map(([kind, name, vram, hint]) => {
@@ -1453,14 +1454,14 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   Low VRAM Attention; с Veda Sparse Attention несовместим (узел выключается). */}
               <SettingsRow
                 label="Bounded Attention"
-                description={tt("Attention блоками по токенам — срезает пик VRAM на 1080p и длинных клипах, но замедляет рендер (QKV-проекции считаются дважды, attention-ядро запускается чаще). Авто = включён на картах до 12 ГБ (если последовательность длиннее ~20k токенов), а также на канве от 1.5 Мп на картах до 16 ГБ. На картах от 16 ГБ авто узел не ставит — включай вручную, если нужно. С Veda Sparse Attention несовместим.")}
+                description={tt("Attention блоками по токенам — срезает пик VRAM на 1080p и длинных клипах, но замедляет рендер (QKV-проекции считаются дважды, attention-ядро запускается чаще). «Авто» считает прогноз пика для конкретной задачи: если он влезает в бюджет карты — узел не ставится и группы голов с чанками FFN тоже не размножаются; если не влезает чуть — дробятся только FFN и головы; если не влезает заметно — включается поблочный attention. Ручные «Вкл»/«Выкл» перекрывают авто. С Veda Sparse Attention несовместим.")}
                 right={
                   <SettingsChoice
                     value={video.boundedAttention}
                     onChange={(next) => patchVideo({ boundedAttention: next })}
                     cols={3}
                     options={[
-                      { value: 'auto', label: tt("Авто"), title: tt("Включён на картах до 12 ГБ от ~20k токенов, и на канве от 1.5 Мп на картах до 16 ГБ") },
+                      { value: 'auto', label: tt("Авто"), title: tt("По бюджету задачи: влезает — не дробим, чуть не влезает — только FFN и головы, иначе поблочный attention") },
                       { value: 'on', label: tt("Вкл") },
                       { value: 'off', label: tt("Выкл") },
                     ]}

@@ -26,6 +26,7 @@ import { videoSamplerStages, MIN_FIRST_PASS_STEPS, h3TransientGB, type MiniMaxH3
 // (правка 1262) бэкенд латентного апскейлера и резкость — из настроек программы
 import { clampSharpness, normalizeLatentUpscalerBackend, type LatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
+import { autotuneH3Chunks } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { st } from '@/lib/i18n/server'
 
 /**
@@ -146,6 +147,21 @@ export async function POST(req: NextRequest) {
     // после ffprobe источника), поэтому это функция, а не константа.
     // (правка 1095) туда же передаётся длина последовательности источника.
     const cnVramGb = await gpuVramTotalGb()
+    // (правка 1312) «auto» для bounded решается по бюджету задачи, а не по
+    // объёму карты: на 480p/коротких источниках поблочный attention только
+    // тормозит. cfg даёт резерв и headroom, loraPatches — сколько лор ляжет.
+    const cnCfg = getAppConfig()
+    const cnLoraPatches = enabledCustomLoras().length
+    const cnTune = (genW: number, genH: number, frames: number) => autotuneH3Chunks({
+      seqTokens: h3TransientGB(genW, genH, frames).seq,
+      vramGb: cnVramGb,
+      reserveGb: cnCfg.reserveGb,
+      headroomGb: cnCfg.vramHeadroom,
+      loraPatches: cnLoraPatches,
+      headChunks: body.lowVramHeadChunks,
+      ffChunks: body.chunkFFChunks,
+      tokenChunk: body.boundedTokenChunk,
+    })
     const boundedFor = (genW: number, genH: number, frames: number) => resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       cnVramGb,
@@ -153,6 +169,7 @@ export async function POST(req: NextRequest) {
         vedaAttention: body.vedaAttention === true,
         genMP: (genW * genH) / 1e6,
         seqTokens: h3TransientGB(genW, genH, frames).seq,
+        fitsWithoutBounded: cnTune(genW, genH, frames).profile !== 'safe',
       },
     )
 
@@ -374,6 +391,7 @@ export async function POST(req: NextRequest) {
           boundedTokenChunk: body.boundedTokenChunk,
           vramTotalGb: cnVramGb,
           boundedAttention: boundedFor(size.genW, size.genH, probe.frames), // (правки 1089, 1092, 1095)
+          vramFitsFull: cnTune(size.genW, size.genH, probe.frames).profile !== 'safe', // (правка 1312)
           latentUpscaler3D: body.latentUpscaler3D, // (правка 806)
           // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
           latentUpscalerBackend: body.latentUpscalerBackend,

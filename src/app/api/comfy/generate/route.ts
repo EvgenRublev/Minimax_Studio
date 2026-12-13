@@ -31,6 +31,7 @@ import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
+import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { planH3Vram, formatH3VramPlan } from '@/lib/comfy/h3-vram-plan' // (правка 1131)
 import { st } from '@/lib/i18n/server'
 
@@ -82,6 +83,9 @@ export async function POST(req: NextRequest) {
       boundedTokenChunk?: number
       /** (правка 1095) Сервер подставляет фактическую VRAM карты. */
       vramTotalGb?: number | null
+      /** (правка 1312) Сервер: задача влезает без поблочного attention — шаблон
+       *  не размножает группы голов и чанки FFN. */
+      vramFitsFull?: boolean
       /** (правка 1131) Авто-временные окна в «Генерации» (default true). */
       autoContextWindows?: boolean
       /**
@@ -674,10 +678,35 @@ export async function POST(req: NextRequest) {
       body.vedaAttention = false
     }
     // (правка 1164) vramGb считаем выше, до расчёта канвы.
+    // (правка 1312) Профиль дробления DiT решается по бюджету задачи, а не по
+    // объёму карты: bounded attention + 16 групп голов + 8 чанков FFN стоят
+    // дорогих лишних прогонов, и на 480p/коротких клипах они не окупаются.
+    const autotuneSeq = genSeqTokens + (refModsSkipped ? 0 : resolvedMods.tokens)
+    const loraPatchCount = loraEntries.length + ((body.refinerLoraStrength ?? 0) > 0 ? 1 : 0)
+    const autotune = autotuneH3Chunks({
+      seqTokens: autotuneSeq,
+      vramGb,
+      reserveGb: cfg.reserveGb,
+      headroomGb: cfg.vramHeadroom,
+      loraPatches: loraPatchCount,
+      headChunks: body.lowVramHeadChunks,
+      ffChunks: body.chunkFFChunks,
+      tokenChunk: body.boundedTokenChunk,
+    })
+    console.log(formatH3Autotune(autotune, autotuneSeq))
+    for (const note of autotune.notes) console.log(`[vram-autotune] ${note}`)
+    // явный выбор пользователя в настройках всегда главнее авто-профиля:
+    // вместо подмены полей передаём шаблону и плану один флаг «задача влезает»
+    body.vramFitsFull = autotune.profile !== 'safe'
     body.boundedAttention = resolveBoundedAttention(
       normalizeBoundedAttentionMode(body.boundedAttentionMode),
       vramGb,
-      { vedaAttention: body.vedaAttention === true, genMP: genCanvasMP, seqTokens: genSeqTokens },
+      {
+        vedaAttention: body.vedaAttention === true,
+        genMP: genCanvasMP,
+        seqTokens: autotuneSeq,
+        fitsWithoutBounded: autotune.profile !== 'safe',
+      },
     )
     // (правка 1095) VRAM нужна и шаблону: по ней подбирается token_chunk
     // bounded attention (на больших картах крупнее кусок = меньше прогонов
@@ -702,7 +731,7 @@ export async function POST(req: NextRequest) {
     // (правка 1171) Считаем, сколько LoRA реально сядет в граф: пользовательские
     // (уже отфильтрованные «призраков»/битых) + refiner, если сила > 0. Патч
     // поверх int8-весов стоит резидентной VRAM, и без этого план недооценён.
-    const loraPatchCount = loraEntries.length + ((body.refinerLoraStrength ?? 0) > 0 ? 1 : 0)
+    // (правка 1312) то же число считает авто-профиль выше — считаем один раз.
     const vramPlan = planH3Vram({
       width: genCanvas.w,
       height: genCanvas.h,
@@ -711,6 +740,7 @@ export async function POST(req: NextRequest) {
       reserveGb: cfg.reserveGb,
       headroomGb: cfg.vramHeadroom,
       bounded: body.boundedAttention === true,
+      fitsFull: body.vramFitsFull === true,
       headChunks: body.lowVramHeadChunks,
       tokenChunk: body.boundedTokenChunk,
       ffChunks: body.chunkFFChunks,
