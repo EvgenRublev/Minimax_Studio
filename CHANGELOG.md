@@ -56,6 +56,10 @@
   `minimax_h3_ref2v_turbo_4step` — с правки 1162 ни одна LoRA сама не включается.
   Если станет нестабильно — «Ядро ComfyUI» → откатное (0.33 + comfy-aimdo 0.4.13),
   для 8–12 ГБ это штатный путь.
+- **Доезжает автообновлением.** Правка чисто программная: ограничители стоят в
+  графах из тех же нод (`MiniMaxLowVRAMAttention`, `MiniMaxStudioBoundedAttention`,
+  `MiniMaxChunkFeedForward`), ничего в ComfyUI, ядре или моделях не меняется —
+  переустановка и смена поколения ядра не нужны.
 - **Проверка:** новый `scripts/attention-autotune-test.mjs` (вшит в verify
   релиза) гоняет настоящие `h3-attention-autotune` / `h3-vram-plan` /
   `gpu-vram` / `minimax-h3-template` через swc: случай из жалобы обязан уйти в
