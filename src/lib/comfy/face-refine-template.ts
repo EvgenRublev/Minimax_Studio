@@ -330,7 +330,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
         preview_fps: preview.fps,
       },
       class_type: 'ModelPreviewOverrideKJ',
-      _meta: { title: 'Model Preview Override (правка 722)' },
+      _meta: { title: 'Model Preview Override' },
     }
   }
 

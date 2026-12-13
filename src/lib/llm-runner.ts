@@ -454,10 +454,10 @@ export async function ensureLlm(): Promise<{ ok: boolean; error?: string }> {
         // сам процесс продолжает загрузку и у следующей попытки будет готов.
         const startupAge = startedAt ? Date.now() - startedAt : Number.POSITIVE_INFINITY
         if (startupAge < COLD_START_TIMEOUT_MS + STARTUP_GRACE_MS) {
-          console.log(`[llm] (правка 730) процесс жив, /health молчит 90 с, но загрузка идёт ${Math.round(startupAge / 1000)} с — не перезапускаю`)
+          console.log(`[llm] процесс жив, /health молчит 90 с, но загрузка идёт ${Math.round(startupAge / 1000)} с — не перезапускаю`)
           return { ok: false, error: STILL_LOADING_ERROR }
         }
-        console.warn('[llm] (правка 259/730) процесс жив, но /health молчит 90 с — убиваю и перезапускаю')
+        console.warn('[llm] процесс жив, но /health молчит 90 с — убиваю и перезапускаю')
         await stopLlm()
       } else {
         return { ok: false, error: 'LLM сервер не отвечает' }
@@ -517,7 +517,7 @@ export async function ensureLlm(): Promise<{ ok: boolean; error?: string }> {
         gpuMode = foreignGpuLayers === 0 ? 'cpu' : 'gpu'
       }
       spawnSig = null // сервер не заспавнен нами — сигнатурную проверку пропускаем
-      console.log(`[llm] (правка 343) порт ${LLM_PORT} уже слушает живой сервер — переиспользую его`)
+      console.log(`[llm] порт ${LLM_PORT} уже слушает живой сервер — переиспользую его`)
       if (!startedAt) startedAt = Date.now()
       return { ok: true }
     }

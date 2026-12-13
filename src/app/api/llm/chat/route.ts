@@ -1132,7 +1132,7 @@ export async function POST(req: NextRequest) {
       // (правка 110) Форсируем finish() даже если drain-цикл завис навсегда.
       finishWatchdog = setTimeout(() => {
         if (!finished) {
-          console.warn('[llm] (правка 110) finish-сторож: 15 мин без finish() — форсирую снятие блокировки')
+          console.warn('[llm] finish-сторож: 15 мин без finish() — форсирую снятие блокировки')
           finish()
         }
       }, 15 * 60_000)

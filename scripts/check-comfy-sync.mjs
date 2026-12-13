@@ -1883,6 +1883,67 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       `learn: en/learn.json не хватает ${noEn.length} переводов шагов: ${noEn.slice(0, 2).map((s) => s.slice(0, 40)).join(' | ')} (правка 1310)`)
   }
 
+  /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
+   * комментариях она полезна (provenance), но в строке, которую видит
+   * пользователь (тур, подсказка, тост, заголовок ноды, комментарий
+   * config.ini), это мусор. Скан по AST: проверяем только содержимое
+   * строковых литералов и JSX-текст, комментарии не трогаем. */
+  {
+    const require_ = createRequire(join(ROOT, 'scripts', 'noop.js'))
+    const { parse } = require_('next/dist/compiled/babel/parser.js')
+    const REF_RE = /правк[а-яё]*\s+\d{2,4}|прав\s+\d{2,4}|patches?\s+\d{2,4}/i
+    const seen = []
+    const walkPatch = (dir) => {
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const p = join(dir, e.name)
+        if (e.isDirectory()) walkPatch(p)
+        else if (/\.(ts|tsx)$/.test(e.name)) {
+          const src = readFileSync(p, 'utf-8')
+          if (!REF_RE.test(src)) continue
+          let ast
+          try {
+            ast = parse(src, {
+              sourceType: 'module',
+              errorRecovery: true,
+              plugins: ['typescript', 'jsx', ['decorators', { decoratorsBeforeExport: true }], 'classProperties'],
+            })
+          } catch {
+            continue // парсер не осилил файл — не валить из-за этого проверку связки
+          }
+          const hits = []
+          const visit = (node) => {
+            if (!node || typeof node !== 'object') return
+            if (node.type === 'StringLiteral' && REF_RE.test(String(node.value ?? ''))) hits.push(String(node.value))
+            if (node.type === 'TemplateElement' && REF_RE.test(node.value?.raw ?? '')) hits.push(node.value.raw)
+            if (node.type === 'JSXText' && REF_RE.test(node.value ?? '')) hits.push(node.value)
+            for (const key of Object.keys(node)) {
+              if (key === 'loc' || key === 'leadingComments' || key === 'trailingComments' || key === 'innerComments') continue
+              const v = node[key]
+              if (Array.isArray(v)) v.forEach(visit)
+              else if (v && typeof v === 'object' && v.type) visit(v)
+            }
+          }
+          visit(ast.program)
+          if (hits.length) seen.push(`${p.slice(ROOT.length + 1).replace(/\\/g, '/')}: ${hits.length} (${hits[0].slice(0, 60)})`)
+        }
+      }
+    }
+    walkPatch(join(ROOT, 'src'))
+    expect(seen.length === 0,
+      `user text: «правка NNNN» в пользовательских строках — в UI это мусор (правка 1311): ${seen.slice(0, 3).join(' | ')}`)
+    // каталоги: ключ = русская строка из интерфейса, тоже обязан быть чистым
+    const msgEn = join(ROOT, 'src/lib/i18n/messages/en')
+    const dirty = readdirSync(msgEn).filter((f) => f.endsWith('.json'))
+      .map((f) => {
+        const raw = readFileSync(join(msgEn, f), 'utf-8')
+        const n = (raw.match(REF_RE) || []).length
+        return n ? `${f}:${n}` : ''
+      })
+      .filter(Boolean)
+    expect(dirty.length === 0,
+      `user text: в en-каталогах остались ключи/значения с «правка NNNN» — перевод обязан быть чистым (правка 1311): ${dirty.join(' ')}`)
+  }
+
   /* (правка 1242) Группировка UI: сайдбар — 7 разделов, видеорежимы — подвкладки
    * раздела «Видео» в верхней панели, сводка генерации — в нижнем баре. Правки
    * текстом, потому что это каркас окна: если он разъедется, вкладки просто

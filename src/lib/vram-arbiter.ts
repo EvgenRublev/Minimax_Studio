@@ -109,7 +109,7 @@ export function noteLlmStreaming(delta: 1 | -1): void {
   // (правка 110) timestamp + диагностический лог (видно в server.log, кто +1/−1)
   if (delta > 0) streamingStartedAt = Date.now()
   if (streamingCount === 0) streamingStartedAt = 0
-  console.log(`[vram] (правка 110) streaming: ${prev} → ${streamingCount}`)
+  console.log(`[vram] streaming: ${prev} → ${streamingCount}`)
 }
 
 /** True, пока LLM пишет ответ в чат. */
@@ -120,7 +120,7 @@ export function llmStreaming(): boolean {
   // счётчик держал бы блокировку генерации ВЕЧНО (кнопка 409 навсегда).
   // Здорогому стриму не жить дольше STREAMING_STUCK_MS — снимаем замок.
   if (streamingStartedAt > 0 && Date.now() - streamingStartedAt > STREAMING_STUCK_MS) {
-    console.warn(`[vram] (правка 110) streaming-счётчик завис (count=${streamingCount}, >30 мин) — снимаю блокировку`)
+    console.warn(`[vram] streaming-счётчик завис (count=${streamingCount}, >30 мин) — снимаю блокировку`)
     streamingCount = 0
     streamingStartedAt = 0
     return false
@@ -149,7 +149,7 @@ function checkAndResetChatActive(): void {
   const age = chatActiveSince > 0 ? Date.now() - chatActiveSince : 0
   if (age < CHAT_ACTIVE_STALE_MS) return
   if (streamingCount <= 0) {
-    console.warn(`[vram] (правка 716) chatActive true ${Math.round(age / 1000)} с и streamingCount=0 — сбрасываю (засел при холодном старте)`)
+    console.warn(`[vram] chatActive true ${Math.round(age / 1000)} с и streamingCount=0 — сбрасываю (засел при холодном старте)`)
     chatActive = false
     chatActiveSince = 0
   }
@@ -177,9 +177,9 @@ export function forceReleaseAssistantLock(minAgeMs: number = 60_000, force = fal
     const held = streamingStartedAt > 0 ? Date.now() - streamingStartedAt : Infinity
     if (held >= minAgeMs || force) {
       if (force) {
-        console.warn(`[vram] (правка 692) forceRelease(force): count ${streamingCount} → 0 (принудительно)`)
+        console.warn(`[vram] forceRelease(force): count ${streamingCount} → 0 (принудительно)`)
       } else {
-        console.warn(`[vram] (правка 110) forceRelease: count ${streamingCount} → 0 (замок держался ${Math.round(held / 1000)} с)`)
+        console.warn(`[vram] forceRelease: count ${streamingCount} → 0 (замок держался ${Math.round(held / 1000)} с)`)
       }
       streamingCount = 0
       streamingStartedAt = 0
@@ -198,9 +198,9 @@ export function forceReleaseAssistantLock(minAgeMs: number = 60_000, force = fal
     const chatAge = chatActiveSince > 0 ? Date.now() - chatActiveSince : Infinity
     if (chatAge >= minAgeMs || force) {
       if (force) {
-        console.warn(`[vram] (правка 692) forceRelease(force): chatActive true → false (принудительно)`)
+        console.warn(`[vram] forceRelease(force): chatActive true → false (принудительно)`)
       } else {
-        console.warn(`[vram] (правка 717) forceRelease: chatActive true → false (замок держался ${Math.round(chatAge / 1000)} с)`)
+        console.warn(`[vram] forceRelease: chatActive true → false (замок держался ${Math.round(chatAge / 1000)} с)`)
       }
       chatActive = false
       chatActiveSince = 0
@@ -346,7 +346,7 @@ function noSmiEvictResult(context: string): EvictResult {
   let cpuOnly = false
   try { cpuOnly = getAppConfig().llmDevice === 'cpu' } catch { /* config недоступен */ }
   console.warn(
-    `[vram] (правка 137) ${context}: nvidia-smi недоступен — ` +
+    `[vram] ${context}: nvidia-smi недоступен — ` +
     (cpuOnly
       ? 'llm device=cpu, конфликт по VRAM невозможен: выгрузка пропущена'
       : 'GPU-режим заявлен в конфиге, но подтвердить освобождение VRAM нельзя: продолжаю без верификации'),
@@ -567,7 +567,7 @@ export async function runGeneration<T>(submit: () => Promise<T>): Promise<GateRe
 export async function startChat<T>(start: () => Promise<T>): Promise<GateResult<T>> {
   chatActive = true
   chatActiveSince = Date.now()
-  console.log(`[vram] (правка 590) startChat: chatActive=true`)
+  console.log(`[vram] startChat: chatActive=true`)
   try {
     try {
       return await withLock(async () => {
@@ -577,10 +577,10 @@ export async function startChat<T>(start: () => Promise<T>): Promise<GateResult<
         if (!ev.ok) return { ok: false, error: ev.error, status: 503 }
         try {
           const result = await start()
-          console.log(`[vram] (правка 590) startChat: start() завершено успешно`)
+          console.log(`[vram] startChat: start() завершено успешно`)
           return { ok: true, result }
         } catch (err) {
-          console.error(`[vram] (правка 590) startChat: start() упало: ${err instanceof Error ? err.message : String(err)}`)
+          console.error(`[vram] startChat: start() упало: ${err instanceof Error ? err.message : String(err)}`)
           return { ok: false, error: err instanceof Error ? err.message : String(err), status: 500 }
         }
       })
@@ -593,7 +593,7 @@ export async function startChat<T>(start: () => Promise<T>): Promise<GateResult<
   } finally {
     chatActive = false
     chatActiveSince = 0
-    console.log(`[vram] (правка 590) startChat: chatActive=false (finally)`)
+    console.log(`[vram] startChat: chatActive=false (finally)`)
   }
 }
 

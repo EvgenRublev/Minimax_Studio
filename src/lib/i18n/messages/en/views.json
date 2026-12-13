@@ -27,7 +27,6 @@
   ", и то если аудио-реф реально приложен.": " is allowed, and only if an audio reference is actually attached.",
   ", которое их связывает. Паттерн:": " that connects them. Pattern:",
   ", но": ", but",
-  ", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются (правка 150).": ", so it can describe what is on them and pin the characters down in the prompt. The assistant knows the selected generation mode and will not add tags that are not supported.",
   ", привязанный к целевому говорящему, тоже переиспользует тот же": ", tied to the target speaker, also reuses the same",
   ", сохраняя оригинальный текст и знаки препинания дословно, без перевода:": ", keeping the original text and punctuation verbatim, without translation:",
   ": кадры и их привязка ко времени подставляются самой программой, а ассистент всегда начинает промпт с первого поля (": ": the frames and their time mapping are inserted by the program itself, and the assistant always starts the prompt with the first field (",
@@ -1076,5 +1075,6 @@
   "Не удалось перенести ассет": "Could not move the asset",
   "Операция с папкой не удалась": "Folder operation failed",
   "Действия": "Actions",
-  "Переименовать": "Rename"
+  "Переименовать": "Rename",
+  ", поэтому может описать, что на них, и зафиксировать персонажей в промпте. Ассистент знает выбранный режим генерации и не добавит теги, которые не поддерживаются.": ", so it can describe what is on them and pin the characters down in the prompt. The assistant knows the selected generation mode and will not add tags that are not supported."
 }

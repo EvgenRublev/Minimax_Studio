@@ -425,7 +425,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         preview_fps: tilePreviewFps,
       },
       class_type: 'ModelPreviewOverrideKJ',
-      _meta: { title: 'Model Preview Override (правка 478)' },
+      _meta: { title: 'Model Preview Override' },
     }
   }
   const previewModel: [string, number] = previewOn ? ['tu_preview', 0] : modelSrc
@@ -516,7 +516,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
       'tu_lat': {
         inputs: { latent: p.sourceLatent },
         class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless, правка 381)' },
+        _meta: { title: 'AV-латент исходника (lossless)' },
       },
       // (правка 488) Раньше аудио брали с VHS_LoadVideo (frame_load_cap=1) —
       // но VHS режет дорожку до frame_load_cap × frame_time (≈1 кадр), и
@@ -601,7 +601,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         vae: ['tu_vae', 0],
       },
       class_type: 'MiniMaxH3ImageToVideo',
-      _meta: { title: 'Conditioning (без first_frame — правка 482)' },
+      _meta: { title: 'Conditioning (без first_frame)' },
     },
 
     // ═══════════════════════════════════════════════

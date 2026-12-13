@@ -135,7 +135,7 @@ export async function ensureStt(): Promise<SttStartResult> {
       // Раньше возвращали ошибку, и КАЖДЫЙ следующий запрос платил те же 5 с
       // без всякой попытки реанимации.
       if (child && child.pid) {
-        console.warn('[stt] (правка 339) процесс жив, но /health молчит 5 с — убиваю и перезапускаю')
+        console.warn('[stt] процесс жив, но /health молчит 5 с — убиваю и перезапускаю')
         await stopStt()
       } else {
         lastError = 'STT-сервер не отвечает'

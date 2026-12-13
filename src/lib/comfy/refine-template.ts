@@ -705,7 +705,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       'r_lat': {
         inputs: { latent: p.sourceLatent },
         class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless, правка 376)' },
+        _meta: { title: 'AV-латент исходника (lossless)' },
       },
       // Первый кадр mp4 — единственное, что берём из пиксельного пути:
       // conditioning-якорь палитры/идентичности (правка 315). Загрузка
@@ -1006,7 +1006,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         // кадров, а не исходные — берём дорожку с доклеенным куском.
         inputs: { audio: loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0], vae: ['46:4', 0] },
         class_type: 'VAEEncodeAudio',
-        _meta: { title: 'Аудио → латент (правка 313)' },
+        _meta: { title: 'Аудио → латент' },
       },
       // (правка 313: узлы r_len/r_spl удалены — аудио-латент больше не пустой)
       ...(needsUpscale && !tesseraOn && {
@@ -2151,7 +2151,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       'r_lat': {
         inputs: { latent: p.sourceLatent },
         class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless, правка 382)' },
+        _meta: { title: 'AV-латент исходника (lossless)' },
       },
       'r_lsep': {
         inputs: { av_latent: ['r_lat', 0] },
