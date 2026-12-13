@@ -2017,6 +2017,41 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'release: офлайн-тест решения о залипшем держателе выпал из шагов verify')
   }
 
+  /* (правка 1316) Размер запроса для карточки медиа на «Доске». Жалоба: «на
+   * доске как будто всё равно отображаются сжатые картинки при приближении»,
+   * хотя порог оригинала уже опускали (1292, 1308). Причина, которую правки не
+   * лечили: клиент просил превью до 1920 px хоть у какого файла, а ffmpeg для
+   * видео честно растягивал кадр 854 px до 1920 — два ресемпла поверх mjpeg.
+   * Арифметику держим в импорт-фри модуле и исполняем тестом: глазами её
+   * правили уже дважды. */
+  {
+    const size = read('src/lib/board-media-size.ts')
+    expect(/export function pickBoardMediaSource/.test(size)
+      && /export function noteMediaSize/.test(size)
+      && /export function mediaSizeKey/.test(size),
+      'board-media: модуль выбора источника пропал — карточка снова берёт что попало')
+    expect(/BOARD_ORIGINAL_MIN_PX = 480/.test(size),
+      'board-media: порог «брать оригинал» уехал с 480 экранных px — регресс правки 1308')
+    expect(/if \(req > 0 && Math\.round\(width\) >= req\) return false/.test(size),
+      'board-media: снова запоминается ширина ПРЕВЬЮ как ширина файла — потолок запроса замораживается, качество уже не вырастет')
+    expect(/natural\.width/.test(size) && /noGain|want >= natural\.width/.test(size),
+      'board-media: нет перехода «превью не меньше файла → берём оригинал» — PNG опять перекодируется в JPEG 1-в-1')
+
+    const item = read('src/components/h3/board/board-item.tsx')
+    expect(/pickBoardMediaSource\(/.test(item) && /noteMediaSize\(/.test(item),
+      'board-media: карточка не использует модуль — выбор источника опять зашит в компонент')
+    expect(!/onScreenPx \* 2/.test(item) && !/>= 480/.test(item),
+      'board-media: в компоненте вернулась ручная арифметика размера запроса — тест её не видит')
+
+    const thumb = read('src/lib/thumb.ts')
+    expect(/scale=trunc\(min\(iw/.test(thumb),
+      'thumb: постер видео снова апскейлится ffmpeg до запрошенной ширины — на «Доске» кадр мылится при приближении')
+    expect(/const THUMB_CODEC = 'j85x444nu'/.test(thumb),
+      'thumb: фильтр постера поменяли, а версию кодировщика в ключе кэша — нет: старые раздутые .thumbs продолжат отдаваться')
+    expect(/board-media-size-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест выбора размера карточки выпал из шагов verify')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий
@@ -2346,15 +2381,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     /* ── правка 1292: «Доска» не мыльнее галереи ──
        Жалоба юзера: картинки на доске мягче оригиналов. Причина: превью
        запрашивалось по world-ширине карточки (без зума и DPR) и резалось в
-       JPEG 4:2:0. Проверяем зум-осознанный выбор источника и кодек превью. */
+       JPEG 4:2:0. С правки 1316 арифметика живёт в src/lib/board-media-size.ts
+       и исполняется офлайн-тестом, поэтому здесь проверяется вся цепочка:
+       компонент зовёт модуль с зумом/DPR/фактором интерфейса, а модуль держит
+       порог оригинала 480 экранных px и превью с 2× запасом. */
     const bItem = read('src/components/h3/board/board-item.tsx')
-    expect(/devicePixelRatio/.test(bItem) && /onScreenPx/.test(bItem)
-      && /originalForImage\s*\?\s*boardMediaUrl\(item\.media\)/.test(bItem) && /zoom=\{zoom\}/.test(bItem),
-      'board-item: картинка карточки снова берётся без учёта зума/DPR или потерян оригинал при крупных размерах (правка 1292)')
-    /* правка 1308: порог «оригинала» опущен до 480 экранных px, превью ×2 —
-       иначе карточка на рабочем зуме рисуется с JPEG-превью и мылит */
-    expect(/onScreenPx >= 480/.test(bItem) && /onScreenPx \* 2\)/.test(bItem),
-      'board-item: картинка на рабочем зуме снова берётся с превью вместо оригинала — «Доска» мылит (правка 1308)')
+    const bSize = read('src/lib/board-media-size.ts')
+    expect(/pickBoardMediaSource\(/.test(bItem)
+      && /zoom,/.test(bItem) && /dpr,/.test(bItem) && /uiScale,/.test(bItem)
+      && /zoom=\{zoom\}/.test(bItem),
+      'board-item: картинка карточки снова берётся без учёта зума/DPR (правка 1292)')
+    expect(/BOARD_ORIGINAL_MIN_PX = 480/.test(bSize)
+      && /BOARD_THUMB_OVERSAMPLE = 2/.test(bSize)
+      && /ui \* dpr/.test(bSize),
+      'board-item: картинка на рабочем зуме снова берётся с превью вместо оригинала — «Доска» мылит (правки 1308, 1316)')
     const thumbLib = read('src/lib/thumb.ts')
     expect(/chromaSubsampling: '4:4:4'/.test(thumbLib),
       'thumb: превью картинок вернулось на 4:2:0 — цветные границы снова мылятся (правка 1292)')
@@ -3349,7 +3389,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(hookAt > 0 && guardAt > 0 && hookAt < guardAt,
         'board-item: хук проверки сайдкара стоит ДО раннего return (иначе React #310)')
       const regenAt = itemSrc.indexOf('if (item.regen)')
-      const probeAt = itemSrc.indexOf('}, [item.type, thumb, onNatural])')
+      // (правка 1316) deps эффекта-проба расширились (noteNatural) — привязка
+      // держится за начало списка, а не за точную строку прежних времён
+      const probeAt = itemSrc.search(/\}, \[item\.type, thumb, onNatural[^\]]*\]\)/)
       expect(regenAt > 0 && probeAt > 0 && regenAt > probeAt,
         'board-item: оверлей прогона идёт ПОСЛЕ всех хуков MediaBody (иначе React #310)')
       const overlay = read('src/components/h3/board/board-regen-overlay.tsx')

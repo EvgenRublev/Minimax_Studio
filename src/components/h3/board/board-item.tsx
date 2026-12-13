@@ -59,6 +59,15 @@ import {
   toneValue,
 } from './board-tone'
 import { boardMediaUrl } from './board-media'
+// (правка 1316) таблица «оригинал или превью и какой ширины» — в отдельном
+// импорт-фри модуле, его исполняет scripts/board-media-size-test.mjs
+import {
+  getMediaSize,
+  mediaSizeKey,
+  noteMediaSize,
+  pickBoardMediaSource,
+  type MediaNaturalSize,
+} from '@/lib/board-media-size'
 import { BoardVideoPlayer } from './board-video'
 import { BoardRegenOverlay } from './board-regen-overlay'
 
@@ -637,42 +646,61 @@ function MediaBody({
 }) {
   const { t: tt } = useTranslation()
   const [broken, setBroken] = useState(false)
-  /* (правка 1292) картинка больше не берётся «на глаз» (item.width × 1.5):
-     ширина запроса считается в РЕАЛЬНЫХ пикселях экрана — world-ширина карточки
-     × зум доски × devicePixelRatio. Раньше при приближении доски серверный
-     JPEG-превью (с 4:2:0 субсэмплитингом) растягивался, и картинка на доске
-     выглядела мыльнее, чем в галерее. Когда нужная ширина ≥ 860 px, берём
-     ОРИГИНАЛ файла без реэнкода (раздача локальная, сетевой цены нет; качество
-     то же, что у полноэкранного просмотра). Видео — как прежде: постер
-     миниатюрой, поток целиком у видеоплеера. */
+  /* (правка 1292, 1308 → 1316) Ширина запроса считается в РЕАЛЬНЫХ пикселях
+     экрана карточки, а сама таблица «когда оригинал, когда превью и какой
+     ширины» вынесена в src/lib/board-media-size.ts — потому что её правили
+     дважды по глазам и она снова уезжала. Коротко: карточка занимает
+     world × зум × фактор интерфейса × dpr device-пикселей; картинку берём
+     ОРИГИНАЛОМ, когда карточка крупная ИЛИ когда превью всё равно не было бы
+     меньше файла (перекодировать PNG в JPEG «1-в-1» смысла нет); превью просим
+     с 2× запасом, но НЕ больше реальной ширины файла — иначе сервер для видео
+     раздувает кадр апскейлом, браузер его сжимает, и кадр выглядит «сжатым». */
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
-  const onScreenPx = item.width * Math.max(0.2, zoom) * dpr
-  /* (правка 1308) порог «брать оригинал» опущен 860 → 480 экранных px:
-     карточка картинки на рабочем зуме (~500–900 px) попадала именно под
-     превью, и юзер видел мягкость против галереи/просмотрщика. Доска —
-     рабочий холст, десятки карточек с оригиналами до 2–3 МБ помещаются в
-     память браузера без ущерба; превью остаётся только для мелкты
-     (сильно отдалённые карточки) — там JPEG и не различим. */
-  const originalForImage = item.type === 'image' && onScreenPx >= 480
-  const thumb = originalForImage
+  const uiScale = useBoardStore((s) => s.uiScale) || 1
+  const sizeKey = mediaSizeKey(item.media)
+  const [natural, setNatural] = useState<MediaNaturalSize | null>(() => getMediaSize(sizeKey))
+  const pick = pickBoardMediaSource({
+    kind: item.type,
+    worldWidth: item.width,
+    zoom,
+    dpr,
+    uiScale,
+    natural,
+  })
+  /* Размер файла записываем только когда он известен точно (см. модуль):
+     original → naturalWidth = файл; превью уже чем просили → файл ровно такой. */
+  const noteNatural = useCallback(
+    (w: number, h: number) => {
+      if (noteMediaSize(sizeKey, w, h, pick.original ? 0 : pick.width)) {
+        setNatural(getMediaSize(sizeKey))
+      }
+    },
+    [sizeKey, pick.original, pick.width],
+  )
+  const thumb = pick.original
     ? boardMediaUrl(item.media)
-    : boardMediaUrl(item.media, Math.max(320, Math.min(1920, Math.round(onScreenPx * 2))))
+    : boardMediaUrl(item.media, pick.width)
 
   /* (правка 1223) Пропорция карточки берётся из постера: серверный ffmpeg-постер
      имеет настоящие размеры видео, и они известны РАНЬШЕ, чем дойдут метаданные
      самого потока. Иначе первые полсекунды карточка стоит с неправильным
-     соотношением, а `object-fit: contain` рисует чёрные полосы. */
+     соотношением, а `object-fit: contain` рисует чёрные полосы.
+     (правка 1316) тот же замер питает кэш настоящих размеров — по нему потолок
+     запроса превью. */
   useEffect(() => {
     if (item.type !== 'video' || !thumb) return
     const probe = new window.Image()
     probe.onload = () => {
-      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) onNatural(probe.naturalWidth, probe.naturalHeight)
+      if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+        onNatural(probe.naturalWidth, probe.naturalHeight)
+        noteNatural(probe.naturalWidth, probe.naturalHeight)
+      }
     }
     probe.src = thumb
     return () => {
       probe.onload = null
     }
-  }, [item.type, thumb, onNatural])
+  }, [item.type, thumb, onNatural, noteNatural])
   /* (правка 1236) пока с этой карточки идёт «Перегенерация», вместо старого
      кадра показываем живой прогон (спиннер/процент/превью из /api/comfy/preview);
      по done мост BoardRegenBridge подменит media на новый файл.
@@ -721,7 +749,11 @@ function MediaBody({
           draggable={false}
           onLoad={(e) => {
             const el = e.currentTarget
-            if (el.naturalWidth) onNatural(el.naturalWidth, el.naturalHeight)
+            if (el.naturalWidth) {
+              onNatural(el.naturalWidth, el.naturalHeight)
+              // (правка 1316) этот же замер кормит потолок запроса превью
+              noteNatural(el.naturalWidth, el.naturalHeight)
+            }
           }}
           onError={() => setBroken(true)}
         />

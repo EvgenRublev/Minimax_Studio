@@ -132,7 +132,13 @@ export async function deleteThumbsFor(cacheKey: string): Promise<void> {
 async function videoPoster(source: string, width: number): Promise<Buffer> {
   const bin = await resolveFfmpeg()
   if (!bin) throw new Error('ffmpeg-not-available')
-  const scale = `scale=${width}:-2`
+  /* (правка 1316) НЕ апскейлить: раньше было `scale=${width}:-2`, и клиент,
+     попросивший 1920 для 854-широкого ролика, получал кадр, раздутый ffmpeg до
+     1920×1080 (проверено на ffmpeg из runtime/: 82 КБ вместо 32 КБ), который
+     браузер затем сжимал под размер карточки. Два ресемпла поверх mjpeg — это
+     та самая «сжатость» кадра на «Доске» при приближении. Теперь фильтр берёт
+     min(ширина файла, запрос): больше файла не просим никогда. */
+  const scale = `scale=trunc(min(iw\\,${width})/2)*2:-2`
   // Try a frame at 1s first; fall back to the very first frame for short clips.
   for (const seek of ['1', '0']) {
     try {
@@ -152,8 +158,10 @@ async function videoPoster(source: string, width: number): Promise<Buffer> {
 
 /* (правка 1292) версия кодировщика превью в составе ключа кэша: при смене
    параметров sharp старые диски (.thumbs) сами собой промахиваются и
-   пересоздаются, а не отдают старый более мыльный вариант. */
-const THUMB_CODEC = 'j85x444'
+   пересоздаются, а не отдают старый более мыльный вариант.
+   (правка 1316) суффикс «nu» — постеры перестали апскейлиться; старые
+   раздутые диски тем же механизмом объявляются негодными и создаются заново. */
+const THUMB_CODEC = 'j85x444nu'
 
 /** Resize an image with sharp. (правка 1292) 4:4:4 без chroma subsampling —
  *  при 4:2:0 (дефолт mozjpeg) плыли цветные границы и мелкие детали: картинки
