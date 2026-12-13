@@ -185,5 +185,7 @@
   "Нельзя удалить корень библиотеки": "The library root cannot be deleted",
   "Папка не найдена": "Folder not found",
   "Не удалось перенести ассеты из папки": "Could not move the assets out of the folder",
-  "Неизвестное действие с папкой": "Unknown folder action"
+  "Неизвестное действие с папкой": "Unknown folder action",
+  "Задача не найдена в ComfyUI (процесс перезапустился или постановка не дошла). Очередь разблокирована — можно запускать заново.": "Task not found in ComfyUI (the process was restarted, or the submission never arrived). The queue is unblocked — you can start again.",
+  "Отправка в ComfyUI не состоялась — задача не попала в очередь. Очередь разблокирована.": "Submission to ComfyUI never happened — the task did not enter the queue. The queue is unblocked."
 }

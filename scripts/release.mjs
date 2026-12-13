@@ -160,6 +160,10 @@ if (!run('refmod folders test', process.execPath, ['scripts/refmod-folders-test.
 // длин; регресс «480p на 8 ГБ считается вдвое дольше» ловится здесь. GPU не нужен.
 if (!run('attention autotune test', process.execPath, ['scripts/attention-autotune-test.mjs'])) process.exit(1);
 
+// (правка 1315) Залипший держатель хода в FIFO-шлюзе: таблица решений, по которой
+// шлюз разблокирует очередь, не трогая живые прогоны. GPU не нужен.
+if (!run('comfy-turn verdict test', process.execPath, ['scripts/comfy-turn-verdict-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

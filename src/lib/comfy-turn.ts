@@ -23,6 +23,14 @@ import {
   type QueueItem,
   type QueueItemType,
 } from './gen-queue-store'
+// (правка 1315) Таблица решений о залипшем держателе хода вынесена в импорт-фри
+// модуль и исполняется офлайн-тестом scripts/comfy-turn-verdict-test.mjs.
+import {
+  decideHolderAction,
+  holderVerifyDelayMs,
+  shouldVerifyHolder,
+  type ComfyActiveVerdict,
+} from './comfy-turn-verdict'
 
 /** Режимы, которые исполняет ComfyUI и которые обязаны идти строго по одному. */
 export const COMFY_GATED_TYPES: ReadonlySet<QueueItemType> = new Set<QueueItemType>([
@@ -50,14 +58,22 @@ let holderTimer: ReturnType<typeof setTimeout> | null = null
 let cancelledReleaseTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
- * Элементы очереди, созданные до загрузки этой страницы, пришли из
- * localStorage прошлого запуска. Если такой элемент с prompt_id держит ход,
- * при первой новой задаче быстро сверяем его с ComfyUI: после перезапуска
- * ComfyUI старые prompt_id уже не существуют и не должны блокировать очередь
- * на минуты, пока локальный/глобальный поллер сам дойдёт до ошибки.
+ * Момент открытия этой страницы. Нужен, чтобы отличить элементы очереди,
+ * пришедшие из localStorage ПРОШЛОГО запуска: у них признаки жизни заморожены
+ * навечно, поэтому сверять их с ComfyUI можно и нужно сразу, не дожидаясь
+ * порога «молчит 2 минуты» (правка 1315).
  */
 const SESSION_STARTED_AT = Date.now()
 let verifyingHolderId: string | null = null
+
+/* (правка 1315) Состояние для проверки держателя хода по самому ComfyUI:
+ * holderKeyChangedAt — когда у держателя в последний раз менялись признаки
+ * жизни (прогресс/сообщение), holderCheckedAt — когда мы последний раз спрашивали
+ * ComfyUI, verifyTimer — отложенная проверка (чтобы ожидающая задача
+ * разблокировалась сама, без повторного клика пользователя). */
+let holderKeyChangedAt = 0
+let holderCheckedAt = 0
+let verifyTimer: ReturnType<typeof setTimeout> | null = null
 
 /**
  * (правка 950) Сторож хода: раньше это был ЖЁСТКИЙ таймаут 6 часов от выдачи
@@ -102,39 +118,122 @@ function isGated(item: QueueItem | undefined): boolean {
   return !!item && COMFY_GATED_TYPES.has(item.type)
 }
 
-function verifyRestoredHolder() {
-  if (!holderId || verifyingHolderId === holderId) return
-  const item = itemById(holderId)
-  if (!item || !item.promptId) return
-  // Живые задачи текущей сессии не трогаем — их судьбу решают их поллеры.
-  if (item.createdAt >= SESSION_STARTED_AT) return
-
+/**
+ * (правка 950, пересмотрена правкой 1315) Сверка держателя хода с ComfyUI.
+ *
+ * Раньше проверялись только элементы, пришедшие из localStorage ПРОШЛОГО запуска
+ * (`item.createdAt >= SESSION_STARTED_AT` — ранний выход). Фантомный держатель,
+ * родившийся в ТЕКУЩЕЙ сессии (поллер умер при размонтировании вкладки, ComfyUI
+ * перезапустился посреди прогона, задача упала без терминального статуса), не
+ * проверялся никогда: шлюз оставался запертым до сторожа «нет прогресса», а это
+ * 3 часа (правка 962). Именно этот случай даёт жалобу «нажимаю генерацию ещё раз
+ * — через пару секунд сигнал окончания и ничего не происходит, помогает только
+ * перезапуск студии».
+ *
+ * Теперь сверяется любой держатель, но решение принимается ТОЛЬКО по фактам от
+ * ComfyUI (/api/comfy/active): «alive» — не трогаем никогда, «done» — отпускаем
+ * ход, «gone» — снимаем элемент с очереди с внятной причиной.
+ */
+function verifyHolder(heldId: string) {
+  if (!holderId || holderId !== heldId || verifyingHolderId === heldId) return
+  const item = itemById(heldId)
+  if (!item) return
+  // (правка 1315) Ход держит элемент, который ТАК И НЕ дотянул до ComfyUI:
+  // prompt_id присваивается сразу после POST, а сам POST живёт не дольше 120 с.
+  // Пять минут без prompt_id — это оборвавшаяся отправка, держать из-за неё
+  // всю очередь нельзя.
+  if (!item.promptId) {
+    if (Date.now() - item.createdAt > 5 * 60_000) {
+      console.warn(`[comfy-turn] залипший ход ${heldId}: задача так и не поставлена в ComfyUI (нет prompt_id)`)
+      useGenQueue
+        .getState()
+        .setStatus(
+          heldId,
+          'error',
+          'Отправка в ComfyUI не состоялась — задача не попала в очередь. Очередь разблокирована.',
+        )
+    }
+    return
+  }
   const promptId = item.promptId
-  const heldId = item.id
+  const now = Date.now()
+  const facts = {
+    hasPromptId: true,
+    stalledMs: now - (holderKeyChangedAt || item.createdAt),
+    fromPreviousSession: item.createdAt < SESSION_STARTED_AT,
+  }
+  if (!shouldVerifyHolder(facts, now, holderCheckedAt)) {
+    // Ещё не пора — ставим таймер ровно на остаток, чтобы задача, стоящая за
+    // этим держателем, дождалась разблокировки сама, без нового клика.
+    const left = holderVerifyDelayMs(facts, now, holderCheckedAt)
+    if (Number.isFinite(left)) scheduleVerify(heldId, left)
+    return
+  }
+  holderCheckedAt = Date.now()
   verifyingHolderId = heldId
   void fetch(`/api/comfy/active?check=${encodeURIComponent(promptId)}`, {
     cache: 'no-store',
     signal: AbortSignal.timeout(8000),
   })
     .then((res) => (res.ok ? res.json() : null))
-    .then((data: { ok?: boolean; states?: Record<string, 'alive' | 'done' | 'gone'> } | null) => {
-      if (!data || data.ok !== true) return
+    .then((data: { ok?: boolean; states?: Record<string, ComfyActiveVerdict> } | null) => {
+      if (!data || data.ok !== true) {
+        // ComfyUI ещё поднимается — попробуем позже, ничего не снимая.
+        scheduleVerify(heldId, 15_000)
+        return
+      }
       if (holderId !== heldId) return
-      if (data.states?.[promptId] !== 'gone') return
-      console.log(`[comfy-turn] старая задача ${promptId} не найдена в ComfyUI — снимаю ход`)
-      useGenQueue
-        .getState()
-        .setStatus(heldId, 'error', 'Задача из прошлого запуска не найдена в ComfyUI — снимаю из очереди.')
+      const verdict = data.states?.[promptId] ?? 'unknown'
+      const { action, reason } = decideHolderAction(verdict, facts.stalledMs)
+      if (action === 'none') {
+        console.log(`[comfy-turn] держатель ${heldId}: ${reason}`)
+        // Пока за держателем кто-то ждёт — продолжаем изредка сверять.
+        if (waiters.length > 0) scheduleVerify(heldId, 30_000)
+        return
+      }
+      console.warn(`[comfy-turn] залипший ход ${heldId}: ${reason}`)
+      if (action === 'error') {
+        useGenQueue
+          .getState()
+          .setStatus(
+            heldId,
+            'error',
+            'Задача не найдена в ComfyUI (процесс перезапустился или постановка не дошла). ' +
+            'Очередь разблокирована — можно запускать заново.',
+          )
+      } else {
+        // ComfyUI её уже завершил: снимаем ход, статус не трогаем — если её
+        // поллер жив, он сам доведёт карточку до «Готово».
+        releaseHolder('comfy done')
+      }
     })
-    .catch(() => { /* ComfyUI ещё поднимается — оставляем как есть */ })
+    .catch(() => {
+      // ComfyUI недоступен — ничего не снимаем, повторим позже.
+      scheduleVerify(heldId, 15_000)
+    })
     .finally(() => {
       if (verifyingHolderId === heldId) verifyingHolderId = null
     })
 }
 
+/** Отложенная проверка держателя: одна на шлюз, переставляется. */
+function scheduleVerify(heldId: string, delayMs: number) {
+  if (verifyTimer) clearTimeout(verifyTimer)
+  verifyTimer = setTimeout(() => {
+    verifyTimer = null
+    if (holderId === heldId) verifyHolder(heldId)
+  }, Math.max(1000, delayMs))
+}
+
 function clearHolderTimer() {
   if (holderTimer) clearTimeout(holderTimer)
   holderTimer = null
+  // (правка 1315) проверка держателя привязана к конкретному ходу — с новым
+  // держателем старые отложенные сверки не имеют смысла.
+  if (verifyTimer) clearTimeout(verifyTimer)
+  verifyTimer = null
+  holderKeyChangedAt = Date.now()
+  holderCheckedAt = 0
   if (cancelledReleaseTimer) clearTimeout(cancelledReleaseTimer)
   cancelledReleaseTimer = null
 }
@@ -304,11 +403,13 @@ export function acquireComfyTurn(id: string): Promise<boolean> {
   if (holderId === id) return Promise.resolve(true)
 
   const holderBusy = ensureHolderFromQueue() || holderId !== null
-  if (holderBusy) {
+  if (holderBusy && holderId) {
     useGenQueue.getState().setStatus(id, 'queued')
-    // Если ход держит старая persisted-задача, не ждём её «естественной»
-    // ошибки несколько минут — быстро проверяем prompt_id в ComfyUI.
-    verifyRestoredHolder()
+    // (правка 1315) Раз мы вынуждены ждать чужой ход — сверяем держателя с
+    // ComfyUI прямо сейчас, а не через сторожа в 3 часа. Для задачи из прошлого
+    // запуска проверка мгновенная, для текущей сессии — только если держатель
+    // молчит дольше порога (решение принимает comfy-turn-verdict).
+    verifyHolder(holderId)
   }
 
   return new Promise<boolean>((resolve) => {

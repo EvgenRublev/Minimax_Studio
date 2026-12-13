@@ -1975,6 +1975,48 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'autotune test: офлайн-тест не проверяет профиль «off» — регресс тумблера не поймать')
   }
 
+  /* (правка 1315) Залипший держатель хода в FIFO-шлюзе ComfyUI. Жалоба:
+   * «после окончания генерации нажимаю генерацию опять, через 2 секунды сигнал
+   * окончания и ничего не происходит — помогает только перезапуск студии».
+   * Элемент очереди с мёртвым поллером держал ход, и единственный выход был
+   * через сторож «нет прогресса» = 3 часа. Теперь шлюз сам сверяет держателя с
+   * ComfyUI; решение — в импорт-фри модуле, который исполняет офлайн-тест. */
+  {
+    const verdict = read('src/lib/comfy-turn-verdict.ts')
+    expect(/export function decideHolderAction/.test(verdict)
+      && /export function shouldVerifyHolder/.test(verdict)
+      && /export function holderVerifyDelayMs/.test(verdict),
+      'comfy-turn: модуль решения о залипшем держателе пропал — разблокировки очереди снова нет')
+    expect(/case 'alive':\s*\n?\s*return \{ action: 'none'/.test(verdict.replace(/\r/g, '')),
+      'comfy-turn: вердикт «задача в очереди ComfyUI» перестал быть защищающим — можно снять ход живой генерации')
+    expect(/HOLDER_VERIFY_STALL_MS = \d+/.test(verdict),
+      'comfy-turn: нет порога «молчит N» — шлюз начнёт дёргать ComfyUI на каждой задаче')
+    expect(/export const HOLDER_DONE_RELEASE_MS = \d+/.test(verdict)
+      && /if \(stalledMs < HOLDER_DONE_RELEASE_MS\)/.test(verdict),
+      'comfy-turn: вердикт «done» снова отпускает ход без длинного порога — многопрогонные режимы (Refine «Частями», временные окна) будут роняться между окнами')
+
+    const turn = read('src/lib/comfy-turn.ts')
+    expect(/from '\.\/comfy-turn-verdict'/.test(turn),
+      'comfy-turn: шлюз больше не берёт решение из модуля — тест его не покрывает')
+    expect(/function verifyHolder\(/.test(turn) && /verifyHolder\(holderId\)/.test(turn),
+      'comfy-turn: сверка держателя не вызывается при ожидании хода — фантом снова запрут очередь на 3 часа')
+    expect(!/if \(item\.createdAt >= SESSION_STARTED_AT\) return/.test(turn),
+      'comfy-turn: вернулась проверка только для задач прошлого запуска — фантом в текущей сессии не снять')
+    expect(/Очередь разблокирована/.test(turn),
+      'comfy-turn: снятие хода снова молчаливое — пользователь не узнает, почему очередь стояла')
+    expect(/if \(!item\.promptId\)/.test(turn),
+      'comfy-turn: не обрабатывается ход элемента, который так и не поставил задачу в ComfyUI')
+    expect(/HOLDER_STALL_MS = 3 \* 60 \* 60 \* 1000/.test(turn),
+      'comfy-turn: снят прежний сторож «нет прогресса 3 часа» — он последний backstop, убирать нельзя')
+
+    const hook = read('src/hooks/use-video-gen.ts')
+    const silent = (hook.match(/\[comfy-turn\] задача /g) || []).length
+    expect(silent >= 2,
+      `comfy-turn: молчаливые выходы из generate() снова не пишущие в лог (найдено ${silent}, нужно 2) — жалоба «ничего не происходит» нерасплетается`)
+    expect(/comfy-turn-verdict-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест решения о залипшем держателе выпал из шагов verify')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий
