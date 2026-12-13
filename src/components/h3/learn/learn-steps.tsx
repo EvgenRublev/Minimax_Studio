@@ -1371,7 +1371,7 @@ export const LEARN_STEPS: LearnStep[] = [
             <div className="rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1.5">
               <MockLabel>Обновления</MockLabel>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-[10px] text-muted-foreground">7.4.5 → 7.4.6 · 34,8 МБ</span>
+                <span className="text-[10px] text-muted-foreground">7.4.6 → 7.4.7 · ~36 МБ</span>
                 <MockCtaButton label="Скачать" />
               </div>
               <MockBar pct={62} />
