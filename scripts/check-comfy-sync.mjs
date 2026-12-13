@@ -2158,14 +2158,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/CODEC_REFS_PACK_COMMIT/.test(installer) && /git\/trees\//.test(installer),
       'codec-refs-install: пакет нод качается не по запиненному коммиту — сборка перестанет быть воспроизводимой')
     expect(/CODEC_REFS_READER_WHEEL_SHA256/.test(installer) && /--no-deps/.test(installer),
-      'codec-refs-install:pip качает без сверки sha256 или без --no-deps (последнее пересобирает окружение ComfyUI)')
+      'codec-refs-install: pip качает без сверки sha256 или без --no-deps (последнее пересобирает окружение ComfyUI)')
     expect(/startDownload\(/.test(installer) && /CODEC_REFS_MODEL_ID/.test(installer),
       'codec-refs-install: веса больше не качает штатный загрузчик студии — у пользователя появится второй путь загрузки')
-    expect(/pythonImportCached\(/.test(installer)
-      && /imageioReady: await pythonImportCached/.test(installer),
-      'codec-refs-install: проверка окружения снова гоняет Python на каждый опрос панели — настройка тормозит интерфейс')
+    expect(/imageioReadyCached\(/.test(installer) && /imageioIsGood\(/.test(installer),
+      'codec-refs-install: зависимость imageio снова проверяется только импортом — пропустит 0.6.0 из окружения ComfyUI')
     expect(/missing\.includes\('weights'\)[\s\S]*?missing\.includes\('pack'\)/.test(installer),
       'codec-refs-install: установщик снова начинает с мелочёвки — веса должны качаться первыми')
+    expect(/CODEC_REFS_IMAGEIO_VERSION = '0\.7\.0'/.test(read('src/lib/comfy/codec-refs.ts')),
+      'codec-refs: версия imageio-ffmpeg перестала быть запиненной — метод поедет на непроверенном читателе')
 
     expect(/accept === true/.test(read('src/app/api/config/codec-refs/install/route.ts')),
       'api/config/codec-refs/install: установка стороннего кода идёт без явного согласия пользователя')

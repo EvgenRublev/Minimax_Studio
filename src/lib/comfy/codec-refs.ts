@@ -65,8 +65,14 @@ export const CODEC_REFS_READER_WHEEL_SHA256 =
   '9f726ed61f1bed208e2574713d680a76ee59605ba8867a0411a47678e9affb33'
 export const CODEC_REFS_READER_WHEEL_BYTES = 900834
 
-/** Вторая pip-зависимость пакета (зафиксирована, она же часть метода). */
-export const CODEC_REFS_IMAGEIO_PIN = 'imageio-ffmpeg==0.7.0'
+/** pip-имя и версия второй зависимости пакета: фиксированы, потому что маски
+ *  прореживания зависят от того, как именно читатель разворачивает кадры.
+ *  Проверять только «модуль импортируется» нельзя: в окружении ComfyUI уже
+ *  лежит imageio-ffmpeg 0.6.0, он импортируется, но не тот (найдено на
+ *  тестовом ПК 13.12.2026 — автоустановка его молча пропустила). */
+export const CODEC_REFS_IMAGEIO_DIST = 'imageio-ffmpeg'
+export const CODEC_REFS_IMAGEIO_VERSION = '0.7.0'
+export const CODEC_REFS_IMAGEIO_PIN = `${CODEC_REFS_IMAGEIO_DIST}==${CODEC_REFS_IMAGEIO_VERSION}`
 /** Имя модуля для проверки импорта. */
 export const CODEC_REFS_IMAGEIO_MODULE = 'imageio_ffmpeg'
 
@@ -216,4 +222,14 @@ export const CODEC_REFS_STEP_ORDER: CodecRefsStep[] = ['weights', 'pack', 'reade
 export function isCodecRefsLoraName(name: string): boolean {
   const base = (name.split(/[\\/]/).pop() || '').toLowerCase()
   return base.startsWith('codecopsd_') && base.endsWith('.safetensors')
+}
+
+/**
+ * Годна ли зависимость imageio-ffmpeg: модуль импортируется И его версия ровно
+ * та, что запинена. «Импортируется» недостаточно — в окружении ComfyUI уже есть
+ * imageio-ffmpeg 0.6.0, и проверка по импорту пропускала её, оставляя метод
+ * прореживания на другой версии читателя.
+ */
+export function imageioIsGood(f: { importable?: boolean; version?: string | null }): boolean {
+  return f.importable === true && f.version === CODEC_REFS_IMAGEIO_VERSION
 }

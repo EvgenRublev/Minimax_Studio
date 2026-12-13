@@ -27,8 +27,10 @@ import path from 'path'
 import { getAppConfig, setConfigValue } from '../app-config'
 import { getAllModelsStatus, modelExists, startDownload } from '../model-downloader'
 import {
+  CODEC_REFS_IMAGEIO_DIST,
   CODEC_REFS_IMAGEIO_MODULE,
   CODEC_REFS_IMAGEIO_PIN,
+  CODEC_REFS_IMAGEIO_VERSION,
   CODEC_REFS_INSTALL_MARKER,
   CODEC_REFS_MODEL_ID,
   CODEC_REFS_PACK_COMMIT,
@@ -40,6 +42,7 @@ import {
   CODEC_REFS_READER_WHEEL_SHA256,
   CODEC_REFS_READER_WHEEL_URL,
   codecRefsNeededSteps,
+  imageioIsGood,
 } from './codec-refs'
 import {
   codecRefsLoraReady,
@@ -60,7 +63,7 @@ export interface CodecRefsInstallState {
   /** Строка для человека: что происходит прямо сейчас. */
   message: string
   /** Машинный код ошибки — UI переводит сам. */
-  errorCode?: 'network' | 'checksum' | 'pip' | 'python' | 'weights' | 'fs' | 'busy'
+  errorCode?: 'network' | 'checksum' | 'pip' | 'python' | 'weights' | 'fs' | 'busy' | 'locked'
   /** Хвост журнала (для тоста/подсказки, не для отладки под капотом). */
   log: string[]
   startedAt?: number
@@ -125,30 +128,42 @@ function run(cmd: string, args: string[], timeoutMs: number): Promise<{ code: nu
   })
 }
 
-/** Импортируется ли модуль в Python бэкенда (портативный python_embeded). */
-async function pythonImportOk(module: string): Promise<boolean> {
+/* Состояние окружения спрашивает и панель Настроек (опрос прогресса раз в
+   1.5 с), а каждый вопрос — это запуск Python. Держим короткий кэш и сбрасываем
+   его сразу после установки пакета. Одна команда отвечает и за импортируемость,
+   и за версию: проверять только импорт нельзя — в окружении ComfyUI уже лежит
+   imageio-ffmpeg 0.6.0 (найдено на тестовом ПК), он импортируется, но не тот. */
+export interface CodecRefsEnvProbe { importable: boolean; version: string | null }
+
+let envCache: { at: number; probe: CodecRefsEnvProbe } | null = null
+
+async function imageioProbe(): Promise<CodecRefsEnvProbe> {
+  const code = `import importlib.metadata as m, ${CODEC_REFS_IMAGEIO_MODULE}; `
+    + `print(m.version(${JSON.stringify(CODEC_REFS_IMAGEIO_DIST)}))`
   try {
-    const { code } = await run(getAppConfig().pythonExe, ['-c', `import ${module}`], 60_000)
-    return code === 0
+    const r = await run(getAppConfig().pythonExe, ['-c', code], 60_000)
+    if (r.code !== 0) return { importable: false, version: null }
+    const v = (r.out.trim().split(/\r?\n/).pop() || '').trim()
+    return { importable: true, version: v || null }
   } catch {
-    return false
+    return { importable: false, version: null }
   }
 }
 
-/* Состояние окружения спрашивает и панель Настроек (опрос прогресса раз в
-   1.5 с), а каждый вопрос — это запуск Python. Держим короткий кэш и сбрасываем
-   его сразу после установки пакета. */
-let importCache: { at: number; ok: boolean } | null = null
-
-async function pythonImportCached(module: string): Promise<boolean> {
-  if (importCache && Date.now() - importCache.at < 60_000) return importCache.ok
-  const ok = await pythonImportOk(module)
-  importCache = { at: Date.now(), ok }
-  return ok
+async function imageioProbeCached(): Promise<CodecRefsEnvProbe> {
+  if (envCache && Date.now() - envCache.at < 60_000) return envCache.probe
+  const probe = await imageioProbe()
+  envCache = { at: Date.now(), probe }
+  return probe
 }
 
-function resetImportCache(): void {
-  importCache = null
+/** Импортируется И имеет запиненную версию. */
+async function imageioReadyCached(): Promise<boolean> {
+  return imageioIsGood(await imageioProbeCached())
+}
+
+function resetEnvCache(): void {
+  envCache = null
 }
 
 /* ─── шаг 1: пакет нод ─── */
@@ -280,9 +295,13 @@ async function installReader(): Promise<void> {
 /* ─── шаг 3: imageio-ffmpeg ─── */
 
 async function installImageio(): Promise<void> {
-  if (await pythonImportCached(CODEC_REFS_IMAGEIO_MODULE)) {
-    pushLog(`${CODEC_REFS_IMAGEIO_PIN} уже есть в окружении`)
+  const probe = await imageioProbeCached()
+  if (imageioIsGood(probe)) {
+    pushLog(`${CODEC_REFS_IMAGEIO_PIN} уже есть в окружении (версия ${probe.version})`)
     return
+  }
+  if (probe.importable) {
+    pushLog(`в окружении ${CODEC_REFS_IMAGEIO_DIST} ${probe.version ?? '?'}, нужен ${CODEC_REFS_IMAGEIO_VERSION} — обновляем`)
   }
   state.percent = 88
   const r = await run(
@@ -290,12 +309,26 @@ async function installImageio(): Promise<void> {
     ['-m', 'pip', 'install', '--no-deps', '--disable-pip-version-check', CODEC_REFS_IMAGEIO_PIN],
     300_000,
   )
-  if (r.code !== 0) throw new InstallError(`pip install ${CODEC_REFS_IMAGEIO_PIN}: код ${r.code}: ${r.out.slice(-400)}`, 'pip')
-  resetImportCache()
-  if (!(await pythonImportCached(CODEC_REFS_IMAGEIO_MODULE))) {
-    throw new InstallError(`${CODEC_REFS_IMAGEIO_PIN} установился, но не импортируется`, 'pip')
+  if (r.code !== 0) {
+    // Запущенный ComfyUI может держать файлы старого пакета (его ffmpeg) —
+    // тогда замена невозможна до перезапуска, и это надо сказать прямо.
+    if (/WinError 5|being used by another process|cannot remove|PermissionError/i.test(r.out)) {
+      throw new InstallError(
+        `${CODEC_REFS_IMAGEIO_DIST} занят запущенным ComfyUI: ${r.out.slice(-300)}`,
+        'locked',
+      )
+    }
+    throw new InstallError(`pip install ${CODEC_REFS_IMAGEIO_PIN}: код ${r.code}: ${r.out.slice(-400)}`, 'pip')
   }
-  pushLog(`установлен ${CODEC_REFS_IMAGEIO_PIN}`)
+  resetEnvCache()
+  const after = await imageioProbeCached()
+  if (!imageioIsGood(after)) {
+    throw new InstallError(
+      `после установки версия ${CODEC_REFS_IMAGEIO_DIST} = ${after.version ?? 'не читается'}, ожидалась ${CODEC_REFS_IMAGEIO_VERSION}`,
+      'pip',
+    )
+  }
+  pushLog(`установлен ${CODEC_REFS_IMAGEIO_PIN} (версия ${after.version})`)
 }
 
 /* ─── шаг 4: веса (штатный загрузчик студии) ─── */
@@ -340,7 +373,7 @@ export async function codecRefsMissingParts() {
     nodesReady: missingNodes.length === 0,
     readerReady: codecRefsReaderReady(),
     // кэш: панель Настроек опрашивает статус часто, а каждый вопрос — запуск Python
-    imageioReady: await pythonImportCached(CODEC_REFS_IMAGEIO_MODULE),
+    imageioReady: await imageioReadyCached(),
     loraReady: codecRefsLoraReady(),
   })
 }

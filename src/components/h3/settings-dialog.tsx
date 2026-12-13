@@ -2000,7 +2000,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                               })}
                             </span>
                           )}
-                          {codecInstall?.needsRestart && (
+                          {(codecInstall?.needsRestart || codecInstall?.errorCode === 'locked') && (
                             <Button size="sm" variant="secondary" onClick={() => void restartComfyForCodec()} disabled={codecRestarting}>
                               {codecRestarting ? tt("Перезапускаю…") : tt("Перезапустить ComfyUI")}
                             </Button>
@@ -2012,11 +2012,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                               ? tt("Установка не получилась: нет доступа к сайту автора. Попробуйте позже.")
                               : codecInstall.errorCode === 'checksum'
                                 ? tt("Установка прервана: скачанный файл не совпал с контрольной суммой. Ничего не изменено.")
-                                : codecInstall.errorCode === 'pip' || codecInstall.errorCode === 'python'
-                                  ? tt("Установка прервана: Python бэкенда не принял пакет. Попробуйте снова или проверьте антивирус.")
-                                  : codecInstall.errorCode === 'weights'
-                                    ? tt("Установка прервана: веса не скачались. Попробуйте снова.")
-                                    : tt("Установка прервана. Попробуйте ещё раз.")}
+                                : codecInstall.errorCode === 'locked'
+                                  ? tt("Файлы пакета держит запущенный ComfyUI: перезапустите его кнопкой ниже и повторите установку.")
+                                  : codecInstall.errorCode === 'pip' || codecInstall.errorCode === 'python'
+                                    ? tt("Установка прервана: Python бэкенда не принял пакет. Попробуйте снова или проверьте антивирус.")
+                                    : codecInstall.errorCode === 'weights'
+                                      ? tt("Установка прервана: веса не скачались. Попробуйте снова.")
+                                      : tt("Установка прервана. Попробуйте ещё раз.")}
                           </div>
                         )}
                         <span className="text-[10px] leading-snug text-muted-foreground">

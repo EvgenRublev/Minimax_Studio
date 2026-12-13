@@ -232,8 +232,20 @@ try {
     'порядок шагов зафиксирован (UI и установщик идут по нему)')
 }
 
-/* ── 6. пины: установка не должна подтянуть «что дадут» ── */
+/* ── 5b. версия imageio-ffmpeg: «импортируется» ≠ «то, на чём учили метод» ── */
 {
+  const g = ref.imageioIsGood
+  check(g({ importable: true, version: ref.CODEC_REFS_IMAGEIO_VERSION }) === true,
+    `imageio-ffmpeg ${ref.CODEC_REFS_IMAGEIO_VERSION} годен`)
+  check(g({ importable: true, version: '0.6.0' }) === false,
+    'imageio-ffmpeg 0.6.0 НЕ годен: он уже лежит в окружении ComfyUI, и проверка «импортируется» его пропускала (тестовый ПК, 13.12.2026)')
+  check(g({ importable: false, version: null }) === false,
+    'модуля нет — не годен')
+  check(ref.CODEC_REFS_IMAGEIO_PIN === `${ref.CODEC_REFS_IMAGEIO_DIST}==${ref.CODEC_REFS_IMAGEIO_VERSION}`,
+    'pip-пин собран из имени дистрибутива и версии (расойтись не могут)')
+}
+
+/* ── 6. пины: установка не должна подтянуть «что дадут» ── */{
   check(/^[0-9a-f]{40}$/.test(ref.CODEC_REFS_PACK_COMMIT),
     `коммит пакета запинен SHA (${ref.CODEC_REFS_PACK_COMMIT.slice(0, 12)}…)`)
   check(/^[0-9a-f]{64}$/.test(ref.CODEC_REFS_READER_WHEEL_SHA256),
@@ -260,6 +272,10 @@ try {
     'установщик сверяет sha256 колеса, а не просто скачивает его')
   check(/\.staging/.test(installSrc),
     'пакет нод пишется в staging-папку и меняется целиком: оборванная сеть не оставляет полупакета')
+  check(/CODEC_REFS_IMAGEIO_VERSION/.test(installSrc) && /imageioIsGood\(/.test(installSrc),
+    'установщик снова проверяет imageio-ffmpeg только на импортируемость — старый 0.6.0 из окружения ComfyUI пройдёт и метод поедет на другой версии читателя')
+  check(/'locked'/.test(installSrc),
+    'нет отдельного кода ошибки «пакет держит запущенный ComfyUI» — замена зависимости объяснится как непонятный отказ pip')
   const routeSrc = fs.readFileSync(path.join(ROOT, 'src/app/api/config/codec-refs/install/route.ts'), 'utf-8')
   check(/accept === true/.test(routeSrc) && /consent_required/.test(routeSrc),
     'роут установки отказывает без явного согласия пользователя на сторонний код')
