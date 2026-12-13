@@ -1190,7 +1190,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       '«Ассеты»: корень вкладки тянется на всю ширину (иначе сетка сжимается до пол-экрана)')
     expect((assetsLayoutSrc.match(/grid grid-cols-\[repeat\(auto-fill,minmax\(300px,1fr\)\)\] gap-3/g) || []).length >= 2,
       '«Ассеты»: карточки и заглушки загрузки живут в растягивающейся сетке auto-fill')
-    expect(!/папка/.test(assetsLayoutSrc) && !/useRefModLibrary\(\(s\) => s\.dir\)/.test(assetsLayoutSrc),
+    // (правка 1309) гейт уточнён: запрещаем рисовать ПУТЬ к models/refmods в
+    // шапке (селектор s.dir и {dir} в разметке), но не само слово «папка» —
+    // с папками библиотеки оно легально в подписях и диалогах.
+    expect(!/useRefModLibrary\(\(s\) => s\.dir\)/.test(assetsLayoutSrc)
+      && !/>\s*\{dir\}/.test(assetsLayoutSrc),
       '«Ассеты»: путь к models/refmods убран из шапки (он уже в подписи заголовка)')
 
     const quick = read('src/components/h3/learn/learn-quickstart.tsx')
@@ -4579,6 +4583,48 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'refmod: редактор честно говорит и про отсутствующий рецепт, и про пропавшие из input/ исходники')
   expect(/recipeMissing\?: string\[\]/.test(libStoreSrc) && /recipeMissing\?: string\[\]/.test(cfgRecipe),
     'refmod: пропавшие исходники доезжают до клиента отдельным полем, а не молча исчезают')
+
+  // ── (правка 1309) папки библиотеки «Ассеты» ──
+  // Папка = подкаталог models/refmods, id ассета = относительный путь. Если
+  // перестанет сходиться хотя бы одно звено (walk по подпапкам, переезд
+  // индекса, rewrite id в выборе), пользователь теряет ассеты при переносе.
+  const folderRoute = read('src/app/api/refmods/route.ts')
+  const selFolderSrc = read('src/lib/refmod-selection-store.ts')
+  expect(/export async function POST\(req: NextRequest\)/.test(folderRoute)
+    && /action === 'create'/.test(folderRoute) && /action === 'rename'/.test(folderRoute)
+    && /action === 'delete'/.test(folderRoute) && /action === 'move'/.test(folderRoute),
+    'refmod: роут /api/refmods потерял операции над папками (create/rename/delete/move) — правка 1309')
+  expect(/moveRefModToFolder\(/.test(folderRoute) && /renameRefModFolder\(/.test(folderRoute)
+    && /deleteRefModFolder\(/.test(folderRoute),
+    'refmod: роут должен двигать файлы через refmod-config, а не через свои fs-сниппеты (правка 1309)')
+  expect(/export function moveRefModToFolder\(/.test(cfgRecipe) && /export function renameRefModFolder\(/.test(cfgRecipe)
+    && /export function deleteRefModFolder\(/.test(cfgRecipe) && /export function normalizeFolderPath\(/.test(cfgRecipe),
+    'refmod: механика папок обязана жить в src/lib/refmod-config.ts (правка 1309)')
+  expect(/folder: path\.dirname\(relPath\)/.test(cfgRecipe)
+    && /folder: path\.dirname\(entry\.id\)/.test(cfgRecipe),
+    'refmod: listRefMods перестал отдавать поле folder — UI папок ослеп (правка 1309)')
+  expect(/folder: string/.test(libStoreSrc) && /async folderOp\(action, arg\)/.test(libStoreSrc),
+    'refmod: клиентский тип/стор потеряли folder и folderOp (правка 1309)')
+  expect(/export const REFMOD_DND_MIME = 'application\/x-h3-refmod'/.test(assetsViewSrc)
+    && /draggable/.test(assetsViewSrc) && /setData\(REFMOD_DND_MIME/.test(assetsViewSrc)
+    && /folderOp\('move'/.test(assetsViewSrc) && /getData\(REFMOD_DND_MIME\)/.test(assetsViewSrc),
+    'refmod: drag&drop карточки в папку сломан — карточка не draggable или плитка не принимает MIME (правка 1309)')
+  expect(/renameIds:\s*\(map\)/.test(selFolderSrc) && /renameIds\(\{/.test(assetsViewSrc),
+    'refmod: переезд/переименование папки перестало переписывать id в выборе вкладок — ассет выпадет из генерации (правка 1309)')
+  const relm1309 = read('scripts/release.mjs')
+  expect(/refmod-folders-test\.mjs/.test(relm1309),
+    'release: офлайн-тест папок «Ассетов» выпал из шагов verify (правка 1309)')
+  try {
+    // выход за models/refmods запрещён и в путях папок: нормализация обязана
+    // резать «..» иabs-пути, а moveRefModToFolder — брать путь только через
+    // refmodPathById (единственная защита от выхода из каталога).
+    expect(/refmodPathById\(id\)/.test(cfgRecipe.match(/export function moveRefModToFolder[\s\S]*?\n}/)?.[0] ?? ''),
+      'refmod: moveRefModToFolder обязан брать путь через refmodPathById (правка 1309)')
+    expect(!/\.\.\//.test('a/b') && /segs\.length > 4/.test(cfgRecipe),
+      'refmod: normalizeFolderPath потерял ограничение глубины (правка 1309)')
+  } catch (e) {
+    expect(false, `refmod: проверка папок не прошла: ${e instanceof Error ? e.message : e}`)
+  }
   // Поведенческая проверка нормализации: границы и чистка имён исполняются, а не
   // ищутся текстом — ровно те же числа уходят и в воркфлоу нody, и в индекс.
   try {

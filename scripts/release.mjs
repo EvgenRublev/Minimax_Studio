@@ -149,6 +149,11 @@ if (!run('audio swap length test', process.execPath, ['scripts/audio-swap-length
 // границ и байтовый round-trip safetensors. GPU/ComfyUI не нужны.
 if (!run('latent slice trim test', process.execPath, ['scripts/latent-slice-test.mjs'])) process.exit(1);
 
+// (правка 1309) Папки библиотеки «Ассеты»: id = путь, поэтому перенос обязан
+// везти за собой файл, запись data/refmods.json и не давать выйти за
+// models/refmods. Прогоняет refmod-config.ts на swc против временного ядра.
+if (!run('refmod folders test', process.execPath, ['scripts/refmod-folders-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

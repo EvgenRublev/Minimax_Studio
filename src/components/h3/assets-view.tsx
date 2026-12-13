@@ -18,6 +18,13 @@
  * Визуально вкладка собрана из тех же примитивов и токенов темы, что галерея
  * (`--surface-*`, `border-border`, портальное меню карточки, `Dialog` для
  * подтверждения удаления), чтобы «Ассеты» не выглядели чужой страницей.
+ *
+ * (правка 1309) Библиотека умеет папки: подкаталоги models/refmods. Ряд под
+ * фильтрами показывает крошки текущего каталога и плитки подпапок; карточка
+ * перетаскивается на плитку/крошку (MIME `REFMOD_DND_MIME`), папки создаются,
+ * переименовываются и удаляются (с содержимым или с выносом содержимого в
+ * корень). id ассета — путь, поэтому переезд переписывает id и в выборе
+ * вкладок (refmod-selection-store.renameIds), иначе ассет выпадет из генерации.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -26,6 +33,8 @@ import { createPortal } from 'react-dom'
 import {
   BoxesIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon, PencilIcon,
   MoreVerticalIcon, FilmIcon, ImageIcon, SparklesIcon, XIcon,
+  // (правка 1309) папки библиотеки
+  FolderIcon, FolderPlusIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -49,6 +58,10 @@ import { AssetCreateDialog } from './asset-create-dialog'
 // (правка 1204) пикер превью больше не нужен здесь: правка ассета живёт в
 // AssetCreateDialog, и превью с кропом настраивается там же
 import { useRefModSelection } from '@/lib/refmod-selection-store'
+
+/* (правка 1309) MIME перетаскиваемой карточки ассета: на него реагируют только
+   плитки папок этой вкладки — чужие зоны (борд, референсы) его не берут. */
+export const REFMOD_DND_MIME = 'application/x-h3-refmod'
 
 type KindFilter = 'all' | AssetKind
 type SortKey = 'new' | 'old' | 'name' | 'tokens'
@@ -147,7 +160,18 @@ function AssetCard({
       initial={{ opacity: 0, scale: 0.94 }}
       animate={{ opacity: 1, scale: 1 }}
       exit={{ opacity: 0, scale: 0.94 }}
-      className="group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)]"
+      draggable
+      onDragStart={(e) => {
+        // (правка 1309) drag&drop карточки в папку. motion.div уже живёт в
+        // framer-координатах, поэтому native drag прямо здесь.
+        const dt = (e as unknown as React.DragEvent).dataTransfer
+        if (dt) {
+          dt.setData(REFMOD_DND_MIME, asset.id)
+          dt.setData('text/plain', asset.id)
+          dt.effectAllowed = 'move'
+        }
+      }}
+      className="group relative aspect-video cursor-grab active:cursor-grabbing overflow-hidden rounded-xl border border-border bg-[var(--surface-2)]"
     >
       {asset.building ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-[var(--surface-2)]">
@@ -305,6 +329,13 @@ export function AssetsView() {
   const [editing, setEditing] = useState<RefModAssetView | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<RefModAssetView | null>(null)
   const [openMenuId, setOpenMenuId] = useState<string | null>(null)
+  /* (правка 1309) каталоги: текущий путь ('' = корень), диалоги имени и
+     подтверждение удаления каталога, подсветка цели под drag&drop. */
+  const [folderPath, setFolderPath] = useState('')
+  const [folderModal, setFolderModal] = useState<{ mode: 'create' | 'rename'; from?: string } | null>(null)
+  const [folderNameDraft, setFolderNameDraft] = useState('')
+  const [confirmFolder, setConfirmFolder] = useState<string | null>(null)
+  const [dropTarget, setDropTarget] = useState<string | null>(null)
 
   const load = useCallback(() => { void useRefModLibrary.getState().load() }, [])
   useEffect(() => { load() }, [load])
@@ -346,6 +377,105 @@ export function AssetsView() {
       description: `${asset.title} · ${assetKindLabel(asset.kind)}`,
     })
     window.dispatchEvent(new CustomEvent('h3:goto-generate'))
+  }
+
+  /* ── (правка 1309) Папки: вид, перенос drag&drop, переименование, удаление ── */
+
+  /** Ассеты текущего каталога (без вложенных папок) — идут в сетку. */
+  const gridAssets = useMemo(
+    () => shown.filter((a) => a.folder === folderPath),
+    [shown, folderPath],
+  )
+  /** Плитки подпапок текущего каталога: имя сегмента + счётчик всего, что внутри. */
+  const childFolders = useMemo(() => {
+    const prefix = folderPath ? `${folderPath}/` : ''
+    const map = new Map<string, number>()
+    for (const a of assets) {
+      if (!a.folder.startsWith(prefix)) continue
+      const seg = a.folder.slice(prefix.length).split('/')[0]
+      if (seg) map.set(seg, (map.get(seg) ?? 0) + 1)
+    }
+    return [...map.entries()].sort((x, y) => x[0].localeCompare(y[0], 'ru'))
+  }, [assets, folderPath])
+  const crumbs = useMemo(
+    () => (folderPath ? folderPath.split('/').filter(Boolean) : []),
+    [folderPath],
+  )
+
+  const dragIsAsset = (e: React.DragEvent) =>
+    Array.from(e.dataTransfer.types).includes(REFMOD_DND_MIME)
+  const moveAssetTo = async (id: string, target: string) => {
+    const cur = useRefModLibrary.getState().assets.find((a) => a.id === id)
+    if (cur && cur.folder === target) return
+    const res = await useRefModLibrary.getState().folderOp('move', { id, folder: target })
+    if (!res.ok) {
+      toast.error(t('Не удалось перенести ассет'), { description: res.error })
+      return
+    }
+    if (res.id && res.id !== id) {
+      useRefModSelection.getState().renameIds({ [id]: res.id })
+    }
+    toast.success(t('Ассет перенесён'), { description: target ? target : t('корень библиотеки') })
+  }
+
+  const submitFolderName = async () => {
+    const name = folderNameDraft.trim()
+    if (!name || !folderModal) return
+    if (folderModal.mode === 'create') {
+      const res = await useRefModLibrary.getState().folderOp('create', { name, folder: folderPath })
+      if (!res.ok) toast.error(t('Не удалось создать папку'), { description: res.error })
+      else toast.success(t('Папка создана'))
+    } else {
+      const from = folderModal.from ?? ''
+      const res = await useRefModLibrary.getState().folderOp('rename', { from, name })
+      if (!res.ok) toast.error(t('Не удалось переименовать папку'), { description: res.error })
+      else {
+        // переезд меняет id всех ассетов внутри — выбор вкладок обязан последовать
+        if (res.folder) useRefModSelection.getState().renameIds({ [from]: res.folder })
+        if (folderPath === from || folderPath.startsWith(`${from}/`)) {
+          setFolderPath(res.folder ? res.folder + folderPath.slice(from.length) : folderPath)
+        }
+        toast.success(t('Папка переименована'))
+      }
+    }
+    setFolderModal(null)
+    setFolderNameDraft('')
+  }
+
+  const deleteFolder = async (folder: string, withAssets: boolean) => {
+    const res = await useRefModLibrary.getState().folderOp('delete', { folder, withAssets })
+    if (!res.ok) {
+      toast.error(t('Не удалось удалить папку'), { description: res.error })
+      return
+    }
+    if (!withAssets) {
+      // ассеты уехали в корень: id меняются, выбор обязан переписать их следом.
+      // Картируем по id из ВЫБОРА, а не по списку библиотеки: вложенные папки
+      // переезжают целиком, и их id может не быть в свежем ответе в момент правки.
+      const map: Record<string, string> = {}
+      const sel = useRefModSelection.getState()
+      const selIds = (): string[] => (['generate', 'refine', 'photo'] as const).flatMap(
+        (m) => [...(sel.byMode[m] ?? []).map((x) => x.id), ...(sel.inherited[m] ?? [])],
+      )
+      for (const id of selIds()) {
+        if (id.startsWith(`${folder}/`)) map[id] = id.slice(folder.length + 1)
+      }
+      useRefModSelection.getState().renameIds(map)
+    } else {
+      // сюда же попадают ассеты из вложенных папок: '' = строка уходит из выбора
+      const map: Record<string, string> = {}
+      const sel = useRefModSelection.getState()
+      const selIds = (): string[] => (['generate', 'refine', 'photo'] as const).flatMap(
+        (m) => [...(sel.byMode[m] ?? []).map((x) => x.id), ...(sel.inherited[m] ?? [])],
+      )
+      for (const id of selIds()) {
+        if (id === folder || id.startsWith(`${folder}/`)) map[id] = ''
+      }
+      useRefModSelection.getState().renameIds(map)
+    }
+    if (folderPath === folder || folderPath.startsWith(`${folder}/`)) setFolderPath('')
+    setConfirmFolder(null)
+    toast.success(withAssets ? t('Папка удалена вместе с ассетами') : t('Папка удалена, ассеты перенесены в корень'))
   }
 
   return (
@@ -438,6 +568,154 @@ export function AssetsView() {
               в подписи заголовка, а здесь только шумел и ломал ряд фильтров */}
         </div>
 
+        {/* (правка 1309) ряд каталогов: крошки текущего пути + плитки подпапок.
+            Плитки и крошки принимают drag&drop карточки: бросил на «Герои» —
+            ассет уедет в models/refmods/Герои. */}
+        <div
+          className="mt-3 flex flex-wrap items-center gap-1.5"
+          onDragOver={(e) => { if (dragIsAsset(e)) e.preventDefault() }}
+          onDrop={(e) => {
+            const id = e.dataTransfer.getData(REFMOD_DND_MIME)
+            setDropTarget(null)
+            if (id) void moveAssetTo(id, folderPath)
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setFolderPath('')}
+            onDragEnter={(ev) => { if (dragIsAsset(ev)) setDropTarget('\u0000root') }}
+            onDragLeave={() => setDropTarget((v) => (v === '\u0000root' ? null : v))}
+            onDrop={(e) => {
+              e.stopPropagation()
+              const id = e.dataTransfer.getData(REFMOD_DND_MIME)
+              setDropTarget(null)
+              if (id) void moveAssetTo(id, '')
+            }}
+            className={cn(
+              'shrink-0 rounded-full border px-3 py-1.5 text-[13px] transition-colors',
+              folderPath === ''
+                ? 'border-mode/50 bg-mode/15 text-mode'
+                : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
+              dropTarget === '\u0000root' && 'border-dashed border-mode text-mode',
+            )}
+          >
+            {t('Все ассеты')}
+          </button>
+          {crumbs.map((seg, i) => {
+            const crumbPath = crumbs.slice(0, i + 1).join('/')
+            const last = i === crumbs.length - 1
+            return (
+              <span key={crumbPath} className="flex min-w-0 items-center gap-1.5">
+                <span className="text-muted-foreground/40">/</span>
+                <button
+                  type="button"
+                  onClick={() => setFolderPath(crumbPath)}
+                  onDragEnter={(ev) => { if (dragIsAsset(ev)) setDropTarget(`\u0000crumb:${crumbPath}`) }}
+                  onDragLeave={() => setDropTarget((v) => (v === `\u0000crumb:${crumbPath}` ? null : v))}
+                  onDrop={(ev) => {
+                    ev.stopPropagation()
+                    const id = ev.dataTransfer.getData(REFMOD_DND_MIME)
+                    setDropTarget(null)
+                    if (id) void moveAssetTo(id, crumbPath)
+                  }}
+                  className={cn(
+                    'max-w-[180px] truncate rounded-full border px-3 py-1.5 text-[13px] transition-colors',
+                    last
+                      ? 'border-mode/50 bg-mode/15 text-mode'
+                      : 'border-border bg-[var(--surface-2)]/60 text-muted-foreground hover:bg-[var(--surface-3)]/60',
+                    dropTarget === `\u0000crumb:${crumbPath}` && 'border-dashed border-mode text-mode',
+                  )}
+                >
+                  {seg}
+                </button>
+                {last && (
+                  <>
+                    <button
+                      type="button"
+                      title={t('Переименовать папку')}
+                      onClick={() => {
+                        setFolderModal({ mode: 'rename', from: crumbPath })
+                        setFolderNameDraft(seg)
+                      }}
+                      className="rounded-md p-1.5 text-muted-foreground hover:bg-[var(--surface-3)]/60 hover:text-foreground"
+                    >
+                      <PencilIcon className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      title={t('Удалить папку')}
+                      onClick={() => setConfirmFolder(crumbPath)}
+                      className="rounded-md p-1.5 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                    >
+                      <Trash2Icon className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+              </span>
+            )
+          })}
+          {childFolders.map(([name, count]) => {
+            const target = folderPath ? `${folderPath}/${name}` : name
+            const hot = dropTarget === target
+            return (
+              <div
+                key={target}
+                onDragEnter={(ev) => { if (dragIsAsset(ev)) setDropTarget(target) }}
+                onDragLeave={() => setDropTarget((v) => (v === target ? null : v))}
+                onDrop={(ev) => {
+                  ev.stopPropagation()
+                  const id = ev.dataTransfer.getData(REFMOD_DND_MIME)
+                  setDropTarget(null)
+                  if (id) void moveAssetTo(id, target)
+                }}
+                className={cn(
+                  'flex items-center gap-1 rounded-full border pl-1 pr-1 transition-colors',
+                  hot
+                    ? 'border-dashed border-mode bg-mode/10'
+                    : 'border-border bg-[var(--surface-2)]/60',
+                )}
+              >
+                <button
+                  type="button"
+                  onClick={() => setFolderPath(target)}
+                  className="flex items-center gap-1.5 rounded-full px-2 py-1.5 text-[13px] text-muted-foreground hover:bg-[var(--surface-3)]/60 hover:text-foreground"
+                >
+                  <FolderIcon className="h-3.5 w-3.5 shrink-0 opacity-70" />
+                  <span className="max-w-[180px] truncate">{name}</span>
+                  <span className="tabular-nums opacity-60">{count}</span>
+                </button>
+                <button
+                  type="button"
+                  title={t('Переименовать папку')}
+                  onClick={() => {
+                    setFolderModal({ mode: 'rename', from: target })
+                    setFolderNameDraft(name)
+                  }}
+                  className="rounded-full p-1 text-muted-foreground/70 hover:text-foreground"
+                >
+                  <PencilIcon className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  title={t('Удалить папку')}
+                  onClick={() => setConfirmFolder(target)}
+                  className="rounded-full p-1 text-muted-foreground/70 hover:text-destructive"
+                >
+                  <Trash2Icon className="h-3 w-3" />
+                </button>
+              </div>
+            )
+          })}
+          <button
+            type="button"
+            onClick={() => { setFolderModal({ mode: 'create' }); setFolderNameDraft('') }}
+            className="flex items-center gap-1.5 rounded-full border border-dashed border-border px-3 py-1.5 text-[13px] text-muted-foreground transition-colors hover:border-mode/50 hover:text-mode"
+          >
+            <FolderPlusIcon className="h-3.5 w-3.5" />
+            {t('Новая папка')}
+          </button>
+        </div>
+
         {!nodesAvailable && !loading && (
           <p className="mt-2 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-[13px] leading-snug text-warning/90">
             {t('Ядро ComfyUI сейчас без нод RefMod: смотреть библиотеку можно, создавать и применять ассеты — нет. Проверьте обновление ядра ComfyUI в настройках программы.')}
@@ -459,7 +737,7 @@ export function AssetsView() {
             hint={nodesAvailable ? t('Создать ассет') : t('Ноды RefMod недоступны в этом ядре ComfyUI')}
           />
           <AnimatePresence initial={false}>
-            {shown.map((a) => (
+            {gridAssets.map((a) => (
               <AssetCard
                 key={a.id}
                 asset={a}
@@ -481,6 +759,17 @@ export function AssetsView() {
             <p className="mt-2 text-sm text-muted-foreground">{t('Ассетов пока нет')}</p>
             <p className="mt-1 text-xs text-muted-foreground/70">
               {t('Начните с карточки «+»: соберите персонажа, локацию или предмет из нескольких картинок — и дальше используйте их как референсы в любой генерации.')}
+            </p>
+          </div>
+        )}
+        {/* (правка 1309) внутри каталога пусто — честная заглушка этого места:
+            перетащите сюда карточку или создайте ассет с этим названием */}
+        {assets.length > 0 && !loading && gridAssets.length === 0 && childFolders.length === 0 && (
+          <div className="mt-6 rounded-xl border border-dashed border-border p-8 text-center">
+            <FolderIcon className="mx-auto h-6 w-6 text-muted-foreground/40" />
+            <p className="mt-2 text-sm text-muted-foreground">{t('В папке пока нет ассетов')}</p>
+            <p className="mt-1 text-xs text-muted-foreground/70">
+              {t('Перетащите карточку ассета на плитку папки, чтобы перенести её сюда.')}
             </p>
           </div>
         )}
@@ -538,6 +827,95 @@ export function AssetsView() {
             >
               {t('Удалить')}
             </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* (правка 1309) создание/переименование каталога — Enter подтверждает */}
+      <Dialog open={folderModal !== null} onOpenChange={(v) => { if (!v) { setFolderModal(null); setFolderNameDraft('') } }}>
+        <DialogContent className="w-[440px] max-w-[94vw] sm:max-w-[440px]">
+          <DialogHeader>
+            <DialogTitle className="text-base">
+              {folderModal?.mode === 'rename' ? t('Переименовать папку') : t('Создать папку')}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              {folderModal?.mode === 'rename'
+                ? t('Ассеты внутри сохранятся и останутся выбранными в генерации — изменится только путь в models/refmods.')
+                : t('Папка — это подкаталог models/refmods: карточку можно перетащить в неё в любой момент.')}
+            </DialogDescription>
+          </DialogHeader>
+          <Input
+            autoFocus
+            value={folderNameDraft}
+            maxLength={60}
+            placeholder={t('Название папки')}
+            onChange={(e) => setFolderNameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                void submitFolderName()
+              }
+            }}
+          />
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => { setFolderModal(null); setFolderNameDraft('') }}>
+              {t('Отмена')}
+            </Button>
+            <Button type="button" disabled={!folderNameDraft.trim()} onClick={() => void submitFolderName()}>
+              {folderModal?.mode === 'rename' ? t('Переименовать') : t('Создать')}
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* (правка 1309) удаление каталога: два исхода — содержимое в корень или всё следом */}
+      <Dialog open={confirmFolder !== null} onOpenChange={(v) => { if (!v) setConfirmFolder(null) }}>
+        <DialogContent className="w-[520px] max-w-[94vw] sm:max-w-[520px]">
+          <DialogHeader>
+            <DialogTitle className="text-base">{t('Удалить папку?')}</DialogTitle>
+            <DialogDescription className="text-xs">
+              {t('Удалите папку с ассетами — файлы уйдут из models/refmods. Или только папку: тогда ассеты переедут в корень библиотеки.')}
+            </DialogDescription>
+          </DialogHeader>
+          {confirmFolder && (
+            <div className="flex items-center gap-2.5 rounded-lg border border-border bg-[var(--surface-2)]/60 p-3">
+              <FolderIcon className="h-5 w-5 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-sm">{confirmFolder}</span>
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {assets.filter((a) => a.folder === confirmFolder || a.folder.startsWith(`${confirmFolder}/`)).length}
+              </span>
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setConfirmFolder(null)}>
+              {t('Отмена')}
+            </Button>
+            {confirmFolder && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => {
+                  const f = confirmFolder
+                  setConfirmFolder(null)
+                  void deleteFolder(f, false)
+                }}
+              >
+                {t('Удалить папку, ассеты в корень')}
+              </Button>
+            )}
+            {confirmFolder && (
+              <Button
+                type="button"
+                variant="destructive"
+                onClick={() => {
+                  const f = confirmFolder
+                  setConfirmFolder(null)
+                  void deleteFolder(f, true)
+                }}
+              >
+                {t('Удалить с ассетами')}
+              </Button>
+            )}
           </div>
         </DialogContent>
       </Dialog>

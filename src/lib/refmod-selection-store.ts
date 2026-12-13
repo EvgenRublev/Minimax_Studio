@@ -65,6 +65,14 @@ interface RefModSelectionState {
   applyInherited: (mode: RefModMode, mods: Array<{ id: string; strength?: number }>) => void
   setHint: (on: boolean) => void
   clear: (mode: RefModMode) => void
+  /**
+   * (правка 1309) Переезд ассета в другую папку меняет его id (= путь).
+   * Выбор вкладок хранит id, поэтому переименование папки или drag&drop
+   * обязан переписать id везде, иначе выбранный ассет тихо выпадет из
+   * генерации при следующей чистке неизвестных id. Значение '' — ассет
+   * удалён (папка ушла с содержимым): строка снимается с выбора.
+   */
+  renameIds: (map: Record<string, string>) => void
     /** Сброс выбора — только для тестов. */
   reset: () => void
 }
@@ -124,6 +132,30 @@ export const useRefModSelection = create<RefModSelectionState>()(
         byMode: { ...s.byMode, [mode]: [] },
         inherited: { ...s.inherited, [mode]: [] },
       })),
+      renameIds: (map) => set((s) => {
+        const entries = Object.entries(map || {}).filter(([from, to]) => !!from && from !== to)
+        if (!entries.length) return s
+        const swap = (id: string): string | null => {
+          for (const [from, to] of entries) {
+            if (id === from) return to || null // '' = ассет удалён — строка уходит из выбора
+            if (id.startsWith(`${from}/`)) return to ? to + id.slice(from.length) : null
+          }
+          return id
+        }
+        const modes = Object.keys(s.byMode) as RefModMode[]
+        const byMode = { ...s.byMode }
+        const inherited = { ...s.inherited }
+        for (const m of modes) {
+          byMode[m] = (s.byMode[m] ?? [])
+            .map((x) => {
+              const nid = swap(x.id)
+              return nid === null ? null : { ...x, id: nid }
+            })
+            .filter((x): x is RefModSelection => !!x)
+          inherited[m] = (s.inherited[m] ?? []).map(swap).filter((x): x is string => !!x)
+        }
+        return { byMode, inherited }
+      }),
       reset: () => set({ byMode: { ...EMPTY }, inherited: { ...EMPTY_INH }, hint: true }),
     }),
     {

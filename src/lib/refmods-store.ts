@@ -29,6 +29,8 @@ export type RefModRecipeView = AssetRecipe
 
 export interface RefModAssetView {
   id: string
+  /** (правка 1309) подпапка в models/refmods, «/» внутри; '' — корень библиотеки */
+  folder: string
   title: string
   kind: AssetKind
   description: string
@@ -142,6 +144,14 @@ interface RefModLibraryState {
     patch: Partial<Pick<RefModAssetView, 'title' | 'kind' | 'description' | 'copies' | 'preview' | 'previewSource' | 'previewCrop'>>,
   ) => Promise<void>
   removeAsset: (id: string) => Promise<void>
+  /**
+   * (правка 1309) Операции над папками и перенос ассета (drag&drop).
+   * Ответ сервера несёт свежий список — стор подставляет его сразу.
+   */
+  folderOp: (
+    action: 'create' | 'rename' | 'delete' | 'move',
+    arg: { name?: string; folder?: string; from?: string; id?: string; withAssets?: boolean },
+  ) => Promise<{ ok: boolean; error?: string; id?: string; folder?: string }>
   pollJobs: () => Promise<void>
 }
 
@@ -270,6 +280,29 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
       set({ error: e instanceof Error ? e.message : String(e) })
     }
     await get().load(true)
+  },
+
+  async folderOp(action, arg) {
+    try {
+      const res = await fetch('/api/refmods', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, ...arg }),
+      })
+      const data = await res.json().catch(() => null)
+      if (!res.ok || !data?.ok) {
+        const msg = data?.error || t('Операция с папкой не удалась')
+        set({ error: msg })
+        return { ok: false, error: msg }
+      }
+      if (Array.isArray(data.assets)) set({ assets: data.assets, error: '' })
+      else void get().load(true)
+      return { ok: true, id: data.id, folder: data.folder }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      set({ error: msg })
+      return { ok: false, error: msg }
+    }
   },
 
   async pollJobs() {

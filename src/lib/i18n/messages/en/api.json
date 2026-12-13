@@ -175,8 +175,15 @@
   "Слишком много референсов: максимум 16 картинок и 8 видео": "Too many references: at most 16 images and 8 videos",
   "Ноды RefMod недоступны в этом ядре ComfyUI — ассеты создать нельзя": "RefMod nodes are unavailable in this ComfyUI core — assets cannot be created",
   "некорректное имя ассета": "Invalid asset name",
-  "Нет этого файла превью в папке входов ComfyUI": "This preview file is not in the ComfyUI input folder",  "Папки ComfyUI не настроены": "ComfyUI folders are not configured",
+  "Нет этого файла превью в папке входов ComfyUI": "This preview file is not in the ComfyUI input folder",
+  "Папки ComfyUI не настроены": "ComfyUI folders are not configured",
   "Нужен путь к картинке": "An image path is required",
   "Править можно только картинки из папки {{p1}}": "Only images from the {{p1}} folder can be edited",
-  "Это не картинка: {{p1}}": "Not an image: {{p1}}"
+  "Это не картинка: {{p1}}": "Not an image: {{p1}}",
+  "Некорректное имя папки": "Invalid folder name",
+  "Папка с таким именем уже есть": "A folder with this name already exists",
+  "Нельзя удалить корень библиотеки": "The library root cannot be deleted",
+  "Папка не найдена": "Folder not found",
+  "Не удалось перенести ассеты из папки": "Could not move the assets out of the folder",
+  "Неизвестное действие с папкой": "Unknown folder action"
 }

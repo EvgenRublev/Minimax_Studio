@@ -50,6 +50,8 @@ export function assetKindToConcept(kind: AssetKind): string {
 export interface RefModAsset {
   /** Имя как его видит ComfyUI: относительный путь в models/refmods без расширения. */
   id: string
+  /** (правка 1309) Подпапка в models/refmods, «/» внутри; '' — корень библиотеки. */
+  folder: string
   /** Показываемое имя. */
   title: string
   kind: AssetKind
@@ -237,6 +239,136 @@ export function removeAssetIndex(id: string): void {
   writeIndex(readIndex().filter((e) => e.id !== id))
 }
 
+/* ── (правка 1309) Папки библиотеки «Ассеты» ──────────────────────────────
+   Ничего нового в формат файлов не вводим: id ассета — это и есть
+   относительный путь в models/refmods, а обход walkRefmodFiles уже ходит по
+   подпапкам. Значит «папка» = подкаталог models/refmods, «перенос» =
+   переезд файла (id меняется), и всё, что обязано пережить переезд, — это
+   запись индекса, recipe.members[].id (редактор матчит состав по id) и
+   выделение в генерации (refmod-selection-store, id в byMode/inherited). */
+
+/** Нормальный относительный путь папки ('' = корень) или null — мусор/выход за каталог. */
+export function normalizeFolderPath(p: unknown): string | null {
+  const raw = String(p ?? '').trim().replace(/\\/g, '/')
+  const segs = raw
+    .split('/')
+    .map((s) => s.replace(/[:*?"<>|]+/g, '_').replace(/\s+/g, ' ').trim().replace(/^[.\s]+|[.\s]+$/g, ''))
+    .filter(Boolean)
+  if (segs.length > 4 || segs.some((s) => s.length > 60)) return null
+  return segs.join('/')
+}
+
+/** Имя одной папки из ввода юзера (сегмент, а не путь). */
+export function sanitizeFolderName(name: string): string {
+  const s = String(name ?? '')
+    .replace(/[\\/:*?"<>|]+/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^[.\s]+|[.\s]+$/g, '')
+    .slice(0, 60)
+  return s
+}
+
+/** Идентичность пути внутри models/refmods (Windows не различает регистр). */
+function samePath(a: string, b: string): boolean {
+  return path.resolve(a).toLowerCase() === path.resolve(b).toLowerCase()
+}
+
+/**
+ * Переносит ассет в другую папку (или в корень, target=''). Возвращает новый
+ * id; запись индекса переезжает вместе с файлом, recipe правится по id.
+ */
+export function moveRefModToFolder(id: string, target: string): { ok: boolean; newId?: string; error?: string } {
+  const abs = refmodPathById(id)
+  if (!abs) return { ok: false, error: 'некорректное имя ассета' }
+  const folder = normalizeFolderPath(target)
+  if (folder === null) return { ok: false, error: 'некорректное имя папки' }
+  if (!fs.existsSync(abs)) return { ok: false, error: 'ассет не найден' }
+  const base = path.basename(abs)
+  const dir = refmodsDir()
+  const destAbs = path.join(dir, folder, base)
+  if (samePath(destAbs, abs)) return { ok: true, newId: id }
+  const newId = folder ? `${folder}/${base.replace(/\.safetensors$/i, '')}` : base.replace(/\.safetensors$/i, '')
+  try {
+    fs.mkdirSync(path.dirname(destAbs), { recursive: true })
+    if (fs.existsSync(destAbs)) return { ok: false, error: 'в этой папке уже есть ассет с таким именем' }
+    fs.renameSync(abs, destAbs)
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+  const entry = getAssetIndexEntry(id)
+  removeAssetIndex(id)
+  if (entry) upsertAssetIndex(newId, { ...entry, id: newId })
+  return { ok: true, newId }
+}
+
+/**
+ * Переименовывает папку со всем её содержимым: каждый ассет переезжает по
+ * тому же правилу, что и одиночный (индекс + members). from/to — относительные
+ * пути в models/refmods ('' нельзя: корень не переименовывается).
+ */
+export function renameRefModFolder(from: string, to: string): { ok: boolean; moved?: number; error?: string } {
+  const src = normalizeFolderPath(from)
+  const dst = normalizeFolderPath(to)
+  if (!src || dst === null) return { ok: false, error: 'некорректное имя папки' }
+  if (src === dst) return { ok: true, moved: 0 }
+  const dir = refmodsDir()
+  const srcAbs = path.join(dir, src)
+  const dstAbs = path.join(dir, dst)
+  if (!fs.existsSync(srcAbs) || !fs.statSync(srcAbs).isDirectory()) return { ok: false, error: 'папка не найдена' }
+  if (fs.existsSync(dstAbs)) return { ok: false, error: 'папка с таким именем уже есть' }
+  // вложенность: «a» в «a/b» переименовать нельзя (rename породит рекурсию)
+  const rel = path.relative(srcAbs, dstAbs)
+  if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return { ok: false, error: 'нельзя вложить папку в саму себя' }
+  try {
+    fs.mkdirSync(path.dirname(dstAbs), { recursive: true })
+    fs.renameSync(srcAbs, dstAbs)
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+  // индекс: все записи со старым префиксом переезжают (файлы уже на месте)
+  const all = readIndex()
+  let moved = 0
+  for (let i = 0; i < all.length; i++) {
+    const e = all[i]
+    if (e.id !== src && !e.id.startsWith(`${src}/`)) continue
+    all[i] = { ...e, id: dst + e.id.slice(src.length) }
+    moved++
+  }
+  writeIndex(all)
+  return { ok: true, moved }
+}
+
+/** Удаляет папку со всем содержимым (ассеты библиотеки + индекс). Пуста ли, жива ли — неважно. */
+export function deleteRefModFolder(folder: string, withAssets: boolean): { ok: boolean; deleted?: number; error?: string } {
+  const src = normalizeFolderPath(folder)
+  if (!src) return { ok: false, error: 'нельзя удалить корень библиотеки' }
+  const dir = refmodsDir()
+  const abs = path.join(dir, src)
+  if (!fs.existsSync(abs) || !fs.statSync(abs).isDirectory()) return { ok: false, error: 'папка не найдена' }
+  const ids = walkRefmodFiles(abs).map((r) => `${src}/${r.replace(/\.safetensors$/i, '')}`)
+  let deleted = 0
+  if (withAssets) {
+    for (const id of ids) {
+      const r = deleteRefMod(id)
+      if (!r.ok) return { ok: false, error: r.error }
+      deleted++
+    }
+  }
+  try {
+    // purgeRefModDir чистит СОДЕРЖИМОЕ пофайлово (папки моделей держит ComfyUI);
+    // саму пустую оболочку снимаем отдельно, иначе от папки останется скорлупа
+    const failed = purgeRefModDir(abs)
+    if (failed.length) return { ok: false, error: `папка занята (ComfyUI?): ${failed[0].file}` }
+    fs.rmSync(abs, { recursive: true, force: true })
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
+  }
+  // осевшие записи индекса (ассеты из «только папку» тоже уходят в никуда)
+  writeIndex(readIndex().filter((e) => e.id !== src && !e.id.startsWith(`${src}/`)))
+  return { ok: true, deleted }
+}
+
 /**
  * Имя файла, пригодное для ComfyUI и для папки моделей: без путей, без
  * Windows-запретов, без пробелов по краям. Тот же алгоритм, что у LoRA.
@@ -268,7 +400,7 @@ export function sanitizeAssetName(name: string): string {
 const REFMOD_SKIP_DIRS = new Set(['graph_presets', '.git', '__pycache__'])
 
 /** Относительный путь к .safetensors внутри models/refmods (или null). */
-function walkRefmodFiles(dir: string, rel = ''): string[] {
+export function walkRefmodFiles(dir: string, rel = ''): string[] {
   const out: string[] = []
   let names: string[]
   try { names = fs.readdirSync(dir) } catch { return out }
@@ -455,6 +587,7 @@ export function listRefMods(): RefModAsset[] {
     const recipeSplit = splitRecipe(entry?.recipe)
     out.push({
       id,
+      folder: path.dirname(relPath).replace(/\\/g, '/') === '.' ? '' : path.dirname(relPath).replace(/\\/g, '/'),
       title: entry?.title || meta.name || path.basename(id),
       kind: (entry?.kind && ASSET_KINDS.includes(entry.kind) ? entry.kind : 'object') as AssetKind,
       description: entry?.description ?? meta.description ?? '',
@@ -489,6 +622,7 @@ export function listRefMods(): RefModAsset[] {
     const buildingRecipeSplit = splitRecipe(entry.recipe)
     out.push({
       id: entry.id,
+      folder: path.dirname(entry.id).replace(/\\/g, '/') === '.' ? '' : path.dirname(entry.id).replace(/\\/g, '/'),
       title: entry.title || path.basename(entry.id),
       kind: (entry.kind && ASSET_KINDS.includes(entry.kind) ? entry.kind : 'object') as AssetKind,
       description: entry.description ?? '',
