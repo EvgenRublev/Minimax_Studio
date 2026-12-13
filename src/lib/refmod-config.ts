@@ -244,8 +244,14 @@ export function removeAssetIndex(id: string): void {
    относительный путь в models/refmods, а обход walkRefmodFiles уже ходит по
    подпапкам. Значит «папка» = подкаталог models/refmods, «перенос» =
    переезд файла (id меняется), и всё, что обязано пережить переезд, — это
-   запись индекса, recipe.members[].id (редактор матчит состав по id) и
-   выделение в генерации (refmod-selection-store, id в byMode/inherited). */
+   запись индекса data/refmods.json и выделение в генерации
+   (refmod-selection-store, id в byMode/inherited). Состав ассета (recipe)
+   хранит ИМЕНА файлов-исходников в ComfyUI input/ — к путям refmods он
+   отношения не имеет и при переезде не правится.
+   Глубину режем до 4 уровней по решению пользователя: загрузчик пака
+   (custom nodes/ComfyUI-MiniMaxH3Mod/common.py, mod_output_path) ограничений
+   по глубине не имеет, настоящий предел — Windows MAX_PATH: база
+   <comfyCore>/models/refmods (~50 символов) + имя файла (≤80 + расширение). */
 
 /** Нормальный относительный путь папки ('' = корень) или null — мусор/выход за каталог. */
 export function normalizeFolderPath(p: unknown): string | null {
