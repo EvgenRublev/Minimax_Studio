@@ -2144,6 +2144,38 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'release: офлайн-тест ускорения видео-референсов выпал из шагов verify')
   }
 
+  /* (правка 1319) Принцип новичка: пользователю нельзя отдавать установку.
+   * Ускорение референсов — первый случай, где функции нужны чужие ноды,
+   * pip-пакет и 2.6 ГБ весов, поэтому оно обязано ставиться одной кнопкой
+   * внутри студии. Проверки держат и сам принцип, и его реализацию. */
+  {
+    expect(/Принцип новичка/.test(read('AGENTS.md')),
+      'AGENTS.md: правило «пользователь не лезет под капот» пропало — следующие правки снова начнут выдавать установку человеку')
+
+    const installer = read('src/lib/comfy/codec-refs-install.ts')
+    expect(/CODEC_REFS_PACK_COMMIT/.test(installer) && /git\/trees\//.test(installer),
+      'codec-refs-install: пакет нод качается не по запиненному коммиту — сборка перестанет быть воспроизводимой')
+    expect(/CODEC_REFS_READER_WHEEL_SHA256/.test(installer) && /--no-deps/.test(installer),
+      'codec-refs-install:pip качает без сверки sha256 или без --no-deps (последнее пересобирает окружение ComfyUI)')
+    expect(/startDownload\(/.test(installer) && /CODEC_REFS_MODEL_ID/.test(installer),
+      'codec-refs-install: веса больше не качает штатный загрузчик студии — у пользователя появится второй путь загрузки')
+    expect(/pythonImportCached\(/.test(installer)
+      && /imageioReady: await pythonImportCached/.test(installer),
+      'codec-refs-install: проверка окружения снова гоняет Python на каждый опрос панели — настройка тормозит интерфейс')
+
+    expect(/accept === true/.test(read('src/app/api/config/codec-refs/install/route.ts')),
+      'api/config/codec-refs/install: установка стороннего кода идёт без явного согласия пользователя')
+
+    const dialog = read('src/components/h3/settings-dialog.tsx')
+    expect(/Поставить всё автоматически/.test(dialog),
+      'Настройки: кнопка автоустановки ускорения пропала — функция снова требует ручных шагов')
+    expect(!/CodecOPSD[^\n]{0,200}(вручную|скопируйте|положите)/.test(dialog)
+      && !/(вручную|скопируйте)[^\n]{0,120}CodecOPSD/.test(dialog),
+      'Настройки: подсказка CodecOPSD снова отправляет пользователя ставить что-то руками')
+    expect(/h3desktop\?\.comfy/.test(dialog),
+      'Настройки: перезапуск ComfyUI после установки нод снова делает пользователь, а не программа')
+  }
+
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
    * комментариях она полезна (provenance), но в строке, которую видит
    * пользователь (тур, подсказка, тост, заголовок ноды, комментарий

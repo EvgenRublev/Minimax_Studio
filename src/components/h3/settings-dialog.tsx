@@ -278,6 +278,16 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     reason?: string
     pack?: string
   } | null>(null)
+  /* (правка 1319) Ход автоустановки и список того, чего не хватает. */
+  const [codecInstall, setCodecInstall] = useState<{
+    running?: boolean
+    step?: string
+    percent?: number
+    errorCode?: string
+    needsRestart?: boolean
+  } | null>(null)
+  const [codecMissing, setCodecMissing] = useState<string[]>([])
+  const [codecRestarting, setCodecRestarting] = useState(false)
   // (правка 386) формат сохранения видео ([video] в config.ini)
   const [videoCodec, setVideoCodec] = useState<'h264' | 'h265' | 'nvenc_h264' | 'nvenc_h265'>('h264')
   const [videoCrf, setVideoCrf] = useState(12)
@@ -405,14 +415,93 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   }, [tt])
 
-  /* (правка 1318) Статус CodecOPSD: спрашиваем сервер (он смотрит /object_info
-     живого ComfyUI и папку LoRA). */
+  /* (правка 1318/1319) Статус CodecOPSD: спрашиваем сервер (он смотрит
+     /object_info живого ComfyUI, папку LoRA и Python бэкенда) и чего не хватает
+     для автоустановки. */
   const refreshCodecStatus = useCallback(async () => {
     try {
       const res = await fetch('/api/config/codec-refs')
       if (res.ok) setCodecStatus(await res.json())
     } catch { /* статус не критичен: галочка остаётся */ }
+    try {
+      const res = await fetch('/api/config/codec-refs/install')
+      if (res.ok) {
+        const d = await res.json()
+        setCodecInstall(d.state ?? null)
+        setCodecMissing(Array.isArray(d.missing_parts) ? d.missing_parts : [])
+      }
+    } catch { /* то же */ }
   }, [])
+
+  /* (правка 1319) Пока установка идёт, показываем прогресс и не даём нажать
+     кнопку второй раз. Опрос короткий — задача может идти минуты (веса 2.6 ГБ). */
+  const pollCodecInstall = useCallback(() => {
+    const tick = async () => {
+      try {
+        const res = await fetch('/api/config/codec-refs/install')
+        if (res.ok) {
+          const d = await res.json()
+          setCodecInstall(d.state ?? null)
+          setCodecMissing(Array.isArray(d.missing_parts) ? d.missing_parts : [])
+          if (d.state?.running) { setTimeout(() => void tick(), 1500); return }
+        }
+      } catch { /* сервер перезапускается — попробуем на следующем тике */ }
+      void refreshCodecStatus()
+    }
+    void tick()
+  }, [refreshCodecStatus])
+
+  /* (правка 1319) Одна кнопка на всё: программа сама скачивает и ставит ноды
+     автора, пакет-читатель кодека и веса. Согласие спрашиваем явно, потому что
+     это сторонний код и изменение окружения бэкенда (принцип новичка: человеку
+     не нужно ничего копировать или запускать самому). */
+  const installCodec = useCallback(async () => {
+    const agree = confirm(tt(
+      "Установить ускорение видео-референсов? Программа сама скачает и поставит: ноды ComfyUI-CodecOPSD (сторонний код автора, лицензия CodecOPSD), пакет-читатель кодека и веса ~2.6 ГБ. Понадобится перезапуск ComfyUI — студия предложит его сама.",
+    ))
+    if (!agree) return
+    try {
+      const res = await fetch('/api/config/codec-refs/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accept: true }),
+      })
+      if (!res.ok) {
+        const d = await res.json().catch(() => ({}))
+        throw new Error(d.error || `HTTP ${res.status}`)
+      }
+      toast.info(tt("Устанавливаю ускорение видео-референсов…"))
+      pollCodecInstall()
+    } catch (err) {
+      toast.error(tt("Не удалось начать установку: {{p1}}", { p1: String(err) }))
+    }
+  }, [tt, pollCodecInstall])
+
+  /* (правка 1319) Новые ноды ComfyUI видит только после перезапуска бэкенда —
+     делаем это из программы (тот же ход, что кнопка в «Консоли»). */
+  const restartComfyForCodec = useCallback(async () => {
+    const api = typeof window !== 'undefined' ? window.h3desktop?.comfy : undefined
+    if (!api?.restart) {
+      toast.error(tt("Перезапуск ComfyUI доступен в установленной версии студии."))
+      return
+    }
+    setCodecRestarting(true)
+    try {
+      const r = await api.restart()
+      if (!r.ok) throw new Error(r.error || 'restart failed')
+      toast.info(tt("ComfyUI перезапущен, проверяю готовность ускорения…"))
+      for (let i = 0; i < 60; i++) {
+        await new Promise((r2) => setTimeout(r2, 2000))
+        const h = await fetch('/api/comfy/health').catch(() => null)
+        if (h?.ok) break
+      }
+    } catch (err) {
+      toast.error(tt("Не удалось перезапустить ComfyUI: {{p1}}", { p1: String(err) }))
+    } finally {
+      setCodecRestarting(false)
+      void refreshCodecStatus()
+    }
+  }, [tt, refreshCodecStatus])
 
   /* (правка 1318) Включение/выключение ускорения видео-референсов. Пишется
      сразу в config.ini — сервер решает на каждую задачу, перезапуск ComfyUI не
@@ -1620,7 +1709,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   когда галочка стоит. */}
               <SettingsRow
                 label={tt("Ускорять видео-референсы (CodecOPSD)")}
-                description={tt("Режимы «Референсы» и «ControlNet»: референсное видео перекодируется кодеком, его лишние (предсказуемые) токены не попадают в модель — до ~3× быстрее при почти том же качестве. Нужны ноды ComfyUI-CodecOPSD (ставятся вручную: их лицензия не позволяет студии раздавать их) и файл codecopsd_minimax_h3_ref2va.safetensors в папке LoRA. Действует только когда у задачи есть видео-референс. Выключено по умолчанию. Важно: их патч блоков DiT обходит наши узлы экономии памяти (LowVRAM/bounded attention), поэтому на картах 8–12 ГБ пик может быть выше расчётного.")}
+                description={tt("Режимы «Референсы» и «ControlNet»: референсное видео перекодируется кодеком, его лишние (предсказуемые) токены не попадают в модель — до ~3× быстрее при почти том же качестве. Нужны сторонние ноды CodecOPSD, читатель кодека и веса ~2.6 ГБ — студия ставит всё сама по кнопке «Поставить всё автоматически». Действует только когда у задачи есть видео-референс. Выключено по умолчанию. Важно: их патч блоков DiT обходит наши узлы экономии памяти (LowVRAM/bounded attention), поэтому на картах 8–12 ГБ пик может быть выше расчётного.")}
                 right={
                   <SettingsToggle
                     checked={codecRefs}
@@ -1629,19 +1718,73 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   />
                 }
               />
-              {codecRefs && codecStatus && (
-                <div className={codecStatus.code === 'on'
-                  ? 'px-3.5 pb-2 text-[11px] text-muted-foreground'
-                  : 'px-3.5 pb-2 text-[11px] text-amber-500'}>
-                  {codecStatus.code === 'on'
-                    ? tt("Готово: ускорение применится к задачам с видео-референсом.")
-                    : codecStatus.code === 'noNodes'
-                      ? tt("Ноды ComfyUI-CodecOPSD не найдены в запущенном ComfyUI: поставьте пакет вручную и перезапустите студию.")
-                      : codecStatus.code === 'noReader'
-                        ? tt("В Python бэкенда нет пакета codecopsd-codec (читатель кодека): установите его python_embeded\\python.exe -m pip install — без него прореживание не работает.")
-                        : codecStatus.code === 'noLora'
-                          ? tt("Не найден файл codecopsd_minimax_h3_ref2va.safetensors — скачайте его во вкладке «Модели».")
-                          : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+              {/* (правка 1318/1319) Что не так с ускорением и одна кнопка на всё:
+                  студия сама качает и ставит ноды автора, читатель кодека и веса. */}
+              {(codecRefs || codecMissing.length > 0) && (
+                <div className="px-3.5 pb-2 flex flex-col gap-2">
+                  {codecRefs && codecStatus && (
+                    <div className={codecStatus.code === 'on'
+                      ? 'text-[11px] text-muted-foreground'
+                      : 'text-[11px] text-amber-500'}>
+                      {codecStatus.code === 'on'
+                        ? tt("Готово: ускорение применится к задачам с видео-референсом.")
+                        : codecStatus.code === 'noNodes'
+                          ? tt("Не хватает нод CodecOPSD — нажмите «Поставить всё автоматически».")
+                          : codecStatus.code === 'noReader'
+                            ? tt("Не хватает читателя кодека — нажмите «Поставить всё автоматически».")
+                            : codecStatus.code === 'noLora'
+                              ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
+                              : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                    </div>
+                  )}
+                  {codecMissing.length > 0 && !codecInstall?.running && (
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => void installCodec()}>
+                        {tt("Поставить всё автоматически")}
+                      </Button>
+                      <span className="text-[11px] text-muted-foreground">
+                        {tt("Нужно: {{p1}}", {
+                          p1: codecMissing.map((s) =>
+                            s === 'pack' ? tt("ноды") : s === 'reader' ? tt("читатель кодека")
+                              : s === 'imageio' ? tt("FFmpeg") : tt("веса ~2.6 ГБ")).join(', '),
+                        })}
+                      </span>
+                    </div>
+                  )}
+                  {codecInstall?.running && (
+                    <div className="text-[11px] text-muted-foreground">
+                      {tt("Устанавливаю: {{p1}} — {{p2}}%", {
+                        p1: codecInstall.step === 'pack' ? tt("ноды автора")
+                          : codecInstall.step === 'reader' ? tt("читатель кодека")
+                            : codecInstall.step === 'imageio' ? tt("FFmpeg")
+                              : codecInstall.step === 'weights' ? tt("веса") : tt("готовлю"),
+                        p2: String(codecInstall.percent ?? 0),
+                      })}
+                    </div>
+                  )}
+                  {codecInstall && !codecInstall.running && codecInstall.errorCode && (
+                    <div className="text-[11px] text-red-400">
+                      {codecInstall.errorCode === 'network'
+                        ? tt("Установка не получилась: нет доступа к сайту автора. Попробуйте позже.")
+                        : codecInstall.errorCode === 'checksum'
+                          ? tt("Установка прервана: скачанный файл не совпал с контрольной суммой. Ничего не изменено.")
+                          : codecInstall.errorCode === 'pip' || codecInstall.errorCode === 'python'
+                            ? tt("Установка прервана: Python бэкенда не принял пакет. Попробуйте снова или проверьте антивирус.")
+                            : codecInstall.errorCode === 'weights'
+                              ? tt("Установка прервана: веса не скачались. Попробуйте снова.")
+                              : tt("Установка прервана. Попробуйте ещё раз.")}
+                    </div>
+                  )}
+                  {codecInstall?.needsRestart && !codecInstall.running && (
+                    <div className="flex items-center gap-2">
+                      <Button size="sm" onClick={() => void restartComfyForCodec()} disabled={codecRestarting}>
+                        {codecRestarting ? tt("Перезапускаю…") : tt("Перезапустить ComfyUI")}
+                      </Button>
+                      <span className="text-[11px] text-muted-foreground">
+                        {tt("Ноды установлены: чтобы ускорение заработало, нужен перезапуск ComfyUI.")}
+                      </span>
+                    </div>
+                  )}
                 </div>
               )}
 

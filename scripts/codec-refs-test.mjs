@@ -214,6 +214,57 @@ try {
   check(false, `построение ControlNet-графа не удалось: ${String(err && err.message).slice(0, 200)}`)
 }
 
+/* ── 5. план автоустановки: что и в каком порядке ставит программа ── */
+{
+  const steps = ref.codecRefsNeededSteps
+  check(JSON.stringify(steps({})) === JSON.stringify(['pack', 'reader', 'imageio', 'weights']),
+    'ничего нет → ставим всё, и в правильном порядке (ноды → читатель → FFmpeg → веса)')
+  check(JSON.stringify(steps({
+    nodesReady: true, readerReady: true, imageioReady: true, loraReady: true,
+  })) === '[]', 'всё на месте → установка ничего не делает')
+  check(JSON.stringify(steps({ nodesReady: true, readerReady: false, imageioReady: true, loraReady: true }))
+    === JSON.stringify(['reader']),
+    'не хватает только читателя → чиним только его (идемпотентность)')
+  check(JSON.stringify(steps({ nodesReady: true, readerReady: true, imageioReady: false, loraReady: false }))
+    === JSON.stringify(['imageio', 'weights']),
+    'не хватает FFmpeg и весов → докачиваем их, ноды не трогаем')
+  check(JSON.stringify(ref.CODEC_REFS_STEP_ORDER) === JSON.stringify(['pack', 'reader', 'imageio', 'weights']),
+    'порядок шагов зафиксирован (UI и установщик идут по нему)')
+}
+
+/* ── 6. пины: установка не должна подтянуть «что дадут» ── */
+{
+  check(/^[0-9a-f]{40}$/.test(ref.CODEC_REFS_PACK_COMMIT),
+    `коммит пакета запинен SHA (${ref.CODEC_REFS_PACK_COMMIT.slice(0, 12)}…)`)
+  check(/^[0-9a-f]{64}$/.test(ref.CODEC_REFS_READER_WHEEL_SHA256),
+    'у колеса читателя кодека есть запиненный sha256 (его сверяет установщик)')
+  check(ref.CODEC_REFS_READER_WHEEL_BYTES > 100_000
+    && /^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/download\//.test(ref.CODEC_REFS_READER_WHEEL_URL),
+    'колесо берётся из релиза автора и имеет ожидаемый размер')
+  check(/imageio-ffmpeg==\d/.test(ref.CODEC_REFS_IMAGEIO_PIN),
+    'версия imageio-ffmpeg зафиксирована (её требует метод прореживания)')
+  const models = loadTs(path.join(ROOT, 'src/lib/models-config.ts')).exports.MODELS || []
+  const entry = models.find((m) => m.id === ref.CODEC_REFS_MODEL_ID)
+  check(!!entry, 'веса ускорения есть в реестре моделей (их качает штатный загрузчик студии)')
+  check(!!entry && entry.optional === true, 'модель помечена опциональной — она не нужна для обычной работы')
+  check(!!entry && /loras\//.test(entry.relPath) && entry.relPath.endsWith(ref.CODEC_REFS_LORA_FILE),
+    'путь модели в реестре совпадает с именем, которое подставляет граф')
+}
+
+/* ── 7. установка не трогает чужое и требует согласия (проверка исходников) ── */
+{
+  const installSrc = fs.readFileSync(path.join(ROOT, 'src/lib/comfy/codec-refs-install.ts'), 'utf-8')
+  check(/--no-deps/.test(installSrc),
+    'pip ставится с --no-deps: окружение ComfyUI (torch, comfy-aimdo) не должно пересобираться')
+  check(/CODEC_REFS_READER_WHEEL_SHA256/.test(installSrc) && /createHash\('sha256'\)/.test(installSrc),
+    'установщик сверяет sha256 колеса, а не просто скачивает его')
+  check(/\.staging/.test(installSrc),
+    'пакет нод пишется в staging-папку и меняется целиком: оборванная сеть не оставляет полупакета')
+  const routeSrc = fs.readFileSync(path.join(ROOT, 'src/app/api/config/codec-refs/install/route.ts'), 'utf-8')
+  check(/accept === true/.test(routeSrc) && /consent_required/.test(routeSrc),
+    'роут установки отказывает без явного согласия пользователя на сторонний код')
+}
+
 console.log(fails === 0
   ? '\n[codec-refs] OK — по умолчанию граф не меняется, ускорение ставится только для видео-референсов.'
   : `\n[codec-refs] ПРОВАЛ: ${fails}`)

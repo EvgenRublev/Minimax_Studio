@@ -46,6 +46,37 @@ export const CODEC_REFS_LORA_FILE = 'codecopsd_minimax_h3_ref2va.safetensors'
  *  (`codecopsd-codec`) различаются — как всегда у pip. */
 export const CODEC_REFS_READER_PACKAGE = 'codecopsd_codec'
 
+/* ─── Пины автоустановки (правка 1319) ───────────────────────────────────────
+   Версии зафиксированы SHA-коммитом и sha256 колеса: установка не должна в
+   один прекрасный день подтянуть другую сборку чужого кода, чем та, на которой
+   мы проверяли граф. Менять пин можно только осознанным коммитом с прогоном
+   теста и живой проверкой. */
+
+/** Репозиторий и коммит пакета нод (2026-12-10). */
+export const CODEC_REFS_PACK_REPO = 'Kiteretsu77/CodecOPSD'
+export const CODEC_REFS_PACK_COMMIT = 'c714689fb1eebf7ebde8302409fc18796b65e312'
+/** Папка с ComfyUI-кодом в репозитории. */
+export const CODEC_REFS_PACK_SUBDIR = 'comfyui'
+
+/** Колесо читателя кодека: релизный ассет GitHub, его sha256 и размер. */
+export const CODEC_REFS_READER_WHEEL_URL =
+  'https://github.com/Kiteretsu77/CodecOPSD/releases/download/v0.1.1/codecopsd_codec-0.1.0-cp310-abi3-win_amd64.whl'
+export const CODEC_REFS_READER_WHEEL_SHA256 =
+  '9f726ed61f1bed208e2574713d680a76ee59605ba8867a0411a47678e9affb33'
+export const CODEC_REFS_READER_WHEEL_BYTES = 900834
+
+/** Вторая pip-зависимость пакета (зафиксирована, она же часть метода). */
+export const CODEC_REFS_IMAGEIO_PIN = 'imageio-ffmpeg==0.7.0'
+/** Имя модуля для проверки импорта. */
+export const CODEC_REFS_IMAGEIO_MODULE = 'imageio_ffmpeg'
+
+/** id опциональной модели в реестре: веса качает штатный загрузчик студии. */
+export const CODEC_REFS_MODEL_ID = 'lora_codecopsd_ref2va'
+
+/** Маркер нашей установки внутри папки пакета: по нему видно, что раскладка
+ *  соответствует пину, и её не нужно переписывать без нужды. */
+export const CODEC_REFS_INSTALL_MARKER = 'minimax_studio_install.json'
+
 /** id узла LoRA в нашем графе: рядом с '46:11' (encode), чтобы читалось связкой. */
 export const CODEC_REFS_LORA_NODE_ID = '46:11cd'
 
@@ -147,6 +178,38 @@ export function decideCodecRefs(f: CodecRefsFacts): CodecRefsVerdict {
   }
   return { use: true, code: 'on', why: 'видео-референсы прорежаются кодеком' }
 }
+
+/** Компонент, который может понадобиться для ускорения. */
+export type CodecRefsStep = 'pack' | 'reader' | 'imageio' | 'weights'
+
+export interface CodecRefsInventory {
+  nodesReady?: boolean
+  readerReady?: boolean
+  /** Нужен ли `imageio-ffmpeg` (его нет в окружении ComfyUI по умолчанию). */
+  imageioReady?: boolean
+  loraReady?: boolean
+}
+
+/**
+ * Что именно и в каком порядке нужно поставить, чтобы ускорение заработало.
+ * Порядок не случайный: без читателя кодека ноды пакета бесполезны, а без
+ * весов нечего вешать на модель. Пустой список = всё уже на месте.
+ *
+ * Это единственная точка, которая решает состав установки; кнопка в Настройках
+ * и тест опираются на неё (правило новичка: пользователь нажимает одну кнопку,
+ * а не собирает зависимости по кусочкам).
+ */
+export function codecRefsNeededSteps(inv: CodecRefsInventory): CodecRefsStep[] {
+  const out: CodecRefsStep[] = []
+  if (inv.nodesReady !== true) out.push('pack')
+  if (inv.readerReady !== true) out.push('reader')
+  if (inv.imageioReady !== true) out.push('imageio')
+  if (inv.loraReady !== true) out.push('weights')
+  return out
+}
+
+/** Порядок шагов отражает зависимость результата от них (см. выше). */
+export const CODEC_REFS_STEP_ORDER: CodecRefsStep[] = ['pack', 'reader', 'imageio', 'weights']
 
 /** Годится ли имя файла под LoRA CodecOPSD (чтобы не показывать её в панели LoRA). */
 export function isCodecRefsLoraName(name: string): boolean {
