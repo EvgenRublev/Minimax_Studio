@@ -2097,6 +2097,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/devicePixelRatio/.test(bItem) && /onScreenPx/.test(bItem)
       && /originalForImage\s*\?\s*boardMediaUrl\(item\.media\)/.test(bItem) && /zoom=\{zoom\}/.test(bItem),
       'board-item: картинка карточки снова берётся без учёта зума/DPR или потерян оригинал при крупных размерах (правка 1292)')
+    /* правка 1308: порог «оригинала» опущен до 480 экранных px, превью ×2 —
+       иначе карточка на рабочем зуме рисуется с JPEG-превью и мылит */
+    expect(/onScreenPx >= 480/.test(bItem) && /onScreenPx \* 2\)/.test(bItem),
+      'board-item: картинка на рабочем зуме снова берётся с превью вместо оригинала — «Доска» мылит (правка 1308)')
     const thumbLib = read('src/lib/thumb.ts')
     expect(/chromaSubsampling: '4:4:4'/.test(thumbLib),
       'thumb: превью картинок вернулось на 4:2:0 — цветные границы снова мылятся (правка 1292)')

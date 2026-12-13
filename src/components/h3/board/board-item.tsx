@@ -647,10 +647,16 @@ function MediaBody({
      миниатюрой, поток целиком у видеоплеера. */
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
   const onScreenPx = item.width * Math.max(0.2, zoom) * dpr
-  const originalForImage = item.type === 'image' && onScreenPx >= 860
+  /* (правка 1308) порог «брать оригинал» опущен 860 → 480 экранных px:
+     карточка картинки на рабочем зуме (~500–900 px) попадала именно под
+     превью, и юзер видел мягкость против галереи/просмотрщика. Доска —
+     рабочий холст, десятки карточек с оригиналами до 2–3 МБ помещаются в
+     память браузера без ущерба; превью остаётся только для мелкты
+     (сильно отдалённые карточки) — там JPEG и не различим. */
+  const originalForImage = item.type === 'image' && onScreenPx >= 480
   const thumb = originalForImage
     ? boardMediaUrl(item.media)
-    : boardMediaUrl(item.media, Math.max(320, Math.min(1920, Math.round(onScreenPx * 1.5))))
+    : boardMediaUrl(item.media, Math.max(320, Math.min(1920, Math.round(onScreenPx * 2))))
 
   /* (правка 1223) Пропорция карточки берётся из постера: серверный ffmpeg-постер
      имеет настоящие размеры видео, и они известны РАНЬШЕ, чем дойдут метаданные
