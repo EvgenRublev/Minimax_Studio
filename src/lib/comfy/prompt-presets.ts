@@ -31,6 +31,9 @@ export interface PromptPreset {
 /** Значение «ничего не добавлять» — общее для всех категорий. */
 export const PRESET_NONE = 'none'
 
+/** Подпись своего пресета в логах — у пользователя своей на сервере нет. */
+export const CUSTOM_PRESET_LABEL = 'Свой пресет'
+
 /**
  * Стиль. Первый токен каждого фрагмента совмещён с официальным стилевым
  * токеном H3 (Cinematic / live-action / 2D-animated / 3D CG / claymation /
@@ -438,9 +441,15 @@ export const PROMPT_PRESETS: Record<PresetCategory, PromptPreset[]> = {
  * (ракурс → движение → стиль → грейд → плёнка). 'none', пустые и неизвестные
  * id пропускаются молча — старый персист или чужой клиент не должны ронять
  * генерацию.
+ *
+ * (правка 1332) СВОИ пресеты пользователя в серверном справочнике не живут:
+ * id лежат в localStorage вкладки, а их фрагменты приходят рядом картой
+ * `custom` (id → текст). Выбранный id ищется сначала в PROMPT_PRESETS, затем
+ * в `custom`; и там и там ничего — молчаливый пропуск.
  */
 export function resolvePresetFragments(
   sel: Partial<Record<PresetCategory, string>> | undefined,
+  custom?: Record<string, string>,
 ): Array<{ category: PresetCategory; id: string; label: string; fragment: string }> {
   if (!sel) return []
   const out: Array<{ category: PresetCategory; id: string; label: string; fragment: string }> = []
@@ -448,7 +457,16 @@ export function resolvePresetFragments(
     const id = sel[cat]
     if (!id || id === PRESET_NONE) continue
     const preset = PROMPT_PRESETS[cat].find((p) => p.id === id)
-    if (preset) out.push({ category: cat, ...preset })
+    if (preset) {
+      out.push({ category: cat, id, label: preset.label, fragment: preset.fragment })
+      continue
+    }
+    // (правка 1332) свой пресет: id живёт в localStorage вкладки, фрагмент
+    // приходит картой — серверного справочника о нём не знает
+    const frag = custom?.[id]
+    if (typeof frag === 'string' && frag.trim()) {
+      out.push({ category: cat, id, label: CUSTOM_PRESET_LABEL, fragment: frag.trim() })
+    }
   }
   return out
 }

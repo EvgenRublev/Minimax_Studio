@@ -1337,6 +1337,8 @@ export function useVideoGen() {
           // (правки 1273/1274) пресеты-добавки (картинки и видео): id уходят
           // как есть, справочник знает только сервер — один источник правды.
           ...(params.promptPresets ? { promptPresets: params.promptPresets } : {}),
+          // (правка 1332) свои пресеты: id → фрагмент (справочник клиентский)
+          ...(params.promptPresetsCustom ? { promptPresetsCustom: params.promptPresetsCustom } : {}),
           pipeline: genMode === 'extend' ? 'full' : (params.pipeline || 'full'), // draft | full
           // (правка 1181) В «Изображениях» качество прохода — такой же выбор
           // пользователя, как в «Генерации»: «Полное» идёт на firstSamplerSteps +

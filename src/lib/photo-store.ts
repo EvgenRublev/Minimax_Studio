@@ -200,7 +200,9 @@ export const usePhotoStore = create<PhotoState>()(
       // (осмотренный персист, ручная правка localStorage) ставим PRESET_NONE,
       // и в промпт не уходит ничего неизвестного.
       setPreset: (cat, id) => set(() => {
-        const known = PROMPT_PRESETS[cat]?.some((p) => p.id === id)
+        // (правка 1332) свои пресеты пользователя живут в отдельном сторе
+        // (id вида 'custom-…') — они тоже «известные», не гасим в PRESET_NONE
+        const known = id.startsWith('custom-') || PROMPT_PRESETS[cat]?.some((p) => p.id === id)
         const key = ({ style: 'presetStyle', grade: 'presetGrade', film: 'presetFilm', camera: 'presetCamera' } as const)[cat]
         return { [key]: known ? id : PRESET_NONE } as Partial<PhotoState>
       }),
@@ -262,7 +264,9 @@ export const usePhotoStore = create<PhotoState>()(
         // (или 'none'); всё прочее — мусорное поле localStorage — гасим в
         // PRESET_NONE, чтобы в промпт не уехал неизвестный фрагмент.
         const preset = (cat: PresetCategory, v: unknown) =>
-          typeof v === 'string' && (v === PRESET_NONE || PROMPT_PRESETS[cat].some((p) => p.id === v))
+          // (правка 1332) свои пресеты ('custom-…') — валидное значение наравне
+          // со встроенными id; мусорное поле localStorage гасится как прежде
+          typeof v === 'string' && (v === PRESET_NONE || v.startsWith('custom-') || PROMPT_PRESETS[cat].some((p) => p.id === v))
             ? v
             : PRESET_NONE
         return {

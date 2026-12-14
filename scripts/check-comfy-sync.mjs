@@ -280,6 +280,9 @@ expect(/--disable-fast-disk/.test(bat) && /compareVersions\(v,'0\.34\.0'\)/.test
     'comfy-launch-args: ядро 0.33.0 не получает --disable-fast-disk (argparse упал бы на нём)')
   expect(has(f44, '--disable-fast-disk') && !f44.skipped.length,
     'comfy-launch-args: ядро 0.44.0 получает весь набор флагов')
+  // (правка 1337) Потолок загрузки: оба поддерживаемых ядра получают 1 ГиБ
+  expect(has(f33, '--max-upload-size') && has(f44, '--max-upload-size'),
+    'comfy-launch-args: ядра 0.33/0.44 получают --max-upload-size (потолок 10/100 МиБ → 1 ГиБ)')
   for (const [ver, r] of [['0.33.0', f33], ['0.44.0', f44]]) {
     for (const f of ['--windows-standalone-build', '--use-ck-attention', '--disable-auto-launch',
       '--reserve-vram', '--disable-async-offload', '--vram-headroom']) {
@@ -289,12 +292,38 @@ expect(/--disable-fast-disk/.test(bat) && /compareVersions\(v,'0\.34\.0'\)/.test
   const fUnknown = comfyFlags(v, '')
   expect(has(fUnknown, '--disable-fast-disk'),
     'comfy-launch-args: неизвестная версия ядра ничего не обрезает (прежнее поведение)')
+  expect(!has(fUnknown, '--max-upload-size') && fUnknown.skipped.includes('--max-upload-size'),
+    'comfy-launch-args: неизвестное/старое ядро --max-upload-size не получает (argparse упал бы)')
   const off = comfyFlags({ ...v, vramHeadroom: '0', nvmlPressure: '0', pinnedMemory: '0', dynamicVram: '0', fastDisk: '1' }, '0.44.0')
   expect(!has(off, '--vram-headroom') && has(off, '--disable-nvml-pressure') &&
     has(off, '--disable-pinned-memory') && has(off, '--disable-dynamic-vram') && has(off, '--fast-disk'),
     'comfy-launch-args: ключи config.ini переводятся во флаги правильно')
   expect(comfyCoreVersion(join(ROOT, 'ComfyUI')) === readComfyVersion(join(ROOT, 'ComfyUI')),
     'comfy-launch-args: версию ядра читает тот же модуль, что выбирает наборы патчей')
+}
+// (правка 1337) Потолок загрузки ComfyUI (413 «Maximum request body size…»):
+// роут не стейджит 413 в ловушку, клиент жмёт картинки, start.bat знает про флаг
+{
+  const upRoute = read('src/app/api/comfy/upload/route.ts')
+  const genRoute = read('src/app/api/comfy/generate/route.ts')
+  const genView = read('src/components/h3/generate-view.tsx')
+  const upLib = read('src/lib/upload.ts')
+  // (в исходнике роутов регэксп написан как \\(413\\) — ищем литералом)
+  expect(upRoute.includes('\\(413\\)') && /status: 413/.test(upRoute),
+    'upload route: 413 отдаётся честно (стейдж — ловушка, файл отобьётся при генерации)')
+  expect(/compressImageFile/.test(upLib) && /res\.status === 413/.test(upLib),
+    'upload.ts: 413 на картинке = авто-упаковка и повтор загрузки')
+  expect(genRoute.includes('\\(413\\)'),
+    'generate route: 413 превращается в человеческий текст')
+  expect(/compressed/.test(genView),
+    'generate-view: говорит, что картинка ужата автоматически')
+  expect(/MAXUPLOAD_FLAG/.test(bat) && /compareVersions\(v,'0\.33\.0'\)/.test(bat),
+    'start.bat: --max-upload-size только для известного ядра 0.33+')
+  const views1337 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+  for (const k of ['Файл слишком большой для ComfyUI',
+    'Картинка сжата автоматически, чтобы влезть в лимит загрузки']) {
+    expect(k in views1337, `views.json: нет строки правки 1337: ${k}`)
+  }
 }
 // (правка 1080) смена поколения ядра из интерфейса: renderer → preload → main,
 // а саму работу делает установщик (он умеет переносить данные и откатываться)
@@ -592,9 +621,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'presets: в сторе дефолт «не применять», поля в персисте и migrate распознаются')
     expect(/params\.promptPresets/.test(hook),
       'presets: хук передаёт promptPresets в тело запроса')
-    expect(/resolvePresetFragments\(body\.promptPresets\)/.test(route)
-      && route.indexOf('resolvePresetFragments(body.promptPresets)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
-      'presets: сервер доклеивает фрагменты до суффикса «стоп-кадра»')
+    expect(/resolvePresetFragments\(body\.promptPresets, body\.promptPresetsCustom\)/.test(route)
+      && route.indexOf('resolvePresetFragments(body.promptPresets, body.promptPresetsCustom)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
+      'presets: сервер доклеивает фрагменты (встроенные и свои) до суффикса «стоп-кадра»')
     expect(/some\(\(v\) => v !== PRESET_NONE\)/.test(photoView),
       'presets: promptPresets уходит ТОЛЬКО когда что-то выбрано (пустой выбор = прежнее тело)')
     const [pp] = await loadTs('src/lib/comfy/prompt-presets.ts')
@@ -632,6 +661,130 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const missing = cats.flatMap((c) => pp.PROMPT_PRESETS[c].map((p) => p.label)).filter((l) => !(l in views))
     expect(missing.length === 0,
       `presets: в en/views.json нет ${missing.length} подписей: ${missing.slice(0, 5).join('; ')}`)
+    // (правка 1331) мини-превью: у каждого встроенного пресета — валидная палитра,
+    // у своих — детерминированная (одно название — одна палитра навсегда)
+    const [pt, pc] = await loadTs('src/lib/comfy/preset-thumbs.ts', 'src/lib/comfy/preset-custom.ts')
+    let thumbMissing = 0
+    let thumbBad = 0
+    for (const cat of cats) {
+      for (const p of pp.PROMPT_PRESETS[cat]) {
+        const spec = pt.thumbFor(cat, p.id)
+        if (!spec) thumbMissing++
+        else if (!(spec.palette.length >= 2 && spec.palette.every((c) => pt.HEX_RE.test(c)))) thumbBad++
+      }
+    }
+    expect(thumbMissing === 0 && thumbBad === 0,
+      `presets: у каждого встроенного пресета валидная палитра превью (нет: ${thumbMissing}, битых: ${thumbBad})`)
+    expect(pt.PRESET_NONE_THUMB.palette.every((c) => pt.HEX_RE.test(c)) && pt.categoryDefaultThumb('style').palette.length >= 2,
+      'presets: превью «Не применять» и фолбэк категории валидны')
+    expect(pt.customThumb('Тёплый рассвет').palette.join() === pt.customThumb('Тёплый рассвет').palette.join(),
+      'presets: превью своих пресетов детерминировано — одно название, одна палитра')
+    // (правка 1332) свои пресеты: разбор сервером по карте, нормализация, карта отправки
+    expect(pp.resolvePresetFragments({ style: 'custom-1' }, { 'custom-1': 'Warm light, brushed look' }).length === 1
+      && pp.resolvePresetFragments({ style: 'custom-1' }).length === 0
+      && pp.resolvePresetFragments({ style: 'custom-1' }, { 'custom-2': 'Other' }).length === 0,
+      'presets: свой пресет доклеивается по карте; без карты и по чужому id — молча пропускается')
+    expect(pc.normalizeCustom('  Мой   пресет ', ' Warm light ').label === 'Мой пресет'
+      && pc.normalizeCustom('Мой пресет', 'ab') === null
+      && pc.normalizeCustom('', 'Warm light') === null
+      && pc.normalizeCustom('Мой пресет', 'x'.repeat(401)) === null,
+      'presets: нормализация редактора — пробелы схлопываются, границы режутся')
+    const fragMap = pc.customFragmentMap(
+      [{ id: 'custom-1', fragment: 'Warm light' }, { id: 'custom-2', fragment: 'Second' }],
+      { style: 'custom-1', grade: 'tealorange', film: pp.PRESET_NONE },
+    )
+    expect(fragMap['custom-1'] === 'Warm light' && !('custom-2' in fragMap) && !('tealorange' in fragMap),
+      'presets: карта своих фрагментов содержит только выбранные свои id')
+    expect(/params\.promptPresetsCustom/.test(hook)
+      && /promptPresetsCustom\?: Record<string, string>/.test(read('src/lib/comfy/video-config.ts')),
+      'presets: хук и тип запроса передают promptPresetsCustom (id → фрагмент)')
+    expect(/id\.startsWith\('custom-'\)/.test(pStore) && /v\.startsWith\('custom-'\)/.test(pStore)
+      && /v\.startsWith\('custom-'\)/.test(gStore),
+      'presets: сторы обеих вкладок принимают свои id и не гасят их в «не применять»')
+    expect(/PresetPicker/.test(genView) && /PresetEditor/.test(genView) && /customFragmentMap/.test(genView)
+      && /PresetPicker/.test(photoView) && /PresetEditor/.test(photoView) && /customFragmentMap/.test(photoView),
+      'presets: обе вкладки рисуют грид карточек-превью и шлют свои фрагменты')
+    expect(/Сбросить все пресеты/.test(genView) && /Сбросить все пресеты/.test(photoView),
+      'presets: в обеих вкладках есть кнопка сброса выбора пресетов')
+    expect(/useState<Record<string, boolean>>/.test(read('src/components/h3/preset-picker.tsx'))
+      && /toggle\(cat\)/.test(read('src/components/h3/preset-picker.tsx'))
+      && /!isCollapsed && mode === 'grid' && \(/.test(read('src/components/h3/preset-picker.tsx')),
+      'presets: каждая категория пресетов сворачивается отдельно (правка 1333)')
+    // (правка 1334) второй вид отображения: список-аккордеон с превью
+    expect(/h3-preset-view/.test(read('src/lib/comfy/preset-view-store.ts'))
+      && /usePresetView/.test(read('src/components/h3/preset-picker.tsx')),
+      'presets: вид отображения (плитка/список) хранится в сторе и читается гридом')
+    expect(/PresetRow/.test(read('src/components/h3/preset-picker.tsx'))
+      && /mode === 'list'/.test(read('src/components/h3/preset-picker.tsx')),
+      'presets: второй вид — список-аккордеон: строки пресетов с превью')
+    const needUi = ['Сбросить', 'Сбросить все пресеты', 'Свой пресет', 'Редактор пресета', 'Категория',
+      'Взять за основу', 'Название пресета', 'Фрагмент промпта (английский)', 'Мои пресеты',
+      'Обновить пресет', 'Сохранить пресет', 'Пресет добавлен', 'Пресет обновлён',
+      'Название 2–60 символов, фрагмент 3–400 символов',
+      'Свой пресет хранится в программе — переживает перезапуск',
+      'Плитка', 'Список']
+    const missingUi = needUi.filter((k) => !(k in views))
+    expect(missingUi.length === 0,
+      `presets: в en/views.json нет строк нового интерфейса: ${missingUi.slice(0, 6).join('; ')}`)
+
+    // ── правка 1335: фоторедактор — подвкладка «Изображения → Редактор» ──
+    const sidebarSrc = read('src/components/h3/sidebar.tsx')
+    expect(/PhotoSubType = 'generate' \| 'refine' \| 'editor'/.test(sidebarSrc)
+      && /id: 'editor' as PhotoSubType/.test(sidebarSrc),
+      'editor: подвкладка «Редактор» есть в типе и списке подвкладок «Изображений»')
+    const pageSrc = read('src/app/page.tsx')
+    expect(/import \{ PhotoEditorView \}/.test(pageSrc)
+      && /editor: PhotoEditorView/.test(pageSrc),
+      'editor: PHOTO_SUB_CONTENT ведёт подвкладку на PhotoEditorView')
+    const editorSrc = read('src/components/h3/photo-editor.tsx')
+    // Ядро архитектуры перенесено как есть: пиксели вне React-state.
+    expect(/layerCanvasesRef = useRef<Map<string, LayerCanvas>>/.test(editorSrc)
+      && /useReducer\(\(x: number\) => x \+ 1, 0\)/.test(editorSrc)
+      && /compositeLayers\(/.test(editorSrc),
+      'editor: пиксели слоёв в ref-карте, пересчёт через тик, композит — как в демо')
+    expect(/\/api\/comfy\/save-to-gallery/.test(editorSrc)
+      && /useGalleryRefresh\.getState\(\)\.bump\(\)/.test(editorSrc),
+      'editor: «В галерею» шлёт PNG на роут и дёргает сигнал обновления галерей')
+    const saveGallerySrc = read('src/app/api/comfy/save-to-gallery/route.ts')
+    expect(/getAppConfig\(\)\.outputDir/.test(saveGallerySrc)
+      && /png\|jpeg\|jpg\|webp\|bmp/.test(saveGallerySrc)
+      && /base64/.test(saveGallerySrc),
+      'editor: роут save-to-gallery пишет в output от comfyCore и принимает data-URL картинки')
+    // Живучесть: проект в localStorage — переживает подвкладки и перезапуск.
+    expect(/loadProject\(\)/.test(editorSrc)
+      && /saveProject\(project\)/.test(editorSrc)
+      && /clearProject\(\)/.test(editorSrc)
+      && /h3-photo-editor-v1/.test(read('src/lib/comfy/photo-editor-project.ts')),
+      'editor: проект живёт в localStorage (h3-photo-editor-v1) — переживает подвкладки и перезапуск')
+    expect(/historyDepthFor\(canvasW \* canvasH \* 4\)/.test(editorSrc),
+      'editor: глубина undo/redo — по бюджету памяти, а не 30 снапшотов на весь холст')
+    expect(/rect\.width \/ canvasSizeRef\.current\.w/.test(editorSrc),
+      'editor: докрутка зума к курсору берёт масштаб из измеренного rect (правка 1200)')
+    const needEditor = ['Редактор', 'Графический редактор', 'В галерею', 'Сохранение…',
+      'Кисть', 'Ластик', 'Пипетка', 'Нормальный', 'Яркость', 'Слои', 'Режим наложения',
+      'Новый холст', 'Активный слой скрыт — сделайте его видимым', 'Фон']
+    const missingEditor = needEditor.filter((k) => !(k in views))
+    expect(missingEditor.length === 0,
+      `editor: в en/views.json нет строк редактора: ${missingEditor.slice(0, 6).join('; ')}`)
+
+    // ── правка 1336: персист по id, пан без переполнения, импорт из галереи ──
+    expect(/layerCanvasesRef\.current\.set\(meta\.id,/.test(editorSrc)
+      && /restoreLayerCanvas\(l\.png\)/.test(editorSrc),
+      'editor: восстановленный canvas ключуется по id мета-данных — композит и инструменты его видят')
+    expect(/setPointerCapture\(e\.pointerId\)\s*\n\s*\} catch/.test(editorSrc),
+      'editor: pointer capture не фатальна — штрих живёт и без захвата')
+    expect(/panOffsetRef/.test(editorSrc)
+      && /useScroll:\s*container\.scrollWidth > container\.clientWidth/.test(editorSrc),
+      'editor: пан средней кнопкой работает и при скролле, и когда холст влезает в окно')
+    expect(/onAuxClick/.test(editorSrc)
+      && /api\/comfy\/files\?type=image/.test(editorSrc)
+      && /addImageAsLayer/.test(editorSrc),
+      'editor: импорт из галереи через /api/comfy/files; один путь слоя для файла и галереи')
+    const needEditor2 = ['Выбери картинку из галереи', 'В галереи пока нет картинок',
+      'Средняя кнопка — перемещение, колесо — масштаб', 'Загрузка…']
+    const missingEditor2 = needEditor2.filter((k) => !(k in views))
+    expect(missingEditor2.length === 0,
+      `editor: в en/views.json нет строк правки 1336: ${missingEditor2.slice(0, 4).join('; ')}`)
   }
   /* ── правки 1257/1258: картинка живёт там же, где видео ──
      Раньше фото-тракт писал PNG только в служебную output/photos, а вкладка
@@ -2051,6 +2204,73 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/board-media-size-test\.mjs/.test(read('scripts/release.mjs')),
       'release: офлайн-тест выбора размера карточки выпал из шагов verify')
   }
+  /* (правка 1327) Фиксированный стартовый размер карточки «Доски» при импорте.
+   * Жалоба: карточки заводились разного размера в зависимости от текущего
+   * масштаба доски — мировая ширина делилась на зум (`base / zoom`). Арифметику
+   * держим в импорт-фри модуле и исполняем офлайн-тестом: глазами её правили
+   * уже дважды и снова сломали. */
+  {
+    const start = read('src/lib/board-start-size.ts')
+    expect(/export function boardStartWidth\(containerW: number\)/.test(start)
+      && /export function boardStartSize/.test(start)
+      && /START_SHARE = 0\.42/.test(start)
+      && /START_MIN_W = 320/.test(start) && /START_MAX_W = 1100/.test(start)
+      && /START_FALLBACK_W = 600/.test(start),
+      'board-start-size: модуль фиксированного стартового размера пропал — карточки снова зависят от зума')
+    /* Свой strip-хелпер: общий живёт ниже, в board-секции, и здесь не в скоупе. */
+    const codeOf1327 = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^'":])\/\/[^\n]*/g, '$1')
+    expect(!/zoom/.test(codeOf1327(start)),
+      'board-start-size: в код модуля вернулся зум — регрессия «размер от масштаба» вернулась')
+    const send1327 = read('src/lib/board-send.ts')
+    /* В позиции карточки зум используется НАМЕРЕННО (центр текущего вида) —
+       проверяем именно старую формулу размера, а не зум целиком. */
+    expect(/boardStartSize\(\{ containerW: st\.container\.w, ratio \}\)/.test(send1327)
+      && !/base \/ zoom/.test(codeOf1327(send1327))
+      && !/START_SHARE/.test(codeOf1327(send1327)),
+      'board-send: размер карточки считается модулем, старая формула «base / zoom» ушла')
+    expect(/board-start-size-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест фиксированного размера карточки выпал из шагов verify')
+  }
+  /* (правка 1329) Чип «Только избранные» на видеовкладке «Генерации»: грид
+   * рисует его только когда родитель передаёт onToggleOnlyLiked (правка 793),
+   * а список режет и считает родитель — грид по liked сам не фильтрует. */
+  {
+    const gv = read('src/components/h3/generate-view.tsx')
+    expect(/const \[onlyLiked, setOnlyLiked\] = useState\(false\)/.test(gv)
+      && /onToggleOnlyLiked=\{toggleOnlyLiked\}/.test(gv)
+      && /likedCount=\{likedCount\}/.test(gv)
+      && /files=\{visibleFiles\}/.test(gv),
+      'generate-view: чип «Только избранные» не подключён (или грид получает неотфильтрованный список)')
+    expect(/filterBySelectedFolder\(galleryFiles, outputFolder\)/.test(gv),
+      'generate-view: счётчик чипа считается не по тому срезу, что показывает грид (папка + подпапки)')
+    expect(/if \(onlyLiked && likedCount === 0\) setOnlyLiked\(false\)/.test(gv),
+      'generate-view: когда избранное кончилось, фильтр не гасится сам — грид покажет пустоту без тулбара')
+  }
+  /* (правка 1330) «Удалить всё кроме избранного»: набор хранения = звёздочка
+   * + работы под карточками «Доски»; удаление = файл + сайдкар + .latent +
+   * кэш превью. Решение живёт в импорт-фри модуле, исполняет офлайн-тест. */
+  {
+    const prune = read('src/lib/gallery-prune.ts')
+    expect(/export function planPrune/.test(prune)
+      && /export function mediaKey/.test(prune)
+      && /if \(e\.liked \|\| e\.onBoard\) keepKeys\.push\(e\.key\)/.test(prune),
+      'gallery-prune: модуль набора хранения пропал — удаления снова станут «на глаз»')
+    const route = read('src/app/api/comfy/delete-keep-liked/route.ts')
+    expect(/planPrune\(entries\)/.test(route)
+      && /deleteThumbsFor\(/.test(route)
+      && /ent\.name === 'latents'/.test(route)
+      && /\.meta\.json/.test(route)
+      && /latent_file/.test(route),
+      'delete-keep-liked: роут не использует модуль либо не убирает сайдкар/латент/кэш вместе с файлом')
+    const sd = read('src/components/h3/settings-dialog.tsx')
+    expect(/setConfirmAction\('keepLiked'\)/.test(sd)
+      && /action === 'keepLiked'/.test(sd)
+      && /useBoardStore\.getState\(\)\.items/.test(sd)
+      && /useGalleryRefresh\.getState\(\)\.bump\(\)/.test(sd),
+      'settings: строка «Удалить всё кроме избранного» не подключена (подтверждение, исполнение, список доски, перечитывание галереи)')
+    expect(/gallery-prune-test\.mjs/.test(read('scripts/release.mjs')),
+      'release: офлайн-тест набора хранения выпал из шагов verify')
+  }
 
   /* (правка 1317) LoRA в подпапке. Жалоба: «ошибка загрузки лоры в настройках,
    * если она лежит в подпапке — приложение её видит, но не подключает».
@@ -3207,10 +3427,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/board-item-bar__grip/.test(itemSrc) && /className="board-item-bar"(?!\s+data-nogesture)/.test(itemSrc),
       'board-item: у бара есть ручка перемещения, а сам бар не помечен data-nogesture целиком')
 
-    // (правка 1239) расчёт переехал в общий board-send.ts — проверяем там
-    expect(/st\.container\.w \* START_SHARE/.test(read('src/lib/board-send.ts'))
+    // (правка 1239) расчёт переехал в общий board-send.ts — проверяем там.
+    // (правка 1327) стартовый РАЗМЕР вынесен в модуль board-start-size.ts и
+    // больше НЕ делится на зум: ширина фиксирована, пропорция — из настоящих пикселей
+    expect(/boardStartSize\(\{ containerW: st\.container\.w, ratio \}\)/.test(read('src/lib/board-send.ts'))
       && /ratio = ph\.height \/ ph\.width/.test(read('src/lib/board-send.ts')),
-      'board: размер карточки считается от текущего вида и настоящих пикселей картинки, а не константой')
+      'board: размер карточки фиксирован (модуль board-start-size), пропорция — из настоящих пикселей картинки')
 
     expect(/closest\('\.board-item'\)\) return/.test(canvasSrc),
       'board-canvas: событие от элемента доски не считается жестом канваса')
@@ -3756,9 +3978,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     {
       const send = read('src/lib/board-send.ts')
       expect(/export function addMediaToBoard/.test(send)
-        && /START_SHARE/.test(send) && /cascade/.test(send)
+        && /boardStartSize/.test(send) && /cascade/.test(send)
         && /h3:goto-board/.test(send),
-        'board-send: общая отправка на доску (размер от вида, каскад, тост с переходом)')
+        'board-send: общая отправка на доску (фиксированный размер, каскад, тост с переходом)')
       const boardViewSrc = read('src/components/h3/board-view.tsx')
       expect(/addMediaToBoard\(media, at, \{ silent: true \}\)/.test(boardViewSrc)
         && !/START_MIN_W = /.test(boardViewSrc),

@@ -765,7 +765,7 @@ export const useGenStore = create<GenStoreState>()(
           }
           for (const [k, cat] of Object.entries(presetKeyCat)) {
             const v = result.video[k]
-            const ok = v === PRESET_NONE || (typeof v === 'string' && PROMPT_PRESETS[cat].some((p) => p.id === v))
+            const ok = v === PRESET_NONE || (typeof v === 'string' && (v.startsWith('custom-') || PROMPT_PRESETS[cat].some((p) => p.id === v)))
             if (!ok) result.video[k] = PRESET_NONE
           }
           if (!Array.isArray(result.video.refs)) {

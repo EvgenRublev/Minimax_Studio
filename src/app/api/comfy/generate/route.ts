@@ -103,6 +103,12 @@ export async function POST(req: NextRequest) {
        * доклеиваются к промпту напрямую, минуя ассистента.
        */
       promptPresets?: Partial<Record<'style' | 'grade' | 'film' | 'camera' | 'motion', string>>
+      /**
+       * (правка 1332) Свои пресеты пользователя: id → их английский фрагмент.
+       * Справочник сервера о них не знает — id живут в localStorage вкладки,
+       * фрагменты едут рядом. Применяются только если id выбран в promptPresets.
+       */
+      promptPresetsCustom?: Record<string, string>
     }) | null
 
     if (!body) {
@@ -591,7 +597,7 @@ export async function POST(req: NextRequest) {
     // промпта). Неизвестные id и 'none' пропускаются молча. В extend пресетов
     // нет: там промпты у каждого клипа свои.
     if (body.promptPresets && body.mode !== 'extend') {
-      const frags = resolvePresetFragments(body.promptPresets)
+      const frags = resolvePresetFragments(body.promptPresets, body.promptPresetsCustom)
       if (frags.length > 0) {
         body.prompt = `${body.prompt.trimEnd()}\n\n${frags.map((f) => f.fragment).join('\n')}`
         console.log(`[presets] добавлено фрагментов: ${frags.length} (${frags.map((f) => `${f.category}:${f.id}`).join(', ')})`)
@@ -883,6 +889,11 @@ export async function POST(req: NextRequest) {
     })
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
-    return NextResponse.json({ error: msg }, { status: 500 })
+    // (правка 1337) 413 от ComfyUI (потолок загрузки, старые ядра — 10 МиБ):
+    // человеческий текст вместо строки aiohttp.
+    return NextResponse.json(
+      { error: /\(413\)/.test(msg) ? st("Файл слишком большой для ComfyUI") : msg },
+      { status: 500 },
+    )
   }
 }

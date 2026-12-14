@@ -155,5 +155,9 @@
   "По бюджету задачи: влезает — не дробим, чуть не влезает — только FFN и головы, иначе поблочный attention": "By the job budget: fits — no splitting; barely misses — only FFN and heads; otherwise block attention",
   "Резерв 2 ГБ + headroom 1 ГБ, дробление = Авто (по бюджету задачи), FFN 4 чанка, авто-окна": "Reserve 2 GB + headroom 1 GB, splitting = Auto (by job budget), 4 FFN chunks, auto windows",
   "Резерв 2 ГБ + headroom 1 ГБ, авто-размеры attention, FFN 2 чанка": "Reserve 2 GB + headroom 1 GB, auto attention sizes, 2 FFN chunks",
-  "Резерв 4 ГБ + headroom 1 ГБ, без мелкого дробления, FFN 2 чанка": "Reserve 4 GB + headroom 1 GB, no fine splitting, 2 FFN chunks"
+  "Резерв 4 ГБ + headroom 1 ГБ, без мелкого дробления, FFN 2 чанка": "Reserve 4 GB + headroom 1 GB, no fine splitting, 2 FFN chunks",
+  "Удалить всё кроме избранного?": "Delete everything except favorites?",
+  "Удалить всё кроме избранного": "Delete everything except favorites",
+  "Удалит все работы из папки output, кроме отмеченных звёздочкой и тех, на что лежат карточки «Доски». Папки и загрузки (input) остаются, чаты и промпты не трогаются.": "Deletes all works from the output folder except the starred ones and those that «Board» cards point at. Folders and uploads (input) stay; chats and prompts are untouched.",
+  "Удалено работ: {{p1}}. Сохранено: {{p2}}.": "Works deleted: {{p1}}. Kept: {{p2}}."
 }

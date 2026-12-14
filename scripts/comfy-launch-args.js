@@ -25,6 +25,10 @@ const FLAG_MIN_VERSION = [
   { flag: '--use-ck-attention', min: '0.33.0' },
   { flag: '--fast-disk', min: '0.33.0' },
   { flag: '--disable-fast-disk', min: '0.34.0' },
+  // (правка 1337) Потолок загрузки ComfyUI. knownOnly: старое ядро (до 0.33)
+  // флага не знает, а argparse падает на неизвестном аргументе — неизвестной
+  // версии флаг не передаём, в отличие от остальных («как раньше»).
+  { flag: '--max-upload-size', min: '0.33.0', knownOnly: true },
 ]
 
 /** Версия ядра в каталоге ('0.33.0'); '' — не прочиталась. */
@@ -36,10 +40,12 @@ function comfyCoreVersion(coreDir) {
   }
 }
 
-/** Понимает ли ядро этой версии флаг. Неизвестная версия — понимает (как раньше). */
+/** Понимает ли ядро этой версии флаг. Неизвестная версия — понимает (как раньше),
+ *  кроме knownOnly: для таких флага неизвестная версия = «не знает» (правка 1337). */
 function flagSupported(flag, version) {
-  if (!version) return true
   const rule = FLAG_MIN_VERSION.find((r) => r.flag === flag)
+  if (rule?.knownOnly) return !!version && compareVersions(version, rule.min) >= 0
+  if (!version) return true
   if (!rule) return true
   return compareVersions(version, rule.min) >= 0
 }
@@ -56,6 +62,10 @@ function comfyFlags(v, coreVer) {
     ['--use-ck-attention'],
     ['--disable-auto-launch'],
     ['--reserve-vram', v.reserveGb],
+    // (правка 1337) Потолок загрузки: 1 ГиБ вместо дефолтных 100 МиБ (0.44+)
+    // и вместо захардкоженных 10 МиБ старых ядер. Правка knownOnly в
+    // FLAG_MIN_VERSION решает, кому флаг вообще передавать.
+    ['--max-upload-size', '1024'],
   ]
   if (v.dynamicVram === '0') wanted.push(['--disable-dynamic-vram'])
   // (правка 1073) Флаги разведены: async_offload=0 убирает только async-конвейер

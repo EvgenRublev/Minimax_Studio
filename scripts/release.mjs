@@ -174,6 +174,23 @@ if (!run('codec refs test', process.execPath, ['scripts/codec-refs-test.mjs'])) 
 // выбора + настоящий ffmpeg-фильтр постера. GPU не нужен.
 if (!run('board media size test', process.execPath, ['scripts/board-media-size-test.mjs'])) process.exit(1);
 
+// (правка 1327) Фиксированный стартовый размер карточки «Доски» при импорте
+// (без зависимости от зума): значения, границы, фолбэк, пропорции. GPU не нужен.
+if (!run('board start size test', process.execPath, ['scripts/board-start-size-test.mjs'])) process.exit(1);
+
+// (правка 1330) «Всё кроме избранного»: какой набор хранения (звёздочка,
+// «Доска»), какой файл на удаление. GPU не нужен.
+if (!run('gallery prune test', process.execPath, ['scripts/gallery-prune-test.mjs'])) process.exit(1);
+
+// (правка 1331/1332) Превью пресетов и свои пресеты: у всех встроенных —
+// валидная палитра, превью своих детерминировано, карта фрагментов собирается
+// только по выбранным своим id. GPU не нужен.
+if (!run('preset thumbs test', process.execPath, ['scripts/preset-thumbs-test.mjs'])) process.exit(1);
+
+// (правка 1335) Проект фоторедактора: разбор localStorage переживает битые
+// записи, глубина истории — по бюджету памяти. GPU и сеть не нужны.
+if (!run('photo editor project test', process.execPath, ['scripts/photo-editor-project-test.mjs'])) process.exit(1);
+
 // (правка 1324) Внутренние файлы разработки (AGENTS.md) не должны ехать ни в
 // Minimax_Studio_update.zip, ни в setup.exe, а leftover у старых установок
 // снимается апдейтером. Список один, проверяется по фактическому листингу архива.

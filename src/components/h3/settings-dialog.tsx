@@ -42,6 +42,7 @@ import {
   FileVideoIcon,
   InfoIcon,
   PackageIcon,
+  StarIcon, // (правка 1330) «Удалить всё кроме избранного»
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from 'sonner'
@@ -62,6 +63,8 @@ import { usePromptHistory } from '@/lib/prompt-history-store'
 import { useGenDurations } from '@/lib/gen-duration-store'
 import { useAssistantChats } from '@/lib/assistant-chats-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
+// (правка 1330) список работ на «Доске» — что хранить при частичной зачистке
+import { useBoardStore, type BoardMediaItem } from '@/lib/board-store'
 // (правка 557) сброс очереди/джоб-сторов при «заводском сбросе»
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { useTileUpscaleJob } from '@/lib/tile-upscale-job-store'
@@ -260,7 +263,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   // настроек (жалоба пользователя).
   const [llmSelTick, setLlmSelTick] = useState(0)
   const [saving, setSaving] = useState(false)
-  const [confirmAction, setConfirmAction] = useState<'reset' | 'clean' | 'delete' | 'factory' | null>(null)
+  const [confirmAction, setConfirmAction] = useState<'reset' | 'clean' | 'delete' | 'factory' | 'keepLiked' | null>(null)
   const [executing, setExecuting] = useState(false)
   const [soundOn, setSoundOn] = useState(true)
   // (правка 1133) Живое превью шагов во всех режимах (config.ini [ui] live_preview).
@@ -806,6 +809,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       desc: 'Будут удалены ВСЕ сгенерированные видео, история чатов с ассистентом, история промптов и текущий промпт. Действие необратимо.',
       button: 'Удалить',
     },
+    keepLiked: {
+      title: tt("Удалить всё кроме избранного?"),
+      // (правка 1330) Хранит звёздочки и работы под карточками «Доски»;
+      // папки, input, чаты и промпты не трогает.
+      desc: 'Все работы из папки output будут удалены, кроме отмеченных звёздочкой (избранное) и тех, на что лежат карточки «Доски». Папки остаются, загрузки и референсы (input), чаты и промпты не трогаются. Действие необратимо.',
+      button: 'Удалить',
+    },
     factory: {
       title: tt("Полный сброс?"),
       // (правка 130 + полный сброс) Полный сброс «как с завода»: настройки +
@@ -815,7 +825,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     },
   }
 
-  const executeAction = useCallback(async (action: 'reset' | 'clean' | 'delete' | 'factory') => {
+  const executeAction = useCallback(async (action: 'reset' | 'clean' | 'delete' | 'factory' | 'keepLiked') => {
     setExecuting(true)
     try {
       if (action === 'factory') {
@@ -987,6 +997,29 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           toast.success(tt("Контент удалён (удалено: {{p1}})", { p1: data.deleted }))
         } else {
           toast.error(data.error || 'Ошибка удаления контента')
+        }
+      } else if (action === 'keepLiked') {
+        // (правка 1330) «Всё кроме избранного»: сервер обходит output и хранит
+        // звёздочки + работы под карточками «Доски». Доска клиентская — шлём
+        // список ссылок (только source 'output': input-файлы тракт не трогает).
+        const boardFiles = Object.values(useBoardStore.getState().items)
+          .filter(
+            (it): it is BoardMediaItem =>
+              (it.type === 'image' || it.type === 'video') && it.media.source === 'output',
+          )
+          .map((it) => ({ filename: it.media.filename, subfolder: it.media.subfolder || '' }))
+        const res = await fetch('/api/comfy/delete-keep-liked', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ keepFiles: boardFiles }),
+        })
+        const data = await res.json()
+        if (data.ok) {
+          // (правка 134) Галерея: сигнал на перечитывание — часть работ удалена
+          useGalleryRefresh.getState().bump()
+          toast.success(tt("Удалено работ: {{p1}}. Сохранено: {{p2}}.", { p1: data.deleted, p2: data.kept }))
+        } else {
+          toast.error(data.error || 'Ошибка удаления')
         }
       }
     } catch (err) {
@@ -2401,6 +2434,22 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   onClick={() => setConfirmAction('delete')}
                 >
                   <TrashIcon className="w-3.5 h-3.5" />
+                  {' '}{tt("Удалить")}
+                </Button>
+              }
+            />
+            {/* (правка 1330) Частичная зачистка: хранит звёздочки и «Доску». */}
+            <SettingsRow
+              label={tt("Удалить всё кроме избранного")}
+              description={tt("Удалит все работы из папки output, кроме отмеченных звёздочкой и тех, на что лежат карточки «Доски». Папки и загрузки (input) остаются, чаты и промпты не трогаются.")}
+              right={
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="h-7 gap-1.5 border-destructive/30 text-xs text-destructive hover:bg-destructive/10"
+                  onClick={() => setConfirmAction('keepLiked')}
+                >
+                  <StarIcon className="w-3.5 h-3.5" />
                   {' '}{tt("Удалить")}
                 </Button>
               }

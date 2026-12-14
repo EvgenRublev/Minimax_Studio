@@ -118,6 +118,16 @@ export async function POST(req: NextRequest) {
         ...(hasAudio !== null ? { hasAudio } : {}),
       })
     } catch (comfyErr) {
+      // (правка 1337) 413 = ComfyUI на месте, но тело выше его потолка.
+      // Стейджить тут — ловушка: тот же файл снова отобьётся 413 при
+      // генерации. Отдаём честный 413 с человеческим текстом: клиент сам
+      // ужмёт картинку и повторит загрузку (старые ядра, потолок 10 МиБ).
+      const msg = comfyErr instanceof Error ? comfyErr.message : String(comfyErr)
+      if (/\(413\)/.test(msg)) {
+        if (tmpPath) await fs.unlink(tmpPath).catch(() => {})
+        tmpPath = null
+        return NextResponse.json({ error: st("Файл слишком большой для ComfyUI") }, { status: 413 })
+      }
       // ComfyUI unreachable — stage locally instead of failing hard
       try {
         const stagedTmp = tmpPath

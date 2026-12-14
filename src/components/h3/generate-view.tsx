@@ -37,7 +37,12 @@ import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 // (правка 1274) пресеты-добавки к промпту: справочник + «не применять»
-import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from '@/lib/comfy/prompt-presets'
+// (правка 1331/1332) грид мини-карточек с превью, сброс, редактор своих пресетов
+import { PRESET_NONE, type PresetCategory } from '@/lib/comfy/prompt-presets'
+import { PresetPicker, presetFieldFor } from './preset-picker'
+import { PresetEditor } from './preset-editor'
+import { useCustomPresets } from '@/lib/comfy/preset-custom-store'
+import { customFragmentMap } from '@/lib/comfy/preset-custom'
 // (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
 // «Свободного разрешения» — из общего справочника.
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from '@/lib/comfy/resolution-tiers'
@@ -70,6 +75,9 @@ import { usePromptHistory } from '@/lib/prompt-history-store'
 import { isStreamActive } from '@/lib/assistant-stream'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
 import { VideoGalleryGrid, H3_VIDEO_DND_MIME } from './video-gallery-grid'
+// (правка 1329) правило «грид показывает выбранную папку и её подпапки» — тот же
+// модуль, что у грида (правка 1266): счётчик чипа считается по тому же срезу.
+import { filterBySelectedFolder } from '@/lib/gallery-folder-filter'
 import { GenerationStatus } from './generation-status'
 // (правка 719) Общий компонент превью с полноэкранным просмотром —
 // используется на всех вкладках (Генерация/Продление/Refine/ControlNet/…).
@@ -282,6 +290,8 @@ export function GenerateView() {
   // (правка 1274) «Пресеты» — свой свёрнутый список ВЫШЕ «Дополнительных
   // параметров»; по умолчанию свёрнут и ничего не выбрано.
   const [showPresets, setShowPresets] = useState(false)
+  // (правка 1332) редактор своих пресетов: категория, для которой открыт
+  const [presetEditorCat, setPresetEditorCat] = useState<PresetCategory | null>(null)
   const [showPass1, setShowPass1] = useState(false)
   const [showPass2, setShowPass2] = useState(false)
 
@@ -357,8 +367,11 @@ export function GenerateView() {
       let anyStaged = false
       for (const file of accepted) {
         try {
-          const { path, staged, hasAudio } = await uploadInputFile(file)
+          const { path, staged, hasAudio, compressed } = await uploadInputFile(file)
           if (staged) anyStaged = true
+          // (правка 1337) Потолок старых ядер — 10 МиБ: картинка ужата
+          // автоматически, говорим об этом честно.
+          if (compressed) toast.info(tt("Картинка сжата автоматически, чтобы влезть в лимит загрузки"))
           const kind = detectKind(file.name)!
           // (правка 783) Видео без аудиодорожки: галочка «использовать звук»
           // по умолчанию вела к LoadAudio без потока — задача падала уже в
@@ -602,6 +615,33 @@ export function GenerateView() {
    * (правка 495) Вложенные папки: фильтр включает содержимое подпапок
    * (префиксное совпадение путей 'a/b'). */
   const outputFolder = video.outputFolder || ''
+
+  /* (правка 1329) Чип «Только избранные» на видеовкладке — тот же, что у
+   * вкладки «Изображения» (правка 1206) и полной галереи (правка 793): грид
+   * рисует чип, когда родитель передаёт onToggleOnlyLiked, а список режет и
+   * считает родитель (грид по liked сам не фильтрует). */
+  const [onlyLiked, setOnlyLiked] = useState(false)
+  // Срез счётчика = ровно то, что показывает грид: выбранная папка + подпапки.
+  const folderScopedFiles = useMemo(
+    () => filterBySelectedFolder(galleryFiles, outputFolder),
+    [galleryFiles, outputFolder],
+  )
+  const likedCount = useMemo(
+    () => folderScopedFiles.reduce((n, f) => n + (f.liked ? 1 : 0), 0),
+    [folderScopedFiles],
+  )
+  const visibleFiles = useMemo(
+    () => (onlyLiked ? folderScopedFiles.filter((f) => f.liked) : folderScopedFiles),
+    [folderScopedFiles, onlyLiked],
+  )
+  // (образец правки 793) Избранное в текущей папке кончилось (сняли последнюю
+  // звёздочку / удалили файл) — фильтр гасим сами, иначе грид покажет пустоту
+  // без тулбара и выключить фильтр будет нельзя.
+  useEffect(() => {
+    if (onlyLiked && likedCount === 0) setOnlyLiked(false)
+  }, [onlyLiked, likedCount])
+  // Стабильная ссылка на переключатель — memo(VideoGalleryGrid) не перерисовывать.
+  const toggleOnlyLiked = useCallback(() => setOnlyLiked((v) => !v), [])
 
   /* ──────────── Generation ──────────── */
 
@@ -848,6 +888,15 @@ export function GenerateView() {
               camera: v.presetCamera,
               motion: v.presetMotion,
             },
+            // (правка 1332) свои пресеты: id хранятся в localStorage вкладки,
+            // фрагменты едут рядом — серверного справочника о них не знает
+            promptPresetsCustom: customFragmentMap(useCustomPresets.getState().items, {
+              style: v.presetStyle,
+              grade: v.presetGrade,
+              film: v.presetFilm,
+              camera: v.presetCamera,
+              motion: v.presetMotion,
+            }),
           }
         : {}),
       sparseAttention: v.sparseAttention, // (правка 168)
@@ -1750,21 +1799,34 @@ export function GenerateView() {
               нет — выбор живёт в настройках вкладки). В «Продлении» пресеты не
               участвуют: там промпты у каждого клипа свои. */}
           <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowPresets(!showPresets)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
-            >
-              <span className="text-xs font-medium text-muted-foreground">
-                {tt("Пресеты")}
-                {(() => {
-                  const n = [video.presetStyle, video.presetGrade, video.presetFilm, video.presetCamera, video.presetMotion]
-                    .filter((v) => v && v !== PRESET_NONE).length
-                  return n > 0 ? ` · ${tt('выбрано')}: ${n}` : ''
-                })()}
-              </span>
-              <span className={cn('text-[10px] text-muted-foreground transition-transform', showPresets && 'rotate-180')}>▼</span>
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowPresets(!showPresets)}
+                className="flex-1 flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
+              >
+                <span className="text-xs font-medium text-muted-foreground">
+                  {tt("Пресеты")}
+                  {(() => {
+                    const n = [video.presetStyle, video.presetGrade, video.presetFilm, video.presetCamera, video.presetMotion]
+                      .filter((v) => v && v !== PRESET_NONE).length
+                    return n > 0 ? ` · ${tt('выбрано')}: ${n}` : ''
+                  })()}
+                </span>
+                <span className={cn('text-[10px] text-muted-foreground transition-transform', showPresets && 'rotate-180')}>▼</span>
+              </button>
+              {/* (правка 1331) Сброс всего выбора пресетов — одной кнопкой. */}
+              {[video.presetStyle, video.presetGrade, video.presetFilm, video.presetCamera, video.presetMotion].some((v) => v && v !== PRESET_NONE) && (
+                <button
+                  type="button"
+                  title={tt('Сбросить все пресеты')}
+                  onClick={() => patchVideo({ presetMotion: PRESET_NONE, presetCamera: PRESET_NONE, presetStyle: PRESET_NONE, presetGrade: PRESET_NONE, presetFilm: PRESET_NONE })}
+                  className="px-2.5 py-2 rounded-lg border border-border bg-[var(--surface-2)] text-[10px] text-muted-foreground transition-all hover:border-mode/30"
+                >
+                  {tt('Сбросить')}
+                </button>
+              )}
+            </div>
 
             {showPresets && (
               <motion.div
@@ -1772,59 +1834,29 @@ export function GenerateView() {
                 animate={{ opacity: 1, height: 'auto' }}
                 className="space-y-3 pl-1 overflow-hidden"
               >
-                {([
-                  {
-                    cat: 'motion' as PresetCategory,
-                    label: tt('Движение камеры'),
-                    title: tt('Как движется камера: наезд, облёт, трекинг, ручная дрожь. Формулировки — по официальному словарю H3 (тип + амплитуда + скорость).'),
-                    key: 'presetMotion' as const,
-                  },
-                  {
-                    cat: 'camera' as PresetCategory,
-                    label: tt('Ракурс и композиция'),
-                    title: tt('Крупность, точка съёмки, объектив — как кадрирован кадр.'),
-                    key: 'presetCamera' as const,
-                  },
-                  {
-                    cat: 'style' as PresetCategory,
-                    label: tt('Стиль'),
-                    title: tt('Манера рисунка: кино, аниме, Arcane, акварель, лепка и другие. Добавляется в промпт как есть, без ассистента.'),
-                    key: 'presetStyle' as const,
-                  },
-                  {
-                    cat: 'grade' as PresetCategory,
-                    label: tt('Колор-грейд'),
-                    title: tt('Цветокоррекция готового видео: тил-энд-оранж, ч/б, неон, винил и другие.'),
-                    key: 'presetGrade' as const,
-                  },
-                  {
-                    cat: 'film' as PresetCategory,
-                    label: tt('Плёнка и оптика'),
-                    title: tt('Эмуляция плёнки и оптики: Portra, CineStill, Super-8, анаморф. Хорошо сочетается с любым грейдом.'),
-                    key: 'presetFilm' as const,
-                  },
-                ]).map(({ cat, label, title, key }) => (
-                  <div key={cat} className="space-y-1">
-                    <Label className="text-xs text-muted-foreground" title={title}>{label}</Label>
-                    <Select
-                      value={video[key] || PRESET_NONE}
-                      onValueChange={(v) => patchVideo({ [key]: v } as Partial<typeof video>)}
-                    >
-                      <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="bg-[var(--surface-3)] border-border">
-                        <SelectItem value={PRESET_NONE}>{tt('Не применять')}</SelectItem>
-                        {PROMPT_PRESETS[cat].map((p) => (
-                          <SelectItem key={p.id} value={p.id}>{tt(p.label)}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                ))}
+                {/* (правка 1331) Мини-карточки с превью вместо выпадающих списков. */}
+                <PresetPicker
+                  categories={[
+                    { cat: 'motion' as PresetCategory, label: tt('Движение камеры'), title: tt('Как движется камера: наезд, облёт, трекинг, ручная дрожь. Формулировки — по официальному словарю H3 (тип + амплитуда + скорость).') },
+                    { cat: 'camera' as PresetCategory, label: tt('Ракурс и композиция'), title: tt('Крупность, точка съёмки, объектив — как кадрирован кадр.') },
+                    { cat: 'style' as PresetCategory, label: tt('Стиль'), title: tt('Манера рисунка: кино, аниме, Arcane, акварель, лепка и другие. Добавляется в промпт как есть, без ассистента.') },
+                    { cat: 'grade' as PresetCategory, label: tt('Колор-грейд'), title: tt('Цветокоррекция готового видео: тил-энд-оранж, ч/б, неон, винил и другие.') },
+                    { cat: 'film' as PresetCategory, label: tt('Плёнка и оптика'), title: tt('Эмуляция плёнки и оптики: Portra, CineStill, Super-8, анаморф. Хорошо сочетается с любым грейдом.') },
+                  ]}
+                  selection={{ motion: video.presetMotion, camera: video.presetCamera, style: video.presetStyle, grade: video.presetGrade, film: video.presetFilm }}
+                  onPick={(cat, id) => patchVideo({ [presetFieldFor(cat)]: id } as Partial<typeof video>)}
+                  onAddCustom={(cat) => setPresetEditorCat(cat)}
+                />
                 <p className="text-[10px] text-muted-foreground/70 leading-snug">
                   {tt('Выбранные фразы добавляются в конец промпта только при генерации — поле ввода и история остаются чистыми.')}
                 </p>
+                {/* (правка 1332) Редактор своих пресетов; после сохранения — сразу выбрать. */}
+                <PresetEditor
+                  open={presetEditorCat !== null}
+                  category={presetEditorCat ?? undefined}
+                  onClose={() => setPresetEditorCat(null)}
+                  onSaved={(cat, id) => patchVideo({ [presetFieldFor(cat)]: id } as Partial<typeof video>)}
+                />
               </motion.div>
             )}
           </div>
@@ -2415,11 +2447,14 @@ export function GenerateView() {
         <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0">
           <VideoGalleryGrid
             folder={outputFolder}
-            files={galleryFiles}
+            files={visibleFiles}
             loading={galleryLoading}
             onRefresh={loadGallery}
             onDeleteFile={deleteFile}
             onToggleLike={toggleLike}
+            onlyLiked={onlyLiked}
+            onToggleOnlyLiked={toggleOnlyLiked}
+            likedCount={likedCount}
             emptyHint={
               outputFolder
                 ? tt("В папке «{{p1}}» пока нет видео. Новые генерации лягут в неё.", { p1: outputFolder })

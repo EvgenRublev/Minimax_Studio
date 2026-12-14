@@ -3,8 +3,9 @@
  *
  * Логика та же, что у приёма на самой доске (drop из галерей, клик по рейке):
  * карточка только ССЫЛАЕТСЯ на файл `{filename, subfolder, source}`; стартовый
- * размер считается от вида доски, картинка берёт настоящую пропорцию из стора
- * галереи картинок, а несколько отправлений подряд расходятся каскадом.
+ * размер ФИКСИРОВАН и от зума доски не зависит (правка 1327), картинка берёт
+ * настоящую пропорцию из стора галереи картинок, а несколько отправлений подряд
+ * расходятся каскадом.
  *
  * Вынесено из board-view.addMedia в модуль, потому что точек вызова теперь
  * несколько (меню карточки видеогалереи, карточка «Изображений», просмотр
@@ -22,15 +23,13 @@ import { itemBounds, useBoardStore, type BoardMediaRef } from './board-store'
 import type { BoardPoint } from './board-geometry'
 import { unionBounds } from './board-geometry'
 import { usePhotoGallery } from './photo-store'
+import { boardStartSize } from './board-start-size'
 
 const IMAGE_EXT = /\.(png|jpe?g|webp|bmp|gif)$/i
 const VIDEO_EXT = /\.(mp4|webm|mov|m4v|mkv|avi)$/i
 
-/** Стартовый размер карточки — ОТ ВИДА (42 % ширины холста с поправкой на зум,
- *  границы 320–1100 world-px). Те же константы, что у drop'а на канвасе. */
-const START_MIN_W = 320
-const START_MAX_W = 1100
-const START_SHARE = 0.42
+/* (правка 1327) Константы и арифметика стартового размера вынесены в
+   src/lib/board-start-size.ts — её исполняют офлайн-тест и страж. */
 
 export interface SendToBoardOptions {
   /** без тоста (сама доска: drop и рейка уже показывают результат глазами) */
@@ -58,11 +57,11 @@ export function addMediaToBoard(
       .photos.find((p) => p.filename === media.filename && (p.subfolder || '') === (media.subfolder || ''))
     if (ph && ph.width && ph.height) ratio = ph.height / ph.width
   }
-  // доска могла ещё не монтироваться в этой сессии (container = 0) — берём
-  // разумную ширину; пропорцию всё равно поправит MediaBody при загрузке кадра
-  const base = st.container.w > 0 ? st.container.w * START_SHARE : 600
-  const w = Math.round(Math.min(START_MAX_W, Math.max(START_MIN_W, base / zoom)))
-  const size = { width: w, height: Math.round(w * ratio) }
+  // доска могла ещё не монтироваться в этой сессии (container = 0) — модуль
+  // берёт разумную ширину; пропорцию всё равно поправит MediaBody при загрузке кадра.
+  // (правка 1327) размер больше НЕ делится на зум: карточка приносится одного
+  // размера при любом масштабе доски.
+  const size = boardStartSize({ containerW: st.container.w, ratio })
   const cascade = (Object.keys(st.items).length % 4) * 28
   let pos: BoardPoint
   if (at) {

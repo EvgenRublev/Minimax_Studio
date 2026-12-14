@@ -10,6 +10,8 @@ import { ExtendView } from '@/components/h3/extend-view'
 import { RefineView } from '@/components/h3/refine-view'
 // (правка 1278) Refine картинки — отдельная вкладка раздела «Изображения»
 import { PhotoRefineView } from '@/components/h3/photo-refine-view'
+// (правка 1335) «Изображения → Редактор» — мини-фотошоп из демо-проекта
+import { PhotoEditorView } from '@/components/h3/photo-editor'
 import { UpscaleView } from '@/components/h3/upscale-view'
 import { TileUpscaleView } from '@/components/h3/tile-upscale-view'
 import { ControlNetView } from '@/components/h3/controlnet-view' // (правка 497)
@@ -77,10 +79,12 @@ const VIDEO_SUB_CONTENT: Record<VideoSubType, () => React.JSX.Element> = {
   'face-refine': FaceRefineView,
 }
 
-/** (правка 1278) Подвкладки «Изображений»: создание и Refine картинки. */
+/** (правка 1278) Подвкладки «Изображений»: создание и Refine картинки.
+ *  (правка 1335) третья подвкладка — «Редактор» (фоторедактор со слоями). */
 const PHOTO_SUB_CONTENT: Record<PhotoSubType, () => React.JSX.Element> = {
   generate: PhotoView,
   refine: PhotoRefineView,
+  editor: PhotoEditorView,
 }
 
 export default function Home() {

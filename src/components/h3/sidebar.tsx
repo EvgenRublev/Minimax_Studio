@@ -26,6 +26,8 @@ import {
   VideoIcon,
   // (правка 1221) иконка вкладки «Доска»
   LayersIcon,
+  // (правка 1335) иконка подвкладки «Изображения → Редактор»
+  PaletteIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -49,8 +51,9 @@ export type TabType = 'video' | 'photo' | 'assets' | 'gallery' | 'montage' | 'bo
 /** Подраздел вкладки «Видео»; ключи — прежние id вкладок, они же id режимов
  *  в MODE_COLOR, чтобы цветовой код правки 1197 не менялся. */
 export type VideoSubType = 'generate' | 'extend' | 'refine' | 'upscale' | 'controlnet' | 'tile-upscale' | 'fps' | 'face-refine'
-/** (правка 1278) Подраздел вкладки «Изображения»: создание и Refine картинки. */
-export type PhotoSubType = 'generate' | 'refine'
+/** (правка 1278) Подраздел вкладки «Изображения»: создание и Refine картинки.
+ *  (правка 1335) третья подвкладка — «Редактор» (мини-фотошоп). */
+export type PhotoSubType = 'generate' | 'refine' | 'editor'
 
 interface SidebarProps {
   activeTab: TabType
@@ -145,10 +148,13 @@ export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onCha
 /**
  * (правка 1278) Подвкладки раздела «Изображения» — как у «Видео»: создать
  * картинку и улучшить уже готовую (Refine фото тем же трактом, что видео).
+ * (правка 1335) «Редактор» — мини-фотошоп: слои, кисть, текст, экспорт PNG.
+ * Стоит после Refine: результат → доработка → ручной редактор.
  */
 export const photoSubItems = (t: (key: string) => string) => [
   { id: 'generate' as PhotoSubType, label: t('Генерация'), icon: ImageIcon, color: MODE_COLOR.photo },
   { id: 'refine' as PhotoSubType, label: 'Refine', icon: Wand2Icon, color: MODE_COLOR.refine },
+  { id: 'editor' as PhotoSubType, label: t('Редактор'), icon: PaletteIcon, color: MODE_COLOR.photo },
 ]
 
 /**

@@ -469,9 +469,16 @@ if not defined CORE_NEW if "%OLD_FASTDISK%"=="--disable-fast-disk" (
     set "FASTDISK_FLAG="
     echo  [INFO] ComfyUI 0.33.x: флаг --disable-fast-disk не поддерживается, пропущен
 )
+REM (правка 1337) Потолок загрузки ComfyUI (aiohttp client_max_size): по
+REM умолчанию 100 МиБ на ядрах 0.33+/0.44+, а старые ядра (до флага) режут
+REM тело на 10 МиБ — обычные фото не прошли. Ставим 1 ГиБ на ядрах, которые
+REM знают флаг; на неизвестной/старой версии флаг НЕ передаём (argparse падает).
+set "MAXUPLOAD_FLAG=--max-upload-size 1024"
+if defined NODE_CMD "%NODE_CMD%" -e "const m=require(process.argv[1]);const v=m.readComfyVersion(process.argv[2]);process.exit(v&&m.compareVersions(v,'0.33.0')>=0?0:1)" "%~dp0scripts\sync_custom_nodes.js" "%COMFY_CORE%" >nul 2>&1
+if errorlevel 1 set "MAXUPLOAD_FLAG="
 
 REM Запускаем ComfyUI напрямую
-start /b "" "%COMFY_ROOT%\python_embeded\python.exe" -I "%COMFY_CORE%\main.py" --windows-standalone-build --use-ck-attention --disable-auto-launch --reserve-vram %RESERVE_VRAM% %DYN_FLAG% %EXTRA_FLAGS% %HEADROOM_FLAG% %FASTDISK_FLAG%
+start /b "" "%COMFY_ROOT%\python_embeded\python.exe" -I "%COMFY_CORE%\main.py" --windows-standalone-build --use-ck-attention --disable-auto-launch --reserve-vram %RESERVE_VRAM% %DYN_FLAG% %EXTRA_FLAGS% %HEADROOM_FLAG% %FASTDISK_FLAG% %MAXUPLOAD_FLAG%
 
 REM Wait for ComfyUI to be ready (заставка в браузере покажет это сама)
 echo       Waiting for ComfyUI (first start can take 30-90s)...
