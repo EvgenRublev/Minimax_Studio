@@ -338,6 +338,14 @@ try {
     Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_07.mp4')
     Remove-IfExists (Join-Path $Root 'public\splash-videos\tile_08.mp4')
 
+    # (fix 1324) drop AGENTS.md: it is the internal rulebook for developers and
+    # AI agents (release steps, test-machine paths), and updates up to 7.4.6
+    # shipped it inside Minimax_Studio_update.zip by accident. New archives
+    # exclude it (INTERNAL_PACK_FILES in scripts/pack-excludes.mjs, checked by
+    # scripts/pack-excludes-test.mjs, run from scripts/release.mjs); this line
+    # removes the leftover on machines that already got it.
+    Remove-IfExists (Join-Path $Root 'AGENTS.md')
+
     # 5. swap .next by directory rename (staging and root share the volume)
     $rootNext = Join-Path $Root '.next'
     if (Test-Path -LiteralPath $rootNext) {

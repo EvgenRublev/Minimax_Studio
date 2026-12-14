@@ -18,6 +18,8 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statS
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { checkDlssRuntime, REQUIRED_DLSS_RUNTIME } from './dlss-runtime.mjs'
+// (правка 1324) тот же список «не ехать пользователю», что у Minimax_Studio_update.zip
+import { findInternalInListing, INTERNAL_PACK_FILES, stripInternalFiles } from './pack-excludes.mjs'
 
 const ROOT = resolve(process.cwd())
 const BUILD = join(ROOT, '.setup-build')
@@ -81,6 +83,17 @@ if (!VERIFY_ONLY) {
   if (existsSync(join(ROOT, '.env'))) cpSync(join(ROOT, '.env'), join(SRC, '.env'))
   cpSync(nsiSrc, join(BUILD, 'installer.nsi'))
 
+  /* (правка 1324) В payload не кладём внутренние файлы разработки (AGENTS.md):
+     файл остаётся в git, но в установленной студии пользователю показывать наши
+     правила не за чем. Список общий с Minimax_Studio_update.zip, поэтому он же
+     и проверяется ниже — уже в готовом setup.exe. Срезаем ПОСЛЕ копирования,
+     чтобы ни один шаг не занёс файл обратно. */
+  const stripped = stripInternalFiles(SRC, { join, existsSync, rmSync })
+  if (stripped.length) console.log(`[setup] исключено из payload: ${stripped.join(', ')}`)
+  for (const rel of INTERNAL_PACK_FILES) {
+    if (existsSync(join(SRC, ...rel.split('/')))) fail(`в payload остался внутренний файл: ${rel}`)
+  }
+
   const missing = checkDlssRuntime(SRC)
   if (missing.length) fail(`в payload нет DLSS-файлов: ${missing.join(', ')}`)
   console.log(`[setup] payload готов: ${(dirSize(SRC) / 1024 / 1024 / 1024).toFixed(2)} ГБ`)
@@ -122,6 +135,11 @@ if (seven) {
   const missing = REQUIRED_DLSS_RUNTIME.filter((rel) => !listing.includes(rel.replace(/\//g, '\\')))
   if (missing.length) fail(`в setup.exe нет DLSS-файлов: ${missing.join(', ')}`)
   console.log(`[setup] DLSS в setup.exe проверен: ${REQUIRED_DLSS_RUNTIME.length} ключевых файлов.`)
+  /* (правка 1324) И обратная сторона: внутренних файлов в установщике быть не
+     должно. Проверяется по фактическому листингу, а не по намерению скрипта. */
+  const leaked = findInternalInListing(listing)
+  if (leaked.length) fail(`в setup.exe попали внутренние файлы разработки: ${leaked.join(', ')}`)
+  console.log(`[setup] внутренних файлов в setup.exe нет: ${INTERNAL_PACK_FILES.join(', ')}`)
 } else {
   console.warn('[setup] ВНИМАНИЕ: 7z не найден — проверены только payload и makensis. Для релиза установите 7-Zip.')
 }

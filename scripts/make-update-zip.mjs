@@ -35,6 +35,8 @@ import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+// (правка 1324) внутренние файлы разработки не должны ехать пользователю
+import { findInternalInListing, INTERNAL_PACK_FILES, stripInternalFiles } from './pack-excludes.mjs'
 
 const ROOT = process.cwd()
 const REF = process.argv[2] || 'HEAD'
@@ -102,6 +104,11 @@ if (refVer !== pkgVer) {
 console.log('[update-zip] копирование .next в дерево...')
 cpSync(join(ROOT, '.next'), join(TMP, '.next'), { recursive: true })
 
+/* (правка 1324) Чистим staging от файлов внутренней разработки (AGENTS.md):
+   в git они остаются — в папке установленной студии им делать нечего. */
+const stripped = stripInternalFiles(TMP, { join, existsSync, rmSync })
+if (stripped.length) console.log(`[update-zip] исключено из архива: ${stripped.join(', ')}`)
+
 // (правка 1053) staging = то, что упакуется: git-дерево + .next. upscale/bin
 // (DLSS) в апдейт-зипе быть не должно — проваливаем сборку, если он там
 // появился (например, runtime случайно закоммитили в HEAD).
@@ -128,6 +135,22 @@ run('tar', TAR, ['-a', '-c', '-f', OUT, '-C', TMP, '.'])
 
 const size = statSync(OUT).size
 const hash = createHash('sha256').update(readFileSync(OUT)).digest('hex')
+
+/* (правка 1324) Контроль по факту: листаем уже готовый архив и падаем, если
+   внутренний файл всё-таки в него попал (например, его добавили в staging
+   другим шагом или список исключений испортили). */
+const listing = spawnSync(TAR, ['-tf', OUT], { encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 })
+if (listing.status === 0) {
+  const bad = findInternalInListing(listing.stdout)
+  if (bad.length) {
+    console.error(`[update-zip] ПРОВАЛ: в готовом архиве есть внутренние файлы: ${bad.join(', ')}`)
+    process.exit(1)
+  }
+  console.log(`[update-zip] внутренних файлов в архиве нет: ${INTERNAL_PACK_FILES.join(', ')}`)
+} else {
+  console.warn('[update-zip] ВНИМАНИЕ: не удалось прочитать листинг архива — проверка состава пропущена')
+}
+
 rmSync(TMP, { recursive: true, force: true })
 
 console.log(
