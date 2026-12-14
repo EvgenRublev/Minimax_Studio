@@ -75,13 +75,27 @@ const check = (cond, msg) => {
     'ноды не проверены (нет в ComfyUI) → не подменяем')
   check(d({ enabled: true, videoRefs: 1, nodesReady: true }).code === 'noReader',
     'ноды есть, а пакета-читателя кодека нет → не подменяем (иначе прогон упадёт внутри запуска)')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true }).code === 'noImageio',
-    'читатель кодека есть, а версия imageio-ffmpeg не та → не подменяем: именно так большой видео-референс'
-    + ' падал с hostbuf_file_reader_read failed (живая жалоба 14.12.2026)')
+  /* (правка 1326) Версия FFmpeg-читателя больше НЕ блокирует: живой лог
+   * 14.12.2026 показал, что на 0.6.0 прореживание проходит, а единственное
+   * падение (`hostbuf_file_reader_read failed`) пришло из comfy-aimdo — из
+   * выгрузки весов текстового энкодера, а не из читателя кодека. */
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true }).code === 'noLora',
+    'читатель кодека есть, FFmpeg не пин-версии, весов нет → отказ по весам (версия FFmpeg не мешает)')
   check(d({
     enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true,
   }).code === 'noLora',
     'нет файла LoRA → не подменяем')
+  const warnCase = d({
+    enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: true,
+  })
+  check(warnCase.use === true && warnCase.code === 'on',
+    'FFmpeg не пин-версии, всё остальное готово → ускорение ВСЁ РАВНО включается (правка 1326)')
+  check(typeof warnCase.warn === 'string' && /imageio-ffmpeg/.test(warnCase.warn),
+    'но предупреждение о версии FFmpeg есть (уходит в лог прогона и в Настройки)')
+  check(d({
+    enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true, loraReady: true,
+  }).warn === undefined,
+    'когда версия FFmpeg как у автора — предупреждения нет')
   const ok = d({
     enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true, loraReady: true,
   })

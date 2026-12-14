@@ -144,11 +144,14 @@ export interface CodecRefsFacts {
   /** Установлен ли пакет-читатель кодека (`codecopsd-codec`) в Python бэкенда. */
   readerReady?: boolean
   /**
-   * Та ли версия `imageio-ffmpeg` в бэкенде. Это не придирка: прореживание
-   * сначала кодирует референс libx264 из этого пакета, а затем читает его же
-   * патченным читателем. На 0.6.0 (она уже лежит в окружении ComfyUI) поток
-   * читается не всегда — на крупном референсе падает
-   * `hostbuf_file_reader_read failed` (живая жалоба 14.12.2026).
+   * Та ли версия `imageio-ffmpeg` в бэкенде, что пинит автор пакета.
+   *
+   * (правка 1326) Это НЕ условие работы, а предупреждение. Живой лог
+   * 14.12.2026: на машине с `imageio-ffmpeg 0.6.0` прореживание проходило
+   * много прогонов подряд, а единственное падение было
+   * `hostbuf_file_reader_read failed` — и пришло оно из comfy-aimdo (выгрузка
+   * весов текстового энкодера с диска), а не из читателя кодека. Значит гасить
+   * ускорение из-за версии FFmpeg = выключать функцию там, где она работает.
    */
   imageioReady?: boolean
   /** Файл LoRA лежит в папке LoRA (своей или внешней). */
@@ -162,9 +165,12 @@ export interface CodecRefsFacts {
 export interface CodecRefsVerdict {
   use: boolean
   /** Машинный код состояния — UI переводит его сам (строки пользователя). */
-  code: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noImageio' | 'noLora' | 'on'
+  code: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noLora' | 'on'
   /** Причина отказа по-русски — она уходит в лог прогона. */
   why: string
+  /** (правка 1326) Не блокирует, а только предупреждает: ускорение работает,
+   *  но что-то в окружении не как у автора (например, версия FFmpeg-читателя). */
+  warn?: string
 }
 
 /**
@@ -201,17 +207,15 @@ export function decideCodecRefs(f: CodecRefsFacts): CodecRefsVerdict {
       why: `в Python бэкенда нет пакета ${CODEC_REFS_READER_PACKAGE} (читатель кодека)`,
     }
   }
-  if (f.imageioReady !== true) {
-    return {
-      use: false,
-      code: 'noImageio',
-      why: `в Python бэкенда ${CODEC_REFS_IMAGEIO_DIST} не той версии (нужна ${CODEC_REFS_IMAGEIO_VERSION}) — прореживание упало бы на чтении референса`,
-    }
-  }
   if (f.loraReady !== true) {
     return { use: false, code: 'noLora', why: `нет файла ${CODEC_REFS_LORA_FILE} в папке LoRA` }
   }
-  return { use: true, code: 'on', why: 'видео-референсы прорежаются кодеком' }
+  /* (правка 1326) Версия FFmpeg-читателя — только предупреждение, не условие
+     работы: см. комментарий у imageioReady. Прогон не гасим, но говорим, что
+     обновили бы её кнопкой. */
+  const warn = f.imageioReady === true ? undefined
+    : `в Python бэкенда нет ${CODEC_REFS_IMAGEIO_DIST} ${CODEC_REFS_IMAGEIO_VERSION} (поставлена другая версия) — автор пинит именно её; если читатель кадров начнёт падать, обнови кнопкой в Настройках`
+  return { use: true, code: 'on', why: 'видео-референсы прорежаются кодеком', warn }
 }
 
 /** Компонент, который может понадобиться для ускорения. */

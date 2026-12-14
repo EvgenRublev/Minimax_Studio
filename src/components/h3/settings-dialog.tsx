@@ -271,13 +271,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
      обычный прогон выглядят одинаково, и пользователь не понимает, что ждать. */
   const [codecRefs, setCodecRefs] = useState(false)
   const [codecStatus, setCodecStatus] = useState<{
-    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noImageio' | 'noLora' | 'on'
+    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noLora' | 'on'
     nodes_ready?: boolean
     reader_ready?: boolean
     imageio_ready?: boolean
+    /** (правка 1326) Какая версия FFmpeg-читателя нужна автору — для подсказки. */
+    imageio_need?: string
     lora_ready?: boolean
     sage_available?: boolean
     reason?: string
+    /** (правка 1326) Не отказ, а предупреждение: работает, но что-то не как у автора. */
+    warn?: string
     pack?: string
   } | null>(null)
   /* (правка 1319) Ход автоустановки и список того, чего не хватает. */
@@ -2116,7 +2120,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     ) : (
                       <>
                         {codecRefs && codecStatus && (
-                          <div className={codecStatus.code === 'on'
+                          <div className={codecStatus.code === 'on' && !codecStatus.warn
                             ? 'text-[11px] text-muted-foreground'
                             : 'text-[11px] text-amber-500'}>
                             {codecStatus.code === 'on'
@@ -2125,11 +2129,17 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                                 ? tt("Не хватает нод CodecOPSD — нажмите «Поставить всё автоматически».")
                                 : codecStatus.code === 'noReader'
                                   ? tt("Не хватает читателя кодека — нажмите «Поставить всё автоматически».")
-                                  : codecStatus.code === 'noImageio'
-                                    ? tt("Нужна другая версия читателя кадров (FFmpeg) — нажмите «Поставить всё автоматически», студия обновит её сама.")
-                                    : codecStatus.code === 'noLora'
-                                    ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
-                                    : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                                  : codecStatus.code === 'noLora'
+                                  ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
+                                  : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
+                          </div>
+                        )}
+                        {/* (правка 1326) Версия FFmpeg-читателя — предупреждение,
+                            а не отказ: ускорение работает, но автор пинит другую
+                            версию. Показываем честно и даём кнопку обновления. */}
+                        {codecRefs && codecStatus?.warn && (
+                          <div className="text-[11px] leading-snug text-amber-500">
+                            {tt("Читатель кадров не той версии, что пинит автор (нужна {{p1}}) — ускорение работает, но обнови кнопкой, если начнёт падать.", { p1: codecStatus.imageio_need ?? '' })}
                           </div>
                         )}
                         <div className="flex items-center gap-2 flex-wrap">

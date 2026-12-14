@@ -2099,8 +2099,14 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   {
     const refs = read('src/lib/comfy/codec-refs.ts')
     expect(/export function decideCodecRefs/.test(refs)
-      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noReader' \| 'noImageio' \| 'noLora' \| 'on'/.test(refs),
+      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noReader' \| 'noLora' \| 'on'/.test(refs)
+      && /warn\?: string/.test(refs),
       'codec-refs: нет единого решения о подмене — правила начнут расходиться по роутам')
+    /* (правка 1326) Версия FFmpeg-читателя — предупреждение, а не условие:
+       гасить ускорение из-за неё = выключать функцию там, где она работает. */
+    expect(/f\.imageioReady !== true/.test(refs) === false
+      && /use: true, code: 'on', why: 'видео-референсы прорежаются кодеком', warn/.test(refs),
+      'codec-refs: версия FFmpeg снова стала условием подмены — на машине, где она работает, ускорение выключится само')
 
     const tpl = read('src/lib/comfy/minimax-h3-template.ts')
     expect(/p\.codecRefs === true && \(refVideoCount > 0 \|\| p\.codecRefsVideoRef === true\)/.test(tpl),
@@ -2118,6 +2124,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const cnRoute = read('src/app/api/comfy/controlnet/route.ts')
     expect(/body\.codecRefs = codec\.use/.test(gen) && /codecRefsVerdict\(/.test(gen),
       'api/comfy/generate: решение о подмене принято не по вердикту готовности — возможен unknown_node_type')
+    expect(/codec\.warn/.test(gen) && /codec\.warn/.test(cnRoute),
+      'роуты: предупреждение о не-пин-версии FFmpeg не пишется в лог прогона — пользователь не узнает, почему стоит обновить (правка 1326)')
     expect(/codecRefs: codec\.use/.test(cnRoute) && /codecRefsVerdict\(1\)/.test(cnRoute),
       'api/comfy/controlnet: то же для ControlNet')
 
@@ -2128,8 +2136,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'codec-refs-state: пропала проверка пакета-читателя кодека — ускорение включится и упадёт уже внутри запуска')
     expect(/codecRefsSageAvailable/.test(state) && /sage_available/.test(state),
       'codec-refs-state: перестал сообщаться наличие SageAttention — ручка в Настройках обещала бы то, чего в бэкенде нет')
-    expect(/codecRefsImageioReady\(\)/.test(state) && /imageioReady: codecRefsImageioReady\(\)/.test(state),
-      'codec-refs-state: готовность больше не сверяет версию imageio-ffmpeg — подмена встанет на окружении, где их читатель не разбирает крупный референс')
+    expect(/codecRefsImageioReady\(\)/.test(state) && /imageioReady: codecRefsImageioReady\(\)/.test(state)
+      && /warn: verdict\.warn/.test(state),
+      'codec-refs-state: версия imageio-ffmpeg выпала из статуса — предупреждение о не-пин-версии FFmpeg перестанет доходить до Настроек и лога')
     expect(/CODEC_REFS_STEP_ORDER: CodecRefsStep\[\] = \['weights', 'pack', 'reader', 'imageio'\]/.test(refs),
       'codec-refs: порядок установки сбит — веса перестали качаться первыми, и пользователь видит «установка зависла»')
 
@@ -2221,6 +2230,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/Сколько убирать из референсов/.test(dialog) && /Сила LoRA ускорения/.test(dialog)
       && /Размер референсов/.test(dialog) && /patchCodecTune/.test(dialog),
       'Настройки: ручки ускорения снова спрятаны от пользователя под капот')
+    expect(/codecStatus\.warn/.test(dialog),
+      'Настройки: предупреждение о не-пин-версии FFmpeg не показывается — ускорение молча работает на «чужой» окружении (правка 1326)')
   }
 
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в
@@ -2547,6 +2558,20 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       const relm = read('scripts/release.mjs')
       expect(/latent-slice-test\.mjs/.test(relm),
         'release: офлайн-тест нарезки латента выпал из шагов verify (правка 1300)')
+
+      /* (правка 1325) Раскладка AV-латента. У живого файла audio_samples —
+       * [1,32,2,603]: шаги на последней оси, а «рядов» 64. Считать их по dims
+       * ПОСЛЕ оси (там пусто) даёт ряд в 4 байта и 64 рядов, файл получается
+       * несогласованным с шапкой, и LosslessRefine падает
+       * «invalid shape, data type, or offset for tensor». */
+      expect(/prodFrom\(aShape, 0, aSi\)/.test(latSlice) && /prodFrom\(vShape, 0, vTi\)/.test(latSlice),
+        'latent-slice: «ряды» тензора снова считаются не по тем осям — срезанный .latent станет нечитаемым для safetensors (правка 1325)')
+      expect(/vPlanes \* vPlane !== vBytes \|\| aRows \* aLine !== aBytes/.test(latSlice)
+        && /aTotal !== aOut \|\| vTotal !== vOut/.test(latSlice),
+        'latent-slice: пропала сверка раскладки и байтов по факту — несогласованный файл уйдёт в рефайн молча')
+      const sliceTest = read('scripts/latent-slice-test.mjs')
+      expect(/shape: \[1, 4, 2, A2\]/.test(sliceTest) && /конец данных = конец файла/.test(sliceTest),
+        'latent-slice-test: раскладка реального AV-латента (аудио [1,32,2,шаги]) больше не проверяется — баг вернётся')
     }
 
     /* ── правка 1292: «Доска» не мыльнее галереи ──

@@ -143,9 +143,9 @@ interface StTensor {
   data_offsets?: [number, number]
 }
 
-function prodFrom(shape: number[], from: number): number {
+function prodFrom(shape: number[], from: number, to: number = shape.length): number {
   let p = 1
-  for (let i = from; i < shape.length; i++) p *= shape[i]
+  for (let i = from; i < to; i++) p *= shape[i]
   return p
 }
 
@@ -211,19 +211,34 @@ export function sliceAvLatentSync(srcPath: string, dstPath: string, plan: {
     return { ok: false, reason: `аудио-шаги [${audioStart},${audioStart + audioLen}) вне A=${A}` }
   }
 
-  // Проверка, что заявленные байты = shape*dtype (шапка не врёт).
-  const vRow = prodFrom(vShape, vTi + 1) * vEs // один токен (H·W·es)
-  const vPlane = T * vRow
-  const aRow = prodFrom(aShape, aSi + 1) * aEs // один шаг (dims ПОСЛЕ оси шагов)
-  const aLine = A * aRow
+  /* (правка 1325) Раскладка обоих тензоров: разрезается одна ось, остальные — это
+     «плоскости» вокруг неё. У video токен на позиции len−3, значит плоскостей
+     prodFrom(shape, 0, vTi) (B·C), а строка = H·W·es. У audio шаги на позиции
+     len−1, то есть плоскости — dims ДО оси (B·C·T у реального AV-латента,
+     например 1·32·2 = 64), а не после неё (там пусто). Раньше считалось
+     prodFrom(shape, aSi+1) = 1, поэтому «ряд» выходил в 4 байта, рядов — 64, и
+     в файл писалось 64×372 байт при шапке на 372: safetensors ронял загрузку
+     «invalid shape, data type, or offset for tensor». */
+  const vRow = prodFrom(vShape, vTi + 1) * vEs // один токен (dims ПОСЛЕ оси токенов: H·W·es)
+  const vPlane = T * vRow                      // одна плоскость (B·C)
+  const vPlanes = prodFrom(vShape, 0, vTi)     // сколько плоскостей (B·C)
+  const aRow = aEs                              // байт на один шаг внутри одного ряда
+  const aLine = A * aRow                        // байт на ряд (все шаги подряд)
+  const aRows = prodFrom(aShape, 0, aSi)       // сколько независимых рядов (B·C·T)
+
+  // Проверка, что заявленные байты = shape*dtype и что раскладка сходится (шапка не врёт).
   if (vBytes !== prodFrom(vShape, 0) * vEs || aBytes !== prodFrom(aShape, 0) * aEs) {
     return { ok: false, reason: 'размер данных не сходится с shape/dtype' }
   }
+  if (vPlanes * vPlane !== vBytes || aRows * aLine !== aBytes) {
+    return {
+      ok: false,
+      reason: `раскладка не сходится: video ${vPlanes}×${vPlane} ≠ ${vBytes}, audio ${aRows}×${aLine} ≠ ${aBytes}`,
+    }
+  }
 
-  // Собираем срезы: video — по «плоскостям» (B·C), audio — по строкам.
+  // Собираем срезы: каждая «плоскость/ряд» копируется отдельно, внутри — нужные токены/шаги.
   const chunks: Buffer[] = []
-  const vPlanes = vBytes / vPlane
-  const aLines = aBytes / aLine
   const vOut = vPlanes * tokens * vRow
   for (let p = 0; p < vPlanes; p++) {
     const base = dataStart + vOff[0] + p * vPlane
@@ -232,10 +247,22 @@ export function sliceAvLatentSync(srcPath: string, dstPath: string, plan: {
   const vTotal = chunks.reduce((n, c) => n + c.length, 0)
   const aBegin = Math.ceil(vTotal / 8) * 8
   if (aBegin > vTotal) chunks.push(Buffer.alloc(aBegin - vTotal))
-  const aOut = audioLen * aRow
-  for (let r = 0; r < aLines; r++) {
+  const aOut = aRows * audioLen * aRow
+  let aTotal = 0
+  for (let r = 0; r < aRows; r++) {
     const base = dataStart + aOff[0] + r * aLine
-    chunks.push(buf.subarray(base + audioStart * aRow, base + (audioStart + audioLen) * aRow))
+    const c = buf.subarray(base + audioStart * aRow, base + (audioStart + audioLen) * aRow)
+    aTotal += c.length
+    chunks.push(c)
+  }
+  /* (правка 1325) Контроль по факту: байтов аудио в файле должно быть ровно столько,
+     сколько обещано в шапке. safetensors сверяет это при загрузке и роняет прогон,
+     поэтому лучше узнать об этом здесь, до записи файла. */
+  if (aTotal !== aOut || vTotal !== vOut) {
+    return {
+      ok: false,
+      reason: `срез не сошёлся с шапкой: video ${vTotal}/${vOut}, audio ${aTotal}/${aOut} байт`,
+    }
   }
 
   const newHeader: Record<string, unknown> = {}
@@ -253,8 +280,10 @@ export function sliceAvLatentSync(srcPath: string, dstPath: string, plan: {
   }
   const headJson = JSON.stringify(newHeader)
   // Выравниваем конец шапки на 8 байт пробелами (спека разрешает паддинг).
-  const pad = (8 - (headJson.length % 8)) % 8
-  const headBuf = Buffer.from(headJson + ' '.repeat(pad), 'utf-8')
+  // Считаем по БАЙТАМ, а не по символам: в метаданных может быть кириллица, и
+  // тогда padding по длине строки даёт несогласованное выравнивание.
+  const headRaw = Buffer.from(headJson, 'utf-8')
+  const headBuf = Buffer.concat([headRaw, Buffer.alloc((8 - (headRaw.length % 8)) % 8, 0x20)])
   const out = Buffer.alloc(8 + headBuf.length)
   out.writeBigUInt64LE(BigInt(headBuf.length), 0)
   headBuf.copy(out, 8)

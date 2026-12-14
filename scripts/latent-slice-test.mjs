@@ -116,5 +116,84 @@ if (r.ok) {
 }
 fs.rmSync(dir, { recursive: true, force: true })
 
+/* ── 4. раскладка реального AV-латента H3 (правка 1325) ──
+   У живого файла (тестовый ПК, 14.12.2026) audio_samples — [1,32,2,603]:
+   шаги на ПОСЛЕДНЕЙ оси, а «рядов» (плоскостей) — 1·32·2 = 64. Тест выше строил
+   аудио как [1,1,A], где обе формулы совпадают, поэтому баг не заметился: в файл
+   писалось 64×372 байт при шапке на 372, и safetensors ронял загрузку
+   «invalid shape, data type, or offset for tensor» в LosslessRefine.
+   Здесь те же размерности, что у живого файла, только меньше. */
+{
+  const T2 = 5, HW2 = 4 * 6, C2 = 3      // video [1,3,5,4,6]
+  const A2 = 20, aRows = 1 * 4 * 2       // audio [1,4,2,20] → 8 рядов
+  const vEs = 4, aEs = 4
+  const vRow = HW2 * vEs                 // байт на токен
+  const vPlane = T2 * vRow               // байт на плоскость
+  const aRow = aEs                       // байт на шаг внутри ряда
+  const aLine = A2 * aRow                // байт на ряд
+
+  const vBuf = Buffer.alloc(C2 * vPlane)
+  for (let p = 0; p < C2; p++) for (let t = 0; t < T2; t++) for (let i = 0; i < HW2; i++) {
+    vBuf.writeFloatLE(p * 10000 + t * 100 + i, p * vPlane + t * vRow + i * vEs)
+  }
+  const aBuf = Buffer.alloc(aRows * aLine)
+  for (let r = 0; r < aRows; r++) for (let s = 0; s < A2; s++) {
+    aBuf.writeFloatLE(r * 1000 + s, r * aLine + s * aRow)
+  }
+
+  const d2 = fs.mkdtempSync(path.join(os.tmpdir(), 'lat-slice-real-'))
+  const s2 = path.join(d2, 'src.latent')
+  const p2 = path.join(d2, 'dst.latent')
+  // порядок как у Comfy: аудио первым, видео вторым (так пишет save_torch_file)
+  const h2 = {
+    __metadata__: { minimax_av_latent: JSON.stringify({ fps: 24, vae: 'x.safetensors', version: 1 }) },
+    audio_samples: { dtype: 'F32', shape: [1, 4, 2, A2], data_offsets: [0, aBuf.length] },
+    video_samples: { dtype: 'F32', shape: [1, C2, T2, 4, 6], data_offsets: [aBuf.length, aBuf.length + vBuf.length] },
+  }
+  const hb = Buffer.from(JSON.stringify(h2), 'utf-8')
+  const lb = Buffer.alloc(8); lb.writeBigUInt64LE(BigInt(hb.length))
+  fs.writeFileSync(s2, Buffer.concat([lb, hb, aBuf, vBuf]))
+
+  const t0 = 1, nTok = 3, s0 = 6, nStep = 7
+  const r2 = sliceAvLatentSync(s2, p2, { tokenStart: t0, tokens: nTok, audioStart: s0, audioLen: nStep })
+  ok(r2.ok, `срез реального формата выполнен (${r2.reason ?? ''})`)
+  if (r2.ok) {
+    const out = fs.readFileSync(p2)
+    const n = Number(out.readBigUInt64LE(0))
+    const head = JSON.parse(out.subarray(8, 8 + n).toString('utf-8'))
+    const ds = 8 + n
+    const [va0, va1] = head.audio_samples.data_offsets
+    const [vv0, vv1] = head.video_samples.data_offsets
+
+    // 1. Что проверяет safetensors: длина каждого тензора = shape×dtype,
+    //    смещения внутри файла, конец последнего = конец данных.
+    ok(head.video_samples.shape.join(',') === `1,${C2},${nTok},4,6`, `video shape: ${head.video_samples.shape}`)
+    ok(head.audio_samples.shape.join(',') === `1,4,2,${nStep}`, `audio shape: ${head.audio_samples.shape}`)
+    const vNeed = 1 * C2 * nTok * 4 * 6 * vEs
+    const aNeed = aRows * nStep * aEs
+    ok(vv1 - vv0 === vNeed && va1 - va0 === aNeed,
+      `байты совпадают с shape×dtype: video ${vv1 - vv0}/${vNeed}, audio ${va1 - va0}/${aNeed}`)
+    ok(ds + va1 === out.length,
+      `конец данных = конец файла (${ds + va1} / ${out.length}) — именно это роняло загрузку`)
+
+    // 2. Содержимое: каждый ряд и каждая плоскость должны приехать со своим номером
+    let goodV = true
+    for (let p = 0; p < C2 && goodV; p++) for (let k = 0; k < nTok && goodV; k++) for (let i = 0; i < HW2; i++) {
+      const got = out.readFloatLE(ds + vv0 + (p * nTok + k) * vRow + i * vEs)
+      const want = p * 10000 + (k + t0) * 100 + i
+      if (got !== want) { goodV = false; break }
+    }
+    ok(goodV, 'видео: каждая плоскость и токены 1..3 на месте')
+
+    let goodA = true
+    for (let r = 0; r < aRows && goodA; r++) for (let k = 0; k < nStep && goodA; k++) {
+      const got = out.readFloatLE(ds + va0 + (r * nStep + k) * aRow)
+      if (got !== r * 1000 + k + s0) { goodA = false; break }
+    }
+    ok(goodA, `аудио: все ${aRows} рядов × шаги ${s0}..${s0 + nStep - 1} на месте`)
+  }
+  fs.rmSync(d2, { recursive: true, force: true })
+}
+
 if (failed) { console.error(`\nlatent-slice-test: ПРОВАЛЕНО ${failed}`); process.exit(1) }
 console.log('\nlatent-slice-test: всё сошлось')

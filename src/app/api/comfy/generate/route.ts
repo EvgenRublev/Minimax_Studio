@@ -797,7 +797,8 @@ export async function POST(req: NextRequest) {
     }
     body.codecRefsTuning = tune
     console.log(`[codec-refs] ${codec.use ? 'прореживание видео-референсов' : 'штатный граф'} — ${codec.why}`
-      + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, VLM ${tune.vlmPrec}, LoRA ×${tune.strength}${tune.sage ? ', SageAttention' : ''})` : ''))
+      + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, VLM ${tune.vlmPrec}, LoRA ×${tune.strength}${tune.sage ? ', SageAttention' : ''})` : '')
+      + (codec.warn ? ` — ${codec.warn}` : ''))
     if (codec.use && (body.lowVramAttention === true || body.boundedAttention === true)) {
       // Их LoRA меняет forward самих блоков DiT и зовёт attention напрямую,
       // поэтому наши object_patches на attn.forward могут не сработать. Честно

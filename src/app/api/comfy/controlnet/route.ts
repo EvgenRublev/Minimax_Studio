@@ -339,7 +339,8 @@ export async function POST(req: NextRequest) {
         tune.sage = false
       }
       console.log(`[codec-refs] ControlNet: ${codec.use ? 'прореживание контрольного видео' : 'штатный граф'} — ${codec.why}`
-        + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, LoRA ×${tune.strength})` : ''))
+        + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, LoRA ×${tune.strength})` : '')
+        + (codec.warn ? ` — ${codec.warn}` : ''))
 
       let workflow: Record<string, unknown>
       let stages: string[][]

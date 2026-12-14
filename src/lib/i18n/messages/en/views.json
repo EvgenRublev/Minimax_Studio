@@ -1139,5 +1139,5 @@
   "Как по умолчанию в ComfyUI: точнее, но заметно медленнее": "ComfyUI’s default: more accurate but clearly slower",
   "Энкодер читает только оставшиеся токены": "The encoder reads only the kept tokens",
   "SageAttention в блоках DiT": "SageAttention in the DiT blocks",
-  "Нужна другая версия читателя кадров (FFmpeg) — нажмите «Поставить всё автоматически», студия обновит её сама.": "The frame reader (FFmpeg) needs a different version — press “Install everything automatically”, the studio will update it itself."
+  "Читатель кадров не той версии, что пинит автор (нужна {{p1}}) — ускорение работает, но обнови кнопкой, если начнёт падать.": "The frame reader is not the version the author pins ({{p1}} needed) — acceleration works, but update it with the button if it starts failing."
 }

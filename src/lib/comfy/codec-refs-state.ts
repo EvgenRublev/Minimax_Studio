@@ -196,6 +196,9 @@ export async function codecRefsStatus() {
     tuning: cfg.codecRefsTuning,
     code: verdict.code,
     reason: verdict.why,
+    /* (правка 1326) версия FFmpeg-читателя — предупреждение, а не отказ:
+       UI показывает его строкой, а не прячет ускорение. */
+    warn: verdict.warn,
   }
 }
 
