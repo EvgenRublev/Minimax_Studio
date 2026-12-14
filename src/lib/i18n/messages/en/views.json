@@ -1138,5 +1138,6 @@
   "Энкодер считает в bfloat16 — так делают MiniMax и автор, примерно в 4 раза быстрее": "The encoder computes in bfloat16 — as MiniMax and the author do, about 4x faster",
   "Как по умолчанию в ComfyUI: точнее, но заметно медленнее": "ComfyUI’s default: more accurate but clearly slower",
   "Энкодер читает только оставшиеся токены": "The encoder reads only the kept tokens",
-  "SageAttention в блоках DiT": "SageAttention in the DiT blocks"
+  "SageAttention в блоках DiT": "SageAttention in the DiT blocks",
+  "Нужна другая версия читателя кадров (FFmpeg) — нажмите «Поставить всё автоматически», студия обновит её сама.": "The frame reader (FFmpeg) needs a different version — press “Install everything automatically”, the studio will update it itself."
 }

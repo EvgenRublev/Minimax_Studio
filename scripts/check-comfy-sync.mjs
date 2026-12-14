@@ -2099,7 +2099,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   {
     const refs = read('src/lib/comfy/codec-refs.ts')
     expect(/export function decideCodecRefs/.test(refs)
-      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noReader' \| 'noLora' \| 'on'/.test(refs),
+      && /code: 'off' \| 'noVideoRef' \| 'noNodes' \| 'noReader' \| 'noImageio' \| 'noLora' \| 'on'/.test(refs),
       'codec-refs: нет единого решения о подмене — правила начнут расходиться по роутам')
 
     const tpl = read('src/lib/comfy/minimax-h3-template.ts')
@@ -2128,6 +2128,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'codec-refs-state: пропала проверка пакета-читателя кодека — ускорение включится и упадёт уже внутри запуска')
     expect(/codecRefsSageAvailable/.test(state) && /sage_available/.test(state),
       'codec-refs-state: перестал сообщаться наличие SageAttention — ручка в Настройках обещала бы то, чего в бэкенде нет')
+    expect(/codecRefsImageioReady\(\)/.test(state) && /imageioReady: codecRefsImageioReady\(\)/.test(state),
+      'codec-refs-state: готовность больше не сверяет версию imageio-ffmpeg — подмена встанет на окружении, где их читатель не разбирает крупный референс')
     expect(/CODEC_REFS_STEP_ORDER: CodecRefsStep\[\] = \['weights', 'pack', 'reader', 'imageio'\]/.test(refs),
       'codec-refs: порядок установки сбит — веса перестали качаться первыми, и пользователь видит «установка зависла»')
 
@@ -2163,7 +2165,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'codec-refs-install: pip качает без сверки sha256 или без --no-deps (последнее пересобирает окружение ComfyUI)')
     expect(/startDownload\(/.test(installer) && /CODEC_REFS_MODEL_ID/.test(installer),
       'codec-refs-install: веса больше не качает штатный загрузчик студии — у пользователя появится второй путь загрузки')
-    expect(/imageioReadyCached\(/.test(installer) && /imageioIsGood\(/.test(installer),
+    expect(/imageioProbeCached\(/.test(installer) && /imageioIsGood\(/.test(installer)
+      && /codecRefsImageioReady\(\)/.test(installer),
       'codec-refs-install: зависимость imageio снова проверяется только импортом — пропустит 0.6.0 из окружения ComfyUI')
     expect(/missing\.includes\('weights'\)[\s\S]*?missing\.includes\('pack'\)/.test(installer),
       'codec-refs-install: установщик снова начинает с мелочёвки — веса должны качаться первыми')

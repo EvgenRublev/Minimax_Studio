@@ -75,16 +75,23 @@ const check = (cond, msg) => {
     'ноды не проверены (нет в ComfyUI) → не подменяем')
   check(d({ enabled: true, videoRefs: 1, nodesReady: true }).code === 'noReader',
     'ноды есть, а пакета-читателя кодека нет → не подменяем (иначе прогон упадёт внутри запуска)')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true }).use === false,
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true }).code === 'noImageio',
+    'читатель кодека есть, а версия imageio-ffmpeg не та → не подменяем: именно так большой видео-референс'
+    + ' падал с hostbuf_file_reader_read failed (живая жалоба 14.12.2026)')
+  check(d({
+    enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true,
+  }).code === 'noLora',
     'нет файла LoRA → не подменяем')
-  const ok = d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: true })
+  const ok = d({
+    enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true, loraReady: true,
+  })
   check(ok.use === true, 'всё готово + видео-референс → ускорение включается')
   check(ok.code === 'on', 'состояние «готово» имеет машинный код (UI переводит сам)')
   check(d({ enabled: true, videoRefs: 0 }).code === 'noVideoRef',
     'код состояния: нет видео-референса')
   check(d({ enabled: true, videoRefs: 1, nodesReady: false, readerReady: true, loraReady: true }).code === 'noNodes',
     'код состояния: нет нод пакета')
-  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: false }).code === 'noLora',
+  check(d({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, imageioReady: true, loraReady: false }).code === 'noLora',
     'код состояния: нет весов')
   check(/читателя|codecopsd/.test(d({ enabled: true, videoRefs: 1, nodesReady: true }).why),
     'отказ «нет читателя кодека» назван по имени пакета (его и просит pip)')

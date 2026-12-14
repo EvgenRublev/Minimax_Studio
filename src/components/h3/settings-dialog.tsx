@@ -271,9 +271,10 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
      обычный прогон выглядят одинаково, и пользователь не понимает, что ждать. */
   const [codecRefs, setCodecRefs] = useState(false)
   const [codecStatus, setCodecStatus] = useState<{
-    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noLora' | 'on'
+    code?: 'off' | 'noVideoRef' | 'noNodes' | 'noReader' | 'noImageio' | 'noLora' | 'on'
     nodes_ready?: boolean
     reader_ready?: boolean
+    imageio_ready?: boolean
     lora_ready?: boolean
     sage_available?: boolean
     reason?: string
@@ -2124,7 +2125,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                                 ? tt("Не хватает нод CodecOPSD — нажмите «Поставить всё автоматически».")
                                 : codecStatus.code === 'noReader'
                                   ? tt("Не хватает читателя кодека — нажмите «Поставить всё автоматически».")
-                                  : codecStatus.code === 'noLora'
+                                  : codecStatus.code === 'noImageio'
+                                    ? tt("Нужна другая версия читателя кадров (FFmpeg) — нажмите «Поставить всё автоматически», студия обновит её сама.")
+                                    : codecStatus.code === 'noLora'
                                     ? tt("Не хватает весов ускорения (~2.6 ГБ) — нажмите «Поставить всё автоматически».")
                                     : tt("Сейчас: {{p1}}", { p1: codecStatus.reason || '' })}
                           </div>

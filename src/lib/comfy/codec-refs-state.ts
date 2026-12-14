@@ -20,6 +20,8 @@ import { getAppConfig } from '../app-config'
 import { resolveLoraFile } from '../loras-config'
 import {
   CODEC_REFS_ENCODE_NODE,
+  CODEC_REFS_IMAGEIO_MODULE,
+  CODEC_REFS_IMAGEIO_VERSION,
   CODEC_REFS_LORA_FILE,
   CODEC_REFS_LORA_NODE,
   CODEC_REFS_READER_PACKAGE,
@@ -118,6 +120,34 @@ export function codecRefsSageAvailable(): boolean {
   return false
 }
 
+/**
+ * Та ли версия `imageio-ffmpeg` в бэкенде — проверяется по каталогу
+ * dist-info, без запуска Python: решение о подмене узлов принимается на каждую
+ * задачу, и гонять ради этого интерпретатор нельзя.
+ *
+ * Зачем это вообще в решениях: прореживание кодирует референс libx264 из этого
+ * пакета и тут же читает его патченным читателем. С 0.6.0 (уже лежит в
+ * окружении ComfyUI) крупный референс читается не всегда и генерация падала с
+ * `hostbuf_file_reader_read failed` — то есть без проверки версии мы сами
+ * заводим пользователя в падающий режим.
+ */
+export function codecRefsImageioReady(): boolean {
+  const want = CODEC_REFS_IMAGEIO_VERSION
+  for (const sp of sitePackagesCandidates()) {
+    try {
+      for (const n of readdirSync(sp)) {
+        const low = n.toLowerCase()
+        if (!low.startsWith(`${CODEC_REFS_IMAGEIO_MODULE}-`) || !low.endsWith('.dist-info')) continue
+        const version = low.slice(CODEC_REFS_IMAGEIO_MODULE.length + 1, low.length - '.dist-info'.length)
+        if (version === want.toLowerCase()) return true
+      }
+    } catch {
+      /* нет site-packages — считаем, что зависимости нет */
+    }
+  }
+  return false
+}
+
 /** Вердикт для задачи: настройка + ноды + читатель кодека + веса + видео-рефы. */
 export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerdict> {
   const cfg = getAppConfig()
@@ -130,6 +160,7 @@ export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerd
     enabled,
     nodesReady: missing.length === 0,
     readerReady: codecRefsReaderReady(),
+    imageioReady: codecRefsImageioReady(),
     loraReady: codecRefsLoraReady(),
     videoRefs,
     mode: cfg.codecRefsTuning.mode,
@@ -147,6 +178,7 @@ export async function codecRefsStatus() {
     enabled,
     nodesReady: missing.length === 0,
     readerReady,
+    imageioReady: codecRefsImageioReady(),
     loraReady,
     videoRefs: 1,
     mode: cfg.codecRefsTuning.mode,
@@ -156,6 +188,8 @@ export async function codecRefsStatus() {
     nodes_ready: missing.length === 0,
     missing_nodes: missing,
     reader_ready: readerReady,
+    imageio_ready: codecRefsImageioReady(),
+    imageio_need: CODEC_REFS_IMAGEIO_VERSION,
     lora_ready: loraReady,
     lora_file: CODEC_REFS_LORA_FILE,
     sage_available: codecRefsSageAvailable(),

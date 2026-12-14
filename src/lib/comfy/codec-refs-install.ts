@@ -45,6 +45,7 @@ import {
   imageioIsGood,
 } from './codec-refs'
 import {
+  codecRefsImageioReady,
   codecRefsLoraReady,
   codecRefsMissingNodes,
   codecRefsReaderReady,
@@ -150,16 +151,12 @@ async function imageioProbe(): Promise<CodecRefsEnvProbe> {
   }
 }
 
+/** cached: панель Настроек опрашивает прогресс часто, а каждый вопрос — запуск Python. */
 async function imageioProbeCached(): Promise<CodecRefsEnvProbe> {
   if (envCache && Date.now() - envCache.at < 60_000) return envCache.probe
   const probe = await imageioProbe()
   envCache = { at: Date.now(), probe }
   return probe
-}
-
-/** Импортируется И имеет запиненную версию. */
-async function imageioReadyCached(): Promise<boolean> {
-  return imageioIsGood(await imageioProbeCached())
 }
 
 function resetEnvCache(): void {
@@ -372,8 +369,9 @@ export async function codecRefsMissingParts() {
   return codecRefsNeededSteps({
     nodesReady: missingNodes.length === 0,
     readerReady: codecRefsReaderReady(),
-    // кэш: панель Настроек опрашивает статус часто, а каждый вопрос — запуск Python
-    imageioReady: await imageioReadyCached(),
+    // та же проверка, что и в решении о подмене: «нужно» в UI и реальная
+    // готовность не должны расходиться
+    imageioReady: codecRefsImageioReady(),
     loraReady: codecRefsLoraReady(),
   })
 }
