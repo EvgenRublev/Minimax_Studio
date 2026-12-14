@@ -124,6 +124,8 @@ export interface ControlNetGenParams {
    *  контрольное видео: оно подключается в ref_video_0 ПОСЛЕ сборки стандартного
    *  графа, поэтому вместе с флагом передаётся и codecRefsVideoRef. */
   codecRefs?: boolean
+  /** (правка 1322) ручки ускорения — прокидываются в стандартный билдер. */
+  codecRefsTuning?: MiniMaxH3Params['codecRefsTuning']
   /** (правка 806) 3D-апскейлер латентов между проходами (default true). */
   latentUpscaler3D?: boolean
   /** (правка 1262) чем апскейлить латент ('2d' default по правке 1263 | '3d') и
@@ -540,6 +542,7 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     // видео-референс у задачи будет — иначе подмена не включилась бы.
     codecRefs: p.codecRefs === true,
     codecRefsVideoRef: p.codecRefs === true,
+    codecRefsTuning: p.codecRefsTuning, // (правка 1322)
     boundedTokenChunk: p.boundedTokenChunk,
     vramTotalGb: p.vramTotalGb,
     latentUpscaler3D: p.latentUpscaler3D, // (правка 806)

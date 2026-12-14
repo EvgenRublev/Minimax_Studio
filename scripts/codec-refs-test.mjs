@@ -159,6 +159,20 @@ try {
   check(JSON.stringify(loraChainTail(gOn)) === JSON.stringify([ref.CODEC_REFS_LORA_NODE_ID, 0]),
     'SigmaShift подключён к хвосту цепочки, то есть после LoRA CodecOPSD — обрывов нет')
 
+  /* ручки из Настроек должны доехать до графа, а не остаться в конфиге */
+  const gTune = tpl.buildMiniMaxH3Workflow({
+    ...base, refVideos: videoRef, codecRefs: true,
+    codecRefsTuning: { mode: 'priority', drop: 40, size: 'official', vlmPrec: 'fp32', vlmDrop: false, strength: 0.6, sage: false },
+  })
+  check(condNode(gTune).inputs.codec_pruning === 'priority' && condNode(gTune).inputs.drop_rate === 40,
+    'граф с настройкой «ровно 40 %» несёт именно эти значения')
+  check(condNode(gTune).inputs.picture_size === 'Official setting'
+    && condNode(gTune).inputs.vlm_precision === 'fp32' && condNode(gTune).inputs.vlm_drop === false,
+    'размер референсов, точность энкодера и «читает только оставшиеся» применяются в графе')
+  const tuneLora = gTune[ref.CODEC_REFS_LORA_NODE_ID]
+  check(!!tuneLora && tuneLora.inputs.strength === 0.6 && tuneLora.inputs.sage_attention === false,
+    'выбранная сила адаптера уходит в ноду CodecOPSDLoRA')
+
   /* ссылки whole-graph: каждая ссылка ведёт на существующий узел */
   const ids = new Set(Object.keys(gOn))
   const dangling = []
@@ -243,6 +257,35 @@ try {
     'модуля нет — не годен')
   check(ref.CODEC_REFS_IMAGEIO_PIN === `${ref.CODEC_REFS_IMAGEIO_DIST}==${ref.CODEC_REFS_IMAGEIO_VERSION}`,
     'pip-пин собран из имени дистрибутива и версии (расойтись не могут)')
+}
+
+/* ── 5c. ручки ускорения: что пользователь выбирает в Настройках ── */
+{
+  const n = ref.normalizeCodecRefsTuning
+  check(n(null).mode === 'default' && n(undefined).strength === 1,
+    'без настроек — заводской рецепт автора (авто, сила 1.0)')
+  check(n({ mode: 'что-то-не-то' }).mode === 'default',
+    'непонятный режим становится «Авто»: нода отвергает неподходящий Combo-вход всем промптом')
+  check(n({ size: 'bogus' }).size === 'adjusted' && n({ vlmPrec: 'fp16' }).vlmPrec === 'bf16',
+    'непонятные размеры и точность тоже возвращаются к заводским')
+  check(n({ drop: 200 }).drop === 95 && n({ drop: 0 }).drop === 5 && n({ drop: 'abc' }).drop === 66,
+    'доля прореживания зажимается в 5…95 %')
+  check(n({ strength: 3 }).strength === 1.5 && n({ strength: 0.05 }).strength === 0.2
+    && n({ strength: '0.85' }).strength === 0.85,
+    'сила LoRA зажимается в 0.2…1.5 и понимает строки из config.ini')
+  const enc = ref.codecRefsEncodeInputs({ mode: 'priority', drop: 40, size: 'official', vlmPrec: 'fp32', vlmDrop: false })
+  check(enc.codec_pruning === 'priority' && enc.drop_rate === 40,
+    'режим «ровно %» и доля уходят в ноду')
+  check(enc.picture_size === 'Official setting' && enc.video_size === 'Official setting',
+    'выбор размера референсов переводится в литерал ноды')
+  check(enc.vlm_precision === 'fp32' && enc.vlm_drop === false,
+    'точность энкодера и «VLM читает только оставшиеся» передаются')
+  check(ref.codecRefsLoRAInputs({ strength: 0.6, sage: true }).sage_attention === true
+    && ref.codecRefsLoRAInputs({ strength: 0.6 }).strength === 0.6,
+    'сила LoRA и SageAttention уходят в ноду адаптера')
+  const off = ref.decideCodecRefs({ enabled: true, videoRefs: 1, nodesReady: true, readerReady: true, loraReady: true, mode: 'off' })
+  check(off.use === false && off.code === 'off',
+    'режим «Не прореживать» = штатный граф (подмена без прореживания только портит размеры референсов)')
 }
 
 /* ── 6. пины: установка не должна подтянуть «что дадут» ── */{

@@ -8,7 +8,7 @@ import { getAppConfig } from '@/lib/app-config'
 import { resolveConfiguredDiffusionModel, modelExists, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1262) проверка чекпоинта 2D-апскейлера; (правка 1282) — имя UNet и предиктор Veda
 import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1282)
 // (правка 1318) Ускорение видео-референсов CodecOPSD: вердикт по живому бэкенду.
-import { codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
+import { codecRefsSageAvailable, codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
 import { sanitizeFolderPath } from '@/lib/gallery-folders'
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import {
@@ -331,7 +331,15 @@ export async function POST(req: NextRequest) {
          при включённой настройке + установленных нодах + файле LoRA, иначе
          граф остаётся штатным. */
       const codec = await codecRefsVerdict(1)
-      console.log(`[codec-refs] ControlNet: ${codec.use ? 'прореживание контрольного видео' : 'штатный граф'} — ${codec.why}`)
+      /* (правка 1322) те же ручки, что и в «Референсах»; SageAttention — только
+         если пакет есть в Python бэкенда. */
+      const tune = { ...getAppConfig().codecRefsTuning }
+      if (tune.sage && !codecRefsSageAvailable()) {
+        console.warn('[codec-refs] ControlNet: SageAttention включён в настройках, но пакета в бэкенде нет — обычное внимание')
+        tune.sage = false
+      }
+      console.log(`[codec-refs] ControlNet: ${codec.use ? 'прореживание контрольного видео' : 'штатный граф'} — ${codec.why}`
+        + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, LoRA ×${tune.strength})` : ''))
 
       let workflow: Record<string, unknown>
       let stages: string[][]
@@ -358,6 +366,7 @@ export async function POST(req: NextRequest) {
           sourceVideo: inputName,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           codecRefs: codec.use, // (правка 1318)
+          codecRefsTuning: tune, // (правка 1322)
           sourceWidth: probe.width,
           sourceHeight: probe.height,
           sourceFrames: probe.frames,

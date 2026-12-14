@@ -2126,6 +2126,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'codec-refs-state: готовность нод проверяется не по /object_info (появился путь к custom_nodes) — по папке можно поставить в граф несуществующий класс')
     expect(/codecRefsReaderReady\(\)/.test(state),
       'codec-refs-state: пропала проверка пакета-читателя кодека — ускорение включится и упадёт уже внутри запуска')
+    expect(/codecRefsSageAvailable/.test(state) && /sage_available/.test(state),
+      'codec-refs-state: перестал сообщаться наличие SageAttention — ручка в Настройках обещала бы то, чего в бэкенде нет')
     expect(/CODEC_REFS_STEP_ORDER: CodecRefsStep\[\] = \['weights', 'pack', 'reader', 'imageio'\]/.test(refs),
       'codec-refs: порядок установки сбит — веса перестали качаться первыми, и пользователь видит «установка зависла»')
 
@@ -2183,6 +2185,39 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'Настройки: подсказка CodecOPSD снова отправляет пользователя ставить что-то руками')
     expect(/h3desktop\?\.comfy/.test(dialog),
       'Настройки: перезапуск ComfyUI после установки нод снова делает пользователь, а не программа')
+  }
+
+  /* (правка 1322) Ручки ускорения референсов: всё, что умеют ноды автора, живёт
+   * в Настройках и проходит путь config.ini → роут → шаблон → нода. Если звено
+   * пропадает, настройка врёт: пользователь крутит ручку, а граф не меняется. */
+  {
+    const cfg = read('src/lib/app-config.ts')
+    expect(/codec_refs_mode/.test(cfg) && /codec_refs_strength/.test(cfg) && /codec_refs_vlm_prec/.test(cfg),
+      'app-config: ручки codec_refs_* перестали читаться из config.ini')
+    expect(/codecRefsTuning: normalizeCodecRefsTuning/.test(cfg),
+      'app-config: чтение ручек пошло мимо нормализации — в Combo-вход ноды может уехать мусор')
+
+    const cfgRoute = read('src/app/api/config/route.ts')
+    expect(/setConfigValue\('comfy', 'codec_refs_mode'/.test(cfgRoute)
+      && /setConfigValue\('comfy', 'codec_refs_sage'/.test(cfgRoute),
+      'api/config: ручки ускорения не сохраняются — Настройки показывают то, чего нет')
+
+    const gen = read('src/app/api/comfy/generate/route.ts')
+    const cnRoute = read('src/app/api/comfy/controlnet/route.ts')
+    expect(/body\.codecRefsTuning = tune/.test(gen) && /codecRefsSageAvailable\(\)/.test(gen),
+      'api/comfy/generate: ручки ускорения не доезжают до шаблона (или Sage включается без пакета в бэкенде)')
+    expect(/codecRefsTuning: tune/.test(cnRoute),
+      'api/comfy/controlnet: то же для ControlNet')
+
+    const tpl = read('src/lib/comfy/minimax-h3-template.ts')
+    expect(/codecRefsSwapEncodeInputs\(h3Inputs, p\.codecRefsTuning\)/.test(tpl)
+      && /codecRefsLoRAInputs\(p\.codecRefsTuning\)/.test(tpl),
+      'minimax-h3-template: выбор пользователя игнорируется — ноды строятся с заводскими параметрами')
+
+    const dialog = read('src/components/h3/settings-dialog.tsx')
+    expect(/Сколько убирать из референсов/.test(dialog) && /Сила LoRA ускорения/.test(dialog)
+      && /Размер референсов/.test(dialog) && /patchCodecTune/.test(dialog),
+      'Настройки: ручки ускорения снова спрятаны от пользователя под капот')
   }
 
   /* (правка 1311) «правка 1234» — внутренняя разметка для разработчика: в

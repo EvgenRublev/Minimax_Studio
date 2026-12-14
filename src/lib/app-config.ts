@@ -20,6 +20,8 @@
  */
 import { readFileSync, writeFileSync, renameSync, rmSync, existsSync, statSync, mkdirSync } from 'fs'
 import { dirname, join, resolve } from 'path'
+// (правка 1322) разбор ручек ускорения референсов; модуль без импортов — цикла нет
+import { normalizeCodecRefsTuning, type CodecRefsTuning } from './comfy/codec-refs'
 
 const CONFIG_PATH = join(process.cwd(), 'config', 'config.ini')
 
@@ -66,6 +68,14 @@ export interface AppConfig {
    * у задачи есть видео-референс (см. src/lib/comfy/codec-refs.ts).
    */
   codecRefs: boolean
+  /**
+   * (правка 1322) Ручки ускорения референсов: режим и доля прореживания, сила
+   * LoRA, размеры референсов, точность VLM, SageAttention. Хранятся в
+   * config.ini ([comfy] codec_refs_*), читаются через normalizeCodecRefsTuning —
+   * иначе неподходящее значение уедет в Combo-вход ноды и ComfyUI отвергнет
+   * весь промпт.
+   */
+  codecRefsTuning: CodecRefsTuning
   /** Custom LLM model filename (empty = default Q4_K_M). */
   llmModel: string
   /** (правка 136 / Bonsai) Папка портативной сборки Bonsai 2 27B (llama.cpp\
@@ -297,6 +307,18 @@ export function getAppConfig(): AppConfig {
     // (правка 1318) CodecOPSD — только по явному «1»: по умолчанию функция
     // выключена, чтобы граф и время генерации не менялись ни у кого.
     codecRefs: ini['comfy.codec_refs'] === '1',
+    // (правка 1322) ручки ускорения; отсутствие ключа = заводской рецепт автора
+    codecRefsTuning: normalizeCodecRefsTuning({
+      mode: ini['comfy.codec_refs_mode'],
+      drop: ini['comfy.codec_refs_drop'],
+      vlmDrop: ini['comfy.codec_refs_vlm_drop'] === undefined
+        ? undefined
+        : ini['comfy.codec_refs_vlm_drop'] !== '0',
+      size: ini['comfy.codec_refs_size'],
+      vlmPrec: ini['comfy.codec_refs_vlm_prec'],
+      strength: ini['comfy.codec_refs_strength'],
+      sage: ini['comfy.codec_refs_sage'] === '1',
+    }),
     llmModel: (ini['llm.model'] ?? '').trim(),
     // (правка 136) Bonsai теперь живёт ВНУТРИ проекта (<проект>/Bonsai_2_27B)
     // — дефолт относительный, проект переносим. Внешний путь при желании

@@ -101,12 +101,30 @@ export function codecRefsReaderReady(): boolean {
   return false
 }
 
+/**
+ * Есть ли в Python бэкенда SageAttention (её включает отдельная ручка
+ * ускорения). Проверяем по каталогу пакета — дешёво и без запуска Python;
+ * если его нет, ручка в Настройках просто не показывается, а не обещает
+ * то, что не работает.
+ */
+export function codecRefsSageAvailable(): boolean {
+  for (const sp of sitePackagesCandidates()) {
+    try {
+      if (readdirSync(sp).some((n) => n.toLowerCase().startsWith('sageattention'))) return true
+    } catch {
+      /* нет site-packages — нет и пакета */
+    }
+  }
+  return false
+}
+
 /** Вердикт для задачи: настройка + ноды + читатель кодека + веса + видео-рефы. */
 export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerdict> {
-  const enabled = getAppConfig().codecRefs === true
+  const cfg = getAppConfig()
+  const enabled = cfg.codecRefs === true
   // Дешёвые проверки раньше дорогих: выключенная настройка не должна гонять
   // HTTP к бэкенду на каждую задачу.
-  if (!enabled || !videoRefs) return decideCodecRefs({ enabled, videoRefs })
+  if (!enabled || !videoRefs) return decideCodecRefs({ enabled, videoRefs, mode: cfg.codecRefsTuning.mode })
   const missing = await codecRefsMissingNodes()
   return decideCodecRefs({
     enabled,
@@ -114,12 +132,14 @@ export async function codecRefsVerdict(videoRefs: number): Promise<CodecRefsVerd
     readerReady: codecRefsReaderReady(),
     loraReady: codecRefsLoraReady(),
     videoRefs,
+    mode: cfg.codecRefsTuning.mode,
   })
 }
 
 /** Полный статус для панели Настроек. */
 export async function codecRefsStatus() {
-  const enabled = getAppConfig().codecRefs === true
+  const cfg = getAppConfig()
+  const enabled = cfg.codecRefs === true
   const missing = await codecRefsMissingNodes()
   const readerReady = codecRefsReaderReady()
   const loraReady = codecRefsLoraReady()
@@ -129,6 +149,7 @@ export async function codecRefsStatus() {
     readerReady,
     loraReady,
     videoRefs: 1,
+    mode: cfg.codecRefsTuning.mode,
   })
   return {
     enabled,
@@ -137,6 +158,8 @@ export async function codecRefsStatus() {
     reader_ready: readerReady,
     lora_ready: loraReady,
     lora_file: CODEC_REFS_LORA_FILE,
+    sage_available: codecRefsSageAvailable(),
+    tuning: cfg.codecRefsTuning,
     code: verdict.code,
     reason: verdict.why,
   }

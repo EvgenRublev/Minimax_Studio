@@ -275,6 +275,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     nodes_ready?: boolean
     reader_ready?: boolean
     lora_ready?: boolean
+    sage_available?: boolean
     reason?: string
     pack?: string
   } | null>(null)
@@ -288,6 +289,19 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   } | null>(null)
   const [codecMissing, setCodecMissing] = useState<string[]>([])
   const [codecRestarting, setCodecRestarting] = useState(false)
+  /* (правка 1322) Ручки ускорения: режим и доля прореживания, сила LoRA, размеры
+     референсов, точность текстового энкодера, SageAttention. Заводские значения
+     = рецепт автора; сервер их же и нормализует (диапазоны), поэтому после
+     записи перечитываем ответ. */
+  const [codecTune, setCodecTune] = useState<{
+    mode: 'default' | 'priority' | 'threshold' | 'off'
+    drop: number
+    vlmDrop: boolean
+    size: 'adjusted' | 'official' | 'exact'
+    vlmPrec: 'bf16' | 'fp32'
+    strength: number
+    sage: boolean
+  }>({ mode: 'default', drop: 66, vlmDrop: true, size: 'adjusted', vlmPrec: 'bf16', strength: 1, sage: false })
   // (правка 386) формат сохранения видео ([video] в config.ini)
   const [videoCodec, setVideoCodec] = useState<'h264' | 'h265' | 'nvenc_h264' | 'nvenc_h265'>('h264')
   const [videoCrf, setVideoCrf] = useState(12)
@@ -499,6 +513,34 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   }, [tt, refreshCodecStatus])
 
+  /* (правка 1322) Одна ручка ускорения = один POST: сервер нормализует
+     (режим/размер/точность — только из разрешённого списка, доля 5–95 %, сила
+     0.2–1.5) и отвечает уже чистыми значениями, их и показываем. */
+  const patchCodecTune = useCallback(async (patch: Record<string, string | number | boolean>) => {
+    try {
+      const res = await fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch),
+      })
+      if (!res.ok) throw new Error(`HTTP ${res.status}`)
+      const d = await res.json()
+      if (typeof d.codec_refs_mode === 'string') {
+        setCodecTune({
+          mode: d.codec_refs_mode,
+          drop: Number(d.codec_refs_drop ?? 66),
+          vlmDrop: d.codec_refs_vlm_drop !== false,
+          size: d.codec_refs_size ?? 'adjusted',
+          vlmPrec: d.codec_refs_vlm_prec ?? 'bf16',
+          strength: Number(d.codec_refs_strength ?? 1),
+          sage: d.codec_refs_sage === true,
+        })
+      }
+    } catch (err) {
+      toast.error(tt("Не удалось сохранить настройку ускорения: {{p1}}", { p1: String(err) }))
+    }
+  }, [tt])
+
   /* (правка 1318) Включение/выключение ускорения видео-референсов. Пишется
      сразу в config.ini — сервер решает на каждую задачу, перезапуск ComfyUI не
      нужен (в отличие от установки самих нод). */
@@ -586,6 +628,18 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           if (typeof d.live_preview === 'boolean') setLivePreview(d.live_preview)
           // (правка 1318) ускорение видео-референсов + его готовность
           if (typeof d.codec_refs === 'boolean') setCodecRefs(d.codec_refs)
+          // (правка 1322) ручки ускорения
+          if (typeof d.codec_refs_mode === 'string') {
+            setCodecTune({
+              mode: d.codec_refs_mode,
+              drop: Number(d.codec_refs_drop ?? 66),
+              vlmDrop: d.codec_refs_vlm_drop !== false,
+              size: d.codec_refs_size ?? 'adjusted',
+              vlmPrec: d.codec_refs_vlm_prec ?? 'bf16',
+              strength: Number(d.codec_refs_strength ?? 1),
+              sage: d.codec_refs_sage === true,
+            })
+          }
           void refreshCodecStatus()
           // (правка 386)
           if (['h264', 'h265', 'nvenc_h264', 'nvenc_h265'].includes(d.video_codec)) setVideoCodec(d.video_codec)
@@ -1942,6 +1996,97 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                     />
                   }
                 />
+                {/* (правка 1322) Все ручки, которые реально есть у нод автора,
+                    — здесь. Показываются только когда функция включена.
+                    Заводские значения = рецепт автора; нормализует их сервер. */}
+                {codecRefs && (
+                  <div className="bg-[var(--surface-1)] px-3.5 py-3">
+                    <div className="max-w-[460px] space-y-3 border-l-2 border-mode/20 pl-3">
+                      <p className="text-[11px] leading-snug text-muted-foreground">
+                        {tt("Как именно ускорять. Если не знаешь — оставляй «Авто»: так обучена модель автора.")}
+                      </p>
+                      <label className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-muted-foreground">{tt("Сколько убирать из референсов")}</span>
+                        <SettingsChoice
+                          value={codecTune.mode}
+                          onChange={(next) => { void patchCodecTune({ codec_refs_mode: String(next) }) }}
+                          cols={2}
+                          options={[
+                            { value: 'default', label: tt("Авто"), title: tt("Кодек сам решает, что предсказуемо: в среднем до модели не доходит ~2/3 токенов референса") },
+                            { value: 'priority', label: tt("Ровно %"), title: tt("Убирается ровно указанная доля токенов каждого видео-референса") },
+                            { value: 'threshold', label: tt("Только лишнее"), title: tt("Убирается лишь то, что кодек предсказывает бесплатно: бережнее, но быстрее меньше") },
+                            { value: 'off', label: tt("Не прореживать"), title: tt("Фактически выключено: граф строится как раньше") },
+                          ]}
+                        />
+                      </label>
+                      {codecTune.mode === 'priority' && (
+                        <SettingSlider
+                          label={tt("Доля убираемых токенов")}
+                          labelTitle={tt("Сколько токенов каждого видео-референса не дойдёт до модели. Больше — быстрее, но движение и детали референса могут поплыть. 66 % — как обучена модель.")}
+                          value={codecTune.drop}
+                          onChange={(v) => { void patchCodecTune({ codec_refs_drop: Math.round(v) }) }}
+                          min={5}
+                          max={95}
+                          step={5}
+                          unit="%"
+                        />
+                      )}
+                      <SettingSlider
+                        label={tt("Сила LoRA ускорения")}
+                        labelTitle={tt("Насколько модель прислушивается к адаптеру автора. Меньше — ближе к базовой модели, но прореженные токены будут читаться хуже. 1.00 — как обучено.")}
+                        value={codecTune.strength}
+                        onChange={(v) => { void patchCodecTune({ codec_refs_strength: v }) }}
+                        min={0.2}
+                        max={1.5}
+                        step={0.05}
+                        formatValue={(v) => v.toFixed(2)}
+                      />
+                      <label className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-muted-foreground">{tt("Размер референсов")}</span>
+                        <SettingsChoice
+                          value={codecTune.size}
+                          onChange={(next) => { void patchCodecTune({ codec_refs_size: String(next) }) }}
+                          cols={2}
+                          options={[
+                            { value: 'adjusted', label: tt("Как обучено"), title: tt("Видео-референс берётся в размере результата, картинки — короткая сторона 1024–2048. Дешевле всего по токенам, и именно так училась модель") },
+                            { value: 'official', label: tt("Как в ComfyUI"), title: tt("Как в родной ноде ComfyUI: картинки по площади кадра, видео — жёсткие 768p. Держит мелкие детали, но медленнее") },
+                            { value: 'exact', label: tt("Родной размер"), title: tt("Референсы не уменьшаются вовсе: максимум деталей и максимум токенов") },
+                          ]}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-muted-foreground">{tt("Точность текстового энкодера")}</span>
+                        <SettingsChoice
+                          value={codecTune.vlmPrec}
+                          onChange={(next) => { void patchCodecTune({ codec_refs_vlm_prec: String(next) }) }}
+                          cols={2}
+                          options={[
+                            { value: 'bf16', label: "bf16", title: tt("Энкодер считает в bfloat16 — так делают MiniMax и автор, примерно в 4 раза быстрее") },
+                            { value: 'fp32', label: "fp32", title: tt("Как по умолчанию в ComfyUI: точнее, но заметно медленнее") },
+                          ]}
+                        />
+                      </label>
+                      <label className="flex items-center justify-between gap-3">
+                        <span className="text-xs leading-snug text-muted-foreground">{tt("Энкодер читает только оставшиеся токены")}</span>
+                        <SettingsToggle
+                          checked={codecTune.vlmDrop}
+                          onChange={(next) => { void patchCodecTune({ codec_refs_vlm_drop: next }) }}
+                          label={tt("Энкодер читает только оставшиеся токены")}
+                        />
+                      </label>
+                      {codecStatus?.sage_available && (
+                        <label className="flex items-center justify-between gap-3">
+                          <span className="text-xs leading-snug text-muted-foreground">{tt("SageAttention в блоках DiT")}</span>
+                          <SettingsToggle
+                            checked={codecTune.sage}
+                            onChange={(next) => { void patchCodecTune({ codec_refs_sage: next }) }}
+                            label={tt("SageAttention в блоках DiT")}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
                 {(codecRefs || codecMissing.length > 0) && (
                   <div className="rounded-lg border border-border bg-[var(--surface-1)] px-3.5 py-3 flex flex-col gap-2">
                     {codecInstall?.running ? (

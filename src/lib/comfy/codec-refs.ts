@@ -91,30 +91,33 @@ export const CODEC_REFS_SIZE_ADJUSTED = 'Adjusted (CodecOPSD)'
 export const CODEC_REFS_SIZE_OFFICIAL = 'Official setting'
 
 /**
- * Параметры encode-узла. Взяты из их рабочих графов (ref2va_flex6.json) и
- * учебных настроек: прореживание по порогу кодека, VLM читает только
- * оставшиеся токены (так училась LoRA), VLM в bf16 — это их же ускорение
- * (~4× на текстовом энкодере).
+ * Параметры encode-узла по настройке пользователя (заводские = рецепт автора):
+ * прореживание по порогу кодека, VLM читает только оставшиеся токены (так
+ * училась LoRA), референсы размерятся как при обучении, VLM в bf16 — это же
+ * их ускорение (~4× на текстовом энкодере).
  *
- * `picture_size`/`video_size` = Adjusted: референсные видео берутся по
- * размеру выхода (а не жёсткие 768p, как в ComfyUI), картинки — короткая
- * сторона в 1024…2048. Именно в этой раскладке LoRA и обучена, поэтому
- * «как у ComfyUI» здесь дёшево по токенам, но дороже по качеству.
+ * `size` влияет на оба входа (picture_size и video_size): в «Adjusted»
+ * видео-референс берётся по размеру выхода (а не жёсткие 768p, как в ComfyUI),
+ * картинки — короткая сторона 1024…2048. Именно в этой раскладке LoRA обучена,
+ * поэтому «как у ComfyUI» здесь дешевле по токенам, но дороже по качеству.
  */
-export function codecRefsEncodeInputs(): Record<string, unknown> {
+export function codecRefsEncodeInputs(tuning?: Partial<CodecRefsTuning>): Record<string, unknown> {
+  const t = normalizeCodecRefsTuning(tuning)
+  const size = CODEC_REFS_SIZE_LITERALS[t.size]
   return {
-    codec_pruning: 'default',
-    drop_rate: 66,
-    vlm_drop: true,
-    picture_size: CODEC_REFS_SIZE_ADJUSTED,
-    video_size: CODEC_REFS_SIZE_ADJUSTED,
-    vlm_precision: 'bf16',
+    codec_pruning: t.mode,
+    drop_rate: t.drop,
+    vlm_drop: t.vlmDrop,
+    picture_size: size,
+    video_size: size,
+    vlm_precision: t.vlmPrec,
   }
 }
 
-/** Входы ноды LoRA. Сила 1.0: рецепт автора, половина силы маски не меняет. */
-export function codecRefsLoRAInputs(): Record<string, unknown> {
-  return { lora_name: CODEC_REFS_LORA_FILE, strength: 1.0 }
+/** Входы ноды LoRA: сила берётся из настройки (нода ставится после пользовательских LoRA). */
+export function codecRefsLoRAInputs(tuning?: Partial<CodecRefsTuning>): Record<string, unknown> {
+  const t = normalizeCodecRefsTuning(tuning)
+  return { lora_name: CODEC_REFS_LORA_FILE, strength: t.strength, sage_attention: t.sage }
 }
 
 /**
@@ -122,12 +125,15 @@ export function codecRefsLoRAInputs(): Record<string, unknown> {
  * таких входов нет) и добавляем её параметры. Возвращает НОВЫЙ объект —
  * исходные входы не мутируем.
  */
-export function codecRefsSwapEncodeInputs(inputs: Record<string, unknown>): Record<string, unknown> {
+export function codecRefsSwapEncodeInputs(
+  inputs: Record<string, unknown>,
+  tuning?: Partial<CodecRefsTuning>,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (const [k, v] of Object.entries(inputs)) {
     if (k !== 'ref_image_size') out[k] = v
   }
-  return { ...out, ...codecRefsEncodeInputs() }
+  return { ...out, ...codecRefsEncodeInputs(tuning) }
 }
 
 export interface CodecRefsFacts {
@@ -141,6 +147,8 @@ export interface CodecRefsFacts {
   loraReady?: boolean
   /** Сколько видео-референсов у задачи (ControlNet = 1: карта как ref_video_0). */
   videoRefs?: number
+  /** Режим из настройки: `off` («не прореживать») снимает подмену. */
+  mode?: CodecRefsMode
 }
 
 export interface CodecRefsVerdict {
@@ -162,6 +170,12 @@ export interface CodecRefsVerdict {
  */
 export function decideCodecRefs(f: CodecRefsFacts): CodecRefsVerdict {
   if (f.enabled !== true) return { use: false, code: 'off', why: 'функция выключена в Настройках' }
+  if (f.mode === 'off') {
+    // Отдельный режим ноды («keep every token») нам не нужен: без прореживания
+    // смысл подмены пропадает, а её цена (чужой encode, другой размер рефов)
+    // остаётся. Возвращаем штатный граф.
+    return { use: false, code: 'off', why: 'прореживание выключено в настройках (режим «Не прореживать»)' }
+  }
   if (!f.videoRefs || f.videoRefs < 1) {
     return { use: false, code: 'noVideoRef', why: 'нет видео-референса — прореживать нечего' }
   }
@@ -232,4 +246,106 @@ export function isCodecRefsLoraName(name: string): boolean {
  */
 export function imageioIsGood(f: { importable?: boolean; version?: string | null }): boolean {
   return f.importable === true && f.version === CODEC_REFS_IMAGEIO_VERSION
+}
+
+/* ─── Ручки настройки (правка 1322) ───────────────────────────────────────────
+   Всё, что действительно есть у нод пакета, выведено в Настройки: под капот
+   пользователю лазить нельзя (принцип новичка). Значения живут в config.ini
+   [comfy], приходят строками, и нормализация одна для роутов, шаблона и теста:
+   неподходящее значение в Combo-входе нода отвергает всем промпту (HTTP 400),
+   поэтому сюда не должно попасть ничего, кроме разобранного. */
+
+/** Что именно убирать из токенов референса. */
+export type CodecRefsMode = 'default' | 'priority' | 'threshold' | 'off'
+/** Как размерить референсы. */
+export type CodecRefsSize = 'adjusted' | 'official' | 'exact'
+/** Точность текстового энкодера (VLM). */
+export type CodecRefsVlmPrec = 'bf16' | 'fp32'
+
+export interface CodecRefsTuning {
+  /** Режим прореживания. `off` = функция фактически выключена. */
+  mode: CodecRefsMode
+  /** Доля убираемых токенов в режиме `priority`, %. */
+  drop: number
+  /** Читает ли VLM только оставшиеся токены (так училась LoRA). */
+  vlmDrop: boolean
+  /** Размеры референсов. */
+  size: CodecRefsSize
+  /** Точность VLM: bf16 — как у автора и MiniMax (~4× быстрее). */
+  vlmPrec: CodecRefsVlmPrec
+  /** Сила LoRA автора. */
+  strength: number
+  /** SageAttention в блоках DiT (нужен пакет sageattention в бэкенде). */
+  sage: boolean
+}
+
+/** Заводские значения — рецепт автора. */
+export const DEFAULT_CODEC_REFS_TUNING: CodecRefsTuning = {
+  mode: 'default',
+  drop: 66,
+  vlmDrop: true,
+  size: 'adjusted',
+  vlmPrec: 'bf16',
+  strength: 1.0,
+  sage: false,
+}
+
+/** Диапазоны — общие для UI, нормализации и теста. */
+export const CODEC_REFS_DROP_MIN = 5
+export const CODEC_REFS_DROP_MAX = 95
+export const CODEC_REFS_STRENGTH_MIN = 0.2
+export const CODEC_REFS_STRENGTH_MAX = 1.5
+
+/** Литералы Combo-входов ноды. */
+export const CODEC_REFS_SIZE_LITERALS: Record<CodecRefsSize, string> = {
+  adjusted: CODEC_REFS_SIZE_ADJUSTED,
+  official: CODEC_REFS_SIZE_OFFICIAL,
+  exact: 'Exact input size',
+}
+
+const CODEC_REFS_MODES: CodecRefsMode[] = ['default', 'priority', 'threshold', 'off']
+const CODEC_REFS_SIZES: CodecRefsSize[] = ['adjusted', 'official', 'exact']
+const CODEC_REFS_VLMS: CodecRefsVlmPrec[] = ['bf16', 'fp32']
+
+function asNumber(v: unknown): number | null {
+  const n = typeof v === 'number' ? v : Number.parseFloat(String(v ?? ''))
+  return Number.isFinite(n) ? n : null
+}
+
+/** Как приходят значения из config.ini и из UI: строки, числа, пустые. */
+export interface CodecRefsTuningRaw {
+  mode?: string
+  drop?: string | number
+  vlmDrop?: boolean
+  size?: string
+  vlmPrec?: string
+  strength?: string | number
+  sage?: boolean
+}
+
+/**
+ * Значения из config.ini (строки, пустые, мусорные) → безопасный набор.
+ * Всё непонятное молча становится заводским: лучше «как у автора», чем
+ * отвергнутый ComfyUI промпт.
+ */
+export function normalizeCodecRefsTuning(
+  raw: Partial<CodecRefsTuning> | Partial<CodecRefsTuningRaw> | null | undefined,
+): CodecRefsTuning {
+  const d = DEFAULT_CODEC_REFS_TUNING
+  const mode = (raw?.mode ?? d.mode) as CodecRefsMode
+  const size = (raw?.size ?? d.size) as CodecRefsSize
+  const vlmPrec = (raw?.vlmPrec ?? d.vlmPrec) as CodecRefsVlmPrec
+  const drop = asNumber(raw?.drop)
+  const strength = asNumber(raw?.strength)
+  return {
+    mode: CODEC_REFS_MODES.includes(mode) ? mode : d.mode,
+    drop: drop === null ? d.drop : Math.min(CODEC_REFS_DROP_MAX, Math.max(CODEC_REFS_DROP_MIN, Math.round(drop))),
+    vlmDrop: raw?.vlmDrop === undefined ? d.vlmDrop : raw.vlmDrop === true,
+    size: CODEC_REFS_SIZES.includes(size) ? size : d.size,
+    vlmPrec: CODEC_REFS_VLMS.includes(vlmPrec) ? vlmPrec : d.vlmPrec,
+    strength: strength === null
+      ? d.strength
+      : Math.min(CODEC_REFS_STRENGTH_MAX, Math.max(CODEC_REFS_STRENGTH_MIN, Math.round(strength * 100) / 100)),
+    sage: raw?.sage === true,
+  }
 }

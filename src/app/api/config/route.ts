@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server'
 import { statSync, readdirSync } from 'fs'
 import { join, resolve, basename } from 'path'
 import { getAppConfig, setConfigValue } from '@/lib/app-config'
+// (правка 1322) нормализация ручек ускорения референсов перед записью в config.ini
+import { normalizeCodecRefsTuning } from '@/lib/comfy/codec-refs'
 import { llmStatus, stopLlm } from '@/lib/llm-runner'
 import { sttStatus, stopStt } from '@/lib/stt-runner'
 import { writeExtraModelPathsYaml, EXTRA_CATEGORIES } from '@/lib/extra-model-paths'
@@ -162,6 +164,14 @@ export async function GET() {
       live_preview: config.livePreview,
       // (правка 1318) ускорение видео-референсов CodecOPSD — по умолчанию выкл
       codec_refs: config.codecRefs,
+      // (правка 1322) ручки ускорения: что сейчас реально применяется
+      codec_refs_mode: config.codecRefsTuning.mode,
+      codec_refs_drop: config.codecRefsTuning.drop,
+      codec_refs_vlm_drop: config.codecRefsTuning.vlmDrop,
+      codec_refs_size: config.codecRefsTuning.size,
+      codec_refs_vlm_prec: config.codecRefsTuning.vlmPrec,
+      codec_refs_strength: config.codecRefsTuning.strength,
+      codec_refs_sage: config.codecRefsTuning.sage,
       // (правка 65) голосовой ввод — whisper STT (CPU)
       stt_enabled: config.sttEnabled,
       stt_dir: config.sttDir,
@@ -180,7 +190,7 @@ export async function GET() {
     // чтобы контракт GET при ошибке совпадал с обычным ответом.
     // (правка 1131) reserve 1 / headroom 0 — единый дефолт под 8–12 ГБ
     // (см. app-config.ts). Headroom складывается с reserve в DynamicVRAM.
-    return NextResponse.json({ reserve_gb: 2, dynamic_vram: true, vram_headroom: 1, fast_disk: false, llm_device: 'auto', llm_context_size: 25600, llm_max_output_tokens: 4096, comfy_dir: '', diffusion_model: '', llm_model: '', llm_bonsai_dir: '', llm_custom_model: '', llm_custom_mmproj: '', model_extra_paths: [], llm_video_vision: false, llm_kv_cache: 'q4_0', llm_sampling_override: false, llm_temperature: 0.7, llm_top_p: 0.95, llm_top_k: 40, llm_min_p: 0.05, llm_presence_penalty: 0.0, llm_frequency_penalty: 0.0, llm_repeat_penalty: 1.0, sound_on: true, live_preview: true, codec_refs: false, stt_enabled: true, stt_dir: '', stt_model: '', stt_language: 'ru', stt_threads: 0, video_codec: 'h264', video_crf: 12, video_nvenc_bitrate: 16 })
+    return NextResponse.json({ reserve_gb: 2, dynamic_vram: true, vram_headroom: 1, fast_disk: false, llm_device: 'auto', llm_context_size: 25600, llm_max_output_tokens: 4096, comfy_dir: '', diffusion_model: '', llm_model: '', llm_bonsai_dir: '', llm_custom_model: '', llm_custom_mmproj: '', model_extra_paths: [], llm_video_vision: false, llm_kv_cache: 'q4_0', llm_sampling_override: false, llm_temperature: 0.7, llm_top_p: 0.95, llm_top_k: 40, llm_min_p: 0.05, llm_presence_penalty: 0.0, llm_frequency_penalty: 0.0, llm_repeat_penalty: 1.0, sound_on: true, live_preview: true, codec_refs: false, codec_refs_mode: 'default', codec_refs_drop: 66, codec_refs_vlm_drop: true, codec_refs_size: 'adjusted', codec_refs_vlm_prec: 'bf16', codec_refs_strength: 1, codec_refs_sage: false, stt_enabled: true, stt_dir: '', stt_model: '', stt_language: 'ru', stt_threads: 0, video_codec: 'h264', video_crf: 12, video_nvenc_bitrate: 16 })
   }
 }
 
@@ -507,6 +517,38 @@ export async function POST(request: Request) {
       setConfigValue('comfy', 'codec_refs', body.codec_refs ? '1' : '0')
     }
 
+    /* (правка 1322) Ручки ускорения референсов. Принимаем любые из набора,
+       нормализуем ВСЕ вместе и пишем целиком: partial-запись оставила бы в
+       config.ini набор, который никто не проверял, а неподходящее значение в
+       Combo-входе ноды стоит отказом всего промпта (HTTP 400). */
+    {
+      const b = body as Record<string, unknown>
+      const tuneKeys = [
+        'codec_refs_mode', 'codec_refs_drop', 'codec_refs_vlm_drop', 'codec_refs_size',
+        'codec_refs_vlm_prec', 'codec_refs_strength', 'codec_refs_sage',
+      ]
+      if (tuneKeys.some((k) => b[k] !== undefined)) {
+        const cur = getAppConfig().codecRefsTuning
+        const next = normalizeCodecRefsTuning({
+          ...cur,
+          ...(b.codec_refs_mode !== undefined && { mode: String(b.codec_refs_mode) }),
+          ...(b.codec_refs_drop !== undefined && { drop: Number(b.codec_refs_drop) }),
+          ...(b.codec_refs_vlm_drop !== undefined && { vlmDrop: b.codec_refs_vlm_drop === true || b.codec_refs_vlm_drop === '1' }),
+          ...(b.codec_refs_size !== undefined && { size: String(b.codec_refs_size) }),
+          ...(b.codec_refs_vlm_prec !== undefined && { vlmPrec: String(b.codec_refs_vlm_prec) }),
+          ...(b.codec_refs_strength !== undefined && { strength: Number(b.codec_refs_strength) }),
+          ...(b.codec_refs_sage !== undefined && { sage: b.codec_refs_sage === true || b.codec_refs_sage === '1' }),
+        })
+        setConfigValue('comfy', 'codec_refs_mode', next.mode)
+        setConfigValue('comfy', 'codec_refs_drop', String(next.drop))
+        setConfigValue('comfy', 'codec_refs_vlm_drop', next.vlmDrop ? '1' : '0')
+        setConfigValue('comfy', 'codec_refs_size', next.size)
+        setConfigValue('comfy', 'codec_refs_vlm_prec', next.vlmPrec)
+        setConfigValue('comfy', 'codec_refs_strength', String(next.strength))
+        setConfigValue('comfy', 'codec_refs_sage', next.sage ? '1' : '0')
+      }
+    }
+
     // (правка 65) Голосовой ввод (whisper STT). Изменения применяются со
     // следующего диктата: запущенный сервис останавливаем (перезапустится
     // сам при первом же использовании с новыми параметрами).
@@ -572,6 +614,14 @@ export async function POST(request: Request) {
       live_preview: config.livePreview,
       // (правка 1318) ускорение видео-референсов CodecOPSD
       codec_refs: config.codecRefs,
+      // (правка 1322) ручки ускорения после сохранения
+      codec_refs_mode: config.codecRefsTuning.mode,
+      codec_refs_drop: config.codecRefsTuning.drop,
+      codec_refs_vlm_drop: config.codecRefsTuning.vlmDrop,
+      codec_refs_size: config.codecRefsTuning.size,
+      codec_refs_vlm_prec: config.codecRefsTuning.vlmPrec,
+      codec_refs_strength: config.codecRefsTuning.strength,
+      codec_refs_sage: config.codecRefsTuning.sage,
       stt_enabled: config.sttEnabled,
       stt_dir: config.sttDir,
       stt_model: config.sttModel,

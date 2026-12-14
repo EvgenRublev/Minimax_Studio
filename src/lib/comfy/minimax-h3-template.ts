@@ -7,6 +7,7 @@ import {
   CODEC_REFS_ENCODE_NODE,
   CODEC_REFS_LORA_NODE,
   CODEC_REFS_LORA_NODE_ID,
+  type CodecRefsTuning,
   codecRefsLoRAInputs,
   codecRefsSwapEncodeInputs,
 } from './codec-refs'
@@ -399,6 +400,12 @@ export interface MiniMaxH3Params {
    * Без этого флага подмена в ControlNet никогда бы не включилась.
    */
   codecRefsVideoRef?: boolean
+  /**
+   * (правка 1322) Ручки ускорения (режим/доля прореживания, сила LoRA, размеры
+   * референсов, точность VLM, SageAttention) — приходят из Настроек программы.
+   * Не заданы = заводской рецепт автора.
+   */
+  codecRefsTuning?: Partial<CodecRefsTuning>
   /** (правка 1095) MiniMaxStudioBoundedAttention: размер куска токенов
    *  (token_chunk). 0/undefined — авторазмер по VRAM (boundedTokenChunk): на
    *  больших картах крупнее кусок = меньше прогонов qkv_proj = быстрее. */
@@ -1482,7 +1489,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       codecRefsOn = true
       h3Class = CODEC_REFS_ENCODE_NODE
       h3Title = 'MiniMax H3 Reference to Video (CodecOPSD)'
-      h3Inputs = codecRefsSwapEncodeInputs(h3Inputs)
+      h3Inputs = codecRefsSwapEncodeInputs(h3Inputs, p.codecRefsTuning)
     }
   } else {
     h3Class = 'MiniMaxH3ImageToVideo'
@@ -1780,7 +1787,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       [CODEC_REFS_LORA_NODE_ID]: {
         inputs: {
           model: getLastLoraOutput(p.customLoras, modelSrc),
-          ...codecRefsLoRAInputs(),
+          ...codecRefsLoRAInputs(p.codecRefsTuning),
         },
         class_type: CODEC_REFS_LORA_NODE,
         _meta: { title: 'CodecOPSD LoRA (прореженные видео-референсы)' },

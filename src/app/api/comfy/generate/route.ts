@@ -9,7 +9,7 @@ import { resolveRefMods } from '@/lib/refmod-select'
 import { appendRefModHint } from '@/lib/comfy/refmod-graph'
 import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
 // (правка 1318) Ускорение видео-референсов CodecOPSD: вердикт по живому бэкенду.
-import { codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
+import { codecRefsSageAvailable, codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
 import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 // (правка 1273) пресеты-добавки вкладки «Изображения» — серверный резолвер
@@ -787,7 +787,17 @@ export async function POST(req: NextRequest) {
        штатного режима. */
     const codec = await codecRefsVerdict(refVideosForSubmit?.length ?? 0)
     body.codecRefs = codec.use
-    console.log(`[codec-refs] ${codec.use ? 'прореживание видео-референсов' : 'штатный граф'} — ${codec.why}`)
+    /* (правка 1322) Ручки ускорения берутся из Настроек программы. SageAttention
+       включается только если пакет реально есть в Python бэкенда: иначе нода
+       автора упадёт в середине прогона, а пользователь не сможет это починить. */
+    const tune = { ...cfg.codecRefsTuning }
+    if (tune.sage && !codecRefsSageAvailable()) {
+      console.warn('[codec-refs] SageAttention включён в настройках, но пакета sageattention в бэкенде нет — считаем на обычном внимании')
+      tune.sage = false
+    }
+    body.codecRefsTuning = tune
+    console.log(`[codec-refs] ${codec.use ? 'прореживание видео-референсов' : 'штатный граф'} — ${codec.why}`
+      + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, VLM ${tune.vlmPrec}, LoRA ×${tune.strength}${tune.sage ? ', SageAttention' : ''})` : ''))
     if (codec.use && (body.lowVramAttention === true || body.boundedAttention === true)) {
       // Их LoRA меняет forward самих блоков DiT и зовёт attention напрямую,
       // поэтому наши object_patches на attn.forward могут не сработать. Честно
