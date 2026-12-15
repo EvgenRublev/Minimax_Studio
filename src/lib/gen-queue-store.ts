@@ -32,6 +32,9 @@ export type QueueItemType =
   | 'fps'
   | 'tile-upscale'
   | 'face-refine'
+  // (правка 1350) Создание/пересборка ассета (VAE-энкод в ComfyUI) — тоже
+  // задача ComfyUI и обязана встать в общую очередь, а не лететь напрямую.
+  | 'refmod'
 export type QueueItemStatus = 'submitting' | 'queued' | 'running' | 'done' | 'error' | 'cancelled'
 
 export interface QueueItem {
@@ -74,6 +77,8 @@ export const TYPE_ACCENT: Record<QueueItemType, string> = {
   fps: MODE_COLOR.fps, // (правка 554) FPS (frame interpolation) в общей очереди
   'tile-upscale': MODE_COLOR['tile-upscale'],
   'face-refine': MODE_COLOR['face-refine'],
+  // (правка 1350) Цвет вкладки «Ассеты» — тот же янтарный, что у библиотеки.
+  refmod: MODE_COLOR.assets,
 }
 
 export const TYPE_LABEL: Record<QueueItemType, string> = {
@@ -86,6 +91,7 @@ export const TYPE_LABEL: Record<QueueItemType, string> = {
   fps: 'FPS', // (правка 554)
   'tile-upscale': 'Tile Upscale',
   'face-refine': 'Face Refine',
+  refmod: 'Ассет', // (правка 1350)
 }
 
 /* ──────────────────── Auto-cleanup ──────────────────── */
@@ -107,6 +113,7 @@ const SUBMIT_GHOST_MS = 2 * 60 * 1000
  *  иначе TYPE_ICON/TYPE_LABEL дадут undefined и карточка упадёт. */
 const KNOWN_TYPES: ReadonlySet<QueueItemType> = new Set<QueueItemType>([
   'music', 'sound', 'video', 'refine', 'upscale', 'controlnet', 'fps', 'tile-upscale', 'face-refine',
+  'refmod', // (правка 1350) иначе rehydrate выбросит карточку создания ассета
 ])
 
 /** Drop finished + stale items when rehydrating from localStorage. */

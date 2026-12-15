@@ -867,14 +867,21 @@ export async function POST(req: NextRequest) {
       // (раньше Math.max(256, …) пробивал ручной лимит снизу). Минимум 64:
       // при критически малом room контекст честно дотримится до бюджета 64.
       const ctxSize = actualLlmContextSize()
+      // (правка 1344) Bonsai 2.5 думает перед ответом (reasoning_effort=
+      // medium) — thinking ест output-токены; карточка требует щедрый лимит
+      // (smoke-скрипт демо шлёт max_tokens 16384), иначе finish:length
+      // внутри reasoning. Пол 8192 только для 2.5; ручное значение выше
+      // пола уважается, у остальных моделей лимит как настроен.
+      const isBonsai25 = activeLlmModelId() === 'llm_assistant_bonsai25'
+      const outCap = isBonsai25 ? Math.max(cfg.llmMaxOutputTokens, 8192) : cfg.llmMaxOutputTokens
       // (правка 1218) Держим контракт вывода рядом с самим запросом: см.
       // FORMAT_REMINDER. Делается ДО trimToContext, чтобы напоминание вошло
       // в бюджет токенов и не вытеснило хвост диалога.
       appendFormatReminder(messages)
-      const preTrimmed = trimToContext(messages, ctxSize, cfg.llmMaxOutputTokens)
+      const preTrimmed = trimToContext(messages, ctxSize, outCap)
       const inputTokens = preTrimmed.reduce((sum, m) => sum + messageTokens(m), 0)
       const room = ctxSize - inputTokens - 128
-      const maxTokens = Math.max(64, Math.min(cfg.llmMaxOutputTokens, room))
+      const maxTokens = Math.max(64, Math.min(outCap, room))
       // (правка 169) трим → деградация медиа: гарантия, что [system + хвост]
       // реально влезает в окно даже при «тяжёлом» последнем сообщении.
       const trimmed = degradeMediaToBudget(preTrimmed, ctxSize, maxTokens)
@@ -971,6 +978,13 @@ export async function POST(req: NextRequest) {
               // внутри reasoning). enable_thinking=false — параметр шаблона
               // Qwen-семейства: <think> закрывается сразу, отвечает мгновенно.
               chat_template_kwargs: { enable_thinking: false },
+              // (правка 1344) Bonsai 2.5 думает по умолчанию (xhigh) — для
+              // интерактива ограничиваем effort. У форка PrismML это
+              // ВЕРХНЕУРОВНЕВОЕ поле тела /v1/chat/completions (smoke-скрипт
+              // демо шлёт reasoning_effort=medium|xhigh), а не kwargs
+              // шаблона. Карточка модели: medium ≈ xhigh по точности,
+              // заметно быстрее.
+              ...(activeLlmModelId() === 'llm_assistant_bonsai25' ? { reasoning_effort: 'medium' } : {}),
               temperature: finalTemperature,
               top_p: sampling.top_p,
               top_k: sampling.top_k,

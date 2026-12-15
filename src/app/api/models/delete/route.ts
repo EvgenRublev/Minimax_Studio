@@ -32,7 +32,10 @@ export async function POST(request: Request) {
 
     // Основная модель Bonsai (PQ2_0), движок, mmproj — под замком, когда
     // Bonsai выбрана ассистентом: без них бэкенд не запустится.
-    if (llmBackend() === 'bonsai' && modelId.startsWith('bonsai_') && !isBonsaiLight) {
+    // (правка 1344) Набор 2.5 ('bonsai25_*') тоже под замком: он не проходит
+    // под префикс 'bonsai_' (7-й символ — «2»), и раньше его можно было
+    // удалить, пока 2.5 выбрана ассистентом.
+    if (llmBackend() === 'bonsai' && (modelId.startsWith('bonsai_') || modelId.startsWith('bonsai25_')) && !isBonsaiLight) {
       return NextResponse.json(
         { error: st("Bonsai сейчас выбрана моделью ассистента. Сначала переключите модель ассистента (Настройки → LLM), затем удаляйте.") },
         { status: 409 },

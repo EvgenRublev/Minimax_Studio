@@ -22,6 +22,7 @@ import {
   ScanFaceIcon,
   FilmIcon,
   ListTodoIcon,
+  BoxesIcon, // (правка 1350) создание ассета в общей очереди
 } from 'lucide-react'
 import { useGenQueue, TYPE_ACCENT, TYPE_LABEL, type QueueItemType } from '@/lib/gen-queue-store'
 import { useGenProgress } from '@/lib/gen-progress-store' // (правка 931) чистый сброс карточки при отмене
@@ -42,6 +43,7 @@ const TYPE_ICON: Record<QueueItemType, typeof FilmIcon> = {
   fps: GaugeIcon, // (правка 554)
   'tile-upscale': Grid3x3Icon,
   'face-refine': ScanFaceIcon,
+  refmod: BoxesIcon, // (правка 1350)
 }
 
 /* ──────────────────── Status Icons ──────────────────── */
@@ -298,6 +300,12 @@ async function cancelQueueItem(item: { id: string; promptId: string | null; type
   if (item.type === 'face-refine' && item.promptId) {
     const { markFaceRefineCancelRequested } = await import('@/lib/face-refine-job-store')
     markFaceRefineCancelRequested(item.promptId)
+  }
+  // (правка 1350) Ассет: та же отметка — ComfyUI докладывает interrupt как
+  // error, без неё поллер джоба рисовал «Создание ассета прервалось».
+  if (item.type === 'refmod' && item.promptId) {
+    const { markRefmodCancelRequested } = await import('@/lib/refmods-store')
+    markRefmodCancelRequested(item.promptId)
   }
   // (правка 1212) Видео/картинка: та же отметка. ComfyUI докладывает
   // /interrupt как error (execution_interrupted) — без неё поллер вкладки или

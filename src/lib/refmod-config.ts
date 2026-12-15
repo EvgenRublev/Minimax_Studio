@@ -423,6 +423,34 @@ export function walkRefmodFiles(dir: string, rel = ''): string[] {
   return out
 }
 
+/**
+ * (правка 1340) Все подкаталоги models/refmods рекурсивно (относительные пути
+ * «/», отсортированные). Плитки вкладки строились из поля `folder` ассетов,
+ * поэтому ПУСТАЯ папка была невидимой сразу после создания: в списке нет ни
+ * одного ассета с таким путём. Реальные каталоги с диска — источник правды для
+ * рядов крошек и плиток: пустые папки обязаны быть видны.
+ */
+export function listRefmodFolders(): string[] {
+  const out: string[] = []
+  const walk = (dir: string, rel: string) => {
+    let names: string[]
+    try { names = fs.readdirSync(dir) } catch { return }
+    for (const n of names.sort()) {
+      if (n.startsWith('.')) continue
+      const abs = path.join(dir, n)
+      const r = rel ? `${rel}/${n}` : n
+      let st: fs.Stats
+      try { st = fs.statSync(abs) } catch { continue }
+      if (st.isDirectory() && !REFMOD_SKIP_DIRS.has(n)) {
+        out.push(r)
+        walk(abs, r)
+      }
+    }
+  }
+  walk(refmodsDir(), '')
+  return out.sort((a, b) => a.localeCompare(b, 'ru'))
+}
+
 const MAX_HEADER_BYTES = 8 * 1024 * 1024 // заголовок RefMod — десятки КБ, не больше
 
 /**

@@ -54,6 +54,11 @@ export interface VideoGenerateParams {
    */
   promptPresetsCustom?: Record<string, string>
   /**
+   * (правка 1338) Правки встроенных пресетов: id → правленый фрагмент
+   * (override-стор клиента). Сервер ставит их выше своего справочника.
+   */
+  promptPresetsOverrides?: Record<string, string>
+  /**
    * (правка 1262) Чем апскейлить латент между проходами: '2d' (default,
    * правка 1263) или '3d' + резкость 2D 1–6. Приходят из настроек
    * («Оптимизация»), на вкладках генерации переключателя нет.

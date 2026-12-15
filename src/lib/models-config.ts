@@ -406,6 +406,79 @@ export const MODELS: ModelDef[] = [
     // основной PQ2_0 не скачан, а PTQ1_0 есть.
     optional: true,
   },
+  // ── (правка 1344) Bonsai 2.5 27B — агентная тернарная (база Qwen3.8-27B,
+  // релиз PrismML 24.11.2026). СВОЙ движок: пин prism-b12368-cefef7c
+  // (10.12.2026) — сентябрьский b10709 не содержит MTP/кернелов 2.5. Живёт в
+  // <bonsai_dir>/llama.cpp-2.5, рядом с движком Bonsai 2 (ничего не
+  // перезаписывает). Модель — PTQ1_0-mtp: 6.2 ГБ, встроенный MTP draft-head
+  // (декод ×1.5–1.8 на NVIDIA). Vision — mmproj Q8_0.
+  {
+    id: 'bonsai25_engine_bin',
+    label: 'Bonsai 2.5: движок llama-server (PrismML b12368, бинарники)',
+    relPath: 'llama.cpp-2.5/',
+    target: 'bonsai',
+    url: 'https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12368-cefef7c/llama-prism-b12368-cefef7c-bin-win-cuda-12.4-x64.zip',
+    sizeBytes: 355491704,
+    sizeLabel: '~339 MB',
+    category: 'llm',
+    // (правка 1347) b12368 расщепляет CPU-бэкенд по ISA — цельного
+    // ggml-cpu.dll в архиве НЕТ (ggml-cpu-<uarch>.dll × 10). Извлекаем все
+    // варианты (~13 МБ): загрузчик сам выберет подходящий host-ISA. Раньше
+    // список ждал ggml-cpu.dll → распаковка падала, зип хранился для
+    // докачки, «Скачать» ходил по кругу (движок застревал на 339 МБ).
+    extractFiles: [
+      'llama-server.exe',
+      'llama-server-impl.dll',
+      'llama-common.dll',
+      'llama.dll',
+      'mtmd.dll',
+      'ggml.dll',
+      'ggml-base.dll',
+      'ggml-cpu-alderlake.dll',
+      'ggml-cpu-cannonlake.dll',
+      'ggml-cpu-cascadelake.dll',
+      'ggml-cpu-haswell.dll',
+      'ggml-cpu-icelake.dll',
+      'ggml-cpu-sandybridge.dll',
+      'ggml-cpu-skylakex.dll',
+      'ggml-cpu-sse42.dll',
+      'ggml-cpu-ssse3.dll',
+      'ggml-cpu-x64.dll',
+      'ggml-cuda.dll',
+      'ggml-rpc.dll',
+    ],
+  },
+  {
+    id: 'bonsai25_engine_cudart',
+    label: 'Bonsai 2.5: движок — CUDA DLL (cublas/cudart 12.4)',
+    relPath: 'llama.cpp-2.5/',
+    target: 'bonsai',
+    url: 'https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b12368-cefef7c/cudart-llama-bin-win-cuda-12.4-x64.zip',
+    sizeBytes: 391443627,
+    sizeLabel: '~373 MB',
+    category: 'llm',
+    extractFiles: ['cublas64_12.dll', 'cublasLt64_12.dll', 'cudart64_12.dll'],
+  },
+  {
+    id: 'bonsai25_model',
+    label: 'Bonsai 2.5 27B — модель (PTQ1_0+MTP, 6.2 ГБ, vision, агентная)',
+    relPath: 'models/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf',
+    target: 'bonsai',
+    url: 'https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf?download=true',
+    sizeBytes: 6232818944,
+    sizeLabel: '~6.2 GB',
+    category: 'llm',
+  },
+  {
+    id: 'bonsai25_mmproj',
+    label: 'Bonsai 2.5 27B — Vision Projector (mmproj Q8_0)',
+    relPath: 'models/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf',
+    target: 'bonsai',
+    url: 'https://huggingface.co/prism-ml/Ternary-Bonsai-2.5-27B-GGUF/resolve/main/Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf?download=true',
+    sizeBytes: 629246976,
+    sizeLabel: '~630 MB',
+    category: 'llm',
+  },
 ]
 
 /** Group by category for UI display */

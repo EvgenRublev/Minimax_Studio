@@ -68,10 +68,12 @@ interface ExistingSource {
  * был собран (исходники из рецепта + настройки извлечения), а кнопка запуска
  * пишет новый файл поверх старого id, чтобы ссылки на ассет не рвались.
  */
-export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
+export function AssetCreateDialog({ open, onOpenChange, editAsset, folder }: {
   open: boolean
   onOpenChange: (v: boolean) => void
   editAsset?: RefModAssetView | null
+  /** (правка 1351) Папка, открытая во вкладке «Ассеты»: новый ассет — в неё. */
+  folder?: string
 }) {
   const { t } = useTranslation()
   const nodesAvailable = useRefModLibrary((st) => st.nodesAvailable)
@@ -334,6 +336,9 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
         maxTokens,
         imageRefs,
         merge: mode === 'compressed' ? merge : false,
+        // (правка 1351) Новый ассет — в папку, открытую во вкладке; у
+        // пересборки папка уже в id, поле игнорируется роутом.
+        ...(folder ? { folder } : {}),
         // (правка 1180) превью — только для галереи, в извлечении его нет
         ...(preview.preview
           ? { preview: preview.preview, previewSource: preview.previewSource, previewCrop: preview.previewCrop }
@@ -370,6 +375,13 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset }: {
                 собранного ассета. Подпись обязана говорить, ЧТО произойдёт с
                 файлом, — «Создать» в правке читалось бы как новый ассет. */}
             {rebuilding ? t('Правка ассета') : t('Новый ассет')}
+            {/* (правка 1351) Видно, КУДА создаётся: в открытую папку вкладки,
+                а не в корень — без этой подписи человек не видит, где. */}
+            {!rebuilding && folder && (
+              <span className="ml-1 text-[11px] font-normal normal-case tracking-wide text-muted-foreground">
+                {t('в папке')}: {folder}
+              </span>
+            )}
             {editAsset && (
               <span className="ml-1 text-[11px] font-normal normal-case tracking-wide text-muted-foreground">
                 {editAsset.id}.safetensors

@@ -149,6 +149,8 @@ export interface CopyFrameResult {
   width?: number
   height?: number
   error?: string
+  /** Машинный код отказа (правка 1353) — для текста тоста и консоли. */
+  code?: string
 }
 
 /** Родной размер содержимого: у видео — кадр декодера, у картинки — её пиксели,
@@ -181,6 +183,19 @@ export function captureFramePng(
   }
 }
 
+/** Запись PNG data URL в буфер РЕНДЕРЕРА (navigator.clipboard). false — если
+ *  буфера на запись вообще нет (старые браузеры). В Electron он живой: main
+ *  выдаёт сессии permission 'clipboard-write', поэтому путь живой и фолбэком,
+ *  когда системный мост отказал (правка 1353: writeImage в main могла кинуть —
+ *  и Ctrl+C оставался с голым «не удалось скопировать кадр»). */
+async function writeImageToClipboard(dataUrl: string): Promise<boolean> {
+  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
+  const CI = (globalThis as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem
+  if (!clip?.write || typeof CI !== 'function') return false
+  await clip.write([new CI({ 'image/png': fetch(dataUrl).then((r) => r.blob()) })])
+  return true
+}
+
 /** Копирование текущего кадра видео или картинки в буфер обмена. */
 export async function copyFrameToClipboard(
   el: HTMLVideoElement | HTMLImageElement,
@@ -193,17 +208,23 @@ export async function copyFrameToClipboard(
   if (bridge?.copyImage) {
     try {
       const r = await bridge.copyImage({ dataUrl: shot.dataUrl })
-      return r.ok ? { ok: true, width, height } : { ok: false, error: r.error || 'copy-failed' }
+      if (r.ok) return { ok: true, width, height }
+      // (правка 1353) Системный буфер отказал — пробуем буфер рендерера; если
+      // и он отбил, докладываем ошибку моста с её кодом.
+      const done = await writeImageToClipboard(shot.dataUrl).catch(() => false)
+      if (done) return { ok: true, width, height }
+      return { ok: false, error: r.error || 'copy-failed', code: r.code }
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      const msg = e instanceof Error ? e.message : String(e)
+      const done = await writeImageToClipboard(shot.dataUrl).catch(() => false)
+      if (done) return { ok: true, width, height }
+      return { ok: false, error: msg, code: 'bridge-crashed' }
     }
   }
-  const clip = typeof navigator !== 'undefined' ? navigator.clipboard : undefined
-  const CI = (globalThis as unknown as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem
-  if (!clip?.write || typeof CI !== 'function') return { ok: false, error: 'clipboard-unavailable' }
   try {
-    await clip.write([new CI({ 'image/png': fetch(shot.dataUrl).then((r) => r.blob()) })])
-    return { ok: true, width, height }
+    const done = await writeImageToClipboard(shot.dataUrl)
+    if (done) return { ok: true, width, height }
+    return { ok: false, error: 'clipboard-unavailable' }
   } catch (e) {
     const name = e instanceof Error ? (e.name || e.message) : String(e)
     return { ok: false, error: /NotAllowed|Permission/i.test(name) ? 'clipboard-denied' : name }

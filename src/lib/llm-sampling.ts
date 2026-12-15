@@ -82,12 +82,35 @@ const GEMMA_PRESET: SamplingParams = {
   repeat_penalty: 1.05,
 }
 
+/**
+ * ── Bonsai 2.5 27B (PrismML) — thinking-строка карточки (правка 1344) ──
+ *   Эталон — PrismML-Eng/Bonsai-demo (launchers + smoke_local_api.py):
+ *   думание ВКЛЮЧЕНО, effort режется per-request (reasoning_effort=medium),
+ *   сэмплинг — «Thinking mode» карточки: temp 1.0, top_p 0.95, top_k 20,
+ *   min_p 0.0, presence 0.0, repetition 1.0. min_p 0 — явно: дефолт
+ *   llama.cpp 0.05 режет тернарные хвосты (карточка, Best Practices).
+ */
+const BONSAI25_PRESET: SamplingParams = {
+  temperature: 1.0,
+  top_p: 0.95,
+  top_k: 20,
+  min_p: 0.0,
+  presence_penalty: 0.0,
+  frequency_penalty: 0.0,
+  repeat_penalty: 1.0,
+}
+
 function modelSampling(modelId: string): SamplingParams {
-  // (правка 136 / Bonsai) Ternary Bonsai 2 27B — Qwen-семейство, тернарный
-  // квант. Думание выключено (--reasoning-budget 0) → instruct-рекомендации
-  // авторов: temp 0.7, top_p 0.80, presence_penalty 1.5; top_k 20 из
-  // thinking-профиля (умеренный срез хвоста, стабильность).
-  if (modelId === 'llm_assistant_bonsai') {
+  // (правка 1344) Bonsai 2.5 — СВОЙ профиль (thinking-строка выше), не
+  // instruct: у 2.5 думание включено, а не выключено kwargs'ом.
+  if (modelId === 'llm_assistant_bonsai25') {
+    return { ...BONSAI25_PRESET }
+  }
+  // (правка 136 / Bonsai) Ternary Bonsai — Qwen-семейство, тернарный
+  // квант. Думание выключено → instruct-рекомендации авторов: temp 0.7,
+  // top_p 0.80, presence_penalty 1.5; top_k 20 из thinking-профиля
+  // (умеренный срез хвоста, стабильность).
+  if (modelId.startsWith('llm_assistant_bonsai')) {
     return { ...QWEN_PRESET }
   }
   // Qwen3.5 9B — дефолтная модель (правка 99).

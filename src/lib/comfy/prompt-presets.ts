@@ -446,10 +446,16 @@ export const PROMPT_PRESETS: Record<PresetCategory, PromptPreset[]> = {
  * id лежат в localStorage вкладки, а их фрагменты приходят рядом картой
  * `custom` (id → текст). Выбранный id ищется сначала в PROMPT_PRESETS, затем
  * в `custom`; и там и там ничего — молчаливый пропуск.
+ *
+ * (правка 1338) Правки встроенных пресетов: клиент шлёт `overrides`
+ * (id → правленый фрагмент) из своего override-стора; для выбранного id из
+ * каталога она СТАВИТСЯ ВЫШЕ фрагмента каталога. Старый клиент без карты —
+ * прежнее поведение байт-в-байт.
  */
 export function resolvePresetFragments(
   sel: Partial<Record<PresetCategory, string>> | undefined,
   custom?: Record<string, string>,
+  overrides?: Record<string, string>,
 ): Array<{ category: PresetCategory; id: string; label: string; fragment: string }> {
   if (!sel) return []
   const out: Array<{ category: PresetCategory; id: string; label: string; fragment: string }> = []
@@ -458,7 +464,10 @@ export function resolvePresetFragments(
     if (!id || id === PRESET_NONE) continue
     const preset = PROMPT_PRESETS[cat].find((p) => p.id === id)
     if (preset) {
-      out.push({ category: cat, id, label: preset.label, fragment: preset.fragment })
+      // (правка 1338) правка пользователя важнее каталога кода
+      const ov = overrides?.[id]
+      const frag = typeof ov === 'string' && ov.trim() ? ov.trim() : preset.fragment
+      out.push({ category: cat, id, label: preset.label, fragment: frag })
       continue
     }
     // (правка 1332) свой пресет: id живёт в localStorage вкладки, фрагмент

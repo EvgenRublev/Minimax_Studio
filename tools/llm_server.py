@@ -977,31 +977,79 @@ class Handler(BaseHTTPRequestHandler):
                         **sampling,
                     )
 
-                # (правка 830) Prefill выполняется на первом next(), ДО первого
-                # чанка. «Нет слота в KV-кэше» здесь ещё можно исправить: сброс
-                # кэша + один повтор — клиент не получил ни одного дельта-байта.
+                # (правка 1341) Префилл (мультимодальный, ленивое декодирование
+                # видео) выполняется В ПОТОКЕ, пока он идёт — heartbeat по SSE:
+                # чанков нет, сокет молчит, и сторж тишины клиента (5 мин в
+                # Next) рвал стрим с ошибкой, пока сервер жевал префилл, ДЕРЖА
+                # gen_lock — каждый следующий /chat получал 409 «уже генерирует»
+                # и «ничего не генерит». Комментарий `:hb` раз в 15 с держит
+                # клиента живым (любой байт перезаводит его таймер) и даёт
+                # серверу увидеть мёртвый сокет за секунды: при сбое записи
+                # ставится abort-флаг, и циклу чанков хватит его после префила,
+                # чтобы прерваться и отпустить лок.
                 _NO_CHUNK = object()
                 stream = None
                 first_chunk = _NO_CHUNK
-                try:
-                    stream = _open_stream()
-                    first_chunk = next(stream)
-                except StopIteration:
-                    first_chunk = _NO_CHUNK
-                except Exception as e:  # noqa: BLE001
-                    if not _is_kv_slot_error(e):
-                        raise
-                    _hard_reset_kv('stream prefill')
-                    stream = _open_stream()
-                    try:
-                        first_chunk = next(stream)
-                    except StopIteration:
-                        first_chunk = _NO_CHUNK
+                prefill_err: dict = {}
+                hb_broken = False
+                write_lock = threading.Lock()
+                hb_stop = threading.Event()
+
+                def _open_prefill():
+                    # (правка 830) «нет слота в KV-кэше» чинится здесь же: сброс
+                    # кэша + один повтор — клиент не получил ни одного дельта-байта.
+                    nonlocal stream, first_chunk
+                    for attempt in (1, 2):
+                        try:
+                            stream = _open_stream()
+                            first_chunk = next(stream)
+                            return
+                        except StopIteration:
+                            first_chunk = _NO_CHUNK
+                            return
+                        except Exception as e:  # noqa: BLE001
+                            if attempt == 1 and _is_kv_slot_error(e):
+                                _hard_reset_kv('stream prefill')
+                                continue
+                            prefill_err['err'] = e
+                            return
+
+                def _heartbeat():
+                    nonlocal hb_broken
+                    while not hb_stop.wait(15.0):
+                        with write_lock:
+                            try:
+                                touch()
+                                self.wfile.write(b':hb\n\n')
+                                self.wfile.flush()
+                            except (BrokenPipeError, ConnectionResetError,
+                                    OSError, socket.timeout):
+                                hb_broken = True
+                                # (правка 1341) клиент отвалился: префилл уже не
+                                # нужен — адресный abort-флаг остановит циклу
+                                # чанков, как только тот закончится
+                                with abort_lock:
+                                    if abort_request_id is None or abort_request_id == request_id:
+                                        abort_flag.set()
+
+                t_prefill = threading.Thread(target=_open_prefill, daemon=True)
+                t_hb = threading.Thread(target=_heartbeat, daemon=True)
+                t_prefill.start()
+                t_hb.start()
+                while t_prefill.is_alive():
+                    # префилл работает — активность видна всем (долгий CPU-
+                    # префилл не должен выглядеть простоем)
+                    t_prefill.join(timeout=5.0)
+                    touch()
+                hb_stop.set()
+                t_hb.join(timeout=35.0)
+                if 'err' in prefill_err:
+                    raise prefill_err['err']
                 chunks = stream
                 if first_chunk is not _NO_CHUNK:
                     chunks = itertools.chain((first_chunk,), stream)
                 for chunk in chunks:
-                    if abort_flag.is_set() or shutdown_requested.is_set():
+                    if abort_flag.is_set() or shutdown_requested.is_set() or hb_broken:
                         aborted = True
                         break
                     choices = chunk.get('choices') or [{}]

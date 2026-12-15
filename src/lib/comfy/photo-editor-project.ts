@@ -19,7 +19,7 @@
  */
 
 export type EditorTool =
-  | 'move' | 'brush' | 'eraser' | 'fill' | 'rect' | 'ellipse' | 'line' | 'text' | 'eyedropper'
+  | 'move' | 'brush' | 'eraser' | 'fill' | 'rect' | 'ellipse' | 'line' | 'crop' | 'text' | 'eyedropper'
 
 /** Значения совпадают с GlobalCompositeOperation — 16 режимов, как в демо. */
 export type BlendMode =
@@ -197,5 +197,135 @@ export function clearProject(): void {
     localStorage.removeItem(PROJECT_STORAGE_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+// ─── (правка 1346) Коррекция и резкость — чистая логика ─────────────────────
+
+/** Значения ползунков диалога «Коррекция» — в единицах CSS-фильтра. */
+export interface AdjustmentValues {
+  /** Экспозиция (CSS brightness), 0–200; 100 = нейтрально */
+  exposure: number
+  /** Контраст (CSS contrast), 0–200; 100 = нейтрально */
+  contrast: number
+  /** Насыщенность (CSS saturate), 0–200; 100 = нейтрально */
+  saturation: number
+  /** Оттенок (CSS hue-rotate), −180…180 */
+  hue: number
+}
+
+export const ADJUSTMENT_NEUTRAL: AdjustmentValues = {
+  exposure: 100,
+  contrast: 100,
+  saturation: 100,
+  hue: 0,
+}
+
+export const ADJUSTMENT_LIMITS: Record<keyof AdjustmentValues, { min: number; max: number }> = {
+  exposure: { min: 0, max: 200 },
+  contrast: { min: 0, max: 200 },
+  saturation: { min: 0, max: 200 },
+  hue: { min: -180, max: 180 },
+}
+
+export function isAdjustmentNeutral(a: AdjustmentValues): boolean {
+  return (
+    a.exposure === ADJUSTMENT_NEUTRAL.exposure &&
+    a.contrast === ADJUSTMENT_NEUTRAL.contrast &&
+    a.saturation === ADJUSTMENT_NEUTRAL.saturation &&
+    a.hue === ADJUSTMENT_NEUTRAL.hue
+  )
+}
+
+/** CSS-строка фильтра по значениям ползунков (для превью и рисующего ctx.filter). */
+export function adjustmentFilterString(a: AdjustmentValues): string {
+  return `brightness(${a.exposure}%) contrast(${a.contrast}%) saturate(${a.saturation}%) hue-rotate(${a.hue}deg)`
+}
+
+/**
+ * Unsharp-маска: out = src + amount·(src − boxblur(src)). Каждый канал
+ * сглаживается отдельно (3 прохода box-размытия ≈ гаусс, краевой кламп),
+ * альфа не трогается. Чистая функция над пикселями ImageData.
+ */
+export function unsharpPixels(
+  src: Uint8ClampedArray,
+  w: number,
+  h: number,
+  amount: number,
+  radius: number,
+): Uint8ClampedArray {
+  const n = w * h
+  if (n === 0 || amount <= 0) return src
+  const r = Math.max(1, Math.min(8, Math.round(radius) || 1))
+  const win = 2 * r + 1
+  const clampX = (x: number) => (x < 0 ? 0 : x >= w ? w - 1 : x)
+  const clampY = (y: number) => (y < 0 ? 0 : y >= h ? h - 1 : y)
+
+  /** 3 прохода box-размытия со скользящим окном (горизонт → вертикаль). */
+  const blur3 = (data: Float32Array): Float32Array => {
+    let cur = data
+    for (let pass = 0; pass < 3; pass++) {
+      const horiz = new Float32Array(n)
+      for (let y = 0; y < h; y++) {
+        const row = y * w
+        let sum = 0
+        for (let x = -r; x <= r; x++) sum += cur[row + clampX(x)]
+        for (let x = 0; x < w; x++) {
+          horiz[row + x] = sum / win
+          sum += cur[row + clampX(x + r + 1)] - cur[row + clampX(x - r)]
+        }
+      }
+      const vert = new Float32Array(n)
+      for (let x = 0; x < w; x++) {
+        let sum = 0
+        for (let y = -r; y <= r; y++) sum += horiz[clampY(y) * w + x]
+        for (let y = 0; y < h; y++) {
+          vert[y * w + x] = sum / win
+          sum += horiz[clampY(y + r + 1) * w + x] - horiz[clampY(y - r) * w + x]
+        }
+      }
+      cur = vert
+    }
+    return cur
+  }
+
+  const chans: Float32Array[] = []
+  for (let c = 0; c < 3; c++) {
+    const f = new Float32Array(n)
+    for (let i = 0; i < n; i++) f[i] = src[i * 4 + c]
+    chans.push(blur3(f))
+  }
+  const out = new Uint8ClampedArray(src.length)
+  for (let i = 0; i < n; i++) {
+    for (let c = 0; c < 3; c++) out[i * 4 + c] = src[i * 4 + c] + amount * (src[i * 4 + c] - chans[c][i])
+    out[i * 4 + 3] = src[i * 4 + 3]
+  }
+  return out
+}
+
+// ─── (правка 1349) Свободный зум — чистая арифметика вьюпорта ───────────────
+
+/**
+ * Зум с привязкой к точке: мировая точка `point` (экранные CSS-пиксели
+ * вьюпорта) остаётся под курсором после смены масштаба.
+ *
+ * Вьюпорт — трансформ: содержимое = translate(pan) ∘ scale(zoom), начало
+ * координат в 0,0. Мировая координата точки: w = (point − pan) / zoom;
+ * после нового зума z′ пан обязан удовлетворять point = w·z′ + pan′,
+ * откуда pan′ = point − w·z′. Арифметика точна на ЛЮБОМ зуме и не зависит
+ * от скролла и flex-центрирования — именно там старая версия теряла
+ * привязку (контент меньше окна → scrollLeft прижат к нулю; края — кламп).
+ */
+export function zoomAroundPoint(
+  pan: { x: number; y: number },
+  zoom: number,
+  nextZoom: number,
+  point: { x: number; y: number },
+): { pan: { x: number; y: number }; zoom: number } {
+  const wx = (point.x - pan.x) / zoom
+  const wy = (point.y - pan.y) / zoom
+  return {
+    zoom: nextZoom,
+    pan: { x: point.x - wx * nextZoom, y: point.y - wy * nextZoom },
   }
 }

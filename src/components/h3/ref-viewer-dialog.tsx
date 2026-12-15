@@ -20,7 +20,7 @@
  *     при бездействии мыши (как в плеере);
  *   • клик по чёрному фону закрывает, Esc закрывает, колесо скроллит.
  */
-import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom' // (правка 692) портал в body — без рамки, на весь экран
 import { motion, AnimatePresence } from 'framer-motion'
 import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIcon, ChevronLeftIcon, ChevronRightIcon, DownloadIcon, LayersIcon } from 'lucide-react'
@@ -29,11 +29,13 @@ import { FilmIcon, ImageIcon, AudioLinesIcon, PlayIcon, PauseIcon, XIcon, CropIc
 // местам, где подключён кроп референсов. Ре-экспорт оставлен, чтобы существующие
 // импорты `from './ref-viewer-dialog'` продолжали работать.
 import { FULL_CROP, type CropRect } from '@/lib/crop'
+// (правка 1367) Размер медиа — общий «пиксел в пиксел» (правка 1191),
+// как у видеоплеера; без увеличивания сверх 1/dpr.
+import { pixelFitSize } from '@/lib/pixel-fit'
 export type { CropRect } from '@/lib/crop'
 // (правка 909) Полноразмерный адрес: вкладки ControlNet/Refine передают сюда
 // миниатюру (`...&width=200`) — во весь экран открывалась она же, крошечная.
 import { fullSizeRefUrl } from '@/lib/ref-url'
-import { pixelFitSize } from '@/lib/pixel-fit' // (правка 1191) реальный масштаб просмотрщика
 // (правка 1265) Ctrl+C — копия картинки/текущего кадра в буфер обмена. Тот же
 // общий хендлер, что у видео-плеера галереи: картинка галереи открывается этим
 // просмотрщиком, поэтому без него Ctrl+C в «Изображениях» просто не работал.
@@ -436,6 +438,8 @@ export function RefViewerDialog({
   onCropChange,
   nav,
   onSendToBoard,
+  infoPanel,
+  fillArea,
 }: {
   data: RefViewerData | null
   onOpenChange: (v: boolean) => void
@@ -454,6 +458,14 @@ export function RefViewerDialog({
    *  родитель может назвать файл (галерея «Изображений»). Просмотр референсов
    *  из других вкладок её не получает: там показывать нечего. */
   onSendToBoard?: () => void
+  /** (правка 1361) Кинотека: колонка описания кадра — КАДР СЛЕВА, текст
+   *  СПРАВА (колонка фиксированной ширины, по центру по высоте, без
+   *  кнопки). Родитель собирает содержимое; без колонки просмотр как был. */
+  infoPanel?: ReactNode
+  /** (правка 1368) Кинотека: кадр РАСТЯГИВАЕТСЯ на всю область просмотра —
+   *  как в 1361 (маленькие кадры увеличиваются). Без флага просмотр
+   *  «пиксел в пиксел» (1367): галерея «Изображений» и остальные вкладки. */
+  fillArea?: boolean
 }) {
   const { t } = useTranslation() // (правка 955)
 
@@ -502,9 +514,23 @@ export function RefViewerDialog({
   const recomputeFit = useCallback(() => {
     const area = areaRef.current
     if (!area || !mediaPx) return
-    const next = pixelFitSize(mediaPx.w, mediaPx.h, area.clientWidth, area.clientHeight)
+    // (правка 1368) ДВА режима: кинотека (fillArea) растягивает кадр на всю
+    // область — как в 1361 (маленькие увеличиваются, без 1:1-предела).
+    // Везде остальное — общий pixelFitSize() (1367, как у видеоплеера,
+    // правка 1191): 1 пиксел медиа = 1 пиксел экрана, большое только
+    // ужимается. Юзер просил: кинотека — растягивать, остальное — 1:1.
+    const next = fillArea
+      ? (() => {
+          const s = Math.min(area.clientWidth / mediaPx.w, area.clientHeight / mediaPx.h)
+          return {
+            w: Math.max(1, Math.round(mediaPx.w * s)),
+            h: Math.max(1, Math.round(mediaPx.h * s)),
+            scale: s,
+          }
+        })()
+      : pixelFitSize(mediaPx.w, mediaPx.h, area.clientWidth, area.clientHeight)
     setFit((prev) => (prev && prev.w === next.w && prev.h === next.h ? prev : next))
-  }, [mediaPx])
+  }, [mediaPx, fillArea])
   // новое медиа — старый размер не тащим: пока naturalWidth не известен,
   // остаётся прежнее вписывание, потом кадр встаёт в реальный масштаб
   useEffect(() => {
@@ -628,6 +654,11 @@ export function RefViewerDialog({
             if (!cropMode && e.target === e.currentTarget) close()
           }}
         >
+          {/* (правка 1361) Кинотека: если у просмотрщика есть панель описания
+              (infoPanel), контент и панель стоят рядом — кадр слева,
+              категории справа. Без панели — прежний вид на весь экран
+              (display:contents, чтобы раскладка не менялась). */}
+          <div className={infoPanel ? 'flex flex-1 min-h-0 min-w-0' : 'contents'}>
           {/* Контент — во весь экран, без полей и рамок */}
           <div
             ref={areaRef}
@@ -713,6 +744,20 @@ export function RefViewerDialog({
             )}
           </div>
 
+          {/* (правка 1361) Панель описания кадра — колонка справа от кадра.
+              (правка 1361.3) Ширина инлайн-стилем: живой замер показал,
+              что утилитарный класс w-[360px] не применялся (колонка
+              схлопывалась по контенту в ~288 px). */}
+          {infoPanel && (
+            <aside
+              className="shrink-0 px-6 py-5 flex flex-col overflow-hidden"
+              style={{ width: 360 }}
+            >
+              {infoPanel}
+            </aside>
+          )}
+          </div>
+
           {/* (правка 1181) Листание галереи: кнопки по краям + счётчик. Клик по
               кнопке НЕ должен проваливаться в «клик по чёрному = закрыть». */}
           {nav && nav.total > 1 && !cropMode && (
@@ -728,16 +773,23 @@ export function RefViewerDialog({
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); nav.onNext() }}
-                className="absolute right-2 top-1/2 z-20 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70"
+                className={`absolute top-1/2 z-20 -translate-y-1/2 grid h-10 w-10 place-items-center rounded-full bg-black/50 text-white transition-colors hover:bg-black/70 ${infoPanel ? 'right-[372px]' : 'right-2'}`}
                 title={t("Следующая (→)")}
               >
                 <ChevronRightIcon className="pointer-events-none w-5 h-5" />
               </button>
-              <span className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded bg-black/50 px-2 py-1 font-mono text-xs text-white/70">
+              <span
+                className="absolute bottom-3 left-1/2 z-20 -translate-x-1/2 rounded bg-black/50 px-2 py-1 font-mono text-xs text-white/70"
+                // (правка 1361) со панелью справа счётчик сдвигается к центру кадра
+                style={infoPanel ? { marginLeft: '-180px' } : undefined}
+              >
                 {nav.index + 1}/{nav.total}
               </span>
             </>
           )}
+
+          {/* (правка 1361) Описание кадра больше не оверлей поверх картинки —
+              оно живёт в панели справа (infoPanel). */}
 
           {/* (правка 1265) Подсказка про Ctrl+C — у картинок и видео (аудио
               копировать нечего). В режиме кропа не показываем: там рамка. */}
@@ -762,6 +814,8 @@ export function RefViewerDialog({
               <h3 className="text-sm text-white/90 font-medium truncate">{data.name}</h3>
             </div>
             <div className="flex items-center gap-2 shrink-0">
+              {/* (правка 1361) Кнопка «Описание кадра» из шапки убрана —
+                  описание и его редактор живут в панели справа. */}
               {/* (правка 1181) «Скачать» — полноразмерный файл на диск. Кнопка
                   есть только если родитель дал адрес файла (картинки галереи);
                   blob:-превью свежих референсов скачивать не из чего. */}

@@ -17,14 +17,16 @@
  * Сюда же вынесен и потолок статуса «создаётся» (`BUILDING_TTL_MS`): он
  * считается от `buildingAt`, который пишет роут создания.
  *
- * Модуль намеренно не знает ни про config.ini, ни про стору: только `node:fs`
- * и `node:path`, а пути ему передаёт вызывающий. Так его могут импортировать
+ * Модуль намеренно не знает ни про config.ini, ни про стору: только `fs`
+ * и `path` — без «node:»-префикса (см. next.config.ts: в браузерных
+ * компиляциях dev схема «node:» не резолвится, а обычный 'fs'/'path'
+ * заглушается fallback'ом), а пути ему передаёт вызывающий. Так его могут импортировать
  * и серверный роут, и точка старта, и регресс-тест
  * scripts/check-comfy-sync.mjs (тот не умеет тянуть модули с импортами без
  * расширения — см. src/lib/refmod-recipe.ts, правка 1204).
  */
-import fs from 'node:fs'
-import path from 'node:path'
+import fs from 'fs'
+import path from 'path'
 
 export interface PendingPurgeRow {
   /** относительный путь внутри models/refmods (через «/», как в walkRefmodFiles) */

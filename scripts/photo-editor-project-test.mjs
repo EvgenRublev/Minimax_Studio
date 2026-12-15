@@ -122,5 +122,40 @@ ok(pe.CANVAS_PRESETS.length === 5 && pe.CANVAS_PRESETS.every((p) => p.w >= 640 &
 ok(pe.PROJECT_STORAGE_KEY === 'h3-photo-editor-v1', 'ключ хранилища в конвенции h3-*')
 ok(pe.BLEND_MODE_VALUES.length === 16, 'BLEND_MODE_VALUES: все 16 режимов на месте')
 
+// 8. (правка 1346) Коррекция и резкость — чистая логика
+ok(pe.isAdjustmentNeutral(pe.ADJUSTMENT_NEUTRAL) === true, 'isAdjustmentNeutral: нейтральные значения → true')
+ok(pe.isAdjustmentNeutral({ ...pe.ADJUSTMENT_NEUTRAL, contrast: 120 }) === false,
+  'isAdjustmentNeutral: сдвиг контраста → false')
+const adjStr = pe.adjustmentFilterString({ exposure: 110, contrast: 100, saturation: 90, hue: -30 })
+ok(adjStr.includes('brightness(110%)') && adjStr.includes('saturate(90%)') && adjStr.includes('hue-rotate(-30deg)'),
+  'adjustmentFilterString: CSS-строка собирается из значений')
+
+const flat = new Uint8ClampedArray(4 * 16)
+for (let i = 0; i < flat.length; i += 4) { flat[i] = 128; flat[i + 1] = 128; flat[i + 2] = 128; flat[i + 3] = 255 }
+const flatOut = pe.unsharpPixels(flat, 4, 4, 0.6, 2)
+let flatSame = true
+for (let i = 0; i < flat.length; i++) if (flatOut[i] !== flat[i]) flatSame = false
+ok(flatSame, 'unsharpPixels: плоское поле не меняется (detail = 0)')
+
+// Светлая полоса на сером фоне: around-ореол затемняет фон (halo)
+const bar = new Uint8ClampedArray(4 * 5)
+const vals = [128, 128, 128, 255, 128]
+for (let i = 0; i < 5; i++) {
+  bar[i * 4] = vals[i]; bar[i * 4 + 1] = vals[i]; bar[i * 4 + 2] = vals[i]; bar[i * 4 + 3] = 255
+}
+const barOut = pe.unsharpPixels(bar, 5, 1, 0.6, 1)
+ok(barOut[4 * 2] < 128 && barOut[4 * 4] < 128, 'unsharpPixels: ореол затемняет фон вокруг светлой полосы')
+ok(barOut[4 * 3 + 3] === 255, 'unsharpPixels: альфа не тронута')
+
+// ── Правка 1349: zoomAroundPoint — якорь зума под курсором ──
+const z1 = pe.zoomAroundPoint({ x: 0, y: 0 }, 1, 2, { x: 100, y: 50 })
+ok(z1.zoom === 2 && z1.pan.x === -100 && z1.pan.y === -50,
+  'zoomAroundPoint: зум ×2 вокруг точки (100,50) → пан (−100,−50)')
+ok(Math.abs((100 - z1.pan.x) / z1.zoom - 100) < 1e-9 && Math.abs((50 - z1.pan.y) / z1.zoom - 50) < 1e-9,
+  'zoomAroundPoint: мировая точка возвращается под курсор')
+const z2 = pe.zoomAroundPoint({ x: -40, y: 10 }, 0.5, 0.25, { x: 200, y: 120 })
+ok(Math.abs((200 - z2.pan.x) / z2.zoom - 480) < 1e-9 && Math.abs((120 - z2.pan.y) / z2.zoom - 220) < 1e-9,
+  'zoomAroundPoint: произвольные пан/зум — якорь точен')
+
 console.log(failed === 0 ? '\n  ВСЕ ПРОВЕРКИ ПРОШЛИ' : `\n  ПРОВАЛ: ${failed}`)
 process.exit(failed === 0 ? 0 : 1)

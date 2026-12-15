@@ -20,6 +20,8 @@ import { FaceRefineView } from '@/components/h3/face-refine-view'
 // (правка 1175) Вкладка «Ассеты»: библиотека RefMod (свои карточки, свои роуты,
 // к видео-галерее отношения не имеет).
 import { AssetsView } from '@/components/h3/assets-view'
+// (правка 1352) Вкладка «Кинотека»: локальный справочник кадров фильмов
+import { LibraryView } from '@/components/h3/library-view'
 import { GalleryView } from '@/components/h3/gallery-view'
 import { MontageView } from '@/components/h3/montage-view' // (правка 720)
 // (правка 1221) Вкладка «Доска»: рабочее пространство готовых работ
@@ -61,6 +63,7 @@ const TAB_CONTENT = {
   video: GenerateView, // подвкладка по умолчанию; реальная выбирается по videoSub
   photo: PhotoView, // (правка 1181)
   assets: AssetsView, // (правка 1175)
+  library: LibraryView, // (правка 1352)
   gallery: GalleryView,
   montage: MontageView, // (правка 720)
   board: BoardView, // (правка 1221)

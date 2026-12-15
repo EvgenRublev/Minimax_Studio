@@ -52,10 +52,10 @@ import { usePhotoGallery } from '@/lib/photo-store'
 /* (правка 1259) порядок и фильтр по папкам — чистая логика из board-rail-groups
    (её исполняет гейт связки), здесь только обвязка */
 import {
+  railCapGroups,
   railCountInFolder,
   railFilterFolder,
   railFolders,
-  railGroups,
   railSortByDate,
   railSortByFolder,
 } from '@/lib/board-rail-groups'
@@ -209,8 +209,17 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
     () => (railSort === 'folder' ? railSortByFolder(filtered) : railSortByDate(filtered)),
     [filtered, railSort],
   )
-  const items: GalleryMediaLike[] = useMemo(() => sorted.slice(0, RAIL_LIMIT), [sorted])
-  const groups = useMemo(() => railGroups(items), [items])
+  /* (правка 1348) Лимит — на КАЖДУЮ группу папок, а не на весь список: в
+     порядке «по папкам» общая папка идёт первой, и при 60+ работах в корне
+     она съедала все слоты — группы папок отсекались ЦЕЛИКОМ (человек выбирал
+     «Все папки» и не видел работы своих папок). Порядок «по дате» сохраняет
+     глобальный лимит: свежее сверху — это и есть смысл режима. */
+  const cappedGroups = useMemo(() => railCapGroups(sorted, RAIL_LIMIT), [sorted])
+  const items: GalleryMediaLike[] = useMemo(
+    () => (railSort === 'folder' ? cappedGroups.flatMap((g) => g.items) : sorted.slice(0, RAIL_LIMIT)),
+    [cappedGroups, sorted, railSort],
+  )
+  const groups = cappedGroups
   /* Папки для селектора — из ОБЕИХ списков плюс список папок сервера: выбор
      не «прыгает», когда в картинках папка пуста, а в видео — нет. */
   const folderOptions = useMemo(

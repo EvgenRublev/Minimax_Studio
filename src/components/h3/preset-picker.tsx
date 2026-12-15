@@ -1,7 +1,9 @@
-import { useState } from 'react'
+import { useState, type MouseEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 import { PRESET_NONE, PROMPT_PRESETS, type PresetCategory } from '@/lib/comfy/prompt-presets'
+import { usePresetOverrides } from '@/lib/comfy/preset-overrides'
+import type { PresetEditTarget } from './preset-editor'
 import { usePresetView, type PresetViewMode } from '@/lib/comfy/preset-view-store'
 import {
   PRESET_NONE_THUMB,
@@ -48,20 +50,28 @@ function PresetCard({
   spec,
   selected,
   disabled,
+  edited,
   onClick,
+  onContextMenu,
 }: {
   label: string
   spec: ThumbSpec
   selected: boolean
   disabled?: boolean
+  /** (правка 1338) встроенный пресет с правкой пользователя — метка в тултипе */
+  edited?: boolean
   onClick: () => void
+  /** (правка 1338) правый клик — контекстное меню (править/удалить/сброс) */
+  onContextMenu?: (e: MouseEvent) => void
 }) {
+  const { t: tt } = useTranslation()
   return (
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       disabled={disabled}
-      title={label}
+      title={edited ? `${label} · ${tt('изменён')}` : label}
       className={cn(
         'flex w-[84px] flex-col items-center gap-1 rounded-lg border p-1.5 transition-all',
         selected
@@ -91,19 +101,26 @@ function PresetRow({
   spec,
   selected,
   disabled,
+  edited,
   onClick,
+  onContextMenu,
 }: {
   label: string
   spec: ThumbSpec
   selected: boolean
   disabled?: boolean
+  edited?: boolean
   onClick: () => void
+  onContextMenu?: (e: MouseEvent) => void
 }) {
+  const { t: tt } = useTranslation()
   return (
     <button
       type="button"
       onClick={onClick}
+      onContextMenu={onContextMenu}
       disabled={disabled}
+      title={edited ? `${label} · ${tt('изменён')}` : undefined}
       className={cn(
         'flex w-full items-center gap-2 rounded-md border p-1.5 transition-all text-left',
         selected
@@ -124,16 +141,30 @@ export function PresetPicker({
   selection,
   onPick,
   onAddCustom,
+  onEdit,
   disabled,
 }: {
   categories: PresetPickerCategory[]
   selection: Partial<Record<PresetCategory, string>>
   onPick: (cat: PresetCategory, id: string) => void
   onAddCustom?: (cat: PresetCategory) => void
+  /** (правка 1338) правый клик → «Редактировать»: свой или встроенный пресет */
+  onEdit?: (cat: PresetCategory, target: PresetEditTarget) => void
   disabled?: boolean
 }) {
   const { t: tt } = useTranslation()
   const customItems = useCustomPresets((s) => s.items)
+  const removeCustom = useCustomPresets((s) => s.remove)
+  const overrides = usePresetOverrides((s) => s.byId)
+  const resetOverride = usePresetOverrides((s) => s.reset)
+  // (правка 1338) контекстное меню: позиция и на что оно открыто
+  const [ctx, setCtx] = useState<
+    { x: number; y: number; cat: PresetCategory; kind: 'builtin' | 'custom'; id: string } | null
+  >(null)
+  const openCtx = (e: MouseEvent, cat: PresetCategory, kind: 'builtin' | 'custom', id: string) => {
+    e.preventDefault()
+    setCtx({ x: e.clientX, y: e.clientY, cat, kind, id })
+  }
   // (правка 1334) вид отображения: плитка (грид карточек) или список
   // (аккордеон строк). Выбор хранится в сторе — общий для обеих вкладок.
   const mode = usePresetView((s) => s.mode)
@@ -155,7 +186,7 @@ export function PresetPicker({
   const selectedName = (cat: PresetCategory, id: string): string | null => {
     if (!id || id === PRESET_NONE) return null
     const builtin = PROMPT_PRESETS[cat].find((p) => p.id === id)
-    if (builtin) return tt(builtin.label)
+    if (builtin) return overrides[id]?.label ?? tt(builtin.label)
     return customItems.find((it) => it.id === id)?.label ?? null
   }
 
@@ -214,11 +245,13 @@ export function PresetPicker({
               {PROMPT_PRESETS[cat].map((p) => (
                 <PresetCard
                   key={p.id}
-                  label={tt(p.label)}
+                  label={overrides[p.id]?.label ?? tt(p.label)}
+                  edited={!!overrides[p.id]}
                   spec={thumbFor(cat, p.id) ?? categoryDefaultThumb(cat)}
                   selected={current === p.id}
                   disabled={disabled}
                   onClick={() => onPick(cat, current === p.id ? PRESET_NONE : p.id)}
+                  onContextMenu={(e) => openCtx(e, cat, 'builtin', p.id)}
                 />
               ))}
               {customs.map((it) => (
@@ -229,6 +262,7 @@ export function PresetPicker({
                   selected={current === it.id}
                   disabled={disabled}
                   onClick={() => onPick(cat, current === it.id ? PRESET_NONE : it.id)}
+                  onContextMenu={(e) => openCtx(e, cat, 'custom', it.id)}
                 />
               ))}
               {onAddCustom && (
@@ -261,11 +295,13 @@ export function PresetPicker({
               {PROMPT_PRESETS[cat].map((p) => (
                 <PresetRow
                   key={p.id}
-                  label={tt(p.label)}
+                  label={overrides[p.id]?.label ?? tt(p.label)}
+                  edited={!!overrides[p.id]}
                   spec={thumbFor(cat, p.id) ?? categoryDefaultThumb(cat)}
                   selected={current === p.id}
                   disabled={disabled}
                   onClick={() => onPick(cat, current === p.id ? PRESET_NONE : p.id)}
+                  onContextMenu={(e) => openCtx(e, cat, 'builtin', p.id)}
                 />
               ))}
               {customs.map((it) => (
@@ -276,6 +312,7 @@ export function PresetPicker({
                   selected={current === it.id}
                   disabled={disabled}
                   onClick={() => onPick(cat, current === it.id ? PRESET_NONE : it.id)}
+                  onContextMenu={(e) => openCtx(e, cat, 'custom', it.id)}
                 />
               ))}
               {onAddCustom && (
@@ -294,6 +331,69 @@ export function PresetPicker({
           </div>
         )
       })}
+      {/* (правка 1338) контекстное меню карточки пресета: правка / удаление /
+          сброс встроенного к оригиналу. Задним фоном гасится по клику и по
+          правому клику в стороне. */}
+      {ctx && (
+        <>
+          <div
+            className="fixed inset-0 z-40"
+            onClick={() => setCtx(null)}
+            onContextMenu={(e) => {
+              e.preventDefault()
+              setCtx(null)
+            }}
+          />
+          <div
+            className="fixed z-50 w-52 rounded-md border border-border bg-[var(--surface-3)] p-1 shadow-lg"
+            style={{
+              left: Math.min(ctx.x, window.innerWidth - 220),
+              top: Math.min(ctx.y, window.innerHeight - 160),
+            }}
+          >
+            <button
+              type="button"
+              className="w-full rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-[var(--surface-2)]"
+              onClick={() => {
+                const t = ctx
+                setCtx(null)
+                onEdit?.(t.cat, { kind: t.kind, id: t.id })
+              }}
+            >
+              {tt('Редактировать')}
+            </button>
+            {ctx.kind === 'custom' && (
+              <button
+                type="button"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-destructive hover:bg-[var(--surface-2)]"
+                onClick={() => {
+                  const t = ctx
+                  setCtx(null)
+                  removeCustom(t.id)
+                  // удалённый из-под выбора: снимает выбор, чтобы вкладка не
+                  // осталась с невидимым id
+                  if (selection[t.cat] === t.id) onPick(t.cat, PRESET_NONE)
+                }}
+              >
+                {tt('Удалить')}
+              </button>
+            )}
+            {ctx.kind === 'builtin' && overrides[ctx.id] && (
+              <button
+                type="button"
+                className="w-full rounded px-2 py-1.5 text-left text-xs text-muted-foreground hover:bg-[var(--surface-2)]"
+                onClick={() => {
+                  const t = ctx
+                  setCtx(null)
+                  resetOverride(t.id)
+                }}
+              >
+                {tt('Сбросить к оригиналу')}
+              </button>
+            )}
+          </div>
+        </>
+      )}
     </div>
   )
 }

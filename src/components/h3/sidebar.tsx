@@ -28,6 +28,8 @@ import {
   LayersIcon,
   // (правка 1335) иконка подвкладки «Изображения → Редактор»
   PaletteIcon,
+  // (правка 1352) иконка вкладки «Кинотека»
+  ProjectorIcon,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -46,8 +48,8 @@ import {
 // (правка 1242) ГРУППИРОВКА: восемь видеоредакторов свёрнуты в один раздел
 // «Видео» с ПОДВКЛАДКАМИ сверху (там, где раньше был прогресс генерации —
 // он уехал в нижний бар AppBottomBar). Сайдбар теперь короткий:
-// Видео · Изображения · Ассеты · Галерея · Монтаж · Доска · Обучение.
-export type TabType = 'video' | 'photo' | 'assets' | 'gallery' | 'montage' | 'board' | 'learn'
+// Видео · Изображения · Ассеты · Кинотека · Галерея · Монтаж · Доска · Обучение.
+export type TabType = 'video' | 'photo' | 'assets' | 'library' | 'gallery' | 'montage' | 'board' | 'learn'
 /** Подраздел вкладки «Видео»; ключи — прежние id вкладок, они же id режимов
  *  в MODE_COLOR, чтобы цветовой код правки 1197 не менялся. */
 export type VideoSubType = 'generate' | 'extend' | 'refine' | 'upscale' | 'controlnet' | 'tile-upscale' | 'fps' | 'face-refine'
@@ -74,6 +76,9 @@ const navItems = (t: (key: string) => string) => [
   // (правка 1175) «Ассеты» — библиотека закреплённых референсов (RefMod).
   // Стоит перед «Галереей»: это вход в генерацию, а не результат.
   { id: 'assets' as TabType, label: t('Ассеты'), icon: BoxesIcon, color: MODE_COLOR.assets },
+  // (правка 1352) «Кинотека» — локальный справочник кадров фильмов.
+  // Рядом с «Ассетами: оба — исходники для генерации, а не результат.
+  { id: 'library' as TabType, label: t('Кинотека'), icon: ProjectorIcon, color: MODE_COLOR.library },
   { id: 'gallery' as TabType, label: t('Галерея'), icon: FolderOpenIcon, color: MODE_COLOR.gallery },
   { id: 'montage' as TabType, label: t('Монтаж'), icon: ScissorsIcon, color: MODE_COLOR.montage }, // (правка 720)
   // (правка 1221) «Доска» — рабочее пространство готовых работ; стоит после

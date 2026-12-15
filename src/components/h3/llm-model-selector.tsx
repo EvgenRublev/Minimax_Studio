@@ -53,6 +53,15 @@ const LLM_OPTIONS: LlmModelOption[] = [
     filename: 'bonsai_light',
     sizeLabel: sizeOf('bonsai_model_light'),
   },
+  // (правка 1344) Bonsai 2.5 27B — агентная тернарная (Qwen3.8-27B),
+  // PTQ1_0+MTP, свой движок (другой пин PrismML) — качается отдельно.
+  // Значение 'bonsai25' = спец-маркер в config [llm] model.
+  {
+    id: 'llm_assistant_bonsai25',
+    label: `Bonsai 2.5 27B · PTQ1_0+MTP (умная, ${sizeOf('bonsai25_model')}, vision)`,
+    filename: 'bonsai25',
+    sizeLabel: sizeOf('bonsai25_model'),
+  },
   {
     id: 'llm_assistant',
     label: `Gemma 4 12B · Q4_K_M (баланс, ${sizeOf('llm_assistant')})`,
@@ -251,7 +260,7 @@ export function LlmModelSelector() {
       <p className="text-[11px] leading-snug text-muted-foreground">
         {customPath
           ? t("Своя модель задаётся путём в поле ниже; выбор встроенной модели в списке переключает обратно (путь при этом сохраняется).")
-          : t("Qwen3.5 9B — модель по умолчанию (8–12 ГБ VRAM) · Bonsai 2 27B — необязательная тернарная модель · PTQ1_0 — самая лёгкая (≤8 ГБ) · Gemma Q3 — 8 ГБ VRAM · Q4 — 12 ГБ · Q5 — 16+ ГБ")}
+          : t("Qwen3.5 9B — модель по умолчанию (8–12 ГБ VRAM) · Bonsai 2.5 27B — умная агентная, PTQ1_0+MTP (нужна карта посвободнее) · Bonsai 2 27B — тернарная модель · PTQ1_0 — самая лёгкая (≤8 ГБ) · Gemma Q3 — 8 ГБ VRAM · Q4 — 12 ГБ · Q5 — 16+ ГБ")}
       </p>
     </div>
   )

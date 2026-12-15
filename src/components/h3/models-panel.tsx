@@ -144,11 +144,18 @@ export function ModelsPanel() {
   const h3Models = models.filter(m => m.category !== 'llm' && m.category !== 'fps')
   const fpsModels = models.filter(m => m.category === 'fps')
   const family = selectedLlmFamily(selectedLlm)
-  // (правка 138) Bonsai-набор показывается только когда выбрана Bonsai
-  const isBonsai = selectedLlm === 'bonsai' || selectedLlm === 'bonsai_light'
+  // (правка 138) Bonsai-набор показывается только когда выбрана Bonsai;
+  // (правка 1344) Три поколения — отдельными семьями: ids вида
+  // 'bonsai25_…' НЕ проходят под префикс 'bonsai_' (7-й символ — «2»),
+  // поэтому раньше записи 2.5 вообще не попадали в панель, а «Скачать все»
+  // при выбранной 2.5 тянуло гигабайты набора Bonsai 2. Показываем набор
+  // ВЫБРАННОЙ семьи (как с mmproj Gemma ↔ Qwen).
+  const isBonsai2 = selectedLlm === 'bonsai' || selectedLlm === 'bonsai_light'
+  const isBonsai25 = selectedLlm === 'bonsai25'
   const llmModels = models.filter(m => {
     if (m.category !== 'llm') return false
-    if (m.id.startsWith('bonsai_')) return isBonsai
+    if (m.id.startsWith('bonsai25_')) return isBonsai25
+    if (m.id.startsWith('bonsai_')) return isBonsai2
     // (правка 52) mmproj — только для выбранной семьи (Gemma ↔ Qwen3.5)
     if (m.id === 'llm_assistant_mmproj') return family === 'gemma'
     if (m.id === 'llm_assistant_qwen_mmproj') return family === 'qwen'

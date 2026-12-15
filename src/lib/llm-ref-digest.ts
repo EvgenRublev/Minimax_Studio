@@ -440,9 +440,14 @@ async function callDigestLlm(opts: {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: oaiMessages,
-          max_tokens: DIGEST_MAX_TOKENS,
+          // (правка 1344) 2.5 думает до структурированного ответа — 420
+          // токенов обрезали бы дайджест внутри reasoning; пол для 2.5 выше.
+          max_tokens: opts.modelId === 'llm_assistant_bonsai25' ? 4096 : DIGEST_MAX_TOKENS,
           stream: false,
           chat_template_kwargs: { enable_thinking: false },
+          // (правка 1344) Bonsai 2.5: reasoning_effort=medium — верхнеуровневое
+          // поле OpenAI-тела (как в smoke-скрипте демо), без xhigh-думания.
+          ...(opts.modelId === 'llm_assistant_bonsai25' ? { reasoning_effort: 'medium' } : {}),
           temperature: 0.15,
           top_p: sampling.top_p,
           top_k: sampling.top_k,

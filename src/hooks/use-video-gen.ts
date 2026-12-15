@@ -1339,6 +1339,8 @@ export function useVideoGen() {
           ...(params.promptPresets ? { promptPresets: params.promptPresets } : {}),
           // (правка 1332) свои пресеты: id → фрагмент (справочник клиентский)
           ...(params.promptPresetsCustom ? { promptPresetsCustom: params.promptPresetsCustom } : {}),
+          // (правка 1338) правки встроенных пресетов: id → правленый фрагмент
+          ...(params.promptPresetsOverrides ? { promptPresetsOverrides: params.promptPresetsOverrides } : {}),
           pipeline: genMode === 'extend' ? 'full' : (params.pipeline || 'full'), // draft | full
           // (правка 1181) В «Изображениях» качество прохода — такой же выбор
           // пользователя, как в «Генерации»: «Полное» идёт на firstSamplerSteps +

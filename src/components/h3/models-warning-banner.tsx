@@ -68,14 +68,21 @@ export function ModelsWarningBanner({ onOpenSettings }: ModelsWarningBannerProps
         .then(([data, config]) => {
           const selectedLlm = resolveSelectedLlm(config.llm_model || '')
           const family = selectedLlmFamily(selectedLlm)
-          // Bonsai-набор учитывается только при явном выборе Bonsai.
-          const isBonsaiSelected = config.llm_model === 'bonsai' || config.llm_model === 'bonsai_light'
+          // Bonsai-наборы учитываются только при явном выборе СВОЕГО
+          // поколения (правка 1344): 'bonsai25_*' НЕ проходит под префикс
+          // 'bonsai_' (7-й символ — «2»), поэтому раньше записи 2.5 считались
+          // missing при ЛЮБОЙ выбранной модели — плашка требовала гигабайты
+          // 2.5 даже при выбранной Qwen 3.5 или Bonsai 2.
+          const isBonsai2Selected = config.llm_model === 'bonsai' || config.llm_model === 'bonsai_light'
+          const isBonsai25Selected = config.llm_model === 'bonsai25'
           const notReady = (data.models ?? []).filter((m: ModelStatusItem) => {
             if (m.status === 'ready' || m.status === 'downloading') return false
 
             // (правка 257) Подключена СВОЯ LLM (Настройки → LLM, путь к .gguf):
             // модели ассистента из набора студии не нужны — не требуем их.
-            if (config.llm_custom_model && (isLlmQuant(m.id) || isLlmMmproj(m.id) || m.id.startsWith('bonsai_'))) {
+            // (правка 1344) набор 2.5 тоже не требуется (тот же префиксный
+            // разрыв: 'bonsai25_*' не проходит под 'bonsai_').
+            if (config.llm_custom_model && (isLlmQuant(m.id) || isLlmMmproj(m.id) || m.id.startsWith('bonsai_') || m.id.startsWith('bonsai25_'))) {
               return false
             }
 
@@ -84,7 +91,10 @@ export function ModelsWarningBanner({ onOpenSettings }: ModelsWarningBannerProps
 
             // (правка 160) Bonsai-набор: видим только когда Bonsai выбрана.
             // bonsai_mmproj — часть набора (не optional), поэтому попадает сюда.
-            if (m.id.startsWith('bonsai_') && !isBonsaiSelected) return false
+            // (правка 1344) Поколения раздельно: записи 2.5 считаются только
+            // при выбранной 2.5, набор Bonsai 2 — только при выбранной 2.
+            if (m.id.startsWith('bonsai25_') && !isBonsai25Selected) return false
+            if (m.id.startsWith('bonsai_') && !isBonsai2Selected) return false
 
             // LLM-квантизации: считаем только выбранную
             if (isLlmQuant(m.id)) {

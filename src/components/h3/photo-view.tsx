@@ -87,9 +87,10 @@ import { MIN_FIRST_PASS_STEPS, PHOTO_FRAMES, FREE_WARN_MP } from '@/lib/comfy/mi
 // (правка 1331/1332) грид мини-карточек с превью, сброс, редактор своих пресетов
 import { PRESET_NONE, type PresetCategory } from '@/lib/comfy/prompt-presets'
 import { PresetPicker } from './preset-picker'
-import { PresetEditor } from './preset-editor'
+import { PresetEditor, type PresetEditTarget } from './preset-editor'
 import { useCustomPresets } from '@/lib/comfy/preset-custom-store'
 import { customFragmentMap } from '@/lib/comfy/preset-custom'
+import { overrideFragmentMap, usePresetOverrides } from '@/lib/comfy/preset-overrides'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -186,8 +187,9 @@ export function PhotoView() {
   // (правка 1273) «Пресеты» — свой свёрнутый список, стоит ВЫШЕ
   // «Дополнительных параметров»; по умолчанию свёрнут и ничего не выбрано.
   const [showPresets, setShowPresets] = useState(false)
-  // (правка 1332) редактор своих пресетов: категория, для которой открыт
-  const [presetEditorCat, setPresetEditorCat] = useState<PresetCategory | null>(null)
+  // (правки 1332/1338) редактор пресетов: категория + цель правки из контекстного
+  // меню (null = создание нового; custom/builtin = правка существующего)
+  const [presetEditor, setPresetEditor] = useState<{ cat: PresetCategory; edit: PresetEditTarget | null } | null>(null)
   const [dragOver, setDragOver] = useState(false)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -423,6 +425,13 @@ export function PhotoView() {
               },
               // (правка 1332) свои пресеты: id → фрагмент (справочник клиентский)
               promptPresetsCustom: customFragmentMap(useCustomPresets.getState().items, {
+                style: s.presetStyle,
+                grade: s.presetGrade,
+                film: s.presetFilm,
+                camera: s.presetCamera,
+              }),
+              // (правка 1338) правки встроенных пресетов: id → правленый фрагмент
+              promptPresetsOverrides: overrideFragmentMap(usePresetOverrides.getState().byId, {
                 style: s.presetStyle,
                 grade: s.presetGrade,
                 film: s.presetFilm,
@@ -781,16 +790,18 @@ export function PhotoView() {
                   ]}
                   selection={{ camera: presetCamera, style: presetStyle, grade: presetGrade, film: presetFilm }}
                   onPick={(cat, id) => store.getState().setPreset(cat, id)}
-                  onAddCustom={(cat) => setPresetEditorCat(cat)}
+                  onAddCustom={(cat) => setPresetEditor({ cat, edit: null })}
+                  onEdit={(cat, target) => setPresetEditor({ cat, edit: target })}
                   disabled={busy}
                 />
                 <p className="text-[10px] text-muted-foreground/70 leading-snug">
                   {tt('Выбранные фразы добавляются в конец промпта только при генерации — поле ввода и история остаются чистыми.')}</p>
                 {/* (правка 1332) Редактор своих пресетов; после сохранения — сразу выбрать. */}
                 <PresetEditor
-                  open={presetEditorCat !== null}
-                  category={presetEditorCat ?? undefined}
-                  onClose={() => setPresetEditorCat(null)}
+                  open={presetEditor !== null}
+                  category={presetEditor?.cat ?? undefined}
+                  edit={presetEditor?.edit ?? null}
+                  onClose={() => setPresetEditor(null)}
                   onSaved={(cat, id) => store.getState().setPreset(cat, id)}
                 />
               </motion.div>

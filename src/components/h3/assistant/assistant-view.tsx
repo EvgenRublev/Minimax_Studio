@@ -88,6 +88,7 @@ function llmDisplayName(modelId?: string | null, modelName?: string | null): str
   if (modelId === 'llm_custom') return modelName ? `своя: ${modelName}` : 'своя модель (GGUF)'
   if (modelId === 'llm_assistant_bonsai') return 'Bonsai 2 27B'
   if (modelId === 'llm_assistant_bonsai_light') return 'Bonsai 2 27B (PTQ1_0)'
+  if (modelId === 'llm_assistant_bonsai25') return 'Bonsai 2.5 27B (PTQ1_0+MTP)'
   if (modelId) {
     const m = MODELS.find((x) => x.id === modelId)
     if (m) return m.label
@@ -95,6 +96,8 @@ function llmDisplayName(modelId?: string | null, modelName?: string | null): str
   // Bonsai/Gemma/Qwen virtual ids may be absent from MODELS; the status
   // carries the real GGUF name, so do not fall back to the Qwen default.
   if (modelName) {
+    // (правка 1344) имя файла 2.5 ('...-2.5-...') — отдельная подпись
+    if (/bonsai[-\s]?2\.5/i.test(modelName)) return 'Bonsai 2.5 27B'
     if (/bonsai/i.test(modelName)) return 'Bonsai 2 27B'
     if (/gemma/i.test(modelName)) return 'Gemma 4 12B'
     if (/qwen/i.test(modelName)) return 'Qwen3.5 9B'
@@ -608,6 +611,31 @@ export function AssistantView({
             })
           } else if (mine.status === 'error') {
             setDl({ active: false, received: 0, total: null, speed: 0, error: mine.error || 'Ошибка загрузки' })
+          }
+        } else if (!cancelled) {
+          // (правка 1344) Bonsai — виртуальный id ('llm_assistant_bonsai*'):
+          // записи в реестре нет, «модель» — набор файлов. Плашка собирается
+          // из состояний записей набора; total — сумма всех файлов, иначе
+          // кнопка и прогресс показывают «~5.7 ГБ» (размер Qwen 9B).
+          const bundleIds: readonly string[] | undefined = (md.llmBundles ?? {})[activeId]
+          if (bundleIds) {
+            type BundleItem = { id: string; status?: string; sizeBytes?: number; bytesReceived?: number; speed?: number; error?: string }
+            const items = (md.models ?? []).filter((m: BundleItem) => bundleIds.includes(m.id))
+            const total = items.reduce((sum, m) => sum + (m.sizeBytes ?? 0), 0)
+            if (total > 0) setSizeLabel(`~${(total / 1024 ** 3).toFixed(1)} ГБ`)
+            const downloading = items.filter((m) => m.status === 'downloading')
+            if (downloading.length > 0) {
+              setDl({
+                active: true,
+                received: downloading.reduce((sum, m) => sum + (m.bytesReceived ?? 0), 0),
+                total: total > 0 ? total : null,
+                speed: Math.max(0, ...downloading.map((m) => m.speed ?? 0)),
+                error: null,
+              })
+            } else if (items.some((m) => m.status === 'error')) {
+              const errItem = items.find((m) => m.status === 'error')
+              setDl({ active: false, received: 0, total: null, speed: 0, error: errItem?.error || 'Ошибка загрузки' })
+            }
           }
         }
       } catch {
@@ -1178,7 +1206,7 @@ export function AssistantView({
                   </>
                 ) : (
                   <>
-                    {tt("Локальная модель ассистента (")}{llmDisplayName(status?.modelId, status?.modelName)}{tt(") — скачивается в")}{' '} <span className="font-mono text-[10px]">ComfyUI/models/llm/</span>{tt(". Работает локально, без интернета, прямо на вашем железе.")}
+                    {tt("Локальная модель ассистента (")}{llmDisplayName(status?.modelId, status?.modelName)}{tt(") — скачивается в")}{' '} <span className="font-mono text-[10px]">{status?.modelDirRel || 'ComfyUI/models/llm/'}</span>{tt(". Работает локально, без интернета, прямо на вашем железе.")}
                   </>
                 )}
               </p>

@@ -11,6 +11,7 @@ import {
   ensureRefmodsDir,
   getAssetIndexEntry,
   normalizeAssetRecipe,
+  normalizeFolderPath,
   refmodPathById,
   refmodsDir,
   removeAssetIndex,
@@ -97,13 +98,19 @@ export async function POST(req: NextRequest) {
 
   // Имя файла — как его увидит нода-загрузчик (без расширения, по-нашему):
   // без пробелов и запрещённых символов, иначе ComfyUI откажет в пути.
+  // (правка 1351) Новый ассет, созданный из папки вкладки, рождается ВНУТРИ
+  // неё: id в конвенции «folder/name» (та же, что у drag&drop-переноса) —
+  // файл ляжет в models/refmods/<folder>/<name>.safetensors, плитка папки его
+  // увидит. У пересборки id уже несёт свою папку — не трогаем.
+  const folder = rebuildId ? '' : (normalizeFolderPath(body.folder) ?? '')
   const base = sanitizeAssetName(rebuildId || title) || 'asset'
   ensureRefmodsDir()
-  let id = rebuildId || base
+  let id = rebuildId || (folder ? `${folder}/${base}` : base)
   if (!rebuildId) {
     for (let n = 2; n < 100; n += 1) {
       if (!fs.existsSync(path.join(refmodsDir(), `${id}.safetensors`))) break
-      id = `${base}_${n}`
+      // (правка 1351) Номерная версия остаётся В ТОЙ ЖЕ папке.
+      id = folder ? `${folder}/${base}_${n}` : `${base}_${n}`
     }
   }
 

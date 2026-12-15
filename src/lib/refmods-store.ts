@@ -13,6 +13,10 @@
 import { create } from 'zustand'
 import { uploadInputFile } from './upload'
 import { t } from '@/lib/i18n'
+// (правка 1350) Создание ассета — задача ComfyUI (VAE-энкод): встаёт в общую
+// очередь и ждёт хода у FIFO-шлюза, как все остальные режимы.
+import { useGenQueue } from './gen-queue-store'
+import { acquireComfyTurn } from './comfy-turn'
 // (правка 1204) тип рецепта общий с сервером: refmod-recipe.ts — чистый модуль
 import type { AssetRecipe } from './refmod-recipe'
 
@@ -82,6 +86,12 @@ export interface RefModCreateRequest {
   videos: string[]
   /** 'compressed' — сетка + уточнение (дёшево); 'full' — полный энкод. */
   mode: 'compressed' | 'full'
+  /**
+   * (правка 1351) Папка, из которой нажали «Создать»: новый ассет рождается
+   * внутри неё ('' / отсутствует — корень библиотеки). У пересборки папка не
+   * нужна: она уже зашита в `id`.
+   */
+  folder?: string
   refResolution: number
   pool: number
   refineSteps: number
@@ -121,10 +131,34 @@ export interface RefModJob {
    * перезаписывается), а не создание нового — от этого зависят подписи в UI.
    */
   rebuild?: boolean
+  /**
+   * (правка 1350) id элемента общей очереди, который держит ход ComfyUI на
+   * время этой сборки. pollJobs переносит состояние джоба в карточку очереди;
+   * по нему же QueueIndicator отменяет задачу.
+   */
+  queueId?: string | null
+}
+
+/**
+ * (правка 1350) promptId, отменённые пользователем из карточки очереди.
+ * ComfyUI докладывает /interrupt как error (execution_interrupted) — без
+ * отметки поллер джоба рисовал «Создание ассета прервалось» вместо чистой
+ * отмены (тот же паттерн, что у ControlNet/FPS).
+ */
+const refmodCancelRequested = new Set<string>()
+
+export function markRefmodCancelRequested(promptId: string): void {
+  refmodCancelRequested.add(promptId)
 }
 
 interface RefModLibraryState {
   assets: RefModAssetView[]
+  /**
+   * (правка 1340) Все каталоги models/refmods с диска (рекурсивно, «/»).
+   * Плитки вкладки строились из поля folder ассетов — пустая папка после
+   * создания была невидимой. Этот список — источник правды для рядов папок.
+   */
+  folders: string[]
   loading: boolean
   error: string
   /**
@@ -159,6 +193,7 @@ let loadSeq = 0
 
 export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
   assets: [],
+  folders: [],
   loading: false,
   error: '',
   loaded: false,
@@ -179,6 +214,7 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
       }
       set({
         assets: Array.isArray(data.assets) ? data.assets : [],
+        folders: Array.isArray(data.folders) ? data.folders : [],
         loaded: true,
         nodesAvailable: Boolean(data.nodesAvailable),
         dir: data.dir || '',
@@ -214,7 +250,19 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
       return { ok: false, error: t('Для ассета нужен хотя бы один файл: картинка или видео') }
     }
 
-    // 2. Запускаем извлечение.
+    // 2. (правка 1350) Общая очередь + FIFO-ход ComfyUI: сборка ассета — VAE-
+    // энкод, параллельно с генерацией не идёт. Пока генерация занимает ход,
+    // карточка «Ассет» стоит в очереди и ждёт — в порядке постановки, как
+    // остальные режимы. Загрузка файлов выше — обычный upload, GPU не трогает.
+    const qid = useGenQueue.getState().enqueue('refmod', req.title)
+    const gotTurn = await acquireComfyTurn(qid)
+    if (!gotTurn) {
+      // Пользователь отменил/убрал карточку, пока задача ждала хода.
+      useGenQueue.getState().setStatus(qid, 'cancelled')
+      return { ok: false, error: t('Создание ассета отменено') }
+    }
+
+    // 3. Запускаем извлечение.
     try {
       const res = await fetch('/api/refmods/create', {
         method: 'POST',
@@ -223,8 +271,11 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
       })
       const data = await res.json().catch(() => null)
       if (!res.ok || !data?.promptId) {
-        return { ok: false, error: data?.error || t('ComfyUI не принял создание ассета') }
+        const msg = data?.error || t('ComfyUI не принял создание ассета')
+        useGenQueue.getState().setStatus(qid, 'error', msg)
+        return { ok: false, error: msg }
       }
+      useGenQueue.getState().setPromptId(qid, data.promptId)
       set((s) => ({
         jobs: [...s.jobs, {
           id: data.id,
@@ -234,13 +285,19 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
           state: 'queued',
           // (правка 1204) пересборка живёт в том же id — подписи в UI разные
           rebuild: Boolean(req.id),
+          // (правка 1350) карточка очереди, которая держит ход на время сборки
+          queueId: qid,
         }],
       }))
       // Карточка «создаётся…» появляется в списке сразу.
       void get().load(true)
       return { ok: true }
     } catch (e) {
-      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+      // (правка 1350) Ход держит элемент очереди до терминального статуса —
+      // без этой отметки «Ассет» залип бы в очереди навсегда.
+      const msg = e instanceof Error ? e.message : String(e)
+      useGenQueue.getState().setStatus(qid, 'error', msg)
+      return { ok: false, error: msg }
     }
   },
 
@@ -296,6 +353,9 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
         return { ok: false, error: msg }
       }
       if (Array.isArray(data.assets)) set({ assets: data.assets, error: '' })
+      // (правка 1340) ответ операций несёт свежий список каталогов —
+      // пустая папка появляется в интерфейсе сразу
+      if (Array.isArray(data.folders)) set({ folders: data.folders })
       else void get().load(true)
       return { ok: true, id: data.id, folder: data.folder }
     } catch (e) {
@@ -321,17 +381,38 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
         ])
         const pct = typeof prog?.progress === 'number' ? Math.round(prog.progress * 100) : null
         const state = stat?.status as string | undefined
+        // (правка 1350) Отмена из карточки очереди: ComfyUI докладывает
+        // interrupt как error — без отметки джоб рисовал «прервалось».
+        const cancelMarked = refmodCancelRequested.has(job.promptId)
+        if (cancelMarked) refmodCancelRequested.delete(job.promptId)
         cur = {
           ...job,
           progress: pct,
           state: state === 'done' ? 'done' : state === 'error' ? 'error' : state === 'running' ? 'running' : job.state,
           // (правка 1204) у пересборки своя подпись: «создание» пугает людей,
           // которые просто правили состав
-          error: state === 'error'
+          error: state === 'error' && !cancelMarked
             ? (stat?.error || (job.rebuild ? t('Пересборка ассета прервалась') : t('Создание ассета прервалось')))
             : job.error,
         }
         if (cur.state === 'done' || cur.state === 'error') finished = true
+
+        // (правка 1350) Состояние джоба → карточка общей очереди: именно она
+        // держит ход ComfyUI, пока сборка не терминальна. done/error отпускают
+        // ход (шлюз снимает его по статусу элемента).
+        if (job.queueId) {
+          const q = useGenQueue.getState()
+          const item = q.items.find((i) => i.id === job.queueId)
+          if (item && item.status !== 'done' && item.status !== 'error' && item.status !== 'cancelled') {
+            if (cur.state === 'done') q.setStatus(job.queueId, 'done')
+            else if (cur.state === 'error') {
+              // Отменённый из очереди — «cancelled», иначе чистая отмена не
+              // превращается в ошибку (комментарий у cancelMarked выше).
+              if (cancelMarked) q.setStatus(job.queueId, 'cancelled')
+              else q.setStatus(job.queueId, 'error', cur.error ?? undefined)
+            } else if (cur.state === 'running') q.setStatus(job.queueId, 'running')
+          }
+        }
       } catch {
         /* ComfyUI ещё не поднялся — оставляем как было */
       }

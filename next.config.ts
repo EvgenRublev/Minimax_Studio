@@ -47,6 +47,28 @@ const nextConfig: NextConfig = {
       // зависимостей в бандл как исходный код.
       exclude: /node_modules/,
     });
+
+    // (правка 1352) Dev-компиляция Next 16 собирает instrumentation.ts под
+    // все рантаймы (документация: файл работает и в Node.js, и в Edge —
+    // node_modules/next/dist/docs/01-app/03-api-reference/03-file-conventions/
+    // instrumentation.md), а она тянет Node-only модули: app-config,
+    // extra-model-paths, refmod-config, refmod-purge (fs/path). В браузерной
+    // и edge-компиляциях 'fs' у Next не в fallback-списке (в edge — только
+    // process), и оверлей «Build Error: Can't resolve 'fs'/'path'» валил
+    // каждый маршрут, включая /api/*. register() и так стоит под
+    // NEXT_RUNTIME === 'nodejs', поэтому в этих рантаймах модули просто
+    // заглушены — код их не исполняет. В Node-компиляции 'fs'/'path'
+    // резолвятся нативно, fallback там не задействован.
+    // ВАЖНО: в модулях клиентского графа импорты должны быть обычными
+    // 'fs'/'path', без «node:»-префикса — схему «node:» webpack в браузерных
+    // компиляциях не разбирает даже через alias/fallback (UnhandledSchemeError;
+    // refmod-purge.ts переведён на обычные импорты в этой же правке).
+    config.resolve = config.resolve || {};
+    config.resolve.fallback = {
+      ...(config.resolve.fallback || {}),
+      fs: false,
+      path: false,
+    };
     return config;
   },
 };

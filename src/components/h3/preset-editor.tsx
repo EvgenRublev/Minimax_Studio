@@ -19,6 +19,14 @@ import {
 import { PROMPT_PRESETS, type PresetCategory } from '@/lib/comfy/prompt-presets'
 import { findCustom, newCustomId, normalizeCustom } from '@/lib/comfy/preset-custom'
 import { useCustomPresets } from '@/lib/comfy/preset-custom-store'
+import { usePresetOverrides } from '@/lib/comfy/preset-overrides'
+
+/**
+ * (правка 1338) Цель правки из контекстного меню пикера: свой пресет (правка
+ * идёт в custom-стор) или встроенный (правка уходит в override-стор, код
+ * каталога не трогается).
+ */
+export type PresetEditTarget = { kind: 'custom'; id: string } | { kind: 'builtin'; id: string }
 
 /**
  * (правка 1332) Редактор своих пресетов: название + английский фрагмент
@@ -43,11 +51,14 @@ const CATEGORY_LABEL: Record<PresetCategory, string> = {
 export function PresetEditor({
   open,
   category,
+  edit,
   onClose,
   onSaved,
 }: {
   open: boolean
   category?: PresetCategory
+  /** (правка 1338) цель правки из контекстного меню; null — создание нового */
+  edit?: PresetEditTarget | null
   onClose: () => void
   /** после «Сохранить» — выбрать свежий пресет в вкладке */
   onSaved?: (cat: PresetCategory, id: string) => void
@@ -57,20 +68,51 @@ export function PresetEditor({
   const add = useCustomPresets((s) => s.add)
   const update = useCustomPresets((s) => s.update)
   const remove = useCustomPresets((s) => s.remove)
+  const overrides = usePresetOverrides((s) => s.byId)
+  const setOverride = usePresetOverrides((s) => s.set)
+  const resetOverride = usePresetOverrides((s) => s.reset)
 
   const [cat, setCat] = useState<PresetCategory>('style')
   const [name, setName] = useState('')
   const [fragment, setFragment] = useState('')
   const [editId, setEditId] = useState<string | null>(null)
+  // (правка 1338) правка встроенного пресета: id из каталога; его правки живут
+  // в override-сторе, категория формы фиксируется каталогом
+  const [editBuiltin, setEditBuiltin] = useState<string | null>(null)
 
-  // (образец 467) при каждом открытии — чистая форма на выбранную категорию
+  // (образец 467) при каждом открытии — чистая форма на выбранную категорию;
+  // (правка 1338) если передана цель правки — форма предзаполняется ею
   useEffect(() => {
     if (!open) return
+    setEditBuiltin(null)
+    if (edit?.kind === 'builtin') {
+      for (const c of CATEGORIES) {
+        const p = PROMPT_PRESETS[c].find((x) => x.id === edit.id)
+        if (!p) continue
+        setCat(c)
+        const ov = overrides[edit.id]
+        setName(ov?.label ?? p.label)
+        setFragment(ov?.fragment ?? p.fragment)
+        setEditBuiltin(edit.id)
+        setEditId(null)
+        return
+      }
+    }
+    if (edit?.kind === 'custom') {
+      const it = findCustom(items, edit.id)
+      if (it) {
+        setCat(it.category)
+        setName(it.label)
+        setFragment(it.fragment)
+        setEditId(it.id)
+        return
+      }
+    }
     setCat(category || 'style')
     setName('')
     setFragment('')
     setEditId(null)
-  }, [open, category])
+  }, [open, category, edit, items, overrides])
 
   const mine = items.filter((it) => it.category === cat)
 
@@ -78,6 +120,14 @@ export function PresetEditor({
     const norm = normalizeCustom(name, fragment)
     if (!norm) {
       toast.error(tt('Название 2–60 символов, фрагмент 3–400 символов'))
+      return
+    }
+    // (правка 1338) встроенный пресет: правка уходит в override-стор по его id;
+    // выбор в вкладке не меняется (id тот же)
+    if (editBuiltin) {
+      setOverride(editBuiltin, { label: norm.label, fragment: norm.fragment })
+      toast.success(tt('Пресет обновлён'))
+      onClose()
       return
     }
     if (editId) {
@@ -92,13 +142,15 @@ export function PresetEditor({
     onClose()
   }
 
-  const edit = (id: string) => {
+  // (правка 1338: переименовано из `edit` — конфликтовало с проп-целью правки)
+  const editCustom = (id: string) => {
     const it = findCustom(items, id)
     if (!it) return
     setEditId(id)
     setCat(it.category)
     setName(it.label)
     setFragment(it.fragment)
+    setEditBuiltin(null)
   }
 
   const basePick = (pid: string) => {
@@ -117,7 +169,7 @@ export function PresetEditor({
           <div className="grid grid-cols-2 gap-3">
             <div className="space-y-1">
               <span className="text-xs text-muted-foreground">{tt('Категория')}</span>
-              <Select value={cat} onValueChange={(v) => setCat(v as PresetCategory)}>
+              <Select value={cat} onValueChange={(v) => setCat(v as PresetCategory)} disabled={editBuiltin !== null}>
                 <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
                   <SelectValue />
                 </SelectTrigger>
@@ -166,6 +218,33 @@ export function PresetEditor({
             />
           </div>
 
+          {/* (правка 1338) правка встроенного пресета с существующей правкой:
+              один клик возвращает оригинал каталога */}
+          {editBuiltin && overrides[editBuiltin] && (
+            <div className="flex justify-end">
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs"
+                onClick={() => {
+                  resetOverride(editBuiltin)
+                  for (const c of CATEGORIES) {
+                    const p = PROMPT_PRESETS[c].find((x) => x.id === editBuiltin)
+                    if (p) {
+                      setCat(c)
+                      setName(p.label)
+                      setFragment(p.fragment)
+                      break
+                    }
+                  }
+                  toast.success(tt('Пресет возвращён к оригиналу'))
+                }}
+              >
+                {tt('Сбросить к оригиналу')}
+              </Button>
+            </div>
+          )}
+
           {mine.length > 0 && (
             <div className="space-y-1">
               <span className="text-xs text-muted-foreground">{tt('Мои пресеты')}</span>
@@ -180,7 +259,7 @@ export function PresetEditor({
                       variant="ghost"
                       size="sm"
                       className="h-6 px-2 text-xs"
-                      onClick={() => edit(it.id)}
+                      onClick={() => editCustom(it.id)}
                     >
                       {tt('Изменить')}
                     </Button>
@@ -199,14 +278,16 @@ export function PresetEditor({
           )}
 
           <p className="text-[10px] text-muted-foreground/70 leading-snug">
-            {tt('Свой пресет хранится в программе — переживает перезапуск')}
+            {editBuiltin
+              ? tt('Правка встроенного пресета хранится отдельно — каталог кода не меняется')
+              : tt('Свой пресет хранится в программе — переживает перезапуск')}
           </p>
         </div>
 
         <DialogFooter>
           <Button variant="outline" size="sm" onClick={onClose}>{tt('Отмена')}</Button>
           <Button size="sm" onClick={save}>
-            {editId ? tt('Обновить пресет') : tt('Сохранить пресет')}
+            {editId || editBuiltin ? tt('Обновить пресет') : tt('Сохранить пресет')}
           </Button>
         </DialogFooter>
       </DialogContent>

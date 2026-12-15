@@ -32,7 +32,7 @@ export interface H3DesktopBridge {
    *  обмена (clipboard.writeImage). В браузерном фолбэке моста нет — там
    *  хелпер идёт через navigator.clipboard.write. */
   copyImage?: (payload: { dataUrl: string }) =>
-    Promise<{ ok: boolean; width?: number; height?: number; error?: string }>
+    Promise<{ ok: boolean; width?: number; height?: number; error?: string; code?: string }>
   console: {
     /** Полный накопленный лог (кольцевой буфер ~2 МБ). */
     get: () => Promise<string>

@@ -700,21 +700,28 @@ ipcMain.handle('h3:save-image', async (_e, payload) => {
 ipcMain.handle('h3:copy-image', async (_e, payload) => {
   const dataUrl = payload && typeof payload.dataUrl === 'string' ? payload.dataUrl : ''
   const PREFIX = 'data:image/png;base64,'
-  if (!dataUrl.startsWith(PREFIX)) return { ok: false, error: 'нет данных кадра (PNG)' }
+  // (правка 1353) Каждый отказ несёт код и строку в консоль: без этого Ctrl+C
+  // в приложении умирал с голым «не удалось скопировать кадр», и не было видно,
+  // какое звено цепочки отбилось (буфер занят, PNG пуст, writeImage кинул).
+  const fail = (code, error) => {
+    console.log(`[desktop] copy-image не сработал: ${code} — ${error}`)
+    return { ok: false, code, error }
+  }
+  if (!dataUrl.startsWith(PREFIX)) return fail('no-png', 'нет данных кадра (PNG)')
   // 64 МБ base64 ≈ 48 МБ PNG: хватает и кадра 4K с шумом (10–15 МБ), и
   // апскейлнутого в 4K+ изображения; больше считаем мусором.
-  if (dataUrl.length > 64 * 1024 * 1024) return { ok: false, error: 'кадр слишком большой' }
+  if (dataUrl.length > 64 * 1024 * 1024) return fail('too-big', 'кадр слишком большой')
   try {
     const image = nativeImage.createFromDataURL(dataUrl)
     // Битый/пустой base64 nativeImage превращает в пустое изображение без
     // ошибки — проверяем сами, иначе тост скажет «скопировано», а в буфере пусто.
-    if (image.isEmpty()) return { ok: false, error: 'не удалось прочитать PNG' }
+    if (image.isEmpty()) return fail('empty-png', 'не удалось прочитать PNG')
     clipboard.writeImage(image)
     const size = image.getSize()
     console.log(`[desktop] кадр скопирован в буфер обмена: ${size.width}×${size.height}`)
     return { ok: true, width: size.width, height: size.height }
   } catch (err) {
-    return { ok: false, error: String(err && err.message ? err.message : err) }
+    return fail('write-failed', String(err && err.message ? err.message : err))
   }
 })
 

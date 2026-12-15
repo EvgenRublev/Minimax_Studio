@@ -262,10 +262,15 @@ async function extractZipFiles(zipPath: string, targetDir: string, fileNames: st
   try {
     const psZip = zipPath.replace(/'/g, "''")
     const psDir = tmpDir.replace(/'/g, "''")
+    // (правка 1347) Таймаут распаковки — 30 минут, не 10: зип движка 339 МБ
+    // разворачивается в ~1,2 ГБ (ggml-cuda.dll — 885 МБ), и на машине с
+    // антивирусом/медленным диском Expand-Archive может упереться в 10-минутный
+    // лимит; тогда execFile убивал powershell, запись не позеленевала и зип
+    // крутил «финализацию» по кругу. Запас ничего не стоит.
     await execFileAsync(
       'powershell',
       ['-NoProfile', '-Command', `Expand-Archive -LiteralPath '${psZip}' -DestinationPath '${psDir}' -Force`],
-      { timeout: 600_000, windowsHide: true },
+      { timeout: 1_800_000, windowsHide: true },
     )
     const found = new Map<string, string>()
     const walk = (dir: string) => {
@@ -278,7 +283,14 @@ async function extractZipFiles(zipPath: string, targetDir: string, fileNames: st
     walk(tmpDir)
     const missing = fileNames.filter(f => !found.has(f))
     if (missing.length > 0) {
-      throw new Error(`В архиве отсутствуют файлы: ${missing.join(', ')}`)
+      // (правка 1347) Текст для пользователя: зип сохранён и повторный запуск
+      // только распакует (без перекачки) — застрявшая запись не должна читаться
+      // как «качание не идёт» (реальный кейс: список извлечения не совпал
+      // с архивом, юзер видел «докачалось и началось заново»).
+      throw new Error(
+        `Распаковка движка: в архиве нет файлов: ${missing.join(', ')}. ` +
+        'Архив сохранён — повторный запуск только распакует его, без перекачки.',
+      )
     }
     mkdirSync(targetDir, { recursive: true })
     for (const f of fileNames) copyFileSync(found.get(f)!, join(targetDir, f))
@@ -371,6 +383,9 @@ export function getAllModelsStatus() {
         label: model.label,
         relPath: model.relPath,
         sizeLabel: model.sizeLabel,
+        // (правка 1344) Итоговый размер — для агрегации прогресса набора
+        // Bonsai в чат-плашке (виртуальный id не имеет записи в реестре).
+        sizeBytes: model.sizeBytes,
         category: model.category,
         status: 'downloading' as const,
         bytesReceived: active.bytesReceived,
@@ -386,6 +401,9 @@ export function getAllModelsStatus() {
         label: model.label,
         relPath: model.relPath,
         sizeLabel: model.sizeLabel,
+        // (правка 1344) Итоговый размер — для агрегации прогресса набора
+        // Bonsai в чат-плашке (виртуальный id не имеет записи в реестре).
+        sizeBytes: model.sizeBytes,
         category: model.category,
         status: 'ready' as const,
         optional,
@@ -397,6 +415,9 @@ export function getAllModelsStatus() {
         label: model.label,
         relPath: model.relPath,
         sizeLabel: model.sizeLabel,
+        // (правка 1344) Итоговый размер — для агрегации прогресса набора
+        // Bonsai в чат-плашке (виртуальный id не имеет записи в реестре).
+        sizeBytes: model.sizeBytes,
         category: model.category,
         status: 'error' as const,
         error: active.error,
@@ -411,6 +432,7 @@ export function getAllModelsStatus() {
       label: model.label,
       relPath: model.relPath,
       sizeLabel: model.sizeLabel,
+      sizeBytes: model.sizeBytes, // (правка 1344) итоговый размер для агрегации набора
       category: model.category,
       status: 'missing' as const,
       optional,
@@ -418,9 +440,13 @@ export function getAllModelsStatus() {
   })
 }
 
-const BONSAI_DOWNLOAD_BUNDLES: Record<string, readonly string[]> = {
+// (правка 1344) Экспортируется: /api/models/status отдаёт карту наборов
+// клиенту — чат-плашка агрегирует прогресс виртуальных LLM-id ('llm_assistant_bonsai*').
+export const BONSAI_DOWNLOAD_BUNDLES: Record<string, readonly string[]> = {
   llm_assistant_bonsai: ['bonsai_engine_bin', 'bonsai_engine_cudart', 'bonsai_model', 'bonsai_mmproj'],
   llm_assistant_bonsai_light: ['bonsai_engine_bin', 'bonsai_engine_cudart', 'bonsai_model_light', 'bonsai_mmproj'],
+  // (правка 1344) Bonsai 2.5 — свой движок (другой пин) и свои файлы
+  llm_assistant_bonsai25: ['bonsai25_engine_bin', 'bonsai25_engine_cudart', 'bonsai25_model', 'bonsai25_mmproj'],
 }
 
 /** Start downloading a model. Returns immediately; progress via getAllModelsStatus(). */

@@ -40,6 +40,9 @@ export const COMFY_GATED_TYPES: ReadonlySet<QueueItemType> = new Set<QueueItemTy
   'fps',
   'tile-upscale',
   'face-refine',
+  // (правка 1350) Создание ассета — VAE-энкод, тот же ComfyUI: пока идёт
+  // генерация, ассет ждёт своей очереди и хода, а не ставится поверх.
+  'refmod',
 ])
 
 type TurnWaiter = {

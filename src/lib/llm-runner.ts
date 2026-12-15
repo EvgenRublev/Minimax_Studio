@@ -35,6 +35,10 @@ export type LlmBackend = 'standard' | 'bonsai' | 'custom'
 export const LLM_MODEL_BONSAI = 'bonsai'
 /** (правка 168) Маркер для лёгкого кванта Bonsai PTQ1_0. */
 export const LLM_MODEL_BONSAI_LIGHT = 'bonsai_light'
+/** (правка 1344) Маркер Bonsai 2.5 27B — СВОЙ движок PrismML (другой пин,
+ *  MTP draft-head), файлы в подпапке llama.cpp-2.5; веса 2.5 — в том же
+ *  <bonsai_dir>/models, имена не пересекаются с Bonsai 2. */
+export const LLM_MODEL_BONSAI25 = 'bonsai25'
 /** (правка 467) Маркер своей GGUF-модели: появляется пунктом в селекторе
  *  модели ассистента, когда задан [llm] custom_model. */
 export const LLM_MODEL_CUSTOM = 'llm_custom'
@@ -55,7 +59,8 @@ export function llmBackend(): LlmBackend {
     const m = cfg.llmModel
     // Bonsai включается только явным маркером. Пустое значение, 'llm_custom'
     // без пути и любое имя файла используют standard backend; дефолт — Qwen.
-    return (m === LLM_MODEL_BONSAI || m === LLM_MODEL_BONSAI_LIGHT) ? 'bonsai' : 'standard'
+    // (правка 1344) 'bonsai25' — тот же bonsai-бэкенд, но свой движок/веса.
+    return (m === LLM_MODEL_BONSAI || m === LLM_MODEL_BONSAI_LIGHT || m === LLM_MODEL_BONSAI25) ? 'bonsai' : 'standard'
   } catch {
     return 'standard' // При недоступном config — стандартный дефолт Qwen.
   }
@@ -70,6 +75,22 @@ export function llmBonsaiPaths(): {
   const cfg = getAppConfig()
   const dir = cfg.llmBonsaiDir
   const modelsDir = path.join(dir, 'models')
+
+  // (правка 1344) Bonsai 2.5: СВОЙ движок — отдельная подпапка, чтобы не
+  // перезаписать движок Bonsai 2 (другой пин PrismML: b12368 против b10709).
+  // Веса 2.5 лежат в том же <dir>/models — имена файлов не пересекаются.
+  if (cfg.llmModel === LLM_MODEL_BONSAI25) {
+    const mtp = path.join(modelsDir, 'Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf')
+    const plain = path.join(modelsDir, 'Ternary-Bonsai-2.5-27B-PTQ1_0.gguf')
+    const mmproj25 = path.join(modelsDir, 'Ternary-Bonsai-2.5-27B-mmproj-Q8_0.gguf')
+    return {
+      exe: path.join(dir, 'llama.cpp-2.5', 'llama-server.exe'),
+      // MTP-сборка приоритетна (встроенный draft-head); «плоская» — fallback.
+      model: existsSync(mtp) ? mtp : plain,
+      mmproj: existsSync(mmproj25) ? mmproj25 : null,
+    }
+  }
+
   const mmproj = path.join(modelsDir, 'Ternary-Bonsai-2-27B-mmproj-Q8_0.gguf')
   const pq = path.join(modelsDir, 'Ternary-Bonsai-2-27B-PQ2_0.gguf')
   const ptq = path.join(modelsDir, 'Ternary-Bonsai-2-27B-PTQ1_0.gguf')
@@ -96,10 +117,15 @@ export function llmBonsaiPaths(): {
  * загрузчик и возвращаем человекочитаемый статус для сообщения чату.
  */
 const BONSAI_DOWNLOAD_IDS = ['bonsai_engine_bin', 'bonsai_engine_cudart', 'bonsai_model', 'bonsai_mmproj'] as const
+/** (правка 1344) Bonsai 2.5 — свой набор: другой пин движка, свои веса. */
+const BONSAI25_DOWNLOAD_IDS = ['bonsai25_engine_bin', 'bonsai25_engine_cudart', 'bonsai25_model', 'bonsai25_mmproj'] as const
 
 async function autoDownloadBonsai(): Promise<string> {
   const { startDownload, getAllModelsStatus } = await import('./model-downloader')
-  const statuses = getAllModelsStatus().filter(s => (BONSAI_DOWNLOAD_IDS as readonly string[]).includes(s.id))
+  // (правка 1344) для 2.5 — другой набор файлов (движок b12368, веса 2.5).
+  let ids: readonly string[] = BONSAI_DOWNLOAD_IDS
+  try { if (getAppConfig().llmModel === LLM_MODEL_BONSAI25) ids = BONSAI25_DOWNLOAD_IDS } catch { /* config недоступен — дефолтный набор */ }
+  const statuses = getAllModelsStatus().filter(s => (ids as readonly string[]).includes(s.id))
   const missing = statuses.filter(s => s.status === 'missing' || s.status === 'error')
   for (const m of missing) {
     const r = await startDownload(m.id)
@@ -122,10 +148,21 @@ async function autoDownloadBonsai(): Promise<string> {
  * the matching MODELS ID (e.g. 'llm_assistant_q3'); otherwise fall back
  * to the default 'llm_assistant_qwen' (правка 99).
  * (правка 136) 'bonsai' в config → виртуальный ID 'llm_assistant_bonsai'.
+ * (правка 1344) 'bonsai_light'/'bonsai25' → свои виртуальные id.
  */
 export function activeLlmModelId(): string {
   const be = llmBackend()
-  if (be === 'bonsai') return 'llm_assistant_bonsai'
+  if (be === 'bonsai') {
+    // (правка 1344) Три маркера Bonsai — три виртуальных id: у каждого свой
+    // набор докачки, сэмплинг и подписи в чате. (Раньше 'bonsai_light' тоже
+    // отдавал 'llm_assistant_bonsai' — подписи стали точнее.)
+    try {
+      const m = getAppConfig().llmModel
+      if (m === LLM_MODEL_BONSAI25) return 'llm_assistant_bonsai25'
+      if (m === LLM_MODEL_BONSAI_LIGHT) return 'llm_assistant_bonsai_light'
+    } catch { /* config unavailable */ }
+    return 'llm_assistant_bonsai'
+  }
   // (правка 257) виртуальный ID своей модели — вне MODELS, статус/баннер
   // обрабатывают его отдельно.
   if (be === 'custom') return 'llm_custom'
@@ -622,12 +659,15 @@ export async function ensureLlm(): Promise<{ ok: boolean; error?: string }> {
           '-ctxcp', '0',
           '--no-cache-idle-slots',
           '--jinja',
-          // instruct-рекомендации авторов (думание выключено); точные
-          // значения приходят per-request из llm-sampling.ts
-          '--temp', '0.7',
-          '--top-p', '0.8',
-          '--top-k', '20',
-          '--presence-penalty', '1.5',
+          // Серверные дефолты сэмплинга; per-request значения перекрывают
+          // их из llm-sampling.ts. Bonsai 2 — instruct-строка карточки
+          // (думание выключено kwargs'ом каждого запроса); Bonsai 2.5 —
+          // thinking-строка (думание включено, effort per-request medium),
+          // --min-p 0 уже здесь: дефолт llama.cpp 0.05 режет тернарные
+          // хвосты (карточка, Best Practices).
+          ...(cfg.llmModel === LLM_MODEL_BONSAI25
+            ? ['--temp', '1.0', '--top-p', '0.95', '--top-k', '20', '--min-p', '0']
+            : ['--temp', '0.7', '--top-p', '0.8', '--top-k', '20', '--presence-penalty', '1.5']),
           '--host', '127.0.0.1',
           '--port', String(LLM_PORT),
         ]
@@ -640,6 +680,20 @@ export async function ensureLlm(): Promise<{ ok: boolean; error?: string }> {
           bArgs.push('-ctk', cfg.llmKvCache, '-ctv', cfg.llmKvCache)
         }
         if (b.mmproj) bArgs.push('--mmproj', b.mmproj)
+        // (правка 1344) Bonsai 2.5: два обязательных условия из карточки —
+        // --min-p 0 (дефолт llama.cpp 0.05 режет тернарные хвосты) и MTP
+        // draft-head, встроенный в *-mtp.gguf (декод ×1.5–1.8 на NVIDIA).
+        // Значения — consumer-профиль пресета карточки (p_min 0: «cut-off 0
+        // ties»; 4-й драфт был медленнее на каждой проверенной карте).
+        if (cfg.llmModel === LLM_MODEL_BONSAI25) {
+          bArgs.push(
+            '--min-p', '0',
+            '--spec-type', 'draft-mtp',
+            '--spec-draft-n-min', '0',
+            '--spec-draft-n-max', '3',
+            '--spec-draft-p-min', '0',
+          )
+        }
         noteLlmActivity()
         proc = spawn(b.exe, bArgs, {
           stdio: ['ignore', 'pipe', 'pipe'],

@@ -731,6 +731,7 @@
   "Кадр защищён политикой источника": "The frame is protected by the source policy",
   "Буфер обмена недоступен в этом браузере — сохраните стоп-кадр кнопкой": "The clipboard is unavailable in this browser — use the Freeze frame button instead",
   "Браузер запретил запись в буфер обмена — сохраните стоп-кадр кнопкой": "The browser blocked clipboard writes — use the Freeze frame button instead",
+  "Буфер обмена не принял картинку — попробуйте ещё раз": "The clipboard did not accept the image — try again",
   "Структура кожи": "Skin structure",
   "Студия": "Studio",
   "Схема параметров появится после запуска сервиса.": "The parameter scheme will appear after the service starts.",

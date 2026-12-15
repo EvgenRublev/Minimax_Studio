@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server'
 import { llmStatus, activeLlmModelId, llmModelPath, llmBackend, llmBonsaiPaths } from '@/lib/llm-runner'
 import { llmStreaming, comfyBusy, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { existsSync, statSync } from 'fs'
-import { basename } from 'path'
+import { basename, dirname, relative, sep } from 'path'
 
 export const dynamic = 'force-dynamic'
 
@@ -44,6 +44,10 @@ export async function GET() {
     modelId: activeLlmModelId(),
     // (правка 257) Имя файла модели — для подписей UI (своя модель)
     modelName: basename(modelFile),
+    // (правка 1344) Каталог, где модель реально лежит: жёлтая карточка в чате
+    // показывала зашитое «ComfyUI/models/llm/», а файлы Bonsai едут в папку
+    // сборки (Bonsai_2_27B/models), и Qwen может лежать в своей папке моделей.
+    modelDirRel: relative(process.cwd(), dirname(modelFile)).split(sep).join('/'),
     modelBytes,
     modelReady: s.modelExists && modelBytes > minBytes,
     // Cheap existence check that also works before any spawn

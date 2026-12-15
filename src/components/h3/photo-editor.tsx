@@ -30,8 +30,8 @@
 import {
   useCallback,
   useEffect,
-  useLayoutEffect,
   useReducer,
+  useMemo,
   useRef,
   useState,
 } from 'react'
@@ -42,11 +42,14 @@ import {
   ChevronUpIcon,
   CircleIcon,
   CopyIcon,
+  CropIcon,
   DownloadIcon,
   EraserIcon,
   EyeIcon,
   EyeOffIcon,
   FileIcon,
+  FlipHorizontal2Icon,
+  FocusIcon,
   GalleryHorizontalIcon,
   Grid3x3Icon,
   ImagesIcon,
@@ -59,6 +62,9 @@ import {
   PipetteIcon,
   PlusIcon,
   Redo2Icon,
+  RotateCwIcon,
+  ScalingIcon,
+  SlidersHorizontalIcon,
   SquareIcon,
   Trash2Icon,
   TypeIcon,
@@ -83,24 +89,24 @@ import { MODE_COLOR } from '@/lib/mode-colors' // (правка 1197) едина
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store' // (правка 134)
 import { SettingSlider } from './setting-slider'
 import {
+  ADJUSTMENT_LIMITS,
+  ADJUSTMENT_NEUTRAL,
   CANVAS_PRESETS,
   DEFAULT_CANVAS,
+  adjustmentFilterString,
   clearProject,
   historyDepthFor,
+  isAdjustmentNeutral,
   loadProject,
   saveProject,
   serializeProject,
+  unsharpPixels,
+  zoomAroundPoint,
+  type AdjustmentValues,
   type BlendMode,
   type EditorTool,
   type LayerMeta,
 } from '@/lib/comfy/photo-editor-project'
-
-/**
- * (правка 1335) layout-эффект без SSR-шума: на сервере ведёт себя как
- * useEffect (в студии useLayoutEffect в компонентах не живёт — Next
- * ругается на серверном рендере).
- */
-const useIsoLayoutEffect = typeof document === 'undefined' ? useEffect : useLayoutEffect
 
 // ─── Таблицы (подписи — ключи перевода) ─────────────────────────────────────
 
@@ -112,9 +118,44 @@ const TOOLS: { id: EditorTool; label: string; icon: typeof BrushIcon; key: strin
   { id: 'rect', label: 'Прямоугольник', icon: SquareIcon, key: 'R' },
   { id: 'ellipse', label: 'Эллипс', icon: CircleIcon, key: 'O' },
   { id: 'line', label: 'Линия', icon: MinusIcon, key: 'L' },
+  { id: 'crop', label: 'Кроп', icon: CropIcon, key: 'C' },
   { id: 'text', label: 'Текст', icon: TypeIcon, key: 'T' },
   { id: 'eyedropper', label: 'Пипетка', icon: PipetteIcon, key: 'I' },
 ]
+
+// (правка 1346) Резкость — «средняя» сила: amount/radius для unsharp-маски.
+const SHARPEN_AMOUNT = 0.6
+const SHARPEN_RADIUS = 2
+
+// (правка 1346) Ползунки диалога «Коррекция» (подписи — ключи перевода).
+const ADJ_SLIDERS: { key: keyof AdjustmentValues; label: string }[] = [
+  { key: 'exposure', label: 'Экспозиция' },
+  { key: 'contrast', label: 'Контраст' },
+  { key: 'saturation', label: 'Насыщенность' },
+  { key: 'hue', label: 'Оттенок' },
+]
+
+/** (правка 1346) Превью кропа: затемнение снаружи выделения + пунктирная рамка. */
+function paintCropOverlay(
+  octx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  zoom: number,
+  rect: { x: number; y: number; w: number; h: number } | null,
+) {
+  octx.clearRect(0, 0, w, h)
+  if (!rect) return
+  octx.fillStyle = 'rgba(0,0,0,0.45)'
+  octx.fillRect(0, 0, w, rect.y)
+  octx.fillRect(0, rect.y + rect.h, w, h - rect.y - rect.h)
+  octx.fillRect(0, rect.y, rect.x, rect.h)
+  octx.fillRect(rect.x + rect.w, rect.y, w - rect.x - rect.w, rect.h)
+  octx.strokeStyle = '#ffffff'
+  octx.lineWidth = 2 / zoom
+  octx.setLineDash([6 / zoom, 4 / zoom])
+  octx.strokeRect(rect.x, rect.y, rect.w, rect.h)
+  octx.setLineDash([])
+}
 
 /** 16 blend-режимов в порядке GlobalCompositeOperation; подписи — через i18n. */
 const BLEND_MODES: { value: BlendMode; label: string }[] = [
@@ -144,10 +185,23 @@ interface LayerCanvas {
   ctx: CanvasRenderingContext2D
 }
 
-interface HistoryEntry {
-  layerId: string
-  imageData: ImageData
-}
+/**
+ * (правка 1349) История — два вида записей:
+ *  • 'layer' — снапшот пикселей одного слоя (штрих, заливка, коррекция,
+ *    резкость: undo возвращает пиксели этого слоя);
+ *  • 'document' — ВЕСЬ документ (размер + пиксели всех слоёв) перед
+ *    глобальными операциями: поворот, зеркало, кроп, ресайз. Раньше они
+ *    стирали стеки и Ctrl+Z после них «мертвел» — теперь откатываются
+ *    вместе с размером холста.
+ */
+type HistoryEntry =
+  | { kind: 'layer'; layerId: string; imageData: ImageData }
+  | {
+      kind: 'document'
+      canvasW: number
+      canvasH: number
+      layers: Array<{ meta: LayerMeta; imageData: ImageData }>
+    }
 
 /** Одна картинка пикера «Из галереи» (форма /api/comfy/files?type=image). */
 interface GalleryItem {
@@ -339,6 +393,23 @@ export function PhotoEditorView() {
   const [zoom, setZoom] = useState(1)
   const [showGrid, setShowGrid] = useState(false)
   const [newDialogOpen, setNewDialogOpen] = useState(false)
+  // (правка 1345) разрешение холста и экспортной картинки
+  const [sizeDialogOpen, setSizeDialogOpen] = useState(false)
+  const [sizeW, setSizeW] = useState('')
+  const [sizeH, setSizeH] = useState('')
+  const [exportScale, setExportScale] = useState(1)
+  // (правка 1346) кроп: выделение на оверлей-канвасе + кнопки Применить/Отмена
+  const [cropRect, setCropRect] = useState<{ x: number; y: number; w: number; h: number } | null>(null)
+  const cropDragRef = useRef<{ x: number; y: number } | null>(null)
+  // (правка 1346) диалог «Коррекция» (живое превью на canvas-фильтрах)
+  const [adjOpen, setAdjOpen] = useState(false)
+  const [adj, setAdj] = useState<AdjustmentValues>({ ...ADJUSTMENT_NEUTRAL })
+  const adjPreviewRef = useRef<HTMLCanvasElement>(null)
+  // (правка 1349) Диалог «Резкость»: сила + живое превью (тот же паттерн,
+  // что у «Коррекции»). Ползунок 0–200 %, 60 % = прежняя фиксированная сила.
+  const [sharpOpen, setSharpOpen] = useState(false)
+  const [sharpAmount, setSharpAmount] = useState(Math.round(SHARPEN_AMOUNT * 100))
+  const sharpPreviewRef = useRef<HTMLCanvasElement>(null)
   const [newPreset, setNewPreset] = useState(0)
   // (правка 1336) пикер «Из галереи»: картинки из output ComfyUI.
   const [galleryPickerOpen, setGalleryPickerOpen] = useState(false)
@@ -372,17 +443,16 @@ export function PhotoEditorView() {
   } | null>(null)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // Вьюпорт: пан/зум (колесо + средняя кнопка)
-  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  // (правка 1349) Вьюпорт: пан/зум (колесо + средняя кнопка). Холст живёт
+  // трансформом translate(pan) scale(zoom) (начало координат 0,0), контейнер
+  // НЕ скроллится — скролл и flex-центрирование и были местом, где старая
+  // версия теряла привязку зума к курсору («когда к нему, когда не к нему»).
+  const viewportRef = useRef<HTMLDivElement>(null)
   const panningRef = useRef<{
     startX: number
     startY: number
-    scrollLeft: number
-    scrollTop: number
     startOffsetX: number
     startOffsetY: number
-    /** true — пан крутит скролл вьюпорта; false — пан сдвигает холст трансформом */
-    useScroll: boolean
   } | null>(null)
   // (правка 1336) когда холст меньше окна, скроллить некуда — пан сдвигает
   // холст трансформом (то же ощущение, без мёртвой зоны на обычном зуме).
@@ -390,7 +460,6 @@ export function PhotoEditorView() {
   const panOffsetRef = useRef({ x: 0, y: 0 })
   useEffect(() => { panOffsetRef.current = panOffset }, [panOffset])
   const [isPanning, setIsPanning] = useState(false)
-  const wheelTargetRef = useRef<{ canvasX: number; canvasY: number; clientX: number; clientY: number } | null>(null)
   const zoomRef = useRef(zoom)
   useEffect(() => { zoomRef.current = zoom }, [zoom])
   const canvasSizeRef = useRef({ w: canvasW, h: canvasH })
@@ -509,10 +578,60 @@ export function PhotoEditorView() {
     // (правка 1335) 30 снапшотов 1920×1080 ≈ 250 МБ; бюджет 64 МБ режет
     // глубину под размер холста (см. historyDepthFor в проекте).
     const maxHistory = historyDepthFor(canvasW * canvasH * 4)
-    undoStackRef.current.push({ layerId: activeLayerId, imageData: snapshot })
+    undoStackRef.current.push({ kind: 'layer', layerId: activeLayerId, imageData: snapshot })
     if (undoStackRef.current.length > maxHistory) undoStackRef.current.shift()
     redoStackRef.current = []
   }, [getActiveCtx, activeLayerId, canvasW, canvasH])
+
+  // (правка 1349) Снапшот ВСЕГО документа (размер + пиксели всех слоёв) —
+  // перед глобальными операциями (поворот, зеркало, кроп, ресайз): Ctrl+Z
+  // обязан откатывать и их, раньше стеки просто стирались.
+  const snapshotDocument = useCallback((): HistoryEntry | null => {
+    const { w, h } = canvasSizeRef.current
+    const map = layerCanvasesRef.current
+    const snapLayers: Array<{ meta: LayerMeta; imageData: ImageData }> = []
+    for (const m of layersRef.current) {
+      const lc = map.get(m.id)
+      if (!lc) continue
+      snapLayers.push({ meta: m, imageData: lc.ctx.getImageData(0, 0, w, h) })
+    }
+    if (!snapLayers.length) return null
+    return { kind: 'document', canvasW: w, canvasH: h, layers: snapLayers }
+  }, [])
+
+  const pushUndo = useCallback((entry: HistoryEntry) => {
+    const { w, h } = canvasSizeRef.current
+    const maxHistory = historyDepthFor(w * h * 4)
+    undoStackRef.current.push(entry)
+    if (undoStackRef.current.length > maxHistory) undoStackRef.current.shift()
+    redoStackRef.current = []
+  }, [])
+
+  const saveDocumentUndo = useCallback(() => {
+    const entry = snapshotDocument()
+    if (entry) pushUndo(entry)
+  }, [snapshotDocument, pushUndo])
+
+  // Восстановление документа из снапшота: канвасы слоёв перестраиваются в
+  // размере снапшота. Композит и превью обновятся через эффекты [layers, w/h].
+  const restoreDocument = useCallback((entry: Extract<HistoryEntry, { kind: 'document' }>) => {
+    const map = layerCanvasesRef.current
+    const next: Array<[string, LayerCanvas]> = []
+    for (const s of entry.layers) {
+      const c = document.createElement('canvas')
+      c.width = entry.canvasW
+      c.height = entry.canvasH
+      const cx = c.getContext('2d')!
+      cx.putImageData(s.imageData, 0, 0)
+      next.push([s.meta.id, { canvas: c, ctx: cx }])
+    }
+    map.clear()
+    for (const [id, lc] of next) map.set(id, lc)
+    setCanvasW(entry.canvasW)
+    setCanvasH(entry.canvasH)
+    setLayers(entry.layers.map((s) => s.meta))
+    setPanOffset({ x: 0, y: 0 })
+  }, [])
 
   const undo = useCallback(() => {
     const entry = undoStackRef.current.pop()
@@ -520,13 +639,22 @@ export function PhotoEditorView() {
       toast.info(tt('Нет действий для отмены'))
       return
     }
+    if (entry.kind === 'document') {
+      // (правка 1349) Откат глобальной операции: текущий документ кладётся
+      // в redo, затем восстанавливается снапшот (размер + все слои).
+      const cur = snapshotDocument()
+      if (cur) redoStackRef.current.push(cur)
+      restoreDocument(entry)
+      forceTick()
+      return
+    }
     const lc = layerCanvasesRef.current.get(entry.layerId)
     if (!lc) return
-    redoStackRef.current.push({ layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
+    redoStackRef.current.push({ kind: 'layer', layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
     lc.ctx.putImageData(entry.imageData, 0, 0)
     doComposite()
     forceTick()
-  }, [canvasW, canvasH, doComposite, tt])
+  }, [canvasW, canvasH, doComposite, restoreDocument, snapshotDocument, tt])
 
   const redo = useCallback(() => {
     const entry = redoStackRef.current.pop()
@@ -534,13 +662,20 @@ export function PhotoEditorView() {
       toast.info(tt('Нет действий для повтора'))
       return
     }
+    if (entry.kind === 'document') {
+      const cur = snapshotDocument()
+      if (cur) undoStackRef.current.push(cur)
+      restoreDocument(entry)
+      forceTick()
+      return
+    }
     const lc = layerCanvasesRef.current.get(entry.layerId)
     if (!lc) return
-    undoStackRef.current.push({ layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
+    undoStackRef.current.push({ kind: 'layer', layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
     lc.ctx.putImageData(entry.imageData, 0, 0)
     doComposite()
     forceTick()
-  }, [canvasW, canvasH, doComposite, tt])
+  }, [canvasW, canvasH, doComposite, restoreDocument, snapshotDocument, tt])
 
   // ─── Операции со слоями ──────────────────────────────────────────────────
 
@@ -557,6 +692,205 @@ export function PhotoEditorView() {
     redoStackRef.current = []
     setZoom(1)
   }, [tt])
+
+  // (правка 1345) Размер холста: все слои перерисовываются в новый размер
+  // (resample), как Image Size в фотошопе. (правка 1349) Перед ресайзом
+  // снапшотит документ — Ctrl+Z откатывает и размер вместе со слоями.
+  const resizeCanvas = useCallback((w: number, h: number) => {
+    const nw = Math.max(16, Math.min(8192, Math.round(w) || canvasW))
+    const nh = Math.max(16, Math.min(8192, Math.round(h) || canvasH))
+    if (nw === canvasW && nh === canvasH) {
+      setSizeDialogOpen(false)
+      return
+    }
+    saveDocumentUndo()
+    const map = layerCanvasesRef.current
+    const next: Array<[string, LayerCanvas]> = []
+    for (const [id, lc] of map) {
+      const c = document.createElement('canvas')
+      c.width = nw
+      c.height = nh
+      const cx = c.getContext('2d')!
+      cx.imageSmoothingEnabled = true
+      cx.imageSmoothingQuality = 'high'
+      cx.drawImage(lc.canvas, 0, 0, nw, nh)
+      next.push([id, { canvas: c, ctx: cx }])
+    }
+    map.clear()
+    for (const [id, lc] of next) map.set(id, lc)
+    setCanvasW(nw)
+    setCanvasH(nh)
+    setPanOffset({ x: 0, y: 0 })
+    setSizeDialogOpen(false)
+    doComposite()
+    forceTick()
+    toast.success(tt('Размер холста: {{p1}} × {{p2}}', { p1: nw, p2: nh }))
+  }, [canvasW, canvasH, doComposite, forceTick, saveDocumentUndo, tt])
+
+  // ─── (правка 1346) Поворот / зеркало / кроп / коррекция / резкость ────────
+
+  // Перестройка ВСЕХ слоёв в новый холст (правка 1349): перед ней снапшот
+  // документа — Ctrl+Z откатывает поворот/зеркало вместе с размером холста.
+  const rebuildAllLayers = useCallback(
+    (nw: number, nh: number, draw: (cx: CanvasRenderingContext2D, old: HTMLCanvasElement) => void) => {
+      saveDocumentUndo()
+      const map = layerCanvasesRef.current
+      const next: Array<[string, LayerCanvas]> = []
+      for (const [id, lc] of map) {
+        const c = document.createElement('canvas')
+        c.width = nw
+        c.height = nh
+        const cx = c.getContext('2d')!
+        draw(cx, lc.canvas)
+        next.push([id, { canvas: c, ctx: cx }])
+      }
+      map.clear()
+      for (const [id, lc] of next) map.set(id, lc)
+      setCanvasW(nw)
+      setCanvasH(nh)
+      setPanOffset({ x: 0, y: 0 })
+      setCropRect(null)
+      doComposite()
+      forceTick()
+    }, [doComposite, forceTick, saveDocumentUndo])
+
+  const rotateCanvas = useCallback(() => {
+    const { w, h } = canvasSizeRef.current
+    // По часовой: новый холст h×w (translate до rotate — порядок важён).
+    rebuildAllLayers(h, w, (cx, old) => {
+      cx.translate(h, 0)
+      cx.rotate(Math.PI / 2)
+      cx.drawImage(old, 0, 0)
+    })
+    toast.success(tt('Холст повёрнут на 90°'))
+  }, [rebuildAllLayers, tt])
+
+  const mirrorCanvas = useCallback(() => {
+    const { w, h } = canvasSizeRef.current
+    rebuildAllLayers(w, h, (cx, old) => {
+      cx.translate(w, 0)
+      cx.scale(-1, 1)
+      cx.drawImage(old, 0, 0)
+    })
+    toast.success(tt('Отражение применено'))
+  }, [rebuildAllLayers, tt])
+
+  // Кроп: выделенная область режет холст и все слои — пиксели 1:1, без
+  // ресемпла (как Image > Crop в фотошопе).
+  const applyCrop = useCallback(() => {
+    if (!cropRect) return
+    const x = Math.round(cropRect.x)
+    const y = Math.round(cropRect.y)
+    const w = Math.max(1, Math.round(cropRect.w))
+    const h = Math.max(1, Math.round(cropRect.h))
+    saveDocumentUndo() // (правка 1349) Ctrl+Z откатывает кроп вместе с размером
+    const map = layerCanvasesRef.current
+    const next: Array<[string, LayerCanvas]> = []
+    for (const [id, lc] of map) {
+      const c = document.createElement('canvas')
+      c.width = w
+      c.height = h
+      const cx = c.getContext('2d')!
+      cx.drawImage(lc.canvas, -x, -y)
+      next.push([id, { canvas: c, ctx: cx }])
+    }
+    map.clear()
+    for (const [id, lc] of next) map.set(id, lc)
+    setCanvasW(w)
+    setCanvasH(h)
+    setPanOffset({ x: 0, y: 0 })
+    setCropRect(null)
+    setTool('move')
+    doComposite()
+    forceTick()
+    toast.success(tt('Кроп применён'))
+  }, [cropRect, doComposite, forceTick, saveDocumentUndo, tt])
+
+  // Коррекция: CSS-фильтр ложится в пиксели АКТИВНОГО слоя (undo — до).
+  const adjFilter = useMemo(() => adjustmentFilterString(adj), [adj])
+
+  const applyAdjustments = useCallback(() => {
+    const lc = activeLayerId ? layerCanvasesRef.current.get(activeLayerId) : undefined
+    if (!lc) return
+    if (isAdjustmentNeutral(adj)) {
+      setAdjOpen(false)
+      return
+    }
+    saveUndo()
+    const tmp = document.createElement('canvas')
+    tmp.width = canvasW
+    tmp.height = canvasH
+    tmp.getContext('2d')!.drawImage(lc.canvas, 0, 0)
+    const ctx = lc.ctx
+    ctx.clearRect(0, 0, canvasW, canvasH)
+    ctx.filter = adjFilter
+    ctx.drawImage(tmp, 0, 0)
+    ctx.filter = 'none'
+    doComposite()
+    forceTick()
+    setAdjOpen(false)
+    toast.success(tt('Коррекция применена'))
+  }, [activeLayerId, adj, adjFilter, canvasW, canvasH, saveUndo, doComposite, forceTick, tt])
+
+  // Живое превью коррекции: композит с фильтром, пока диалог открыт.
+  useEffect(() => {
+    if (!adjOpen) return
+    const pv = adjPreviewRef.current
+    const main = mainCanvasRef.current
+    if (!pv || !main || main.width < 1) return
+    const pw = 320
+    const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
+    if (pv.width !== pw || pv.height !== ph) {
+      pv.width = pw
+      pv.height = ph
+    }
+    const pctx = pv.getContext('2d')!
+    pctx.clearRect(0, 0, pw, ph)
+    pctx.imageSmoothingQuality = 'medium'
+    pctx.filter = isAdjustmentNeutral(adj) ? 'none' : adjFilter
+    pctx.drawImage(main, 0, 0, pw, ph)
+    pctx.filter = 'none'
+  }, [adjOpen, adj, adjFilter, canvasW, canvasH, tick])
+
+  // (правка 1349) Резкость (unsharp) с СИЛОЙ из ползунка диалога: активный
+  // слой, undo — до. 100 % = amount 1.0; 60 % — прежняя фиксированная сила.
+  const sharpenActive = useCallback(() => {
+    const lc = activeLayerId ? layerCanvasesRef.current.get(activeLayerId) : undefined
+    if (!lc) return
+    saveUndo()
+    const img = lc.ctx.getImageData(0, 0, canvasW, canvasH)
+    const out = unsharpPixels(img.data, canvasW, canvasH, sharpAmount / 100, SHARPEN_RADIUS)
+    // Копия в новый ArrayBuffer: ImageData в типах требует
+    // Uint8ClampedArray<ArrayBuffer>, а не ArrayBufferLike.
+    lc.ctx.putImageData(new ImageData(new Uint8ClampedArray(out), canvasW, canvasH), 0, 0)
+    doComposite()
+    forceTick()
+    setSharpOpen(false)
+    toast.success(tt('Резкость применена'))
+  }, [activeLayerId, canvasW, canvasH, sharpAmount, saveUndo, doComposite, forceTick, tt])
+
+  // Живое превью резкости: композит уменьшается до 320 px, unsharp считается
+  // по маленькому снимку — ползунок силы остаётся отзывчивым (тот же паттерн,
+  // что у превью «Коррекции»).
+  useEffect(() => {
+    if (!sharpOpen) return
+    const pv = sharpPreviewRef.current
+    const main = mainCanvasRef.current
+    if (!pv || !main || main.width < 1) return
+    const pw = 320
+    const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
+    if (pv.width !== pw || pv.height !== ph) {
+      pv.width = pw
+      pv.height = ph
+    }
+    const pctx = pv.getContext('2d')!
+    pctx.clearRect(0, 0, pw, ph)
+    pctx.imageSmoothingQuality = 'medium'
+    pctx.drawImage(main, 0, 0, pw, ph)
+    const img = pctx.getImageData(0, 0, pw, ph)
+    const out = unsharpPixels(img.data, pw, ph, sharpAmount / 100, SHARPEN_RADIUS)
+    pctx.putImageData(new ImageData(new Uint8ClampedArray(out), pw, ph), 0, 0)
+  }, [sharpOpen, sharpAmount, canvasW, canvasH, tick])
 
   const addLayer = useCallback(() => {
     const meta = createLayer(layerCanvasesRef, canvasW, canvasH, `${tt('Слой')} ${layers.length + 1}`)
@@ -682,32 +1016,46 @@ export function PhotoEditorView() {
     void loadGallery()
   }, [loadGallery])
 
+  // (правка 1345) Экспортный холст в выбранном разрешении: композит в
+  // нативном размере, затем upscale в экспортный (сглаживание high).
+  const buildExportCanvas = useCallback((scale: number) => {
+    const ew = Math.max(1, Math.round(canvasW * scale))
+    const eh = Math.max(1, Math.round(canvasH * scale))
+    const native = document.createElement('canvas')
+    native.width = canvasW
+    native.height = canvasH
+    compositeLayers(native.getContext('2d')!, layers, layerCanvasesRef.current, canvasW, canvasH)
+    const out = document.createElement('canvas')
+    out.width = ew
+    out.height = eh
+    const octx = out.getContext('2d')!
+    octx.imageSmoothingEnabled = true
+    octx.imageSmoothingQuality = 'high'
+    octx.drawImage(native, 0, 0, ew, eh)
+    return { canvas: out, w: ew, h: eh }
+  }, [canvasW, canvasH, layers])
+
   const handleExport = useCallback(() => {
-    const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = canvasW
-    exportCanvas.height = canvasH
-    compositeLayers(exportCanvas.getContext('2d')!, layers, layerCanvasesRef.current, canvasW, canvasH)
+    const { canvas: exportCanvas, w, h } = buildExportCanvas(exportScale)
     exportCanvas.toBlob((blob) => {
       if (!blob) return
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `image-${Date.now()}.png`
+      a.download = exportScale > 1 ? `image-${w}x${h}.png` : `image-${Date.now()}.png`
       document.body.appendChild(a)
       a.click()
       document.body.removeChild(a)
       setTimeout(() => URL.revokeObjectURL(url), 1000)
       toast.success(tt('Экспортировано в PNG'))
     })
-  }, [canvasW, canvasH, layers, tt])
+  }, [buildExportCanvas, exportScale, tt])
 
   // «В галерею»: PNG-композит всех видимых слоёв → POST в output ComfyUI,
   // затем — сигнал обновления галерей студии (правление 134, bump()).
   const handleSaveToGallery = useCallback(async () => {
-    const exportCanvas = document.createElement('canvas')
-    exportCanvas.width = canvasW
-    exportCanvas.height = canvasH
-    compositeLayers(exportCanvas.getContext('2d')!, layers, layerCanvasesRef.current, canvasW, canvasH)
+    // (правка 1345) «В галерею» — тот же экспортный масштаб: buildExportCanvas.
+    const { canvas: exportCanvas } = buildExportCanvas(exportScale)
     const dataUrl = exportCanvas.toDataURL('image/png')
     setSaving(true)
     try {
@@ -730,74 +1078,64 @@ export function PhotoEditorView() {
     } finally {
       setSaving(false)
     }
-  }, [canvasW, canvasH, layers, tt])
+  }, [buildExportCanvas, exportScale, tt])
 
-  // ─── Вьюпорт: «уместить», зум к курсору, пан ─────────────────────────────
+  // ─── Вьюпорт: «уместить», зум к курсору, пан (правка 1349) ───────────────
+  // Холст живёт трансформом translate(pan) scale(zoom) (начало 0,0), поэтому
+  // привязка зума — точная арифметика (zoomAroundPoint), а не докрутка
+  // скролла после рендера: скролл и flex-центрирование и теряли привязку
+  // (контент меньше окна → scrollLeft прижат к нулю; края → кламп).
+
+  // Один путь на все источники зума: колесо — точка под курсором, кнопки —
+  // центр вьюпорта. Рефы пан/зум пишутся синхронно: быстрые события колеса
+  // не читают устаревшее значение.
+  const applyZoomAt = useCallback((nextZoomRaw: number, point?: { x: number; y: number }) => {
+    const vp = viewportRef.current
+    const cur = zoomRef.current
+    const next = Math.max(0.05, Math.min(8, nextZoomRaw))
+    if (next === cur) return
+    const rect = vp?.getBoundingClientRect()
+    const anchor = point ?? (rect ? { x: rect.width / 2, y: rect.height / 2 } : { x: 0, y: 0 })
+    const res = zoomAroundPoint(panOffsetRef.current, cur, next, anchor)
+    zoomRef.current = next
+    panOffsetRef.current = res.pan
+    setZoom(next)
+    setPanOffset(res.pan)
+  }, [])
 
   const fitToView = useCallback(() => {
-    setPanOffset({ x: 0, y: 0 }) // (правка 1336) пан сбрасывается вместе с центрировкой
-    const container = scrollContainerRef.current
-    if (!container) return
-    const availW = container.clientWidth - 48
-    const availH = container.clientHeight - 48
-    if (availW <= 0 || availH <= 0) return
-    const z = Math.min(availW / canvasW, availH / canvasH)
-    setZoom(Math.max(0.05, Math.min(8, z)))
-    requestAnimationFrame(() => {
-      const c = scrollContainerRef.current
-      if (!c) return
-      c.scrollLeft = Math.max(0, (c.scrollWidth - c.clientWidth) / 2)
-      c.scrollTop = Math.max(0, (c.scrollHeight - c.clientHeight) / 2)
-    })
-  }, [canvasW, canvasH])
+    const vp = viewportRef.current
+    const { w, h } = canvasSizeRef.current
+    if (!vp || w <= 0 || h <= 0) return
+    const rect = vp.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return // вьюпорт ещё не показан
+    const z = Math.max(0.05, Math.min(8, Math.min(rect.width / w, rect.height / h)))
+    const pan = { x: (rect.width - w * z) / 2, y: (rect.height - h * z) / 2 }
+    zoomRef.current = z
+    panOffsetRef.current = pan
+    setZoom(z)
+    setPanOffset(pan)
+  }, [])
 
-  // (правка 1200/1335) все экранные координаты — через ОТНОШЕНИЯ
-  // rect.width/холст: при масштабе UI (CSS zoom / font-size) числитель и
-  // знаменатель масштабируются одинаково, арифметика не ломается.
   useEffect(() => {
-    const container = scrollContainerRef.current
+    const container = viewportRef.current
     if (!container) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      const canvas = mainCanvasRef.current
-      const { w, h } = canvasSizeRef.current
-      let canvasX = 0
-      let canvasY = 0
-      if (canvas) {
-        const rect = canvas.getBoundingClientRect()
-        if (rect.width > 0 && rect.height > 0) {
-          canvasX = ((e.clientX - rect.left) / rect.width) * w
-          canvasY = ((e.clientY - rect.top) / rect.height) * h
-        }
-      }
-      const cur = zoomRef.current
+      const rect = container.getBoundingClientRect()
       const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12
-      const next = Math.max(0.05, Math.min(8, cur * factor))
-      if (next === cur) return
-      zoomRef.current = next // синхронно: быстрые события колеса не читают старое значение
-      wheelTargetRef.current = { canvasX, canvasY, clientX: e.clientX, clientY: e.clientY }
-      setZoom(next)
+      applyZoomAt(zoomRef.current * factor, { x: e.clientX - rect.left, y: e.clientY - rect.top })
     }
     container.addEventListener('wheel', onWheel, { passive: false })
     return () => container.removeEventListener('wheel', onWheel)
-  }, [])
+  }, [applyZoomAt])
 
-  // После смены зума — докрутка скролла так, чтобы точка холста осталась
-  // под курсором. Масштаб экрана берём ИЗ ИЗМЕРЕННОГО rect, а не из zoom.
-  useIsoLayoutEffect(() => {
-    const t = wheelTargetRef.current
-    if (!t) return
-    wheelTargetRef.current = null
-    const container = scrollContainerRef.current
-    const canvas = mainCanvasRef.current
-    if (!container || !canvas) return
-    const rect = canvas.getBoundingClientRect()
-    const scale = rect.width > 0 ? rect.width / canvasSizeRef.current.w : zoom
-    const pointScreenX = rect.left + t.canvasX * scale
-    const pointScreenY = rect.top + t.canvasY * scale
-    container.scrollLeft += pointScreenX - t.clientX
-    container.scrollTop += pointScreenY - t.clientY
-  }, [zoom]) // eslint-disable-line react-hooks/exhaustive-deps
+  // (правка 1349) Размер документа сменился (загрузка, ресайз, кроп, поворот)
+  // → «уместить»: трансформ-вьюпорт не скроллится, без авто-fit большой холст
+  // уехал бы за видимую область. Раньше это делали flex-центрирование + скролл.
+  useEffect(() => {
+    fitToView()
+  }, [canvasW, canvasH, fitToView])
 
   // ─── Рисование ───────────────────────────────────────────────────────────
 
@@ -816,6 +1154,19 @@ export function PhotoEditorView() {
     if (!overlay) return
     const octx = overlay.getContext('2d')!
     octx.clearRect(0, 0, canvasW, canvasH)
+    // (правка 1349) Рамка канваса — ВСЕГДА видна (любой инструмент, любой
+    // зум): под трансформом холста lineWidth 1/zoom даёт постоянный 1 экраный
+    // пиксель. var() в canvas-2D не работает — rgba-константа легальна.
+    octx.strokeStyle = 'rgba(148,163,184,0.85)'
+    octx.lineWidth = 1 / zoom
+    octx.setLineDash([])
+    octx.strokeRect(0, 0, canvasW, canvasH)
+    // (правка 1346) Кроп: закреплённое выделение (во время протяжки рисуется
+    // императивно тем же paintCropOverlay).
+    if (tool === 'crop') {
+      paintCropOverlay(octx, canvasW, canvasH, zoom, cropRect)
+      return
+    }
     if (tool !== 'move' || !activeLayerMeta) return
     const b = getLayerBounds(activeLayerMeta, canvasW, canvasH)
     // (правка 1335) цвет рамок — цвет режима «Изображения» из кодировки
@@ -839,11 +1190,17 @@ export function PhotoEditorView() {
       octx.fillRect(c.x - hs / 2, c.y - hs / 2, hs, hs)
       octx.strokeRect(c.x - hs / 2, c.y - hs / 2, hs, hs)
     }
-  }, [tool, activeLayerMeta, canvasW, canvasH, zoom])
+  }, [tool, activeLayerMeta, canvasW, canvasH, zoom, cropRect])
 
   useEffect(() => {
     drawTransformOverlay()
   }, [drawTransformOverlay, tick])
+
+  // (правка 1346) При смене инструмента выделение кропа снимается — иначе
+  // кнопка «Применить кроп» висела бы над чужим режимом.
+  useEffect(() => {
+    setCropRect(null)
+  }, [tool])
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
     if (e.button === 1) {
@@ -864,6 +1221,19 @@ export function PhotoEditorView() {
       const hex = '#' + [px[0], px[1], px[2]].map((v) => v.toString(16).padStart(2, '0')).join('')
       setBrushColor(hex)
       toast.info(`${tt('Цвет')}: ${hex}`)
+      return
+    }
+
+    // (правка 1346) Кроп: старт выделения — координаты КАПИТАЛЬНЫЕ, кламп
+    // по холсту (тянуть можно за пределы — точка прижмётся к краю).
+    if (tool === 'crop') {
+      cropDragRef.current = {
+        x: Math.min(canvasW, Math.max(0, mainPt.x)),
+        y: Math.min(canvasH, Math.max(0, mainPt.y)),
+      }
+      try {
+        ;(e.target as HTMLElement).setPointerCapture(e.pointerId)
+      } catch { /* ignore */ }
       return
     }
 
@@ -996,6 +1366,26 @@ export function PhotoEditorView() {
       setCursor((prev) => (prev === newCursor ? prev : newCursor))
     }
 
+    // (правка 1346) Кроп: превью протяжки на оверлей-канвасе.
+    if (tool === 'crop' && cropDragRef.current) {
+      const start = cropDragRef.current
+      const endX = Math.min(canvasW, Math.max(0, mainPt.x))
+      const endY = Math.min(canvasH, Math.max(0, mainPt.y))
+      paintCropOverlay(
+        overlayCanvasRef.current!.getContext('2d')!,
+        canvasW,
+        canvasH,
+        zoom,
+        {
+          x: Math.min(start.x, endX),
+          y: Math.min(start.y, endY),
+          w: Math.abs(endX - start.x),
+          h: Math.abs(endY - start.y),
+        },
+      )
+      return
+    }
+
     if (!drawingRef.current) return
     const pt = mainToLayerCoords(mainPt.x, mainPt.y, activeMeta)
 
@@ -1055,6 +1445,25 @@ export function PhotoEditorView() {
       transformRef.current = null
       return
     }
+    // (правка 1346) Кроп: протяжка завершена — выделение закрепляется,
+    // в тулбаре появляются «Применить кроп» и «Отмена».
+    if (tool === 'crop') {
+      const start = cropDragRef.current
+      cropDragRef.current = null
+      if (!start) return
+      const endPt = getCanvasCoords(e)
+      const endX = Math.min(canvasW, Math.max(0, endPt.x))
+      const endY = Math.min(canvasH, Math.max(0, endPt.y))
+      const rect = {
+        x: Math.min(start.x, endX),
+        y: Math.min(start.y, endY),
+        w: Math.abs(endX - start.x),
+        h: Math.abs(endY - start.y),
+      }
+      // Мелкое выделение (< 4 px) не считаем — оверлей чистится эффектом.
+      setCropRect(rect.w >= 4 && rect.h >= 4 ? rect : null)
+      return
+    }
     if (!drawingRef.current) return
     drawingRef.current = false
     const mainPt = getCanvasCoords(e)
@@ -1094,22 +1503,19 @@ export function PhotoEditorView() {
   }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, getCanvasCoords, doComposite, shapeFill])
 
   // ─── Пан средней кнопкой (на контейнере — можно тянуть и вокруг холста) ──
+  // (правка 1345) одна ветка на всех зумах — трансформ холста: scroll-ветка
+  // работала только пока контейнер НЕ переполнен (малый зум), а на близком
+  // приближении flex-центрирование с overflow давало snap-значения scrollLeft,
+  // и перемещение «вставало». Трансформ-ветка от переполнения не зависит.
 
   const onContainerPointerDown = useCallback((e: React.PointerEvent) => {
     if (e.button !== 1) return
     e.preventDefault()
-    const container = scrollContainerRef.current
-    if (!container) return
     panningRef.current = {
       startX: e.clientX,
       startY: e.clientY,
-      scrollLeft: container.scrollLeft,
-      scrollTop: container.scrollTop,
       startOffsetX: panOffsetRef.current.x,
       startOffsetY: panOffsetRef.current.y,
-      useScroll:
-        container.scrollWidth > container.clientWidth + 1 ||
-        container.scrollHeight > container.clientHeight + 1,
     }
     setIsPanning(true)
     try {
@@ -1119,21 +1525,23 @@ export function PhotoEditorView() {
 
   const onContainerPointerMove = useCallback((e: React.PointerEvent) => {
     const p = panningRef.current
-    const container = scrollContainerRef.current
-    if (!p || !container) return
-    const dx = e.clientX - p.startX
-    const dy = e.clientY - p.startY
-    if (p.useScroll) {
-      container.scrollLeft = p.scrollLeft - dx
-      container.scrollTop = p.scrollTop - dy
+    if (!p) return
+    // (правка 1345) Кнопку могли отпустить без pointerup (auxclick/смена
+    // фокуса) — пан завершается, а не залипает.
+    if (!(e.buttons & 4)) {
+      panningRef.current = null
+      setIsPanning(false)
       return
     }
-    // Переполнения нет: холст сдвигается трансформом, в пределах своих габаритов.
+    const dx = e.clientX - p.startX
+    const dy = e.clientY - p.startY
+    // (правка 1339) Знак «как grab»: содержимое СЛЕДУЕТ за курсором — тянешь
+    // вправо, картинка едет вправо (раньше было наоборот).
     const limX = canvasSizeRef.current.w * zoomRef.current
     const limY = canvasSizeRef.current.h * zoomRef.current
     setPanOffset({
-      x: Math.max(-limX, Math.min(limX, p.startOffsetX - dx)),
-      y: Math.max(-limY, Math.min(limY, p.startOffsetY - dy)),
+      x: Math.max(-limX, Math.min(limX, p.startOffsetX + dx)),
+      y: Math.max(-limY, Math.min(limY, p.startOffsetY + dy)),
     })
   }, [])
 
@@ -1178,7 +1586,14 @@ export function PhotoEditorView() {
     const handler = (e: KeyboardEvent) => {
       if (textOverlay) return
       const target = e.target as HTMLElement
-      if (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') return
+      const tag = target.tagName
+      // (правка 1349) Ctrl+Z глотают только ТЕКСТОВЫЕ поля: ползунки (range)
+      // и чекбоксы оставляют undo студии — раньше любой INPUT блокировал
+      // горячую клавишу, и после ползунка свойств Ctrl+Z «мер».
+      const isTextEntry =
+        tag === 'TEXTAREA' || tag === 'SELECT' ||
+        (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'file', 'color'].includes((target as HTMLInputElement).type))
+      if (isTextEntry) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) redo()
@@ -1204,8 +1619,6 @@ export function PhotoEditorView() {
 
   // ─── Render ──────────────────────────────────────────────────────────────
 
-  const displayW = canvasW * zoom
-  const displayH = canvasH * zoom
   const currentTool = TOOLS.find((t) => t.id === tool)
 
   return (
@@ -1243,6 +1656,28 @@ export function PhotoEditorView() {
         <Button variant="outline" size="sm" onClick={openGalleryPicker}>
           <ImagesIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Из галереи')}
         </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setSizeW(String(canvasW))
+            setSizeH(String(canvasH))
+            setSizeDialogOpen(true)
+          }}
+          title={tt('Ресайз всех слоёв под новый размер холста')}
+        >
+          <ScalingIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Размер холста')}
+        </Button>
+        <Select value={String(exportScale)} onValueChange={(v) => setExportScale(Number(v))}>
+          <SelectTrigger className="h-8 w-[64px] text-xs" title={tt('Размер экспортной картинки')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {[1, 2, 4].map((s) => (
+              <SelectItem key={s} value={String(s)}>×{s}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Button variant="outline" size="sm" onClick={handleExport}>
           <DownloadIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Экспорт')}
         </Button>
@@ -1256,6 +1691,18 @@ export function PhotoEditorView() {
           <GalleryHorizontalIcon className="w-3.5 h-3.5 mr-1.5" />
           {saving ? tt('Сохранение…') : tt('В галерею')}
         </Button>
+        {/* (правка 1346) Кроп закреплён — кнопки Применить/Отмена */}
+        {cropRect && (
+          <>
+            <Separator orientation="vertical" className="h-6 mx-1" />
+            <Button size="sm" onClick={applyCrop}>
+              <CropIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Применить кроп')}
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => setCropRect(null)}>
+              {tt('Отмена')}
+            </Button>
+          </>
+        )}
         <Separator orientation="vertical" className="h-6 mx-1" />
         <Button variant="outline" size="icon" onClick={undo} title={tt('Отменить (Ctrl+Z)')}>
           <Undo2Icon className="w-4 h-4" />
@@ -1266,12 +1713,41 @@ export function PhotoEditorView() {
         <Button variant="outline" size="sm" onClick={clearLayer} title={tt('Очистить')}>
           <Trash2Icon className="w-3.5 h-3.5 mr-1.5" /> {tt('Очистить')}
         </Button>
+        {/* (правка 1349) Эффекты — одна оговорённая группа с подписью:
+            поворот, зеркало, резкость, коррекция (раньше разбросаны по панели) */}
         <Separator orientation="vertical" className="h-6 mx-1" />
-        <Button variant="outline" size="icon" onClick={() => setZoom((z) => Math.max(0.05, z - 0.1))} title={tt('Уменьшить')}>
+        <div className="flex items-center gap-1.5 rounded-lg border border-border px-2 py-1">
+          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{tt('Эффекты')}</span>
+          <Button variant="outline" size="icon" onClick={rotateCanvas} title={tt('Поворот 90°')}>
+            <RotateCwIcon className="w-4 h-4" />
+          </Button>
+          <Button variant="outline" size="icon" onClick={mirrorCanvas} title={tt('Зеркало')}>
+            <FlipHorizontal2Icon className="w-4 h-4" />
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => setSharpOpen(true)} title={tt('Резкость — до активного слоя, с ползунком силы')}>
+            <FocusIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Резкость')}
+          </Button>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setAdj({ ...ADJUSTMENT_NEUTRAL })
+              setAdjOpen(true)
+            }}
+            title={tt('Коррекция — до активного слоя')}
+          >
+            <SlidersHorizontalIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Коррекция')}
+          </Button>
+        </div>
+        <Separator orientation="vertical" className="h-6 mx-1" />
+        {/* (правка 1349) Кнопки зума — мультипликативный шаг и привязка к
+            центру вьюпорта (тот же applyZoomAt, что у колеса — раньше были
+            линейные ±0.1 без привязки, и вид «прыгал») */}
+        <Button variant="outline" size="icon" onClick={() => applyZoomAt(zoomRef.current / 1.25)} title={tt('Уменьшить')}>
           <ZoomOutIcon className="w-4 h-4" />
         </Button>
         <span className="text-xs text-muted-foreground w-12 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-        <Button variant="outline" size="icon" onClick={() => setZoom((z) => Math.min(8, z + 0.1))} title={tt('Увеличить')}>
+        <Button variant="outline" size="icon" onClick={() => applyZoomAt(zoomRef.current * 1.25)} title={tt('Увеличить')}>
           <ZoomInIcon className="w-4 h-4" />
         </Button>
         <Button variant="outline" size="icon" onClick={fitToView} title={tt('Уместить холст в окно')}>
@@ -1312,8 +1788,8 @@ export function PhotoEditorView() {
         </div>
 
         <div
-          ref={scrollContainerRef}
-          className="flex-1 min-w-0 overflow-auto flex items-center justify-center p-4"
+          ref={viewportRef}
+          className="flex-1 min-w-0 overflow-hidden relative"
           /* (правка 1335) шахматка под холстом — из токенов темы, не hex:
              на светлой теме фон становится светлым, холст читается. */
           style={{
@@ -1331,14 +1807,31 @@ export function PhotoEditorView() {
           onAuxClick={(e) => { if (e.button === 1) e.preventDefault() }} // (правка 1336) автоскролл/вставка по средней кнопке
         >
           {mounted && (
+            /* (правка 1349) Холст — трансформ translate(pan) scale(zoom), начало
+               координат 0,0: зум к курсору точен на любом масштабе, пан не
+               зависит от того, переполнен контейнер или нет. */
             <div
-              className="relative shrink-0"
+              className="absolute left-0 top-0"
               style={{
-                width: displayW,
-                height: displayH,
-                transform: panOffset.x || panOffset.y ? `translate(${panOffset.x}px, ${panOffset.y}px)` : undefined,
+                width: canvasW,
+                height: canvasH,
+                transformOrigin: '0 0',
+                transform: `translate(${panOffset.x}px, ${panOffset.y}px) scale(${zoom})`,
               }}
             >
+              {/* (правка 1349) Сетка — ПОЗАДИ всех слоёв (первый ребёнок):
+                  видна сквозь прозрачные пиксели холста, а не поверх картинки.
+                  Клетка 50px в координатах холста — трансформ масштабирует её сам. */}
+              {showGrid && (
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    backgroundImage:
+                      'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)',
+                    backgroundSize: '50px 50px',
+                  }}
+                />
+              )}
               <canvas
                 ref={mainCanvasRef}
                 width={canvasW}
@@ -1361,18 +1854,10 @@ export function PhotoEditorView() {
                 height={canvasH}
                 className="absolute inset-0 w-full h-full pointer-events-none"
               />
-              {showGrid && (
-                <div
-                  className="absolute inset-0 pointer-events-none"
-                  style={{
-                    backgroundImage:
-                      'linear-gradient(to right, rgba(255,255,255,0.08) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.08) 1px, transparent 1px)',
-                    backgroundSize: `${50 * zoom}px ${50 * zoom}px`,
-                  }}
-                />
-              )}
               {textOverlay && (
-                <div className="absolute" style={{ left: textOverlay.x * zoom, top: textOverlay.y * zoom }}>
+                /* (правка 1349) Координаты — пиксели холста: трансформ
+                   масштабирует оверлей и шрифт сам, множителя zoom нет */
+                <div className="absolute" style={{ left: textOverlay.x, top: textOverlay.y }}>
                   <input
                     type="text"
                     value={textOverlay.value}
@@ -1386,7 +1871,7 @@ export function PhotoEditorView() {
                     placeholder={tt('Текст…')}
                     className="bg-transparent border-2 border-dashed border-[var(--mode)] outline-none px-1 text-foreground"
                     style={{
-                      fontSize: fontSize * zoom,
+                      fontSize: fontSize,
                       fontFamily,
                       color: brushColor,
                       minWidth: 100,
@@ -1686,6 +2171,147 @@ export function PhotoEditorView() {
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Диалог «Размер холста» (правка 1345) */}
+      {sizeDialogOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => setSizeDialogOpen(false)}
+        >
+          <div
+            className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-80 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold">{tt('Размер холста')}</h3>
+            <div className="flex gap-2">
+              <label className="flex-1 space-y-1 text-xs text-muted-foreground">
+                {tt('Ширина')}
+                <input
+                  type="number"
+                  min={16}
+                  max={8192}
+                  value={sizeW}
+                  onChange={(e) => setSizeW(e.target.value)}
+                  className="w-full h-9 rounded-md border border-border bg-[var(--surface-2)] px-2 text-xs tabular-nums"
+                />
+              </label>
+              <label className="flex-1 space-y-1 text-xs text-muted-foreground">
+                {tt('Высота')}
+                <input
+                  type="number"
+                  min={16}
+                  max={8192}
+                  value={sizeH}
+                  onChange={(e) => setSizeH(e.target.value)}
+                  className="w-full h-9 rounded-md border border-border bg-[var(--surface-2)] px-2 text-xs tabular-nums"
+                />
+              </label>
+            </div>
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              {tt('Ресайз всех слоёв под новый размер холста')}
+            </p>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" size="sm" onClick={() => setSizeDialogOpen(false)}>{tt('Отмена')}</Button>
+              <Button size="sm" onClick={() => resizeCanvas(Number(sizeW), Number(sizeH))}>{tt('Применить')}</Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Диалог «Коррекция» (правка 1346): живое превью + 4 ползунка */}
+      {adjOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => setAdjOpen(false)}
+        >
+          <div
+            className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-[380px] max-w-[94vw] space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold">{tt('Коррекция')}</h3>
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              {tt('Действует на активный слой')}
+            </p>
+            <canvas
+              ref={adjPreviewRef}
+              className="w-full rounded-md border border-border bg-[var(--surface-2)]"
+            />
+            {ADJ_SLIDERS.map((s) => (
+              <label key={s.key} className="block space-y-1 text-xs text-muted-foreground">
+                <span>
+                  {tt(s.label)}: <span className="tabular-nums text-foreground">{adj[s.key]}</span>
+                </span>
+                <input
+                  type="range"
+                  min={ADJUSTMENT_LIMITS[s.key].min}
+                  max={ADJUSTMENT_LIMITS[s.key].max}
+                  value={adj[s.key]}
+                  onChange={(e) => setAdj((prev) => ({ ...prev, [s.key]: Number(e.target.value) }))}
+                  className="w-full accent-[var(--mode)]"
+                />
+              </label>
+            ))}
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" size="sm" onClick={() => setAdj({ ...ADJUSTMENT_NEUTRAL })}>
+                {tt('Сброс')}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setAdjOpen(false)}>
+                {tt('Отмена')}
+              </Button>
+              <Button size="sm" onClick={applyAdjustments}>
+                {tt('Применить')}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Диалог «Резкость» (правка 1349): сила + живое превью */}
+      {sharpOpen && (
+        <div
+          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => setSharpOpen(false)}
+        >
+          <div
+            className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-[380px] max-w-[94vw] space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h3 className="text-sm font-semibold">{tt('Резкость')}</h3>
+            <p className="text-[10px] text-muted-foreground leading-snug">
+              {tt('Действует на активный слой')}
+            </p>
+            <canvas
+              ref={sharpPreviewRef}
+              className="w-full rounded-md border border-border bg-[var(--surface-2)]"
+            />
+            <label className="block space-y-1 text-xs text-muted-foreground">
+              <span>
+                {tt('Сила')}: <span className="tabular-nums text-foreground">{sharpAmount}%</span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={200}
+                step={1}
+                value={sharpAmount}
+                onChange={(e) => setSharpAmount(Number(e.target.value))}
+                className="w-full accent-[var(--mode)]"
+              />
+            </label>
+            <div className="flex gap-2 justify-end">
+              <Button variant="outline" size="sm" onClick={() => setSharpAmount(Math.round(SHARPEN_AMOUNT * 100))}>
+                {tt('Сброс')}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => setSharpOpen(false)}>
+                {tt('Отмена')}
+              </Button>
+              <Button size="sm" onClick={sharpenActive}>
+                {tt('Применить')}
+              </Button>
+            </div>
           </div>
         </div>
       )}

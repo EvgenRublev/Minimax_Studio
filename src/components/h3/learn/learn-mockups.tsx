@@ -83,9 +83,9 @@ export function MockBar({ pct, className }: { pct: number; className?: string })
  * по правке 1242 разделов семь: восемь видеорежимов — подвкладки раздела
  * «Видео» в верхней панели окна, плюс появилась «Доска». Моки тура обязаны
  * показывать то, что человек видит на экране, иначе картинка противоречит
- * тексту шага («Семь разделов»).
+ * тексту шага («Восемь разделов»).
  */
-export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'photo' | 'assets' | 'upscale' | 'gallery' | 'montage' | 'board' | 'learn' }) {
+export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'photo' | 'assets' | 'library' | 'upscale' | 'gallery' | 'montage' | 'board' | 'learn' }) {
   const { t: tt } = useTranslation() // (правка 955)
 
   const item = (label: string, color: string, isActive: boolean) => (
@@ -125,6 +125,7 @@ export function MockSidebar({ active = 'generate' }: { active?: 'generate' | 'ph
         </div>
         {item('Изображения', MODE_COLOR.photo, active === 'photo')}
         {item('Ассеты', MODE_COLOR.assets, active === 'assets')}
+        {item('Кинотека', MODE_COLOR.library, active === 'library')}
         {item('Галерея', MODE_COLOR.gallery, active === 'gallery')}
         {item('Монтаж', MODE_COLOR.montage, active === 'montage')}
         {item('Доска', MODE_COLOR.board, active === 'board')}

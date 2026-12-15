@@ -12,6 +12,7 @@ import {
   ensureRefmodsDir,
   listRefMods,
   moveRefModToFolder,
+  listRefmodFolders,
   normalizeFolderPath,
   refmodsDir,
   renameRefModFolder,
@@ -43,6 +44,8 @@ export async function GET(req: NextRequest) {
   const nodesAvailable = await refmodNodesAvailable()
   return NextResponse.json({
     assets,
+    // (правка 1340) каталоги с диска: пустые папки видны сразу после создания
+    folders: listRefmodFolders(),
     nodesAvailable,
     dir: refmodsDir(),
     kinds: ASSET_KINDS,
@@ -157,7 +160,9 @@ export async function POST(req: NextRequest) {
     } catch (e) {
       return NextResponse.json({ error: e instanceof Error ? e.message : String(e) }, { status: 500 })
     }
-    return NextResponse.json({ ok: true, folder: parent ? `${parent}/${name}` : name })
+    // (правка 1340) свежий список каталогов: новая папка видна сразу,
+    // даже пустая
+    return NextResponse.json({ ok: true, folder: parent ? `${parent}/${name}` : name, folders: listRefmodFolders() })
   }
 
   if (action === 'rename') {
@@ -173,7 +178,7 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       return NextResponse.json({ error: st(res.error ?? 'Не удалось переименовать папку') }, { status: 400 })
     }
-    return NextResponse.json({ ok: true, folder: to, moved: res.moved, assets: listRefMods() })
+    return NextResponse.json({ ok: true, folder: to, moved: res.moved, assets: listRefMods(), folders: listRefmodFolders() })
   }
 
   if (action === 'delete') {
@@ -195,13 +200,13 @@ export async function POST(req: NextRequest) {
       // вложенные пустые (или с чужими файлами) папки снимает deleteRefModFolder
       const rm = deleteRefModFolder(folder, false)
       if (!rm.ok) return NextResponse.json({ error: st(rm.error ?? 'Не удалось удалить папку') }, { status: 500 })
-      return NextResponse.json({ ok: true, moved, assets: listRefMods() })
+      return NextResponse.json({ ok: true, moved, assets: listRefMods(), folders: listRefmodFolders() })
     }
     const res = deleteRefModFolder(folder, true)
     if (!res.ok) {
       return NextResponse.json({ error: st(res.error ?? 'Не удалось удалить папку') }, { status: 500 })
     }
-    return NextResponse.json({ ok: true, deleted: res.deleted, assets: listRefMods() })
+    return NextResponse.json({ ok: true, deleted: res.deleted, assets: listRefMods(), folders: listRefmodFolders() })
   }
 
   if (action === 'move') {
@@ -214,7 +219,7 @@ export async function POST(req: NextRequest) {
     if (!res.ok) {
       return NextResponse.json({ error: st(res.error ?? 'Не удалось перенести ассет') }, { status: 500 })
     }
-    return NextResponse.json({ ok: true, id: res.newId, assets: listRefMods() })
+    return NextResponse.json({ ok: true, id: res.newId, assets: listRefMods(), folders: listRefmodFolders() })
   }
 
   return NextResponse.json({ error: st('Неизвестное действие с папкой') }, { status: 400 })

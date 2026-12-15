@@ -59,7 +59,6 @@
   "Создать папку проекта (внутри выбранной, если она выбрана)": "Create a project folder (inside the selected one, if any)",
   "Только промпт и seed. Для полного восстановления используйте «Повторить».": "Prompt and seed only. Use \"Repeat\" to restore everything.",
   "H3 плохо рисует лица, когда голова занимает малую долю кадра. Нода находит лицо, перерисовывает его крупно и вклеивает обратно — остальной кадр остаётся исходным.": "H3 draws faces poorly when the head is a small part of the frame. The node finds the face, redraws it large and pastes it back — the rest of the frame stays as it was.",
-  "Qwen3.5 9B — модель по умолчанию (8–12 ГБ VRAM) · Bonsai 2 27B — необязательная тернарная модель · PTQ1_0 — самая лёгкая (≤8 ГБ) · Gemma Q3 — 8 ГБ VRAM · Q4 — 12 ГБ · Q5 — 16+ ГБ": "Qwen3.5 9B — the default model (8–12 GB VRAM) · Bonsai 2 27B — optional ternary model · PTQ1_0 — the lightest (≤8 GB) · Gemma Q3 — 8 GB VRAM · Q4 — 12 GB · Q5 — 16+ GB",
   "). Обрезка виртуальная — копий файла не создаётся. Громкость со 100%: ползунок нужен только слушать потише, на генерацию не влияет.": "). The trim is virtual — no file copy is made. Volume starts at 100%: the slider is only for monitoring and does not affect generation.",
   "Файлы ввода (что кидал)": "Input files (what you dropped)",
   "Добро пожаловать в": "Welcome to",

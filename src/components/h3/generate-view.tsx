@@ -40,9 +40,10 @@ import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (п�
 // (правка 1331/1332) грид мини-карточек с превью, сброс, редактор своих пресетов
 import { PRESET_NONE, type PresetCategory } from '@/lib/comfy/prompt-presets'
 import { PresetPicker, presetFieldFor } from './preset-picker'
-import { PresetEditor } from './preset-editor'
+import { PresetEditor, type PresetEditTarget } from './preset-editor'
 import { useCustomPresets } from '@/lib/comfy/preset-custom-store'
 import { customFragmentMap } from '@/lib/comfy/preset-custom'
+import { overrideFragmentMap, usePresetOverrides } from '@/lib/comfy/preset-overrides'
 // (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
 // «Свободного разрешения» — из общего справочника.
 import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from '@/lib/comfy/resolution-tiers'
@@ -290,8 +291,9 @@ export function GenerateView() {
   // (правка 1274) «Пресеты» — свой свёрнутый список ВЫШЕ «Дополнительных
   // параметров»; по умолчанию свёрнут и ничего не выбрано.
   const [showPresets, setShowPresets] = useState(false)
-  // (правка 1332) редактор своих пресетов: категория, для которой открыт
-  const [presetEditorCat, setPresetEditorCat] = useState<PresetCategory | null>(null)
+  // (правки 1332/1338) редактор пресетов: категория + цель правки из контекстного
+  // меню (null = создание нового; custom/builtin = правка существующего)
+  const [presetEditor, setPresetEditor] = useState<{ cat: PresetCategory; edit: PresetEditTarget | null } | null>(null)
   const [showPass1, setShowPass1] = useState(false)
   const [showPass2, setShowPass2] = useState(false)
 
@@ -891,6 +893,15 @@ export function GenerateView() {
             // (правка 1332) свои пресеты: id хранятся в localStorage вкладки,
             // фрагменты едут рядом — серверного справочника о них не знает
             promptPresetsCustom: customFragmentMap(useCustomPresets.getState().items, {
+              style: v.presetStyle,
+              grade: v.presetGrade,
+              film: v.presetFilm,
+              camera: v.presetCamera,
+              motion: v.presetMotion,
+            }),
+            // (правка 1338) правки встроенных пресетов: id → правленый фрагмент
+            // (override-стор); сервер ставит их выше своего каталога
+            promptPresetsOverrides: overrideFragmentMap(usePresetOverrides.getState().byId, {
               style: v.presetStyle,
               grade: v.presetGrade,
               film: v.presetFilm,
@@ -1845,16 +1856,18 @@ export function GenerateView() {
                   ]}
                   selection={{ motion: video.presetMotion, camera: video.presetCamera, style: video.presetStyle, grade: video.presetGrade, film: video.presetFilm }}
                   onPick={(cat, id) => patchVideo({ [presetFieldFor(cat)]: id } as Partial<typeof video>)}
-                  onAddCustom={(cat) => setPresetEditorCat(cat)}
+                  onAddCustom={(cat) => setPresetEditor({ cat, edit: null })}
+                  onEdit={(cat, target) => setPresetEditor({ cat, edit: target })}
                 />
                 <p className="text-[10px] text-muted-foreground/70 leading-snug">
                   {tt('Выбранные фразы добавляются в конец промпта только при генерации — поле ввода и история остаются чистыми.')}
                 </p>
                 {/* (правка 1332) Редактор своих пресетов; после сохранения — сразу выбрать. */}
                 <PresetEditor
-                  open={presetEditorCat !== null}
-                  category={presetEditorCat ?? undefined}
-                  onClose={() => setPresetEditorCat(null)}
+                  open={presetEditor !== null}
+                  category={presetEditor?.cat ?? undefined}
+                  edit={presetEditor?.edit ?? null}
+                  onClose={() => setPresetEditor(null)}
                   onSaved={(cat, id) => patchVideo({ [presetFieldFor(cat)]: id } as Partial<typeof video>)}
                 />
               </motion.div>

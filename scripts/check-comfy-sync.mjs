@@ -325,6 +325,662 @@ expect(/--disable-fast-disk/.test(bat) && /compareVersions\(v,'0\.34\.0'\)/.test
     expect(k in views1337, `views.json: нет строки правки 1337: ${k}`)
   }
 }
+// (правка 1338) Редактирование стандартных И своих пресетов через ПКМ:
+// override-стор → третья карта resolvePresetFragments → роут → редактор с целью
+{
+  const ovLib = read('src/lib/comfy/preset-overrides.ts')
+  const ppLib = read('src/lib/comfy/prompt-presets.ts')
+  const genRoute1338 = read('src/app/api/comfy/generate/route.ts')
+  const picker = read('src/components/h3/preset-picker.tsx')
+  const editor = read('src/components/h3/preset-editor.tsx')
+  const genView1338 = read('src/components/h3/generate-view.tsx')
+  const photoView = read('src/components/h3/photo-view.tsx')
+  const hook1338 = read('src/hooks/use-video-gen.ts')
+
+  expect(/h3-preset-overrides/.test(ovLib) && /overrideFragmentMap/.test(ovLib),
+    'preset-overrides: персист «h3-preset-overrides» и карта «id → правленый фрагмент»')
+  expect(/overrides\?: Record<string, string>/.test(ppLib) && /overrides\?\.\[id\]/.test(ppLib),
+    'prompt-presets: правка пользователя ставится выше фрагмента каталога')
+  expect(genRoute1338.includes('promptPresetsOverrides'),
+    'generate route: тело принимает promptPresetsOverrides')
+  expect(genRoute1338.includes('resolvePresetFragments(body.promptPresets, body.promptPresetsCustom, body.promptPresetsOverrides)'),
+    'generate route: карта override\'ов уходит в resolvePresetFragments')
+  expect(/promptPresetsOverrides\?: Record<string, string>/.test(read('src/lib/comfy/video-config.ts')),
+    'video-config: тип запроса знает promptPresetsOverrides')
+  expect(/promptPresetsOverrides/.test(hook1338),
+    'use-video-gen: прокидывает карту правок в тело запроса')
+  expect(/onContextMenu/.test(picker) && /onEdit\?/.test(picker),
+    'preset-picker: ПКМ на карточках открывает меню с пунктом «Редактировать»')
+  expect(/PresetEditTarget/.test(editor) && /setOverride\(editBuiltin/.test(editor) && /resetOverride/.test(editor),
+    'preset-editor: цель правки custom/builtin, сохранение в override-стор, сброс к оригиналу')
+  expect(/overrideFragmentMap\(usePresetOverrides\.getState\(\)\.byId/.test(genView1338) &&
+    /overrideFragmentMap\(usePresetOverrides\.getState\(\)\.byId/.test(photoView),
+    'обе вкладки шлют карту правок встроенных пресетов')
+  const views1338 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+  for (const k of ['Редактировать', 'Сбросить к оригиналу', 'изменён',
+    'Пресет возвращён к оригиналу',
+    'Правка встроенного пресета хранится отдельно — каталог кода не меняется']) {
+    expect(k in views1338, `views.json: нет строки правки 1338: ${k}`)
+  }
+}
+// (правка 1339) Пан фото-редактора — «как grab»: содержимое следует за курсором
+// (правка 1345: scroll-ветка убрана, пан одна — трансформ; знак сохранён)
+{
+  const pe = read('src/components/h3/photo-editor.tsx')
+  expect(/p\.startOffsetX \+ dx/.test(pe) && /p\.startOffsetY \+ dy/.test(pe),
+    'photo-editor: transform-пан следует за курсором (знак grab, не инверсия)')
+  expect(/setPanOffset\(\{/.test(pe),
+    'photo-editor: пан сдвигает холст трансформом на любом зуме (знак grab, правка 1339)')
+  expect(/isPanning \? 'grabbing' : 'grab'/.test(pe),
+    'photo-editor: курсор grab/grabbing на месте')
+}
+// (правка 1340) пустые папки «Ассетов» видны: каталоги едут с диска
+// (listRefmodFolders), а не выводятся из полей folder ассетов
+{
+  const cfg = read('src/lib/refmod-config.ts')
+  const route1340 = read('src/app/api/refmods/route.ts')
+  const store = read('src/lib/refmods-store.ts')
+  const view = read('src/components/h3/assets-view.tsx')
+  expect(/export function listRefmodFolders\(\): string\[\]/.test(cfg),
+    'refmod-config: обход каталогов models/refmods (рекурсивно, с диска)')
+  expect((route1340.match(/folders: listRefmodFolders\(\)/g) ?? []).length >= 5,
+    'refmods route: GET и все операции с папками отдают свежий список каталогов')
+  expect(/folders: Array\.isArray\(data\.folders\)/.test(store) && /folders: \[\]/.test(store),
+    'refmods-store: стор держит каталоги и обновляет их из ответа')
+  expect(/for \(const f of folders\)/.test(view) && /map\.set\(seg, 0\)/.test(view),
+    'assets-view: плитки строятся из каталогов с диска; пустая папка = счётчик 0')
+  expect(/\[assets, folders, folderPath\]/.test(view),
+    'assets-view: пересчёт плиток подписан и на каталоги')
+}
+// (правка 1342) папки «Ассетов» — карточки в сетке, а не плитки в строке
+{
+  const view1342 = read('src/components/h3/assets-view.tsx')
+  expect(/function FolderCard\(/.test(view1342) && /function NewFolderCard\(/.test(view1342),
+    'assets-view: карточка папки и карточка «Новая папка»')
+  expect(/<FolderCard/.test(view1342) && /<NewFolderCard/.test(view1342),
+    'assets-view: папки рисуются в сетке рядом с ассетами')
+  expect(/onDragOver=\{\(e\) => \{ if \(dragIsAsset\(e\)\) e\.preventDefault\(\) \}\}/.test(view1342),
+    'assets-view: сетка принимает drag&drop карточек ассета')
+  expect(!/FolderPlusIcon className="h-3\.5 w-3\.5"[^\n]*\n[^\n]*Новая папка/.test(view1342),
+    'assets-view: старой кнопки-«плитки» «Новая папка» в строке больше нет')
+  const views1342 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+  for (const k of ['Пустая папка', 'ассет', 'ассетов']) {
+    expect(k in views1342, `views.json: нет строки правки 1342: ${k}`)
+  }
+}
+// (правка 1341) 409 «Ассистент уже генерирует»: heartbeat мультимодального
+// префила — клиент не обрывается своим сторжом тишины, а сервер видит мёртвый
+// сокет за секунды и снимает gen_lock (иначе зомби-генерация держит его часами)
+{
+  const llmPy = read('tools/llm_server.py')
+  expect(/:hb/.test(llmPy) && /def _heartbeat\(/.test(llmPy),
+    'llm_server: SSE-heartbeat (:hb) во время префила')
+  expect(/def _open_prefill\(/.test(llmPy) && /hb_stop\.wait\(15/.test(llmPy),
+    'llm_server: префилл в потоке, heartbeat раз в 15 с')
+  expect(/hb_broken = True/.test(llmPy) && /abort_flag\.set\(\)/.test(llmPy),
+    'llm_server: мёртвый сокет = abort-флаг (адресный), лок освобождается после префила')
+  expect(/or hb_broken/.test(llmPy) && /nonlocal hb_broken/.test(llmPy),
+    'llm_server: циклу чанков виден hb_broken (nonlocal, условие break)')
+  expect(/t_prefill\.join\(timeout=5\.0\)/.test(llmPy) && /touch\(\)/.test(llmPy),
+    'llm_server: пока префилл жив — активность отмечается (idle не срабатывает)')
+}
+// (правка 1343) диалог «Удалить папку?»: три кнопки не умещались в 520 px —
+// шире 640 px и переносимый ряд кнопок
+{
+  const view1343 = read('src/components/h3/assets-view.tsx')
+  const dStart = view1343.indexOf('<Dialog open={confirmFolder !== null}')
+  expect(dStart >= 0, 'assets-view: диалог удаления папки существует')
+  const dSeg = view1343.slice(dStart, dStart + 2500)
+  expect(/w-\[640px\] max-w-\[94vw\] sm:max-w-\[640px\]/.test(dSeg),
+    'assets-view: ширина диалога удаления — 640px')
+  expect(!/w-\[520px\]/.test(dSeg),
+    'assets-view: старой ширины 520px в диалоге удаления нет')
+  expect(/flex flex-wrap justify-end gap-2/.test(dSeg),
+    'assets-view: ряд кнопок переносится (flex-wrap)')
+}
+// (правка 1344) Bonsai 2.5 27B — третий вариант ассистента: СВОЙ движок
+// (пин PrismML b12368), MTP draft-head, --min-p 0, reasoning_effort=medium
+{
+  const runner1344 = read('src/lib/llm-runner.ts')
+  expect(/LLM_MODEL_BONSAI25 = 'bonsai25'/.test(runner1344),
+    'llm-runner: маркер bonsai25 существует')
+  expect(/LLM_MODEL_BONSAI25\) \? 'bonsai'/.test(runner1344),
+    'llm-runner: bonsai25 включает bonsai-бэкенд')
+  expect(/llama\.cpp-2\.5/.test(runner1344),
+    'llm-runner: движок 2.5 живёт в отдельной подпапке (Bonsai 2 не перезаписывается)')
+  expect(/'--spec-type', 'draft-mtp'/.test(runner1344) && /'--spec-draft-n-max', '3'/.test(runner1344) && /'--spec-draft-p-min', '0'/.test(runner1344),
+    'llm-runner: MTP draft-head включён (n-max 3, p-min 0 — consumer-профиль карточки)')
+  expect(/'--min-p', '0'/.test(runner1344),
+    'llm-runner: --min-p 0 (дефолт 0.05 режет тернарные хвосты 2.5)')
+  expect(/'llm_assistant_bonsai25'/.test(runner1344),
+    'llm-runner: активная модель 2.5 отдаёт свой виртуальный id')
+  const models1344 = read('src/lib/models-config.ts')
+  for (const id of ['bonsai25_engine_bin', 'bonsai25_engine_cudart', 'bonsai25_model', 'bonsai25_mmproj']) {
+    expect(models1344.includes(`id: '${id}'`), `models-config: запись ${id}`)
+  }
+  expect(/prism-b12368-cefef7c/.test(models1344),
+    'models-config: движок 2.5 запинен на prism-b12368-cefef7c')
+  expect(/Ternary-Bonsai-2\.5-27B-PTQ1_0-mtp\.gguf/.test(models1344),
+    'models-config: модель 2.5 — PTQ1_0-mtp (встроенный draft-head)')
+  const dl1344 = read('src/lib/model-downloader.ts')
+  expect(/llm_assistant_bonsai25: \['bonsai25_engine_bin'/.test(dl1344),
+    'model-downloader: бандл докачки 2.5')
+  const sel1344 = read('src/components/h3/llm-model-selector.tsx')
+  expect(/id: 'llm_assistant_bonsai25'/.test(sel1344) && /filename: 'bonsai25'/.test(sel1344),
+    'llm-model-selector: пункт Bonsai 2.5 с маркером bonsai25')
+  const panel1344 = read('src/components/h3/models-panel.tsx')
+  expect(/startsWith\('bonsai25_'\)/.test(panel1344),
+    'models-panel: записи 2.5 видимы (префикс bonsai25_ проверен отдельно)')
+  expect(/selectedLlm === 'bonsai25'/.test(panel1344),
+    'models-panel: семья 2.5 отдельная — «Скачать все» не тянет набор Bonsai 2 при выбранной 2.5')
+  const sampling1344 = read('src/lib/llm-sampling.ts')
+  expect(/BONSAI25_PRESET: SamplingParams/.test(sampling1344) && /temperature: 1\.0/.test(sampling1344),
+    'llm-sampling: thinking-пресет 2.5 (temp 1.0 / top_p 0.95 / min_p 0) существует')
+  expect(/modelId === 'llm_assistant_bonsai25'[\s\S]{0,200}BONSAI25_PRESET/.test(sampling1344),
+    'llm-sampling: активная модель 2.5 получает свой пресет до generic-bonsai ветки')
+  expect(/'--temp', '1\.0', '--top-p', '0\.95'/.test(runner1344),
+    'llm-runner: серверные дефолты 2.5 — thinking-строка с --min-p 0')
+  const routeCap1344 = read('src/app/api/llm/chat/route.ts')
+  expect(/Math\.max\(cfg\.llmMaxOutputTokens, 8192\)/.test(routeCap1344),
+    'chat route: пол output-лимита 8192 для 2.5 (thinking не обрывается внутри reasoning)')
+  const digest1344 = read('src/lib/llm-ref-digest.ts')
+  expect(/'llm_assistant_bonsai25' \? 4096 : DIGEST_MAX_TOKENS/.test(digest1344),
+    'llm-ref-digest: cap дайджеста 2.5 поднят (4096 вместо 420)')
+  const banner1344 = read('src/components/h3/models-warning-banner.tsx')
+  expect(/isBonsai25Selected/.test(banner1344) && /startsWith\('bonsai25_'\)/.test(banner1344),
+    'models-warning-banner: записи 2.5 учитываются только при выбранной 2.5 (без фантомов у Qwen/Bonsai 2)')
+  expect(/startsWith\('bonsai25_'\)/.test(read('src/app/api/models/delete/route.ts')),
+    'models delete: набор 2.5 под замком, когда Bonsai выбрана ассистентом')
+  expect(/export const BONSAI_DOWNLOAD_BUNDLES/.test(dl1344) && /sizeBytes: model\.sizeBytes/.test(dl1344),
+    'model-downloader: карта наборов экспортируется, статус несёт sizeBytes')
+  expect(/llmBundles/.test(read('src/app/api/models/status/route.ts')),
+    'models/status: карта наборов отдаётся клиенту')
+  expect(/md\.llmBundles/.test(read('src/components/h3/assistant/assistant-view.tsx')),
+    'assistant-view: жёлтая плашка агрегирует прогресс и размер набора Bonsai 2.5')
+  expect(/modelDirRel/.test(read('src/app/api/llm/status/route.ts')) && /status\?\.modelDirRel/.test(read('src/components/h3/assistant/assistant-view.tsx')),
+    'llm status + карточка: показывается реальный каталог загрузки (Bonsai — папка сборки, не ComfyUI/models/llm)')
+
+  // ── Правка 1345: фоторедактор — пан на всех зумах + разрешение холста/экспорта ──
+  const pe1345 = read('src/components/h3/photo-editor.tsx')
+  expect(!/useScroll/.test(pe1345) && /e\.buttons & 4/.test(pe1345),
+    'photo-editor: пан одним трансформ-путём на всех зумах (scroll-ветка убрана, стоп-гард по кнопке)')
+  expect(/const resizeCanvas = useCallback/.test(pe1345) && /imageSmoothingQuality = 'high'/.test(pe1345),
+    'photo-editor: ресайз холста resample-ит все слои (качество high)')
+  expect(/buildExportCanvas/.test(pe1345) && /exportScale/.test(pe1345)
+    && /buildExportCanvas\(exportScale\)/.test(pe1345),
+    'photo-editor: экспорт и «в галерею» в выбранном разрешении (×1/×2/×4)')
+  expect(/ScalingIcon/.test(pe1345) && /setSizeDialogOpen\(true\)/.test(pe1345),
+    'photo-editor: кнопка «Размер холста» с диалогом в тулбаре')
+
+  // ── Правка 1346: фоторедактор — кроп, поворот/зеркало, коррекция, резкость ──
+  const pep = read('src/lib/comfy/photo-editor-project.ts')
+  expect(/'crop'/.test(pep) && /export function unsharpPixels/.test(pep)
+    && /export function adjustmentFilterString/.test(pep),
+    'photo-editor-project: инструмент кроп + чистые хелперы (unsharp, CSS-фильтр)')
+  expect(/cropDragRef/.test(pe1345) && /applyCrop/.test(pe1345) && /paintCropOverlay/.test(pe1345),
+    'photo-editor: кроп — превью выделения и «Применить кроп», режет холст и слои')
+  expect(/rebuildAllLayers\(h, w/.test(pe1345) && /cx\.rotate\(Math\.PI \/ 2\)/.test(pe1345)
+    && /cx\.scale\(-1, 1\)/.test(pe1345),
+    'photo-editor: поворот 90° и зеркало перестраивают все слои (история — снапшот документа, правка 1349)')
+  expect(/ctx\.filter = adjFilter/.test(pe1345) && /saturate\(/.test(pep) && /hue-rotate\(/.test(pep),
+    'photo-editor: коррекция — CSS-фильтр по активному слою с живым превью')
+  expect(/unsharpPixels\(img\.data/.test(pe1345) && /SHARPEN_AMOUNT/.test(pe1345),
+    'photo-editor: резкость (unsharp) по активному слою')
+
+  // ── Правка 1349: свободный зум к курсору, группа «Эффекты», сила резкости,
+  //    граница канваса, сетка позади слоёв, Ctrl+Z после глобальных операций ──
+  {
+    const pep9mod = await import('../src/lib/comfy/photo-editor-project.ts')
+    // Поведение привязки: мировая точка остаётся под курсором после зума.
+    const z1 = pep9mod.zoomAroundPoint({ x: 0, y: 0 }, 1, 2, { x: 100, y: 50 })
+    expect(z1.zoom === 2 && z1.pan.x === -100 && z1.pan.y === -50,
+      `zoomAroundPoint: зум ×2 вокруг точки (100,50) → пан (−100,−50) — ${z1.pan.x},${z1.pan.y}`)
+    expect(Math.abs((100 - z1.pan.x) / z1.zoom - 100) < 1e-9
+      && Math.abs((50 - z1.pan.y) / z1.zoom - 50) < 1e-9,
+      'zoomAroundPoint: мировая точка возвращается под курсор (якорь точен)')
+    const z2 = pep9mod.zoomAroundPoint({ x: -40, y: 10 }, 0.5, 0.25, { x: 200, y: 120 })
+    expect(Math.abs((200 - z2.pan.x) / z2.zoom - 480) < 1e-9
+      && Math.abs((120 - z2.pan.y) / z2.zoom - 220) < 1e-9,
+      'zoomAroundPoint: произвольные пан/зум — якорь точен')
+    expect(/export function zoomAroundPoint/.test(pep),
+      'photo-editor-project: чистая арифметика зума (исполняется стражей)')
+  }
+  expect(/transformOrigin: '0 0'/.test(pe1345) && /scale\(\$\{zoom\}\)/.test(pe1345)
+    && /viewportRef/.test(pe1345) && !/scrollContainerRef/.test(pe1345) && !/wheelTargetRef/.test(pe1345),
+    'photo-editor: вьюпорт — трансформ translate(pan) scale(zoom), скролл-ветка убрана')
+  expect(/const applyZoomAt = useCallback/.test(pe1345)
+    && /applyZoomAt\(zoomRef\.current \* factor/.test(pe1345)
+    && /applyZoomAt\(zoomRef\.current \/ 1\.25\)/.test(pe1345)
+    && /applyZoomAt\(zoomRef\.current \* 1\.25\)/.test(pe1345),
+    'photo-editor: один путь зума на колесо и кнопки — якорь под курсором / в центре')
+  expect(/zoomAroundPoint\(panOffsetRef\.current/.test(pe1345),
+    'photo-editor: привязка зума — точная арифметика, не докрутка скролла после рендера')
+  expect(/strokeRect\(0, 0, canvasW, canvasH\)/.test(pe1345)
+    && /Рамка канваса — ВСЕГДА видна/.test(pe1345),
+    'photo-editor: граница канваса рисуется всегда (любой инструмент, любой зум)')
+  expect(pe1345.indexOf("backgroundSize: '50px 50px'") > 0
+    && pe1345.indexOf("backgroundSize: '50px 50px'") < pe1345.indexOf('ref={mainCanvasRef}'),
+    'photo-editor: сетка — первый ребёнок холста, ПОЗАДИ всех слоёв')
+  expect(/tt\('Эффекты'\)/.test(pe1345) && /rounded-lg border border-border px-2 py-1/.test(pe1345),
+    'photo-editor: поворот/зеркало/резкость/коррекция — одна группа «Эффекты»')
+  expect(/setSharpOpen\(true\)/.test(pe1345) && /sharpAmount/.test(pe1345)
+    && /type="range"\s*min=\{0\}\s*max=\{200\}/.test(pe1345),
+    'photo-editor: резкость — диалог с ползунком силы 0–200 % и живым превью')
+  expect(/snapshotDocument/.test(pe1345) && /kind === 'document'/.test(pe1345)
+    && /restoreDocument/.test(pe1345)
+    && !/undoStackRef\.current = \[\]\s*redoStackRef\.current = \[\]\s*setCropRect/.test(pe1345),
+    'photo-editor: поворот/зеркало/кроп/ресайз снапшотят документ — Ctrl+Z откатывает их')
+  expect(/isTextEntry/.test(pe1345) && /'range', 'checkbox'/.test(pe1345),
+    'photo-editor: Ctrl+Z глотают только текстовые поля — ползунок не блокирует undo')
+  {
+    const views1349 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Эффекты' in views1349, 'i18n: «Эффекты» есть в en/views.json')
+  }
+
+  // ── Правка 1350: создание ассета — в общей очереди и под FIFO-ходом ──
+  {
+    const gqs = read('src/lib/gen-queue-store.ts')
+    expect(/\| 'refmod'/.test(gqs) && /refmod: MODE_COLOR\.assets/.test(gqs)
+      && /refmod: 'Ассет'/.test(gqs) && /'refmod',\s*\/\/ \(правка 1350\)/.test(gqs),
+      'queue-store: тип «refmod» — цвет вкладки «Ассеты», подпись, KNOWN_TYPES (переживает reload)')
+    const ct = read('src/lib/comfy-turn.ts')
+    expect(/'face-refine',\s*\n[\s\S]{0,300}?'refmod',/.test(ct) && /COMFY_GATED_TYPES/.test(ct),
+      'comfy-turn: «refmod» под FIFO-ходом — ассет ждёт генерации, а не идёт параллельно')
+    const rms = read('src/lib/refmods-store.ts')
+    expect(/enqueue\('refmod', req\.title\)/.test(rms)
+      && /await acquireComfyTurn\(qid\)/.test(rms)
+      && rms.indexOf('acquireComfyTurn') < rms.indexOf("/api/refmods/create'"),
+      'refmods-store: сборка ассета встаёт в очередь и ждёт хода ДО отправки в ComfyUI')
+    expect(/!gotTurn/.test(rms) && /setStatus\(qid, 'cancelled'\)/.test(rms),
+      'refmods-store: отмена во время ожидания хода — чистый выход, без запроса в ComfyUI')
+    expect(/setStatus\(qid, 'error', msg\)/.test(rms)
+      && /setPromptId\(qid, data\.promptId\)/.test(rms)
+      && /queueId: qid/.test(rms),
+      'refmods-store: promptId и terminal-статус пишутся в карточку очереди (ход не залипает)')
+    expect(/markRefmodCancelRequested/.test(rms)
+      && /cancelMarked/.test(rms) && /q\.setStatus\(job\.queueId/.test(rms),
+      'refmods-store: pollJobs переносит состояние джоба в очередь; отмена не «прервалось»')
+    const qi = read('src/components/queue-indicator.tsx')
+    expect(/refmod: BoxesIcon/.test(qi)
+      && /item\.type === 'refmod' && item\.promptId/.test(qi),
+      'queue-indicator: иконка и ветка отмены для «refmod»')
+    const views1350 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Ассет' in views1350 && 'Создание ассета отменено' in views1350,
+      'i18n: «Ассет» и «Создание ассета отменено» есть в en/views.json')
+  }
+
+  // ── Правка 1351: новый ассет из папки — внутри неё, а не в корне ──
+  {
+    const route = read('src/app/api/refmods/create/route.ts')
+    expect(/normalizeFolderPath\(body\.folder\)/.test(route)
+      && /folder \? `\$\{folder\}\/\$\{base\}` : base/.test(route)
+      && /id = folder \? `\$\{folder\}\/\$\{base\}_\$\{n\}`/.test(route),
+      'refmods/create: новый ассет получает id «folder/name» — номерная версия тоже в папке')
+    const rms = read('src/lib/refmods-store.ts')
+    expect(/folder\?: string/.test(rms),
+      'refmods-store: RefModCreateRequest несёт папку')
+    const dlg = read('src/components/h3/asset-create-dialog.tsx')
+    expect(/folder\?: string/.test(dlg) && /\.\.\.\(folder \? \{ folder \} : \{\}\)/.test(dlg)
+      && /t\('в папке'\)/.test(dlg),
+      'asset-create-dialog: папка уходит в запрос и видна в заголовке')
+    const av = read('src/components/h3/assets-view.tsx')
+    expect(/folder=\{folderPath\}/.test(av),
+      'assets-view: открытая папка вкладки передаётся диалогу')
+    const views1351 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('в папке' in views1351, 'i18n: «в папке» есть в en/views.json')
+  }
+
+  // ── Правка 1352: вкладка «Киноблиотека» — локальная библиотека кадров фильмов ──
+  {
+    const sb = read('src/components/h3/sidebar.tsx')
+    expect(/'assets' \| 'library' \| 'gallery'/.test(sb),
+      'sidebar: TabType расширен вкладкой «library»')
+    // (правка 1357) вкладка переименована в «Кинотеку»
+    expect(/t\('Кинотека'\)/.test(sb) && /ProjectorIcon/.test(sb),
+      'sidebar: пункт «Кинотека» с иконкой проектора')
+    expect(/library: '#/.test(read('src/lib/mode-colors.ts')),
+      'mode-colors: у «Киноблиотеки» свой цвет')
+    expect(/library: LibraryView/.test(read('src/app/page.tsx')),
+      'page: вкладка library ведёт в LibraryView')
+    const lib = read('src/lib/film-library.ts')
+    expect(/export function filmLibraryRoot/.test(lib) && /export async function listFilms/.test(lib)
+      && /export function filmFramePath/.test(lib),
+      'film-library: корень data/film-library, список фильмов, безопасный путь кадра')
+    const route = read('src/app/api/films/route.ts')
+    expect(/export async function GET/.test(route) && /export async function POST/.test(route)
+      && /force-dynamic/.test(route),
+      'api/films: список + добавление, роут всегда живой')
+    expect(/req\.formData\(\)/.test(route) && /form\.get\('title'\)/.test(route)
+      && /form\.getAll\('frames'\)/.test(route),
+      'api/films: POST — редактор (правка 1353): название + кадры multipart с компьютера')
+    expect(/serveLocalFile/.test(read('src/app/api/films/image/route.ts')),
+      'api/films/image: отдача кадра с Range')
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/fetch\('\/api\/films'/.test(view) && /RefViewerDialog/.test(view),
+      'library-view: список фильмов и просмотрщик кадров (правка 1353: галерейный RefViewerDialog)')
+    expect(/h3:films-refresh/.test(view),
+      'library-view: событие обновления списка после добавления фильма')
+    {
+      const meta = JSON.parse(read('data/film-library/Dark Shadows (2012)/meta.json'))
+      expect(meta.year === 2012 && meta.credits.length === 4 && meta.images.length === 65,
+        'кинобиблиотека: Dark Shadows (2012) — 65 кадров, 4 кредита')
+      const frames = readdirSync(join(ROOT, 'data', 'film-library', 'Dark Shadows (2012)')).filter((f) => f.endsWith('.jpg'))
+      expect(frames.length === 65, `кинобиблиотека: на диске 65 jpg (нашли ${frames.length})`)
+    }
+    const views1352 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Кинотека' in views1352 && 'Добавить фильм' in views1352
+      && 'Кадры с компьютера' in views1352 && 'Название фильма, мультика, клипа или видео' in views1352,
+      'i18n: ключи «Кинотека»/«Добавить фильм»/«Кадры с компьютера» есть в en/views.json')
+
+    // (правка 1352) Dev-сборка: Next 16 компилирует instrumentation.ts под все
+    // рантаймы, а она тянет Node-only модули — в браузерных компиляциях они
+    // должны резолвиться, иначе оверлей Build Error валил каждый маршрут.
+    const cfg = read('next.config.ts')
+    expect(/fs: false/.test(cfg) && /path: false/.test(cfg),
+      'next.config: fallback заглушает fs/path в браузерных компиляциях (dev-маршруты живы)')
+    const purge = read('src/lib/refmod-purge.ts')
+    expect(!/from 'node:/.test(purge) && /import fs from 'fs'/.test(purge),
+      'refmod-purge: импорты без «node:»-префикса — схема «node:» в браузерных компиляциях не резолвится')
+  }
+
+  // ── Правка 1353: киноблиотека по feedback юзера — ширина, редактор, галерейный просмотрщик ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(!/max-w-6xl/.test(view),
+      'library-view: сетки на всю ширину — без узкого max-w-6xl')
+    expect(!/film-grab/.test(view),
+      'library-view: в интерфейсе нет film-grab и ссылок на внешний ресурс')
+    // (правка 1353) Корень вкладки — flex-элемент строки в page.tsx
+    // (motion.div «h-full flex»): без явной ширины он сжимается до контента,
+    // и на широком экране сетка кадров встаёт полосой слева с пустой
+    // правой половиной (скриншот юзера 15.12.2026).
+    expect(/className="h-full w-full min-w-0 min-h-0 overflow-y-auto"/.test(view),
+      'library-view: корень вкладки берёт ширину области (w-full min-w-0) — иначе на широком экране сетка полосой')
+    expect(/RefViewerDialog/.test(view) && /kind: 'image'/.test(view) && !/function Lightbox/.test(view),
+      'library-view: кадр открывается галерейным просмотрщиком, самодельного лайтбокса нет')
+    const route = read('src/app/api/films/route.ts')
+    expect(!/wp-json/.test(route) && /IMAGE_EXT/.test(route),
+      'api/films: REST film-grab убран — кадры это файлы с компьютера')
+    const views = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Укажите название' in views && 'Добавьте хотя бы один кадр' in views,
+      'i18n: ключи редактора «Укажите название»/«Добавьте хотя бы один кадр» есть в en/views.json')
+    // (правка 1353) Ctrl+C в приложении: системный мост может отказать буферу —
+    // хелпер обязан попробовать буфер рендерера, а main оставить диагностику.
+    const svf = read('src/lib/save-video-frame.ts')
+    expect(/writeImageToClipboard\(/.test(svf) && /code: r\.code/.test(svf),
+      'буфер обмена: после отказа моста пробуем буфер рендерера (Ctrl+C в приложении)')
+    const mainCopy = read('electron/main.js')
+    expect(/fail\('write-failed'/.test(mainCopy) && /\[desktop\] copy-image/.test(mainCopy),
+      'буфер обмена: main пишет код отказа в консоль — иначе Ctrl+C умирает молча')
+    const ui = JSON.parse(read('src/lib/i18n/messages/en/ui.json'))
+    expect('Буфер обмена не принял картинку — попробуйте ещё раз' in ui,
+      'i18n: ключ отказа буфера есть в en/ui.json')
+  }
+
+  // ── Правка 1355: киноблиотека — регулируемый размер карточек и кадров ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/GridSizeSlider/.test(view) && /minmax\(\$\{cardSize\}px/.test(view)
+      && /minmax\(\$\{frameSize\}px/.test(view),
+      'library-view: слайдеры размера + живые minmax-сетки из состояния')
+    expect(!/minmax\(230px|minmax\(150px/.test(view),
+      'library-view: жёсткие ширины колонок убраны — размер приходит из слайдера')
+    // (правка 1358) обёртка поиска теперь «relative min-w-0 shrink»
+    expect(/!openFilm && \(\s*<>\s*<div className="relative min-w-0 shrink">/.test(view)
+      && /GridSizeSlider/.test(view.slice(view.indexOf('<div className="ml-auto'))),
+      'library-view: поиск и слайдер карточек скрыты на экране фильма — внутри один ползунок (кадры)')
+    expect(!/\{value\} px/.test(view),
+      'library-view: число px не показывается — только ползунок (диапазон в подсказке)')
+    const size = read('src/lib/film-library-size.ts')
+    expect(/minimax\.films\.card-size-v2/.test(size) && /minimax\.films\.frame-size-v2/.test(size)
+      && /CARD_SIZE_DEFAULT = 400/.test(size) && /FRAME_SIZE_DEFAULT = 400/.test(size)
+      && /CARD_SIZE_MAX = 1200/.test(size) && /FRAME_SIZE_MAX = 1200/.test(size),
+      'film-library-size: дефолты 400/400, максимум ×3 (1200), ключи v2')
+    const views1355 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Размер карточек' in views1355 && 'Размер кадров' in views1355,
+      'i18n: ключи «Размер карточек»/«Размер кадров» есть в en/views.json')
+  }
+
+  // ── Правка 1356: киноблиотека — поиск по фильмам и тэгам, тэги фильма ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/SearchIcon/.test(view) && /Поиск по фильмам и тэгам/.test(view)
+      && /visibleFilms/.test(view),
+      'library-view: поиск в шапке вкладки — название + тэги, фильтр списка')
+    expect(/FilmTags/.test(view) && /onTagsChange/.test(view),
+      'library-view: тэги фильма редактируются на экране фильма (чипы + поле)')
+    expect(/method: 'PATCH'/.test(view),
+      'library-view: запись тэгов идёт через PATCH /api/films')
+    const lib = read('src/lib/film-library.ts')
+    expect(/export function normalizeTags/.test(lib) && /meta\.tags = normalizeTags/.test(lib),
+      'film-library: нормализация тэгов и поле tags в метаданных')
+    const route = read('src/app/api/films/route.ts')
+    expect(/export async function PATCH/.test(route) && /normalizeTags/.test(route),
+      'api/films: PATCH — запись тэгов в meta.json')
+    const views1356 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Поиск по фильмам и тэгам' in views1356 && 'Тэги' in views1356
+      && 'Добавить тэг' in views1356 && 'Убрать тэг' in views1356
+      && 'Ничего не найдено' in views1356,
+      'i18n: ключи поиска и тэгов есть в en/views.json')
+  }
+
+  // ── Правка 1357: кинотека — редактор фильма, удаление, переименование ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/t\('Кинотека'\)/.test(view),
+      'library-view: вкладка называется «Кинотека»')
+    expect(/Редактировать/.test(view) && /onSaveMeta/.test(view)
+      && /onFramesChange/.test(view) && /onAddFrames/.test(view) && /onDeleteFilm/.test(view),
+      'library-view: редактор фильма — поля, кадры (сдвиг/убрать/добор), удаление')
+    expect(/api\/films\/frames/.test(view),
+      'library-view: добор кадров идёт через /api/films/frames')
+    const route = read('src/app/api/films/route.ts')
+    expect(/export async function DELETE/.test(route) && /export async function PATCH/.test(route)
+      && /description/.test(route) && /images/.test(route),
+      'api/films: PATCH (поля+кадры) и DELETE (удаление фильма)')
+    const framesRoute = read('src/app/api/films/frames/route.ts')
+    expect(/export async function POST/.test(framesRoute) && /safeFileName/.test(framesRoute)
+      && /force-dynamic/.test(framesRoute),
+      'api/films/frames: добор кадров существующего фильма')
+    const lib = read('src/lib/film-library.ts')
+    expect(/description: string/.test(lib) && /export function safeFileName/.test(lib),
+      'film-library: поле description и общий safeFileName')
+    const views1357 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Кинотека' in views1357 && 'Удалить' in views1357
+      && 'Добавить кадры' in views1357
+      && 'Название' in views1357 && 'Год' in views1357,
+      'i18n: ключи «Кинотека» и редактора есть в en/views.json')
+    const sidebar = read('src/components/h3/sidebar.tsx')
+    expect(/t\('Кинотека'\)/.test(sidebar),
+      'sidebar: подпись вкладки — «Кинотека»')
+  }
+
+  // ── Правка 1358: тулбар фильма в одну строку, кнопка «Редактировать» ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    // Строка тулбара экрана фильма без flex-wrap — иначе слайдер уходит
+    // на вторую строку (жалоба юзера по скриншоту).
+    expect(/flex items-center gap-2">\s*<Button variant="ghost" size="sm" onClick=\{onBack\}/.test(view),
+      'library-view: тулбар экрана фильма — одна строка (без flex-wrap)')
+    expect(/sliderClassName/.test(view) && /t\('Редактировать'\)/.test(view),
+      'library-view: кнопка «Редактировать» (нейтральная подпись) + компактный слайдер')
+    // Шапка вкладки (правый блок) — тоже без переноса: поиск и слайдер
+    // сжимаются, а не падают на вторую строку (скриншот юзера).
+    expect(/ml-auto flex items-center gap-2/.test(view)
+      && /w-40 min-w-0 rounded-lg/.test(view) && /sliderClassName="w-24 sm:w-36"/.test(view),
+      'library-view: шапка — одна строка, поиск и слайдер карточек сжимаемые')
+    // (правка 1358) В шапке только список: «Обновить» и «Добавить фильм»
+    // скрыты на экране фильма; внутри фильма обновить стоит РЯДОМ со
+    // слайдером размера (в тулбаре, проп onRefresh).
+    expect(/!openFilm && \(\s*<>\s*<Button variant="ghost" size="sm" onClick=\{\(\) => void load\(\)\}/.test(view)
+      && /onClick=\{onRefresh\}/.test(view) && /onRefresh: \(\) => void/.test(view),
+      'library-view: обновить+добавить скрыты внутри фильма; обновить рядом со слайдером (onRefresh)')
+    const views1358 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Редактировать' in views1358 && !('Редактировать фильм' in views1358),
+      'i18n: ключ «Редактировать» есть, «Редактировать фильм» убран')
+    // (правка 1358, обобщение по слову юзера) Удаление названо нейтрально:
+    // в кинотеке могут быть клипы и видео, не только фильмы.
+    expect('Удалить' in views1358 && !('Удалить фильм' in views1358)
+      && 'Удалить «{{p1}}» целиком? Кадры и данные исчезнут из кинотеки.' in views1358
+      && !('Фильм удалён' in views1358) && !('Фильм сохранён' in views1358)
+      && 'Сохранено' in views1358,
+      'i18n: удаление/сохранение — нейтральные подписи, старых ключей «…фильм» нет')
+    expect(!/Удалить фильм/.test(view) && /t\('Удалить'\)/.test(view),
+      'library-view: кнопка и диалог удаления — «Удалить», слова «фильм» в подписях нет')
+  }
+
+  // ── Правка 1359: кинотека — без кредитов, описание редактируется на месте ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(!/creditLabel/.test(view) && !/ROLE_LABEL/.test(view),
+      'library-view: кредиты (режиссёры и роли) с экрана фильма убраны')
+    expect(!/t\('Режиссёр'\)/.test(view) && !/film\.credits\.find/.test(view),
+      'library-view: режиссёр убран и с карточек в сетке (правка 1359)')
+    expect(/onClick=\{startEdit\}[\s\S]{0,1200}Описание не заполнено/.test(view),
+      'library-view: описание кликабельно — клик включает режим редактирования')
+    const views1359 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Описание не заполнено — нажмите, чтобы написать' in views1359
+      && 'Нажмите, чтобы отредактировать описание' in views1359,
+      'i18n: ключи редактируемого описания есть в en/views.json')
+  }
+
+  // ── Правка 1360: карточки-кадры без обводки, как в галерее ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/aspect-video overflow-hidden rounded-lg bg-\[var\(--surface-2\)\]/.test(view)
+      && !/aspect-video overflow-hidden rounded-md border border-border/.test(view),
+      'library-view: плитки кадров — rounded-lg без обводки (стиль галереи)')
+  }
+
+  // ── Правка 1361: промпт-описание каждого кадра (4 отдельных поля) ──
+  {
+    const lib = read('src/lib/film-library.ts')
+    expect(/export interface FrameInfo/.test(lib)
+      && /normalizeFrameInfoMap/.test(lib)
+      && /frameInfo\?: Record<string, FrameInfo>/.test(lib),
+      'film-library: FrameInfo (4 поля) и нормализация карты описаний')
+    const route = read('src/app/api/films/route.ts')
+    expect(/body\.frameInfo/.test(route) && /normalizeFrameInfoMap/.test(route),
+      'api/films: PATCH принимает frameInfo (точечная запись по кадрам)')
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/saveFrameInfo/.test(view) && /FrameInfoFields/.test(view)
+      && /setInfoTarget/.test(view),
+      'library-view: описание кадра — клик по кадру, поля, диалог')
+    expect(!/FileTextIcon/.test(view) && !/infoBadge/.test(view) && !/hasFrameInfo/.test(view),
+      'library-view: бейдж «есть описание» убран с плиток (правка 1364)')
+    expect(/FrameInfoPanel/.test(view) && /infoPanel=/.test(view)
+      && /t\('Не заполнено'\)/.test(view),
+      'library-view: панель описания кадра в просмотре (кадр слева, категории справа)')
+    const viewer = read('src/components/h3/ref-viewer-dialog.tsx')
+    expect(/infoPanel\?: ReactNode/.test(viewer)
+      && /shrink-0 px-6 py-5/.test(viewer) && /style=\{\{ width: 360 \}\}/.test(viewer)
+      && !/border-l border-white\/10 bg-/.test(viewer)
+      && !/infoSummary/.test(viewer) && !/onInfoEdit/.test(viewer),
+      'ref-viewer: колонка описания справа (infoPanel), ширина инлайн-стилем')
+    // (правка 1368) Два режима размера: кинотека растягивает (fillArea,
+    // инлайн-ветка как в 1361), остальное — pixelFitSize() с 1:1-пределом.
+    expect(/fillArea\?: boolean/.test(viewer)
+      && /pixelFitSize\(mediaPx\.w, mediaPx\.h/.test(viewer)
+      && /from '@\/lib\/pixel-fit'/.test(viewer)
+      && /area\.clientWidth \/ mediaPx\.w/.test(viewer)
+      && /\[mediaPx, fillArea\]/.test(viewer),
+      'ref-viewer: fillArea растягивает (1361), иначе pixelFitSize 1:1 (1367)')
+    const panel = read('src/components/h3/library-view.tsx')
+    expect(/flex-1 min-h-0 overflow-y-auto/.test(panel) && /min-h-full flex flex-col justify-center/.test(panel)
+      && /CopyIcon/.test(panel) && /group-hover:opacity-100/.test(panel) && /t\('Скопировать'\)/.test(panel),
+      'library-view: текст по центру по высоте, иконка «Скопировать» у категорий')
+    expect(/^\s*fillArea$/m.test(panel),
+      'library-view: кинотека включает fillArea (растягивание кадра)')
+    const views1361c = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Скопировать' in views1361c && 'Скопировано' in views1361c && 'Не заполнено' in views1361c,
+      'i18n: ключи копирования описания кадра')
+    expect(/t\('Стиль'\)/.test(view) && /t\('Колор-грейд'\)/.test(view)
+      && /t\('Освещение'\)/.test(view) && /t\('Композиция'\)/.test(view),
+      'library-view: все четыре аспекта кадра — отдельными полями')
+    const views1361 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Освещение' in views1361 && 'Композиция' in views1361
+      && 'Описание кадра' in views1361 && 'Описание кадра заполнено' in views1361,
+      'i18n: ключи описания кадра есть в en/views.json')
+  }
+
+  // ── Правка 1362: «Содержание кадра» + описания на английском ──
+  {
+    const lib = read('src/lib/film-library.ts')
+    expect(/content: string/.test(lib) && /content: s\(r\.content\)/.test(lib)
+      && /info\.content \|\|/.test(lib),
+      'film-library: поле content (содержание кадра) в FrameInfo и нормализации')
+    const route = read('src/app/api/films/route.ts')
+    expect(/info\.content \|\|/.test(route),
+      'api/films: PATCH учитывает content при записи/стирании описания')
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/t\('Содержание кадра'\)/.test(view) && /setContent/.test(view)
+      && /onSave\(\{ content,/.test(view) && /value: info\?\.content/.test(view),
+      'library-view: пятое поле «Содержание кадра» — редактор и панель')
+    expect(/по-английски/.test(view),
+      'library-view: подсказки полей — описания на английском (идут в промпт)')
+    const views1362 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Содержание кадра' in views1362
+      && 'Содержание кадра: что происходит — герои, действие, обстановка; по-английски, пойдёт в промпт' in views1362
+      && 'Содержание кадра и три аспекта — каждое поле отдельно; описания на английском, всё вместе складывается в промпт кадра.' in views1362,
+      'i18n: ключи «Содержание кадра» и английского текста')
+  }
+
+  // ── Правка 1365: описания всех кадров и краткие описания фильмов ──
+  // (данные кинотеки data/film-library; новое папка проходит свободно,
+  //  но начатое описание должно быть полным — иначе бейджи/панель врут)
+  {
+    const libDir = 'data/film-library'
+    if (existsSync(libDir)) {
+      for (const folder of readdirSync(libDir)) {
+        const metaRel = `${libDir}/${folder}/meta.json`
+        if (!existsSync(metaRel)) continue
+        const meta = JSON.parse(read(metaRel))
+        const names = Array.isArray(meta.images) ? meta.images : []
+        const fi = (meta.frameInfo && typeof meta.frameInfo === 'object') ? meta.frameInfo : {}
+        const started = Object.keys(fi).length > 0
+        const covered = names.every((n) => {
+          const f = fi[n]
+          return !!(f && f.content && f.style && f.colorGrading && f.lighting && f.composition)
+        })
+        expect(!started || covered,
+          `film-library/${folder}: начатые описания покрывают все кадры (5 полей)`)
+        expect((meta.description ?? '').trim().length > 0,
+          `film-library/${folder}: у фильма есть краткое описание`)
+      }
+    }
+  }
+
+  // ── Правка 1366: «Скопировать всё» у заголовка панели описания ──
+  {
+    const view = read('src/components/h3/library-view.tsx')
+    expect(/t\('Скопировать всё'\)/.test(view) && /join\('\\n\\n'\)/.test(view)
+      && /disabled={!allText}/.test(view),
+      'library-view: кнопка «Скопировать всё» — все категории одним текстом')
+    const views1366 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    expect('Скопировать всё' in views1366,
+      'i18n: ключ «Скопировать всё»')
+  }
+
+  // ── Правка 1347: движок 2.5 — CPU-бэкенд b12368 расщеплён по ISA ──
+  {
+    const mc = read('src/lib/models-config.ts')
+    const m25 = mc.slice(mc.indexOf("id: 'bonsai25_engine_bin'"), mc.indexOf("id: 'bonsai25_engine_cudart'"))
+    expect(/'ggml-cpu-haswell\.dll'/.test(m25) && /'ggml-cpu-x64\.dll'/.test(m25)
+      && !/'ggml-cpu\.dll'/.test(m25),
+      'models-config: движок 2.5 — per-ISA ggml-cpu-* вместо несуществующего ggml-cpu.dll')
+    const m2 = mc.slice(mc.indexOf("id: 'bonsai_engine_bin'"), mc.indexOf("id: 'bonsai_engine_cudart'"))
+    expect(/'ggml-cpu\.dll'/.test(m2),
+      'models-config: движок Bonsai 2 (b10709) — монолитный ggml-cpu.dll остаётся (он есть в том архиве)')
+    expect(/timeout: 1_800_000/.test(read('src/lib/model-downloader.ts')),
+      'model-downloader: таймаут распаковки зипа — 30 минут (антивирус/медленный диск)')
+  }
+  const route1344 = read('src/app/api/llm/chat/route.ts')
+  expect(/reasoning_effort: 'medium'/.test(route1344),
+    'chat route: 2.5 получает reasoning_effort=medium (верхнеуровневое поле OpenAI-тела)')
+  const views1344 = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+  expect(Object.keys(views1344).some((k) => k.includes('Bonsai 2.5 27B — умная агентная')),
+    'views.json: футер селектора с упоминанием Bonsai 2.5')
+}
 // (правка 1080) смена поколения ядра из интерфейса: renderer → preload → main,
 // а саму работу делает установщик (он умеет переносить данные и откатываться)
 expect(/ipcMain\.handle\('h3:core-switch'/.test(main), "electron/main.js: есть обработчик 'h3:core-switch'")
@@ -621,9 +1277,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'presets: в сторе дефолт «не применять», поля в персисте и migrate распознаются')
     expect(/params\.promptPresets/.test(hook),
       'presets: хук передаёт promptPresets в тело запроса')
-    expect(/resolvePresetFragments\(body\.promptPresets, body\.promptPresetsCustom\)/.test(route)
-      && route.indexOf('resolvePresetFragments(body.promptPresets, body.promptPresetsCustom)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
-      'presets: сервер доклеивает фрагменты (встроенные и свои) до суффикса «стоп-кадра»')
+    expect(/resolvePresetFragments\(body\.promptPresets, body\.promptPresetsCustom, body\.promptPresetsOverrides\)/.test(route)
+      && route.indexOf('resolvePresetFragments(body.promptPresets, body.promptPresetsCustom, body.promptPresetsOverrides)') < route.indexOf('${PHOTO_PROMPT_SUFFIX}'),
+      'presets: сервер доклеивает фрагменты (встроенные, свои и правки) до суффикса «стоп-кадра»')
     expect(/some\(\(v\) => v !== PRESET_NONE\)/.test(photoView),
       'presets: promptPresets уходит ТОЛЬКО когда что-то выбрано (пустой выбор = прежнее тело)')
     const [pp] = await loadTs('src/lib/comfy/prompt-presets.ts')
@@ -758,8 +1414,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'editor: проект живёт в localStorage (h3-photo-editor-v1) — переживает подвкладки и перезапуск')
     expect(/historyDepthFor\(canvasW \* canvasH \* 4\)/.test(editorSrc),
       'editor: глубина undo/redo — по бюджету памяти, а не 30 снапшотов на весь холст')
-    expect(/rect\.width \/ canvasSizeRef\.current\.w/.test(editorSrc),
-      'editor: докрутка зума к курсору берёт масштаб из измеренного rect (правка 1200)')
+    expect(/\(e\.clientX - rect\.left\) \/ rect\.width\) \* canvasW/.test(editorSrc),
+      'editor: экранные координаты — через измеренное отношение rect, масштаб не ломается ни на зуме, ни на масштабе UI (правка 1200, трансформ-вьюпорт 1349)')
     const needEditor = ['Редактор', 'Графический редактор', 'В галерею', 'Сохранение…',
       'Кисть', 'Ластик', 'Пипетка', 'Нормальный', 'Яркость', 'Слои', 'Режим наложения',
       'Новый холст', 'Активный слой скрыт — сделайте его видимым', 'Фон']
@@ -774,8 +1430,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/setPointerCapture\(e\.pointerId\)\s*\n\s*\} catch/.test(editorSrc),
       'editor: pointer capture не фатальна — штрих живёт и без захвата')
     expect(/panOffsetRef/.test(editorSrc)
-      && /useScroll:\s*container\.scrollWidth > container\.clientWidth/.test(editorSrc),
-      'editor: пан средней кнопкой работает и при скролле, и когда холст влезает в окно')
+      && /limX = canvasSizeRef\.current\.w \* zoomRef\.current/.test(editorSrc),
+      'editor: пан средней кнопкой — трансформ холста на любом зуме (правка 1345)')
     expect(/onAuxClick/.test(editorSrc)
       && /api\/comfy\/files\?type=image/.test(editorSrc)
       && /addImageAsLayer/.test(editorSrc),
@@ -898,17 +1554,17 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(guard > 0 && afterGuard === 0,
       `photo-view: ни одного хука после раннего return гидратации (после guard их ${afterGuard})`)
   }
-  // (правка 1191) Просмотрщик картинок/референсов обязан показывать медиа в
-  // РЕАЛЬНОМ размере (пиксел в пиксел), как видеоплеер (правка 702). раньше там
-  // стояло `max-w-full max-h-full object-contain`: картинка вписывалась в окно,
-  // а масштаб UI (80% по умолчанию, правка 579) резал её ещё на 20% — 1080p
-  // открывался физическими 1536 px вместо 1920.
+  // (правка 1191) Просмотрщик обязан показывать медиа в ПОЛНОМ размере
+  // из настоящих пикселей файла. (правка 1361.3) В кинотеке просмотрщик
+  // вписывает кадр ВВЕСЬ в область и увеличивает маленькие кадры — общий
+  // pixelFitSize() с дpr-пределом остался у видеоплеера (video-lightbox),
+  // а ref-viewer считает масштаб инлайн (стража 1361 ниже).
   {
     const dialog = read('src/components/h3/ref-viewer-dialog.tsx')
     const lightbox = read('src/components/h3/video-lightbox.tsx')
-    expect(/from '@\/lib\/pixel-fit'/.test(dialog) && /from '@\/lib\/pixel-fit'/.test(lightbox),
-      'просмотрщики: реальный масштаб считается общим pixelFitSize()')
-    expect(/pixelFitSize\(mediaPx\.w/.test(dialog)
+    expect(/from '@\/lib\/pixel-fit'/.test(lightbox),
+      'видеоплеер: реальный масштаб считается общим pixelFitSize()')
+    expect(/mediaPx\.w/.test(dialog)
       && /el\.naturalWidth > 0 && el\.naturalHeight > 0/.test(dialog)
       && /el\.videoWidth > 0 && el\.videoHeight > 0/.test(dialog),
       'ref-viewer: размер берётся из настоящих пикселей файла, а не из вписывания')
@@ -1956,21 +2612,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const recipes = read('src/components/h3/learn/learn-recipes.tsx')
     const guide = read('src/components/h3/learn/prompt-guide.tsx')
     const sidebar = read('src/components/h3/sidebar.tsx')
-    // (правка 1242) сайдбар больше не перечисляет всё подряд: 7 разделов,
-    // а восемь видеорежимов — подвкладки раздела «Видео»
+    // (правка 1242) сайдбар больше не перечисляет всё подряд: 8 разделов
+    // (правка 1352: + «Киноблиотека»), а восемь видеорежимов — подвкладки «Видео»
     const tabs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as TabType/g)].map((m) => m[1])
     const subs = [...sidebar.matchAll(/\{ id: '([a-z-]+)' as VideoSubType/g)].map((m) => m[1])
-    expect(tabs.length === 7 && subs.length === 8,
-      `learn: сайдбар отдаёт 7 разделов и 8 подвкладок «Видео» (сейчас ${tabs.length}/${subs.length}) — по этому числу пишутся тексты обучения`)
-    expect(tabs.join(',') === 'video,photo,assets,gallery,montage,board,learn',
-      `sidebar: порядок разделов — Видео · Изображения · Ассеты · Галерея · Монтаж · Доска · Обучение (сейчас ${tabs.join(',')})`)
+    expect(tabs.length === 8 && subs.length === 8,
+      `learn: сайдбар отдаёт 8 разделов и 8 подвкладок «Видео» (сейчас ${tabs.length}/${subs.length}) — по этому числу пишутся тексты обучения`)
+    expect(tabs.join(',') === 'video,photo,assets,library,gallery,montage,board,learn',
+      `sidebar: порядок разделов — Видео · Изображения · Ассеты · Киноблиотека · Галерея · Монтаж · Доска · Обучение (сейчас ${tabs.join(',')})`)
     expect(subs.join(',') === 'generate,extend,refine,upscale,controlnet,tile-upscale,fps,face-refine',
       `sidebar: порядок подвкладок «Видео» (сейчас ${subs.join(',')})`)
     expect(/^    id: 'photo',$/m.test(steps) && /^    id: 'assets',$/m.test(steps),
       'learn: в туре есть отдельные шаги для «Изображений» и «Ассетов»')
-    expect(/Семь разделов/.test(steps) && /Семь разделов/.test(quick)
-      && !/Четырнадцать вкладок|Тринадцать вкладок|Одиннадцать вкладок|Двенадцать вкладок/.test(steps + quick),
-      'learn: тексты описывают семь разделов сайдбара, а не прежние четырнадцать вкладок')
+    expect(/Восемь разделов/.test(steps) && /Восемь разделов/.test(quick)
+      && !/Четырнадцать вкладок|Тринадцать вкладок|Одиннадцать вкладок|Двенадцать вкладок|Семь разделов/.test(steps + quick),
+      'learn: тексты описывают восемь разделов сайдбара (правка 1352), а не прежние числа вкладок')
     expect(/Подвкладки вверху окна|подвкладками вверху окна/.test(steps + quick),
       'learn: тексты говорят, где именно лежат подвкладки «Видео»')
     expect(/«Генерация», «Изображения», «Продление» и «ControlNet»/.test(guide)
@@ -2013,8 +2669,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(broken.length === 0,
       `learn: у шагов подсказки без подсвеченной зоны (или наоборот): ${broken.join(' ')} — нумерация тура разъедется (правка 1310)`)
 
-    expect(/item\('Доска'/.test(mocks) && !/item\('Продление'/.test(mocks),
-      'learn: мок сайдбара рисует семь разделов с «Доской», а не прежний плоский список (правка 1310)')
+    // (правка 1357) подпись вкладки — «Кинотека»
+    expect(/item\('Кинотека'/.test(mocks) && /item\('Доска'/.test(mocks) && !/item\('Продление'/.test(mocks),
+      'learn: мок сайдбара рисует восемь разделов — с «Кинотекой» (правка 1357) и «Доской», а не прежний плоский список (правка 1310)')
     expect(/tt\("2 ГБ"\)/.test(mocks) && !/tt\("3 ГБ"\)/.test(mocks),
       'learn: в моке «Оптимизации» резерв VRAM 2 ГБ — дефолт правки 1131, а не прежние 3')
     expect(/Язык интерфейса/.test(mocks) && /язык интерфейса/i.test(steps),
@@ -2515,17 +3172,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       `user text: в en-каталогах остались ключи/значения с «правка NNNN» — перевод обязан быть чистым (правка 1311): ${dirty.join(' ')}`)
   }
 
-  /* (правка 1242) Группировка UI: сайдбар — 7 разделов, видеорежимы — подвкладки
-   * раздела «Видео» в верхней панели, сводка генерации — в нижнем баре. Правки
-   * текстом, потому что это каркас окна: если он разъедется, вкладки просто
-   * перестанут открываться, и никаких ошибок в консоли не будет. */
+  /* (правка 1242) Группировка UI: сайдбар — 8 разделов (правка 1352: +
+   * «Киноблиотека»), видеорежимы — подвкладки раздела «Видео» в верхней панели,
+   * сводка генерации — в нижнем баре. Правки текстом, потому что это каркас
+   * окна: если он разъедется, вкладки просто перестанут открываться, и никаких
+   * ошибок в консоли не будет. */
   {
     const sidebar = read('src/components/h3/sidebar.tsx')
     const topbar = read('src/components/h3/app-top-bar.tsx')
     const page = read('src/app/page.tsx')
 
-    expect(/export type TabType = 'video' \| 'photo' \| 'assets' \| 'gallery' \| 'montage' \| 'board' \| 'learn'/.test(sidebar),
-      'sidebar: TabType — семь разделов, видеорежимов в сайдбаре больше нет')
+    expect(/export type TabType = 'video' \| 'photo' \| 'assets' \| 'library' \| 'gallery' \| 'montage' \| 'board' \| 'learn'/.test(sidebar),
+      'sidebar: TabType — восемь разделов (правка 1352: «Киноблиотека»), видеорежимов в сайдбаре больше нет')
     expect(/export type VideoSubType = 'generate' \| 'extend' \| 'refine' \| 'upscale' \| 'controlnet' \| 'tile-upscale' \| 'fps' \| 'face-refine'/.test(sidebar),
       'sidebar: VideoSubType держит восемь видеорежимов')
     expect(/export function VideoSubTabs/.test(sidebar) && /export const videoSubItems/.test(sidebar),
@@ -3652,6 +4310,32 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /railSort: s\.railSort/.test(read('src/lib/board-store.ts'))
       && /railFolder: s\.railFolder/.test(read('src/lib/board-store.ts')),
       'board-store: порядок и выбранная папка рейки — настройки человека, персистятся')
+
+    /* ── правка 1348: лимит — на КАЖДУЮ группу папок, а не на весь список ──
+       Старый код рейки резал `sorted.slice(0, 60)` ЦЕЛИКОМ. В порядке «по
+       папкам» общей папке достаются первые слоты: при 60+ работах в корне
+       (реально: 78 картинок) группы папок отсекались полностью — человек
+       выбирал «Все папки» и не видел работы своих папок. */
+    {
+      const rg = await import('../src/lib/board-rail-groups.ts')
+      const many = []
+      for (let i = 0; i < 70; i++) many.push({ filename: `root${String(i).padStart(3, '0')}.png`, subfolder: '', mtime: 1000 + i })
+      many.push({ filename: 'proj.png', subfolder: 'проект', mtime: 5 })
+      many.push({ filename: 'vid.mp4', subfolder: 'проект/сцены', mtime: 6 })
+      const sorted = rg.railSortByFolder(many)
+      const capped = rg.railCapGroups(sorted, 60)
+      expect(capped.length === 3 && capped[0].folder === '' && capped[0].items.length === 60
+        && capped[1].folder === 'проект' && capped[1].items.length === 1
+        && capped[2].folder === 'проект/сцены' && capped[2].items.length === 1,
+        'board-rail-groups: группа папки выживает под лимитом — общая не съедает все 60 слотов')
+      expect(capped.flatMap((g) => g.items).length === 62,
+        'board-rail-groups: лимит на группу — итог это сумма срезов групп')
+    }
+    expect(/railCapGroups\(sorted, RAIL_LIMIT\)/.test(railSrc)
+      && /cappedGroups\.flatMap\(\(g\) => g\.items\)/.test(railSrc)
+      && /railSort === 'folder' \? cappedGroups/.test(railSrc),
+      'board-rail: порядок «по папкам» режет лимит на группу; «по дате» — глобально (свежее сверху)')
+
     /* ── правка 1260: рейку «Источники» можно растянуть ровно вдвое ── */
     expect(/export const RAIL_WIDTH_DEFAULT = 292/.test(read('src/lib/board-store.ts'))
       && /RAIL_WIDTH_MAX = RAIL_WIDTH_DEFAULT \* 2/.test(read('src/lib/board-store.ts'))
