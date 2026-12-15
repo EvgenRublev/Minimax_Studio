@@ -302,6 +302,19 @@ const apiRoute = existsSync(apiRoutePath) ? readFileSync(apiRoutePath, 'utf8') :
 ok(/262_?144/.test(apiRoute), 'api/setup-status: нет проверки размера setup_status.json')
 ok(apiRoute.includes('elapsed_min'), 'api/setup-status: интерфейс статуса не знает про elapsed_min')
 ok(gui.includes('elapsed_min = 0'), 'install_gui.ps1: Write-StatusError не пишет elapsed_min')
+// (правка 1373) setup.exe везёт готовую production-сборку .next: чистая
+// установка не должна собирать Next.js на машине юзера (на слабых машинах
+// сборка падала — фидбек юзеров 7.4.8), а install_gui не должен скывать
+// ComfyUI на чистой установке только потому, что .next привезена со штампом.
+const setupScriptPath = join(ROOT, 'scripts', 'build-setup.mjs')
+const setupScript = existsSync(setupScriptPath) ? readFileSync(setupScriptPath, 'utf8') : ''
+ok(setupScript.length > 0, 'build-setup.mjs не найден')
+ok(setupScript.includes("join(SRC, '.next')"), 'build-setup.mjs: .next не копируется в payload (правка 1373)')
+ok(setupScript.includes('H3_APP_VERSION'), 'build-setup.mjs: .next не штампуется версия (установщик не примет её как свежую)')
+ok(setupScript.includes('BUILD_ID'), 'build-setup.mjs: нет проверки BUILD_ID готовой сборки')
+ok(inst.includes('last-step.log'), 'install.ps1: Run-AppStep не пишет вывод шага — причина провала теряется (правка 1373)')
+ok(inst.includes('-Tail 40'), 'install.ps1: хвост вывода шага не дописывается в install.log')
+ok(gui.includes('comfyThere'), 'install_gui.ps1: SkipComfy не проверяет наличие ComfyUI — чистая установка с привезённой .next проскочит ComfyUI/Python (правка 1373)')
 // (правка 941) точка входа для юзера: двойной клик = самодиагностика
 const diagPath = join(ROOT, 'diagnostics.bat')
 if (existsSync(diagPath)) {

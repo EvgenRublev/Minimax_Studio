@@ -14,7 +14,7 @@
  *   node scripts/build-setup.mjs
  *   node scripts/build-setup.mjs --verify-only  — не собирать, только проверить
  */
-import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { checkDlssRuntime, REQUIRED_DLSS_RUNTIME } from './dlss-runtime.mjs'
@@ -81,6 +81,25 @@ if (!VERIFY_ONLY) {
   console.log('[setup] копирую upscale/bin (DLSS runtime)...')
   cpSync(join(ROOT, 'upscale', 'bin'), join(SRC, 'upscale', 'bin'), { recursive: true })
   if (existsSync(join(ROOT, '.env'))) cpSync(join(ROOT, '.env'), join(SRC, '.env'))
+
+  /* (правка 1373) Готовая production-сборка .next едет в установщике. Раньше
+     чистая установка собирала Next.js на машине юзера (npm run build): на
+     машинах, где сборке не хватало памяти (хип 8 ГБ), установка падала на
+     этом шаге — фидбек юзеров 7.4.8. Апдейт-зип всегда вёз готовую .next со
+     штампом версии, поэтому «7.4.0 + обновление» ставился. Тот же контракт
+     здесь: штамп = версия package.json, целость сборки проверяется до
+     упаковки (BUILD_ID/server/static — те же проверки, что в release.mjs). */
+  console.log('[setup] копирую .next (production-сборка)...')
+  const nextSrc = join(ROOT, '.next')
+  for (const rel of ['BUILD_ID', 'server', 'static']) {
+    if (!existsSync(join(nextSrc, rel))) {
+      fail(`нет production-сборки .next\\${rel} - выполните npm run build и prune-build.mjs перед сборкой setup.exe`)
+    }
+  }
+  cpSync(nextSrc, join(SRC, '.next'), { recursive: true })
+  writeFileSync(join(SRC, '.next', 'H3_APP_VERSION'), version, 'utf-8')
+  console.log(`[setup] штамп .next\\H3_APP_VERSION = ${version}`)
+
   cpSync(nsiSrc, join(BUILD, 'installer.nsi'))
 
   /* (правка 1324) В payload не кладём внутренние файлы разработки (AGENTS.md):

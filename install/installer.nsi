@@ -11,8 +11,10 @@
 ;      • install\cache\ — офлайн-архивы зависимостей (node, electron, ComfyUI,
 ;        python-embed, uv, get-pip.py). В git их нет (>100 МБ на файл);
 ;      • upscale\bin\ — runtime DLSS (~1.1 ГБ, тоже вне git).
-;    Лишние локальные папки (node_modules, ComfyUI, models, data,
-;    .next-кэш сборки) в payload НЕ кладём — их ставит install.bat/install_gui.
+;    Лишние локальные папки (node_modules, ComfyUI, models, data) в payload
+;    НЕ кладём — их ставит install.bat/install_gui. Готовая production-сборка
+;    .next\ (после prune-build.mjs, ~15 МБ) кладётся со штампом версии:
+;    install.ps1 принимает её и НЕ собирает Next.js на машине юзера (правка 1373).
 ;
 ; 2) NSIS 3.x: winget install --id NSIS.NSIS -e    (нужен только makensis.exe).
 ;    Из папки сборки:  makensis installer.nsi
@@ -36,9 +38,9 @@
 ; выкладывается отдельно от репозитория.
 ;
 ; MiniMax H3 Studio - installer (NSIS 3, Unicode)
-; Payload: GitHub source + upscale\bin (DLSS runtime). Dependencies
-; (node_modules, ComfyUI, python, models) are installed afterwards by
-; install.bat, offered on the finish page.
+; Payload: GitHub source + upscale\bin (DLSS runtime) + prebuilt .next.
+; Dependencies (node_modules, ComfyUI, python, models) are installed
+; afterwards by install.bat, offered on the finish page.
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"

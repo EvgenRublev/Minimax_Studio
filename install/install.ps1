@@ -594,11 +594,21 @@ function Get-RemoteMeta {
 # (правка 763) npm ci / npm run build ничего не пишут в окно установщика и
 # молчат минутами - выглядит как зависание. Запускаем таким процессом и
 # каждые 45 с пишем в лог, что работа идёт.
+# (правка 1373) Вывод шага перенаправляем в .install-cache\last-step.log:
+# раньше stdout/stderr дочернего процесса никуда не попадали, и провал
+# «npm run build» оставлял в install.log только exit-код без причины
+# (фидбек юзеров 7.4.8: «сборка упала» — а что именно упало, неизвестно).
+# При ненулевом коде хвост вывода дописывается в install.log: причина видна
+# и в окне установки, и в логе.
 function Run-AppStep {
     param([string]$CmdLine, [string]$Title)
+    $stepLog = Join-Path $Cache 'last-step.log'
+    if (-not (Test-Path $Cache)) { New-Item -ItemType Directory -Force -Path $Cache | Out-Null }
     $psi = [Diagnostics.ProcessStartInfo]::new()
     $psi.FileName = 'cmd.exe'
-    $psi.Arguments = '/c ' + $CmdLine
+    # Перенаправление внутри cmd; путь в кавычках - в папке установки может
+    # быть пробел. '>' пересоздаёт файл, вывод прошлых шагов не смешивается.
+    $psi.Arguments = '/c ' + $CmdLine + ' > "' + $stepLog + '" 2>&1'
     $psi.WorkingDirectory = (Get-Location).Path
     $psi.UseShellExecute = $false
     $psi.CreateNoWindow = $true
@@ -616,7 +626,18 @@ function Run-AppStep {
         $sec = [int]((Get-Date) - $t0).TotalSeconds
         Info ($Title + ' - идёт работа, прошло ' + [int]($sec / 60) + ' мин ' + ($sec % 60) + ' с')
     }
-    try { return $p.ExitCode } catch { return 1 }
+    $rc = 1
+    try { $rc = $p.ExitCode } catch { }
+    if ($rc -ne 0 -and (Test-Path $stepLog)) {
+        try {
+            $tail = @(Get-Content $stepLog -Tail 40 -ErrorAction SilentlyContinue)
+            if ($tail.Count -gt 0) {
+                Write-Log ($Title + ' - упал с кодом ' + $rc + ', хвост вывода (последние ' + $tail.Count + ' строк):') 'err'
+                foreach ($line in $tail) { Write-Log ('  ' + $line) }
+            }
+        } catch { }
+    }
+    return $rc
 }
 
 function Get-DownloadSegmented {

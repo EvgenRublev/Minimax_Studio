@@ -138,7 +138,13 @@ if (-not $PSBoundParameters.ContainsKey('SkipComfy')) {
         if (Test-Path -LiteralPath $stampPath) {
             $stamp = (Get-Content -LiteralPath $stampPath -Raw -Encoding UTF8).Trim()
             $pkgVer = (Get-Content -LiteralPath (Join-Path $Root 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json).version
-            if ($stamp -and $stamp -eq $pkgVer) { $SkipComfy = $true }
+            # (правка 1373) Штампа теперь достаточно и на чистой установке:
+            # setup.exe везёт готовую .next. SkipComfy нужен только когда
+            # ComfyUI УЖЕ установлен (апдейт поверх существующей студии),
+            # иначе чистая установка проскочила бы шаги ComfyUI/Python.
+            $comfyThere = (Test-Path -LiteralPath (Join-Path $Root 'ComfyUI\main.py')) -or
+                          (Test-Path -LiteralPath (Join-Path $Root 'ComfyUI-Easy-Install\ComfyUI\main.py'))
+            if ($stamp -and $stamp -eq $pkgVer -and $comfyThere) { $SkipComfy = $true }
         }
     } catch { }
 }
