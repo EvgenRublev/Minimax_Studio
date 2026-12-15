@@ -155,8 +155,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: st('Для ассета нужен хотя бы один референс: картинка или видео') }, { status: 400 })
   }
 
+  // (правка 1371) id — это «folder/name», а нодa извлечения режет '/' в имени
+  // в '_' (nodes.py _sanitize_name), поэтому папка обязана ехать отдельным
+  // виджетом subfolder: иначе файл из папки «545» ложится в корень как
+  // «545_куук.safetensors», запись индекса «545/куук» его не догоняет и
+  // карточка в папке висит «создаётся» вечно.
+  const idParts = id.split('/')
+  const idName = idParts[idParts.length - 1]
+  const idFolder = idParts.slice(0, -1).join('/')
+
   const workflow = buildRefModCreateWorkflow({
-    name: id,
+    name: idName,
+    subfolder: idFolder,
     description,
     conceptType: conceptTypeForKind(kind),
     mode: recipe.mode,

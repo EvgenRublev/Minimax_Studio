@@ -54,8 +54,16 @@ export interface RefModSelection {
 }
 
 export interface RefModCreateParams {
-  /** Имя файла/ассета (уже санитизированное на роуте). */
+  /** Имя файла/ассета (уже санитизированное на роуте, без '/'). */
   name: string
+  /**
+   * (правка 1371) Папка внутри models/refmods ('' = корень). Нода извлечения
+   * сама режет '/' в имени в '_' (nodes.py `_sanitize_name`), поэтому папка
+   * обязана приезжать отдельным виджетом `subfolder`, а не склеенной в `name` —
+   * иначе ассет из папки «545» ложится в корень как «545_имя» и карточка в
+   * папке не догоняет файл.
+   */
+  subfolder?: string
   description: string
   conceptType: string
   /** 'compressed' → 'Compressed Reference' (сетка + уточнение), 'full' → 'encode'. */
@@ -140,7 +148,8 @@ export function buildRefModCreateWorkflow(p: RefModCreateParams): Record<string,
       mode: p.mode === 'full' ? 'Full Reference' : 'Compressed Reference',
       concept_type: p.conceptType,
       description: p.description,
-      subfolder: '',
+      // (правка 1371) папка — отдельным виджетом: имя нодa всё равно режет '/' в '_'
+      subfolder: p.subfolder ?? '',
       save: true,
       image_refs: p.imageRefs,
       ref_resolution: Math.max(256, Math.min(2048, Math.round(p.refResolution / 64) * 64)),
