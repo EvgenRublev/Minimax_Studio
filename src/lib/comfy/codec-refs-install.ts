@@ -22,9 +22,9 @@
 import { spawn } from 'child_process'
 import { createHash } from 'crypto'
 import fs from 'fs'
-import os from 'os'
 import path from 'path'
 import { getAppConfig, setConfigValue } from '../app-config'
+import { tmpDir } from '../tmp-dir' // (правка 1375) Temp за обёрткой — см. модуль
 import { getAllModelsStatus, modelExists, startDownload } from '../model-downloader'
 import {
   CODEC_REFS_IMAGEIO_DIST,
@@ -273,7 +273,7 @@ async function installReader(): Promise<void> {
   if (sha !== CODEC_REFS_READER_WHEEL_SHA256) {
     throw new InstallError(`sha256 колеса читателя не совпал: ${sha}`, 'checksum')
   }
-  const tmp = path.join(os.tmpdir(), path.basename(new URL(CODEC_REFS_READER_WHEEL_URL).pathname))
+  const tmp = path.join(tmpDir(), path.basename(new URL(CODEC_REFS_READER_WHEEL_URL).pathname))
   fs.writeFileSync(tmp, wheel)
   state.percent = 78
   try {

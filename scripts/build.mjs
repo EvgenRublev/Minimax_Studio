@@ -49,6 +49,14 @@ console.log(`[build] next build --webpack  (heap = ${heapMb} MB)`);
 // npx при отсутствующем пакете спрашивает «Ok to proceed?» и навечно висит).
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
+// (правка 1375) Страховка трассировки от EPERM: readlink-враппер внутри next
+// глотает EINVAL/ENOENT/UNKNOWN, но не EPERM, и чужой мусорный файл с кривыми
+// правами в Temp ронял ВЕСЬ next build. Патч идемпотентен и лежит в
+// node_modules (их пересобирает npm ci) — поэтому применяется перед каждой
+// сборкой, а не правится руками.
+import { patchNextTrace } from './patch-next-trace.mjs';
+
+patchNextTrace(process.cwd());
 
 const nextBin = join(process.cwd(), 'node_modules', 'next', 'dist', 'bin', 'next');
 let r;

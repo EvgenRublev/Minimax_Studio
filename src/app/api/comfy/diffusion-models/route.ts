@@ -80,6 +80,7 @@ function abortUpload(part: MultipartFilePart | null): void {
 export async function POST(req: NextRequest) {
   const blocked = localRequestGuard(req)
   if (blocked) return blocked
+  const t0 = Date.now() // (правка 1374) след для лога: сколько ушло на запись
   let tmpDest = ''
   let part: MultipartFilePart | null = null
   try {
@@ -145,6 +146,8 @@ export async function POST(req: NextRequest) {
 
     let size = 0
     try { size = statSync(dest).size } catch { /* ignore */ }
+    // (правка 1374) След для следующего фидбека: сколько ГБ и секунд ушло.
+    console.log(`[models-upload] ${safeName} — ${(size / 1e9).toFixed(1)} ГБ за ${((Date.now() - t0) / 1000).toFixed(0)} с`)
     return NextResponse.json({ ok: true, name: safeName, size })
   } catch (err) {
     // Убираем частичный файл и прерываем недогруженное тело.
@@ -153,6 +156,8 @@ export async function POST(req: NextRequest) {
       try { unlinkSync(tmpDest) } catch { /* ignore */ }
     }
     const msg = err instanceof Error ? err.message : String(err)
+    // (правка 1374) Причина обрыва видна в серверном логе, а не только в тосте.
+    console.warn(`[models-upload] сбой (${((Date.now() - t0) / 1000).toFixed(0)} с): ${msg}`)
     if (err instanceof MultipartParseError) {
       return NextResponse.json({ error: msg }, { status: 400 })
     }

@@ -73,6 +73,19 @@ export function LoraSettingsPanel() {
 
   useEffect(() => { void refresh() }, [refresh])
 
+  /** (правка 1374) Есть ли лора в списке на диске (имя — как его санитизирует сервер). */
+  const isLoraOnDisk = useCallback(async (name: string) => {
+    const safe = name.replace(/[\\/:*?"<>|]+/g, '_').trim()
+    try {
+      const r = await fetch('/api/loras', { cache: 'no-store' })
+      const d = await r.json()
+      const items: LoraItem[] = d.loras ?? []
+      return items.some((l) => l.name === name || l.name === safe)
+    } catch {
+      return false
+    }
+  }, [])
+
   const handleAdd = async () => {
     fileInputRef.current?.click()
   }
@@ -84,8 +97,12 @@ export function LoraSettingsPanel() {
 
     // (правка 104) Запрос живёт в промисе вне компонента — закрытие окна
     // настроек его не прерывает; прогресс пишется в общий store.
+    // (правка 1374) Итог решается по диску, а не по слову соединения: сервер
+    // пишет .part и переименовывает файл до отправки ответа, а гигабайтный
+    // POST мог оборваться уже после записи (см. server.js).
     const { start, setProgress, done } = useModelUploadStore.getState()
     start('lora', file.name)
+    let status = 0
 
     try {
       const form = new FormData()
@@ -101,6 +118,7 @@ export function LoraSettingsPanel() {
           }
         }
         xhr.onload = () => {
+          status = xhr.status
           if (xhr.status >= 200 && xhr.status < 300) resolve()
           else {
             try { reject(new Error(JSON.parse(xhr.responseText).error || `HTTP ${xhr.status}`)) }
@@ -112,10 +130,18 @@ export function LoraSettingsPanel() {
       })
 
       toast.success(t("LoRA добавлена"), { description: file.name })
-      await refresh()
     } catch (err) {
-      toast.error(t("Ошибка загрузки LoRA"), { description: err instanceof Error ? err.message : String(err) })
+      // (правка 1374) Итог — по диску, а не по слову соединения.
+      const onDisk = await isLoraOnDisk(file.name)
+      if (status === 409) {
+        toast.info(t("Такая LoRA уже есть в списке"), { description: file.name })
+      } else if (onDisk) {
+        toast.success(t("LoRA добавлена"), { description: file.name })
+      } else {
+        toast.error(t("Ошибка загрузки LoRA"), { description: err instanceof Error ? err.message : String(err) })
+      }
     } finally {
+      await refresh()
       done()
     }
   }
@@ -261,7 +287,11 @@ export function LoraSettingsPanel() {
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
-          <p className="text-right text-[10px] text-muted-foreground">{uploadProgress}%</p>
+          {/* (правка 1374) 100 % — это отдача байтов браузером; запись на диск
+               ещё идёт. Хвост без подписи читался как зависание. */}
+          <p className="text-right text-[10px] text-muted-foreground">
+            {uploadProgress >= 100 ? t("Запись на диск…") : `${uploadProgress}%`}
+          </p>
         </div>
       )}
 

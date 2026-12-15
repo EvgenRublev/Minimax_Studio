@@ -50,19 +50,42 @@ export function DiffusionModelSelector() {
     }
   }, [])
 
+  /**
+   * (правка 1374) Есть ли файл в списке на диске. Сервер санитизирует имя
+   * (`\ / : * ? " < > |` → `_`), поэтому сверяем и как есть, и после той же
+   * замены — иначе «модель на месте» не находилась бы по исправленному имени.
+   */
+  const isModelOnDisk = useCallback(async (name: string) => {
+    const safe = name.replace(/[\\/:*?"<>|]+/g, '_').trim()
+    try {
+      const r = await fetch('/api/comfy/diffusion-models', { cache: 'no-store' })
+      const d: ModelsResponse = await r.json()
+      return d.models.includes(name) || d.models.includes(safe)
+    } catch {
+      return false
+    }
+  }, [])
+
   useEffect(() => { void refresh() }, [refresh])
 
   /* (правка 90) Загрузка файла модели в models/diffusion_models/.
    * XHR ради прогресса (fetch не умеет upload progress).
    * (правка 104) Прогресс пишется в общий store — запрос живёт в этом
    * промисе вне компонента, поэтому закрытие окна настроек его НЕ
-   * прерывает; тост и refresh() выполнятся в любом случае. */
+   * прерывает; тост и refresh() выполнятся в любом случае.
+   * (правка 1374) Честный итог. Сервер пишет .part и переименовывает файл
+   * ДО того, как ответ доходит до клиента, а гигабайтный POST на тяжёлом
+   * диске мог оборваться уже после записи (Node резала сокет по своему
+   * requestTimeout — см. server.js). Раньше любой сбой означал тост
+   * «Ошибка загрузки модели», хотя модель в списке уже стояла. Теперь итог
+   * решается по диску, а не по слову соединения; 409 («уже есть») — не ошибка. */
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     e.target.value = ''
     const { start, setProgress, done } = useModelUploadStore.getState()
     start('diffusion', file.name)
+    let status = 0
     try {
       const form = new FormData()
       form.append('file', file)
@@ -75,6 +98,7 @@ export function DiffusionModelSelector() {
           }
         }
         xhr.onload = () => {
+          status = xhr.status
           if (xhr.status >= 200 && xhr.status < 300) {
             resolve()
           } else {
@@ -86,10 +110,18 @@ export function DiffusionModelSelector() {
         xhr.send(form)
       })
       toast.success(t("Модель загружена"), { description: file.name })
-      await refresh()
     } catch (err) {
-      toast.error(t("Ошибка загрузки модели"), { description: err instanceof Error ? err.message : String(err) })
+      // (правка 1374) Итог — по диску, а не по слову соединения.
+      const onDisk = await isModelOnDisk(file.name)
+      if (status === 409) {
+        toast.info(t("Такая модель уже есть в списке"), { description: file.name })
+      } else if (onDisk) {
+        toast.success(t("Модель загружена"), { description: file.name })
+      } else {
+        toast.error(t("Ошибка загрузки модели"), { description: err instanceof Error ? err.message : String(err) })
+      }
     } finally {
+      await refresh()
       done()
     }
   }
@@ -181,7 +213,11 @@ export function DiffusionModelSelector() {
               style={{ width: `${uploadProgress}%` }}
             />
           </div>
-          <p className="text-right text-[10px] text-muted-foreground">{uploadProgress}%</p>
+          {/* (правка 1374) 100 % — это отдача байтов браузером; запись на диск
+               ещё идёт. Хвост без подписи читался как зависание. */}
+          <p className="text-right text-[10px] text-muted-foreground">
+            {uploadProgress >= 100 ? t("Запись на диск…") : `${uploadProgress}%`}
+          </p>
         </div>
       )}
 

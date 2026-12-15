@@ -2,8 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { uploadImage } from '@/lib/comfy/minimax-h3-client'
 import { stageFileFromPath } from '@/lib/staging'
 import path from 'path'
-import os from 'os'
 import { createWriteStream, promises as fs } from 'fs'
+import { tmpDir } from '@/lib/tmp-dir' // (правка 1375) Temp за обёрткой — см. модуль
 import { openAsBlob } from 'node:fs'
 import { Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -58,7 +58,7 @@ export async function POST(req: NextRequest) {
 
     // Потоковая запись во временный файл с лимитом размера.
     tmpPath = path.join(
-      os.tmpdir(),
+      tmpDir(),
       `mms-upload-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
     )
     let received = 0

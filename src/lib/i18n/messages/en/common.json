@@ -58,5 +58,7 @@
   "Работа автора": "Work by",
   "Открыть страницу автора в браузере": "Open the author’s page in your browser",
   "ссылка не указана": "no link yet",
-  "Telegram": "Telegram"
+  "Telegram": "Telegram",
+  "Видеокарта NVIDIA не найдена — ComfyUI рассчитан на CUDA (карты NVIDIA)": "No NVIDIA graphics card found — ComfyUI is built for CUDA (NVIDIA cards)",
+  "Видеодрайвер {{p1}} слишком старый: ComfyUI работает на CUDA 13 — нужен драйвер 580 или новее. Обновите драйвер NVIDIA.": "The video driver {{p1}} is too old: ComfyUI runs on CUDA 13 and needs driver 580 or newer. Update the NVIDIA driver."
 }

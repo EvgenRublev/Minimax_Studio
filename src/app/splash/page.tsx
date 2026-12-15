@@ -156,6 +156,10 @@ export default function SplashPage() {
   // десктоп-мост: кнопка «закрыть» нужна только в Electron-окне.
   const [setup, setSetup] = useState<SetupStatus | null>(null)
   const [desktop, setDesktop] = useState(false)
+  /* (правка 1376) Объяснение долгого ожидания: видеодрайвер (CUDA 13
+   * требует ≥ 580). Заполняется один раз, когда `failed` (минуты ожидания). */
+  const [driverWarn, setDriverWarn] = useState<string | null>(null)
+  const driverProbed = useRef(false)
 
   /* (правка 1173) Очередь клипов. Состояния для src нет специально: src у <video> —
    * императивный, его ведёт только этот эффект. Если бы src шёл из пропсов
@@ -396,6 +400,41 @@ export default function SplashPage() {
     if (elapsed > 300 && !failed) setFailed(true)
   }, [elapsed, failed])
 
+  /* (правка 1376) Долгое ожидание чаще всего = старый видеодрайвер: torch
+   * (CUDA 13) на нём не стартует, и заставка висела на «Идёт загрузка
+   * ComfyUI…» без объяснения. Один опрос драйвера — и цифры юзеру. */
+  useEffect(() => {
+    if (!failed || driverProbed.current) return
+    driverProbed.current = true
+    let cancelled = false
+    void (async () => {
+      try {
+        const r = await fetch('/api/comfy/gpu-driver', { signal: AbortSignal.timeout(8000) })
+        if (!r.ok || cancelled) return
+        const d = (await r.json().catch(() => null)) as {
+          present?: boolean
+          driver?: string | null
+          stale?: boolean
+        } | null
+        if (!d || cancelled) return
+        if (!d.present) {
+          setDriverWarn(t("Видеокарта NVIDIA не найдена — ComfyUI рассчитан на CUDA (карты NVIDIA)"))
+        } else if (d.stale) {
+          setDriverWarn(
+            t("Видеодрайвер {{p1}} слишком старый: ComfyUI работает на CUDA 13 — нужен драйвер 580 или новее. Обновите драйвер NVIDIA.", {
+              p1: d.driver ?? '?',
+            }),
+          )
+        }
+      } catch {
+        /* Драйвера нет или опрос не удался — статусная строка остаётся как есть. */
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [failed, t])
+
   return (
     /* (правка 1173) Заставка по-прежнему занимает всё окно (immersive), но
        объявляет себя зоной no-drag: в Electron сверху живёт системная шапка
@@ -624,6 +663,13 @@ export default function SplashPage() {
                 {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
               </span>
             </p>
+            {/* (правка 1376) Причина долгого ожидания — версия видеодрайвера
+                (CUDA 13 требует ≥ 580). Числами, а не «подождите ещё». */}
+            {failed && driverWarn && (
+              <p className="max-w-2xl text-center text-xs text-amber-300 drop-shadow-[0_1px_3px_rgba(0,0,0,.9)]">
+                {driverWarn}
+              </p>
+            )}
           </>
         )}
       </div>

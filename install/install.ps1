@@ -1651,6 +1651,47 @@ function Invoke-SelfCheck {
         Fail ('нет ' + $py + ' - Python-окружение не установлено. Починка: install.bat (шаг 5)')
     }
 
+    # ---- (правка 1376) видеодрайвер: CUDA 13 (torch) требует >= 580 ----
+    # Старый драйвер - причина, по которой ComfyUI не стартует и студия висит
+    # на «Идёт загрузка ComfyUI…» (фидбек юзера 7.4.9).
+    Write-Log ''
+    Write-Log '  Видеодрайвер:' 'step'
+    $smiExe = $null
+    $smi = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+    if ($smi) { $smiExe = $smi.Source }
+    if (-not $smiExe) {
+        foreach ($p in @(
+            (Join-Path $env:SystemRoot 'System32\nvidia-smi.exe'),
+            (Join-Path $env:SystemRoot 'Sysnative\nvidia-smi.exe'),
+            (Join-Path $env:ProgramFiles 'NVIDIA Corporation\NVSMI\nvidia-smi.exe')
+        )) {
+            if (Test-Path -LiteralPath $p) { $smiExe = $p; break }
+        }
+    }
+    if ($smiExe) {
+        $line = ''
+        try { $line = ((& $smiExe --query-gpu=name,driver_version --format=csv,noheader 2>$null) | Out-String).Trim() } catch { }
+        $first = ($line -split "`r?`n" | Where-Object { $_ } | Select-Object -First 1)
+        if ($first -match '^(.*?),\s*([0-9]+)\.([0-9]+)') {
+            $drvMajor = [int]$Matches[2]
+            if ($drvMajor -ge 580) {
+                Ok ('GPU: ' + $Matches[1].Trim() + ' - драйвер ' + $Matches[2] + '.' + $Matches[3] + ' (CUDA 13: OK)')
+            } else {
+                Fail ('видеодрайвер ' + $Matches[2] + '.' + $Matches[3] + ' старый - ComfyUI (CUDA 13) требует 580 или новее: обнови драйвер NVIDIA, иначе ComfyUI не стартует')
+            }
+        } elseif ($first) {
+            Warn ('nvidia-smi ответил, но строка не читается: ' + $first)
+        } else {
+            Warn 'nvidia-smi найден, но видеокарта не ответила'
+        }
+    } else {
+        # nvidia-smi может отсутствовать при установленном драйвере (OEM-сборки)
+        $nvAd = $null
+        try { $nvAd = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'NVIDIA' } | Select-Object -First 1 } catch { }
+        if ($nvAd) { Warn ('видеокарта ' + $nvAd.Name + ' есть, но nvidia-smi недоступен - версию драйвера не проверено') }
+        else { Ok 'видеокарта NVIDIA не найдена - студия работает на CPU/встроенной графике' }
+    }
+
     # ---- кастомные ноды: внешние из install\nodes.json + наши из custom nodes\ ----
     Write-Log ''
     Write-Log '  Кастомные ноды:' 'step'
@@ -1939,11 +1980,25 @@ if (-not $nvidiaExe) {
         if (Test-Path $p) { $nvidiaExe = $p; break }
     }
 }
+# (правка 1376) CUDA 13 (наш torch 2.11.0+cu130) требует драйвер >= 580
+# (таблица совместимости NVIDIA). Старый драйвер - причина, по которой
+# ComfyUI не стартует и студия висит на «Идёт загрузка ComfyUI…».
+$script:DriverWarn = $null
 if ($nvidiaExe) {
     try {
-        $gpu = (& $nvidiaExe --query-gpu=name,memory.total --format=csv,noheader 2>$null | Select-Object -First 1)
+        $gpu = (& $nvidiaExe --query-gpu=name,driver_version --format=csv,noheader 2>$null | Select-Object -First 1)
         if ($gpu) {
-            Ok ('GPU: ' + $gpu)
+            if ($gpu -match '^(.*?),\s*([0-9]+)\.([0-9]+)') {
+                $gpuName = $Matches[1].Trim()
+                $drvMajor = [int]$Matches[2]
+                Ok ('GPU: ' + $gpuName + ' (драйвер ' + $Matches[2] + '.' + $Matches[3] + ')')
+                if ($drvMajor -lt 580) {
+                    $script:DriverWarn = ('видеодрайвер ' + $Matches[2] + '.' + $Matches[3] + ' старый: ComfyUI работает на CUDA 13 и требует драйвер 580 или новее - обнови драйвер NVIDIA (иначе ComfyUI не стартует)')
+                    Warn $script:DriverWarn
+                }
+            } else {
+                Ok ('GPU: ' + $gpu)
+            }
         } else {
             Warn 'nvidia-smi найден, но видеокарта не ответила'
         }
@@ -2945,8 +3000,14 @@ if (-not $SkipComfy) {
     # (правка 940) на свежей машине самая частая причина именно этой ошибки -
     # старый VC++ redist: c10.dll не грузится, import torch падает с WinError 1114
     $extra = if ($script:VcRedistBroken) { ' - VC++ 2015-2022 x64 не обновился: поставьте его от администратора (' + $script:VcRedistUrl + '), затем запустите install.bat снова' } else { '' }
+    if ($script:DriverWarn) { $extra += ' - ' + $script:DriverWarn }
     Fail ('torch не импортируется' + $extra)
-} else { Ok 'torch работает' }
+} else {
+    Ok 'torch работает'
+    # (правка 1376) Импорт прошёл, но на старом драйвере CUDA мертва:
+    # говорим о причине здесь, а не оставляем юзера на заставке без объяснения.
+    if ($script:DriverWarn) { Warn $script:DriverWarn }
+}
 
     Info 'проверяю ключевые библиотеки...'
     & $python -c "import cv2, numpy, scipy, transformers, safetensors, comfy_kitchen; print('      cv2', cv2.__version__, '| numpy', numpy.__version__)"
