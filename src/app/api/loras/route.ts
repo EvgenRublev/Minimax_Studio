@@ -31,6 +31,19 @@ import { localRequestGuard } from '@/lib/local-request-guard'
 export async function GET(req: NextRequest) {
   const blocked = localRequestGuard(req)
   if (blocked) return blocked
+  // (правка 1377) Локальный файл с таким именем? См. diffusion-models/route.ts:
+  // та же санитизация, что у POST; внешние коллекции здесь ни при чём.
+  const checkName = req.nextUrl.searchParams.get('check')
+  if (checkName !== null) {
+    try {
+      const safeName = path.basename(checkName).replace(/[\\/:*?"<>|]+/g, '_').trim()
+      return NextResponse.json({
+        exists: safeName ? fs.existsSync(path.join(lorasDir(), safeName)) : false,
+      })
+    } catch {
+      return NextResponse.json({ exists: false })
+    }
+  }
   try {
     // (правка 1162) встроенных лор в студии нет: список — обычные пользовательские
     // лоры из loras.json (refiner-LoRA отсекает isRefinerLoraName).

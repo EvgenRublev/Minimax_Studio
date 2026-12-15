@@ -166,9 +166,19 @@ if (!run('comfy-turn verdict test', process.execPath, ['scripts/comfy-turn-verdi
 
 if (!run('lora name test', process.execPath, ['scripts/lora-name-test.mjs'])) process.exit(1);
 
+// (правка 1377) Ложный «успех» загрузки при обрыве раннего 409: панели
+// спрашивают локальный файл до старта, а после ошибки итог учитывает, был ли
+// файл ДО попытки. Таблица исходов + связка с роутами/панелями.
+if (!run('upload outcome test', process.execPath, ['scripts/upload-outcome-test.mjs'])) process.exit(1);
+
 // (правка 1318) Ускорение видео-референсов CodecOPSD: выключено = прежний граф,
 // включено = подмена узлов только при видео-референсе и зарегистрированных нодах.
 if (!run('codec refs test', process.execPath, ['scripts/codec-refs-test.mjs'])) process.exit(1);
+
+// (правка 1378) STT-рантайм ставится кнопкой из настроек: пины совпадают с
+// install.ps1, скачивание/сверка sha256/распаковка/публикация проверены на
+// синтетическом архиве через локальный HTTP-сервер. Живой stt/ не трогается.
+if (!run('stt runtime install test', process.execPath, ['scripts/stt-runtime-test.mjs'])) process.exit(1);
 
 // (правка 1316) Сколько пикселей просить для карточки медиа на «Доске»: таблица
 // выбора + настоящий ffmpeg-фильтр постера. GPU не нужен.

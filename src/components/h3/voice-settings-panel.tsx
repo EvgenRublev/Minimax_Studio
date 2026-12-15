@@ -10,7 +10,8 @@
  *   • живой тест: запись → распознанный текст
  *
  * Распознавание работает ТОЛЬКО на CPU (требование: не трогать VRAM).
- * Рантайм (transcribe.dll) встроен в проект — папку выбирать не нужно.
+ * (правка 1378) Рантайм (transcribe.dll) ставится установщиком или кнопкой
+ * в этой панели (если шаг установки не прошёл).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
@@ -67,6 +68,43 @@ interface DownloadProgress {
   cancelled: boolean
 }
 
+interface RuntimeInstallState {
+  running: boolean
+  step: string
+  percent: number
+  downloaded: number
+  total: number
+  version?: string
+  errorCode?: string | null
+  error?: string | null
+  startedAt?: number
+  finishedAt?: number
+}
+
+/** (правка 1378) Текст шага установки STT-рантайма (ключ перевода). */
+function runtimeStepText(state: RuntimeInstallState): string {
+  switch (state.step) {
+    case 'download': return 'Скачивание компонента…'
+    case 'verify': return 'Проверка файла…'
+    case 'extract': return 'Распаковка…'
+    case 'install': return 'Установка…'
+    default: return 'Установка…'
+  }
+}
+
+/** (правка 1378) Человеческая причина ошибки по машинному коду. */
+function runtimeErrorText(state: RuntimeInstallState): string {
+  switch (state.errorCode) {
+    case 'network': return 'Установка не удалась: нет доступа к сайту автора. Проверьте подключение и попробуйте ещё раз.'
+    case 'http': return 'Установка не удалась: сайт автора ответил ошибкой. Попробуйте ещё раз позже.'
+    case 'size': return 'Установка прервана: файл скачался не полностью. Попробуйте ещё раз.'
+    case 'checksum': return 'Установка прервана: файл не совпал с контрольной суммой. Ничего не изменено.'
+    case 'extract': return 'Установка прервана: не удалось распаковать компонент. Попробуйте ещё раз.'
+    case 'fs': return 'Установка прервана: не удалось записать файлы в папку stt. Проверьте права и место на диске.'
+    default: return 'Установка прервана. Попробуйте ещё раз.'
+  }
+}
+
 const MODEL_CATALOG: Array<{ name: string; file: string; sizeLabel: string; quality: string }> = [
   { name: 'tiny',     file: 'ggml-tiny.bin',     sizeLabel: '~75 МБ',  quality: 'быстро, качество низкое' },
   { name: 'base',     file: 'ggml-base.bin',     sizeLabel: '~142 МБ', quality: 'среднее качество' },
@@ -87,6 +125,10 @@ export function VoiceSettingsPanel() {
   const [saving, setSaving] = useState(false)
   const [testText, setTestText] = useState('')
   const [loading, setLoading] = useState(true)
+  // (правка 1378) установка STT-рантайма из панели
+  const [runtimeInstall, setRuntimeInstall] = useState<RuntimeInstallState | null>(null)
+  const [runtimeStarting, setRuntimeStarting] = useState(false)
+  const runtimeToastRef = useRef<string | null>(null)
 
   // (правка 85) Выбор микрофона
   const [micDevices, setMicDevices] = useState<MediaDeviceInfo[]>([])
@@ -229,6 +271,62 @@ export function VoiceSettingsPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // (правка 1378) Восстановить состояние установки компонента при открытии панели.
+  useEffect(() => {
+    let alive = true
+    fetch('/api/stt/runtime/install', { signal: AbortSignal.timeout(10_000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (alive && d?.state && typeof d.state === 'object') {
+          setRuntimeInstall(d.state as RuntimeInstallState)
+        }
+      })
+      .catch(() => { /* сервер недоступен — останется кнопка */ })
+    return () => { alive = false }
+  }, [])
+
+  // (правка 1378) Пока установка идёт — опрашиваем прогресс; после завершения
+  // обновляем статус (появился transcribe.dll) и один раз показываем тост.
+  useEffect(() => {
+    if (!runtimeInstall?.running) return
+    let alive = true
+    let inFlight = false
+    const tick = async () => {
+      if (inFlight) return
+      inFlight = true
+      try {
+        const r = await fetch('/api/stt/runtime/install', { signal: AbortSignal.timeout(10_000) })
+        if (!r.ok) return
+        const d = (await r.json()) as { state?: RuntimeInstallState | null }
+        if (!alive || !d?.state) return
+        const next = d.state
+        setRuntimeInstall(next)
+        if (!next.running) {
+          await refreshRef.current()
+          const key = `${next.startedAt ?? ''}:${next.finishedAt ?? ''}`
+          if (runtimeToastRef.current !== key) {
+            runtimeToastRef.current = key
+            if (next.step === 'done') {
+              toast.success(tt('Компонент распознавания установлен'))
+            } else if (next.step === 'error') {
+              toast.error(tt(runtimeErrorText(next)))
+            }
+          }
+        }
+      } catch {
+        /* сеть мигнула — следующий тик повторит */
+      } finally {
+        inFlight = false
+      }
+    }
+    void tick()
+    const id = setInterval(() => { void tick() }, 1500)
+    return () => {
+      alive = false
+      clearInterval(id)
+    }
+  }, [runtimeInstall?.running, tt])
+
   const startDownload = async (name: string) => {
     try {
       const r = await fetch('/api/stt/models/download', {
@@ -264,6 +362,57 @@ export function VoiceSettingsPanel() {
       ...(prev || { name, downloaded: 0, total: 0, done: false, error: null, cancelled: false }),
       cancelled: true,
     })
+  }
+
+  // (правка 1378) Начать установку STT-рантайма. Прогресс покажет опрос выше.
+  const installRuntime = async () => {
+    if (runtimeStarting) return
+    setRuntimeStarting(true)
+    try {
+      const r = await fetch('/api/stt/runtime/install', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accept: true }),
+        signal: AbortSignal.timeout(15_000),
+      })
+      const d = (await r.json().catch(() => null)) as {
+        error?: string
+        details?: string
+        alreadyInstalled?: boolean
+      } | null
+      if (!r.ok) {
+        if (r.status === 409) {
+          // Установка уже идёт (другая вкладка/окно) — подхватим её прогресс.
+          const s = (await fetch('/api/stt/runtime/install', { signal: AbortSignal.timeout(10_000) })
+            .then((x) => (x.ok ? x.json() : null))
+            .catch(() => null)) as { state?: RuntimeInstallState | null } | null
+          if (s?.state) setRuntimeInstall(s.state)
+          return
+        }
+        toast.error(tt('Не удалось начать установку: {{p1}}', {
+          p1: d?.details || d?.error || `HTTP ${r.status}`,
+        }))
+        return
+      }
+      if (d?.alreadyInstalled) {
+        await refreshRef.current()
+        return
+      }
+      setRuntimeInstall({
+        running: true,
+        step: 'download',
+        percent: 0,
+        downloaded: 0,
+        total: 0,
+        version: runtimeInstall?.version,
+      })
+    } catch (err) {
+      toast.error(tt('Не удалось начать установку: {{p1}}', {
+        p1: err instanceof Error ? err.message : String(err),
+      }))
+    } finally {
+      setRuntimeStarting(false)
+    }
   }
 
   const isModelDownloaded = (modelName: string): boolean => {
@@ -539,10 +688,18 @@ export function VoiceSettingsPanel() {
                 </Badge>
               ) : st?.runtimeFound === false ? (
                 /* (правка 743) Рантайма нет — «запустится при первом диктанте»
-                   было неправдой: сервер не сможет стартовать вообще. */
-                <Badge className="border-destructive/30 bg-destructive/15 text-[10px] text-destructive">
-                  {tt("Нет transcribe.dll")}
-                </Badge>
+                   было неправдой: сервер не сможет стартовать вообще.
+                   (правка 1378) во время установки — спиннер, а не «нет». */
+                runtimeInstall?.running ? (
+                  <Badge variant="secondary" className="gap-1 text-[10px]">
+                    <Loader2Icon className="w-3 h-3 animate-spin" />
+                    {' '}{tt("Установка…")}
+                  </Badge>
+                ) : (
+                  <Badge className="border-destructive/30 bg-destructive/15 text-[10px] text-destructive">
+                    {tt("Нет transcribe.dll")}
+                  </Badge>
+                )
               ) : (st?.models?.length ?? 0) === 0 ? (
                 <Badge className="border-warning/30 bg-warning/15 text-[10px] text-warning">
                   {tt("Нет модели")}
@@ -566,15 +723,75 @@ export function VoiceSettingsPanel() {
             </>
           }
         />
-        {/* (правка 743) Нет рантайма — объясняем, что делать. Общую ошибку
-            запуска в этом случае не дублируем: причина уже названа. */}
+        {/* (правка 743) Нет рантайма — объясняем, что делать. (правка 1378)
+            Теперь его ставит сама студия; ручное копирование папки осталось
+            аварийным вариантом и показывается рядом с кнопкой.
+            Общую ошибку запуска в этом случае не дублируем. */}
         {st?.runtimeFound === false && (
-          <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 rounded-md border border-warning/25 bg-warning/[0.06] px-3 py-2 text-[11px] leading-snug text-warning/90">
+          <div className="mx-3.5 mb-2.5 flex items-start gap-2 rounded-md border border-warning/25 bg-warning/[0.06] px-3 py-2.5 text-[11px] leading-snug text-warning/90">
             <AlertCircleIcon className="mt-0.5 w-3.5 h-3.5 shrink-0" />
-            <span>
-              {tt("Папка")}{' '} <code className="font-mono">stt/</code> {' '}{tt("с рантаймом (transcribe.dll и соседние DLL) не входит в поставку — скопируйте её целиком с рабочей машины рядом с")}{' '} <code className="font-mono">start.bat</code>.
-            </span>
-          </p>
+            <div className="min-w-0 flex-1 space-y-2">
+              <p>
+                {tt("Компонент распознавания речи (transcribe.dll) не установлен — без него голосовой ввод не работает.")}
+              </p>
+              <p className="text-[10px] text-muted-foreground">
+                {tt("Студия ставит его сама: transcribe.cpp {{p1}} с сайта автора, лицензия MIT, около 200 МБ.", {
+                  p1: runtimeInstall?.version || '0.1.3',
+                })}
+              </p>
+              {runtimeInstall && !runtimeInstall.running && runtimeInstall.step === 'error' && (
+                <p className="text-destructive/90" title={runtimeInstall.error ?? undefined}>
+                  {tt(runtimeErrorText(runtimeInstall))}
+                </p>
+              )}
+              {runtimeInstall?.running ? (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span className="flex items-center gap-1.5">
+                      <Loader2Icon className="h-3 w-3 animate-spin" />
+                      {tt(runtimeStepText(runtimeInstall))}
+                    </span>
+                    <span className="tabular-nums">
+                      {runtimeInstall.total > 0
+                        ? `${runtimeInstall.percent}%`
+                        : runtimeInstall.downloaded > 0
+                          ? tt("{{p1}} МБ", { p1: Math.round(runtimeInstall.downloaded / 1048576) })
+                          : ''}
+                    </span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-3)]">
+                    <div
+                      className="h-full rounded-full bg-mode transition-all"
+                      style={{ width: `${Math.max(2, runtimeInstall.percent)}%` }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 gap-1.5 text-xs"
+                    disabled={runtimeStarting}
+                    onClick={() => { void installRuntime() }}
+                  >
+                    {runtimeStarting
+                      ? <Loader2Icon className="h-3 w-3 animate-spin" />
+                      : <DownloadIcon className="h-3 w-3" />}
+                    {' '}
+                    {runtimeInstall?.step === 'error'
+                      ? tt("Повторить установку")
+                      : tt("Установить компонент распознавания")}
+                  </Button>
+                </div>
+              )}
+              {!runtimeInstall?.running && (
+                <p className="text-[10px] leading-snug text-muted-foreground">
+                  {tt("Папка")}{' '} <code className="font-mono">stt/</code> {' '}{tt("с рантаймом (transcribe.dll и соседние DLL) можно скопировать с рабочей машины рядом с")}{' '} <code className="font-mono">start.bat</code>.
+                </p>
+              )}
+            </div>
+          </div>
         )}
         {service?.error && st?.runtimeFound !== false && (
           <p className="mx-3.5 mb-2.5 flex items-start gap-1.5 text-[11px] leading-snug text-destructive/90">
@@ -632,4 +849,3 @@ export function VoiceSettingsPanel() {
     </div>
   )
 }
-

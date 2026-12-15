@@ -15,6 +15,7 @@ import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { useModelUploadStore } from '@/lib/model-upload-store'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import { checkLocalUploadExists, pickUploadOutcome } from '@/lib/upload-outcome' // (правка 1377)
 
 interface ModelsResponse {
   models: string[]
@@ -50,22 +51,6 @@ export function DiffusionModelSelector() {
     }
   }, [])
 
-  /**
-   * (правка 1374) Есть ли файл в списке на диске. Сервер санитизирует имя
-   * (`\ / : * ? " < > |` → `_`), поэтому сверяем и как есть, и после той же
-   * замены — иначе «модель на месте» не находилась бы по исправленному имени.
-   */
-  const isModelOnDisk = useCallback(async (name: string) => {
-    const safe = name.replace(/[\\/:*?"<>|]+/g, '_').trim()
-    try {
-      const r = await fetch('/api/comfy/diffusion-models', { cache: 'no-store' })
-      const d: ModelsResponse = await r.json()
-      return d.models.includes(name) || d.models.includes(safe)
-    } catch {
-      return false
-    }
-  }, [])
-
   useEffect(() => { void refresh() }, [refresh])
 
   /* (правка 90) Загрузка файла модели в models/diffusion_models/.
@@ -83,6 +68,16 @@ export function DiffusionModelSelector() {
     const file = e.target.files?.[0]
     if (!file) return
     e.target.value = ''
+
+    // (правка 1377) Сначала спрашиваем, нет ли ЛОКАЛЬНОГО файла с таким именем:
+    // дубликат не начинаем грузить (гигабайты впустую), а ранний 409 больше не
+    // путается со старым файлом. Проверка не удалась (null) — не блокируем.
+    const existedBefore = await checkLocalUploadExists('/api/comfy/diffusion-models', file.name)
+    if (existedBefore === true) {
+      toast.info(t("Такая модель уже есть в списке"), { description: file.name })
+      return
+    }
+
     const { start, setProgress, done } = useModelUploadStore.getState()
     start('diffusion', file.name)
     let status = 0
@@ -111,12 +106,15 @@ export function DiffusionModelSelector() {
       })
       toast.success(t("Модель загружена"), { description: file.name })
     } catch (err) {
-      // (правка 1374) Итог — по диску, а не по слову соединения.
-      const onDisk = await isModelOnDisk(file.name)
-      if (status === 409) {
-        toast.info(t("Такая модель уже есть в списке"), { description: file.name })
-      } else if (onDisk) {
+      // (правка 1377) Итог — по диску с учётом состояния ДО попытки: «успех»
+      // только если файла не было и он появился; старый файл при обрыве
+      // раннего 409 — «уже есть», а не «загружено».
+      const existsAfter = (await checkLocalUploadExists('/api/comfy/diffusion-models', file.name)) === true
+      const outcome = pickUploadOutcome({ status, existedBefore, existsAfter })
+      if (outcome === 'success') {
         toast.success(t("Модель загружена"), { description: file.name })
+      } else if (outcome === 'exists') {
+        toast.info(t("Такая модель уже есть в списке"), { description: file.name })
       } else {
         toast.error(t("Ошибка загрузки модели"), { description: err instanceof Error ? err.message : String(err) })
       }

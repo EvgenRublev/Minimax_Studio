@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { loraDisplayName } from '@/lib/lora-name'
 import { useModelUploadStore } from '@/lib/model-upload-store'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import { checkLocalUploadExists, pickUploadOutcome } from '@/lib/upload-outcome' // (правка 1377)
 
 interface LoraItem {
   name: string
@@ -73,19 +74,6 @@ export function LoraSettingsPanel() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  /** (правка 1374) Есть ли лора в списке на диске (имя — как его санитизирует сервер). */
-  const isLoraOnDisk = useCallback(async (name: string) => {
-    const safe = name.replace(/[\\/:*?"<>|]+/g, '_').trim()
-    try {
-      const r = await fetch('/api/loras', { cache: 'no-store' })
-      const d = await r.json()
-      const items: LoraItem[] = d.loras ?? []
-      return items.some((l) => l.name === name || l.name === safe)
-    } catch {
-      return false
-    }
-  }, [])
-
   const handleAdd = async () => {
     fileInputRef.current?.click()
   }
@@ -100,6 +88,13 @@ export function LoraSettingsPanel() {
     // (правка 1374) Итог решается по диску, а не по слову соединения: сервер
     // пишет .part и переименовывает файл до отправки ответа, а гигабайтный
     // POST мог оборваться уже после записи (см. server.js).
+    // (правка 1377) До старта — локальная проверка имени: дубликат не грузим,
+    // а после ошибки отличаем старый файл от только что записанного.
+    const existedBefore = await checkLocalUploadExists('/api/loras', file.name)
+    if (existedBefore === true) {
+      toast.info(t("Такая LoRA уже есть в списке"), { description: file.name })
+      return
+    }
     const { start, setProgress, done } = useModelUploadStore.getState()
     start('lora', file.name)
     let status = 0
@@ -131,12 +126,13 @@ export function LoraSettingsPanel() {
 
       toast.success(t("LoRA добавлена"), { description: file.name })
     } catch (err) {
-      // (правка 1374) Итог — по диску, а не по слову соединения.
-      const onDisk = await isLoraOnDisk(file.name)
-      if (status === 409) {
-        toast.info(t("Такая LoRA уже есть в списке"), { description: file.name })
-      } else if (onDisk) {
+      // (правка 1377) Итог — по диску с учётом состояния ДО попытки.
+      const existsAfter = (await checkLocalUploadExists('/api/loras', file.name)) === true
+      const outcome = pickUploadOutcome({ status, existedBefore, existsAfter })
+      if (outcome === 'success') {
         toast.success(t("LoRA добавлена"), { description: file.name })
+      } else if (outcome === 'exists') {
+        toast.info(t("Такая LoRA уже есть в списке"), { description: file.name })
       } else {
         toast.error(t("Ошибка загрузки LoRA"), { description: err instanceof Error ? err.message : String(err) })
       }

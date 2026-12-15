@@ -27,6 +27,7 @@
   "Изменились зависимости — после перезапуска откроется окно установки компонентов, дождитесь его завершения.": "Dependencies changed — after the restart an installer window will open; wait for it to finish.",
   "Зациклено — в «Частями» цикл не сохраняется": "Looped — the loop is not kept in \"By tiles\"",
   "Зациклено ✓ — рефайн сохранит цикл": "Looped ✓ — refine will keep the loop",
+  "Refine картинки принимает только PNG, JPEG, WebP или BMP": "Image Refine accepts only PNG, JPEG, WebP or BMP",
   "Заполните промпт хотя бы одного клипа": "Fill in the prompt of at least one clip",
   "Денойз: крупные лица ×": "Denoise: large faces ×",
   "Денойз: мелкие лица ×": "Denoise: small faces ×",

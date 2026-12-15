@@ -41,6 +41,20 @@ const DEFAULT_MODEL = DEFAULT_DIFFUSION_MODEL
 export async function GET(req: NextRequest) {
   const blocked = localRequestGuard(req)
   if (blocked) return blocked
+  // (правка 1377) Локальный файл с таким именем? Спрашивают панели до старта
+  // POST, чтобы не грузить гигабайты впустую и не гадать по общему списку
+  // (он включает внешние папки моделей). Путь и санитизация — те же, что у POST.
+  const checkName = req.nextUrl.searchParams.get('check')
+  if (checkName !== null) {
+    try {
+      const safeName = basename(checkName).replace(/[\\/:*?"<>|]+/g, '_').trim()
+      if (!safeName) return NextResponse.json({ exists: false })
+      const dir = join(getAppConfig().comfyCore, 'models', 'diffusion_models')
+      return NextResponse.json({ exists: existsSync(join(dir, safeName)) })
+    } catch {
+      return NextResponse.json({ exists: false })
+    }
+  }
   let config: ReturnType<typeof getAppConfig> | null = null
   try {
     config = getAppConfig()
