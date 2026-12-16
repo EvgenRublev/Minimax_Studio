@@ -17,7 +17,7 @@ import { saveVideoFrame } from '@/lib/save-video-frame'
 // импорт-фри модулем, их проверяет офлайн-гейт.
 import { isCopyHotkey, isTextEntryTarget } from '@/lib/copy-frame-keys'
 import { useCopyFrame } from './use-copy-frame'
-import { toast } from 'sonner' // (правка 1178) отклик о сохранении/отмене
+import { toast } from '@/lib/toast' // (правка 1178) отклик о сохранении/отмене
 // (правка 869) «Просмотр на весь экран (F)» — тот же механизм, что в «Монтаже»
 // (правка 868): CSS-оверлей + настоящий фулскрин окна (Electron/браузер).
 import { useFsFullscreen } from '@/lib/use-fs-fullscreen'
@@ -187,6 +187,17 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
     const v = videoRef.current
     if (v) v.volume = Math.min(1, Math.max(0, volume))
   }, [volume, index])
+
+  // (правка 1400) В Electron верхние 32 px окна — drag-зона DesktopTitleBar.
+  // Лайтбокс перекрывает её визуально, но зона продолжала перехватывать центр
+  // кнопок верхней панели: кликабельным оставался только нижний край. Пока
+  // плеер открыт, снимаем drag-зону с шапки окна (правило в globals.css).
+  useEffect(() => {
+    document.body.classList.add('h3-lightbox-open')
+    return () => {
+      document.body.classList.remove('h3-lightbox-open')
+    }
+  }, [])
 
   // Reset the load error when switching files or retrying
   useEffect(() => {
@@ -470,7 +481,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
             (оно ставило паузу), а «край» кнопки ещё ловил клик. Теперь слой
             полосы зафиксирован, и клики по её кнопкам никуда не утекают. */}
         <div
-          className={`absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-4 py-3 transition-opacity duration-300 ${
+          className={`absolute top-0 left-0 right-0 z-20 flex items-center justify-between gap-4 px-4 py-3 transition-opacity duration-300 ${
             showControls ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
           }`}
           style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,0.7) 0%, transparent 100%)' }}
@@ -495,7 +506,7 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
               {index + 1}/{files.length}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-2">
             {/* (правка 1178) Стоп-кадр — рядом со «Скачать»: обе кнопки про
                 «забрать кадр/ролик к себе на диск», но стоп-кадр уходит именно
                 через диалог выбора места, а не в папку загрузок студии.
@@ -615,32 +626,37 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
                 {isPlaying ? <PauseIcon className="w-5 h-5 fill-current" /> : <PlayIcon className="w-5 h-5 fill-current" />}
               </button>
 
-              {/* Mute */}
-              <button onClick={toggleMute} className="p-1.5 text-white/70 hover:text-white transition-colors" title="Mute (M)">
-                {isMuted ? <VolumeXIcon className="w-4 h-4" /> : <Volume2Icon className="w-4 h-4" />}
-              </button>
-
-              {/* Volume slider */}
-              <input
-                type="range"
-                min="0"
-                max="1"
-                step="0.05"
-                value={isMuted ? 0 : volume}
-                onChange={handleVolumeChange}
-                className="w-20 h-1 accent-[var(--primary)] cursor-pointer"
-                title={t("Громкость: {{p1}}%", { p1: Math.round((isMuted ? 0 : volume) * 100) })}
-              />
-
               {/* Time */}
-              <span className="text-xs text-white/60 font-mono ml-1">
+              {/* (правка 1400) одна строка и на 1 px меньше */}
+              <span className="shrink-0 whitespace-nowrap text-[11px] text-white/60 font-mono ml-1">
                 {formatTime((progress / 100) * duration)} / {formatTime(duration)}
               </span>
               </>)}
             </div>
 
-            {/* Nav + fullscreen */}
-            <div className="flex items-center gap-1.5">
+            {/* (правка 1400) громкость снова справа, рядом с навигацией */}
+            <div className="flex shrink-0 items-center gap-2">
+              {file.kind !== 'image' && (<>
+                {/* Mute */}
+                <button onClick={toggleMute} className="p-1.5 text-white/70 hover:text-white transition-colors" title="Mute (M)">
+                  {isMuted ? <VolumeXIcon className="w-4 h-4" /> : <Volume2Icon className="w-4 h-4" />}
+                </button>
+
+                {/* Volume slider */}
+                <input
+                  type="range"
+                  min="0"
+                  max="1"
+                  step="0.05"
+                  value={isMuted ? 0 : volume}
+                  onChange={handleVolumeChange}
+                  className="w-20 h-1 accent-[var(--primary)] cursor-pointer"
+                  title={t("Громкость: {{p1}}%", { p1: Math.round((isMuted ? 0 : volume) * 100) })}
+                />
+              </>)}
+
+              {/* Nav + fullscreen */}
+              <div className="flex items-center gap-1.5">
               {files.length > 1 && (
                 <>
                   <button onClick={() => goTo(index - 1)} className="p-1.5 text-white/70 hover:text-white transition-colors" title={t("Предыдущее")}>
@@ -656,9 +672,10 @@ export function VideoLightbox({ files, initialIndex, onClose, onDelete, onSendTo
                 onClick={toggleFs}
                 className="p-1.5 text-white/70 hover:text-white transition-colors"
                 title={isFs ? t("выйти из полноэкранного режима (F)") : t("просмотр на весь экран (F)")}
-              >
-                {isFs ? <Minimize2Icon className="w-4 h-4" /> : <Maximize2Icon className="w-4 h-4" />}
-              </button>
+                >
+                  {isFs ? <Minimize2Icon className="w-4 h-4" /> : <Maximize2Icon className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
           </div>
         </div>

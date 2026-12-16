@@ -85,7 +85,6 @@ export async function POST(req: NextRequest) {
       rifeFastMode: body.rifeFastMode,
       rifeEnsemble: body.rifeEnsemble,
       clearCacheAfterNFrames: body.clearCacheAfterNFrames,
-      outputSubfolder: '',
     }
 
     // (правка 722) Общие поля сайдкара FPS. Раньше в метаданных вставки
@@ -129,7 +128,8 @@ export async function POST(req: NextRequest) {
       const srcFps = probe.fps ?? Math.max(1, Math.min(120, Math.round((probe.frames / Math.max(probe.durationSec, 0.01)) * 100) / 100))
       const run = await runGeneration(() =>
         submitWorkflowJson(
-          buildFpsWorkflow({ sourceVideo: inName, sourceFps: srcFps, ...workflowParams, videoFormat: getVideoFormatSettings() }),
+          // (правка 1381) файл с диска тоже уважает выбор папки (правка 997)
+          buildFpsWorkflow({ sourceVideo: inName, sourceFps: srcFps, ...workflowParams, outputSubfolder: outSub, videoFormat: getVideoFormatSettings() }),
         ),
       )
       if (!run.ok) {

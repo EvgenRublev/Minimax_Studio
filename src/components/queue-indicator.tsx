@@ -380,7 +380,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
   if (!mounted) return null
   if (!embedded && items.length === 0) return null
 
-  const accent = currentRunning ? TYPE_ACCENT[currentRunning.type] : '#8B5CF6'
+  const accent = currentRunning ? TYPE_ACCENT[currentRunning.type] : '#8B9CF7'
   const progressPercent =
     currentRunning && currentRunning.progressMax > 0
       ? Math.round((currentRunning.progressValue / currentRunning.progressMax) * 100)
@@ -435,7 +435,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
               <div
                 className="relative w-2 h-2 rounded-full"
                 style={{
-                  backgroundColor: activeCount > 0 ? accent : '#555',
+                  backgroundColor: activeCount > 0 ? accent : '#52525b',
                 }}
               />
             </div>
@@ -473,8 +473,8 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
           {(activeCount > 0 || embedded) && (
             <div
               className={cn(
-                'flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold',
-                activeCount > 0 && 'text-white',
+                'flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-medium',
+                activeCount > 0 && 'text-background',
                 activeCount === 0 && 'bg-[var(--surface-3)] text-muted-foreground',
               )}
               style={activeCount > 0 ? { backgroundColor: accent } : undefined}
@@ -510,7 +510,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
             exit={{ opacity: 0, y: -8, scale: 0.95 }}
             transition={{ duration: 0.15 }}
             className={cn(
-              'pointer-events-auto w-[300px] max-h-[400px] flex flex-col rounded-xl border bg-[var(--surface-1)]/95 backdrop-blur-xl border-border shadow-xl shadow-black/40 overflow-hidden',
+              'pointer-events-auto w-[380px] max-w-[calc(100vw-2rem)] max-h-[400px] flex flex-col rounded-xl border bg-[var(--surface-1)]/95 backdrop-blur-xl border-border shadow-xl shadow-black/40 overflow-hidden',
               embedded && 'absolute right-0 top-full z-[60] mt-2',
             )}
           >

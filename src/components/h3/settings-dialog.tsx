@@ -12,6 +12,13 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Dialog,
   DialogContent,
   DialogHeader,
@@ -45,7 +52,7 @@ import {
   StarIcon, // (правка 1330) «Удалить всё кроме избранного»
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { ModelsPanel } from './models-panel'
 import { LoraSettingsPanel } from './lora-settings-panel'
@@ -1036,27 +1043,27 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Окно фиксированного размера: слева — навигация (как сайдбар
           приложения), справа — единственная прокручиваемая колонка карточек. */}
-      <DialogContent className="w-[1020px] max-w-[96vw] sm:max-w-[1020px] h-[880px] max-h-[94vh] flex flex-col overflow-hidden gap-0 p-0">
-        <DialogHeader className="shrink-0 gap-1 border-b border-border px-5 py-4">
-          <DialogTitle className="flex items-center gap-2.5">
-            <span className="flex h-7 w-7 items-center justify-center rounded-md border border-mode/25 bg-mode/10">
-              <ServerIcon className="w-4 h-4 text-mode" />
+      <DialogContent className="w-[980px] max-w-[96vw] sm:max-w-[980px] h-[840px] max-h-[94vh] flex flex-col overflow-hidden gap-0 p-0">
+        <DialogHeader className="shrink-0 gap-1 border-b border-border px-6 py-4">
+          <DialogTitle className="flex items-center gap-2.5 text-[15px] font-semibold tracking-tight">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-surface-3">
+              <ServerIcon className="w-3.5 h-3.5 text-muted-foreground" />
             </span>
             {tt("Настройки")}
           </DialogTitle>
-          <DialogDescription className="text-xs">
+          <DialogDescription className="text-[11.5px] text-muted-foreground">
             {tt("Модели, LLM, память GPU, внешний вид и сервис студии")}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex min-h-0 flex-1">
-          {/* Навигация: тот же приём, что у основного сайдбара — surface-1,
-              активный пункт surface-3 с цветной полосой слева. */}
-          <aside className="flex w-[224px] shrink-0 flex-col border-r border-border bg-[var(--surface-1)]">
-            <nav className="min-h-0 flex-1 space-y-4 overflow-y-auto px-2 py-3">
+          {/* Навигация: плоский сайдбар, активный пункт — светлая плашка
+              и тонкая белая полоса слева. */}
+          <aside className="flex w-[212px] shrink-0 flex-col border-r border-border bg-surface-0">
+            <nav className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2.5 py-4">
               {NAV_GROUPS.map((group) => (
                 <div key={group.label}>
-                  <p className="px-3 pb-1 text-[10px] font-semibold text-muted-foreground/50">
+                  <p className="px-2.5 pb-1.5 text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground/70">
                     {tt(group.label)}
                   </p>
                   <div className="space-y-0.5">
@@ -1069,29 +1076,30 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                           type="button"
                           onClick={() => setTab(item.id)}
                           className={cn(
-                            'relative flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left transition-colors',
+                            'relative flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left transition-colors',
                             isActive
-                              ? 'bg-[var(--surface-3)] text-foreground'
-                              : 'text-muted-foreground hover:bg-[var(--surface-2)] hover:text-foreground',
+                              ? 'bg-surface-3 text-foreground'
+                              : 'text-muted-foreground hover:bg-surface-2 hover:text-foreground',
                           )}
                         >
                           {isActive && (
-                            <span
-                              className={cn(
-                                'absolute left-0 top-1/2 h-4 w-[3px] -translate-y-1/2 rounded-r-full',
-                                isDanger ? 'bg-destructive' : 'bg-mode',
-                              )}
-                            />
+                            <span className="absolute left-0 top-1/2 h-3.5 w-[2px] -translate-y-1/2 rounded-full bg-foreground" />
                           )}
                           <span
                             className={cn(
                               'shrink-0',
-                              isActive && (isDanger ? 'text-destructive' : 'text-mode'),
+                              isDanger
+                                ? 'text-destructive'
+                                : isActive
+                                  ? 'text-foreground'
+                                  : 'text-muted-foreground',
                             )}
                           >
                             {item.icon}
                           </span>
-                          <span className="truncate text-sm font-medium">{tt(item.label)}</span>
+                          <span className={cn('truncate text-[12.5px]', isActive ? 'font-medium' : 'font-normal')}>
+                            {tt(item.label)}
+                          </span>
                         </button>
                       )
                     })}
@@ -1104,7 +1112,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           {/* Содержимое: единственная прокручиваемая область */}
           <div className="flex min-w-0 flex-1 flex-col bg-background">
             <div ref={scrollRef} data-settings-scroll="" className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden">
-              <div className="px-5 py-4">
+              <div className="px-6 py-5">
         {/* ─────────── General ─────────── */}
         {tab === 'general' && (
           <div className="space-y-3">
@@ -2695,20 +2703,25 @@ function ExtraModelPathsPanel() {
                     : 'border-border focus:ring-mode/50',
                 )}
               />
-              <select
+              <Select
                 value={e.category}
-                onChange={(ev) => {
-                  const v = ev.target.value
+                onValueChange={(v) => {
                   setEntries((prev) => prev.map((x, j) => (j === i ? { ...x, category: v } : x)))
                   setDirty(true)
                 }}
-                className="h-7 shrink-0 rounded-md border border-border bg-[var(--surface-1)] px-1.5 text-[11px] text-foreground focus:outline-none"
-                title={tt("Категория (папка ComfyUI)")}
               >
-                {EXTRA_CATEGORY_OPTIONS.map(([k, label]) => (
-                  <option key={k} value={k}>{label}</option>
-                ))}
-              </select>
+                <SelectTrigger
+                  className="h-7 w-[130px] shrink-0 text-[11px]"
+                  title={tt("Категория (папка ComfyUI)")}
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {EXTRA_CATEGORY_OPTIONS.map(([k, label]) => (
+                    <SelectItem key={k} value={k}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <button
                 type="button"
                 onClick={() => {
@@ -3009,37 +3022,31 @@ function ManualDownloadPanel() {
 function ThemeSwitcher() {
   const { t: tt } = useTranslation() // (правка 955)
 
-  const { theme, setTheme } = useTheme()
+  const { setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => setMounted(true), [])
 
   if (!mounted) return <div className="h-8" />
 
+  /* (редизайн MINIMAL) Оформление одно — тёмный монохромный «Минимал».
+     Старые значения тем в localStorage мигрируются в layout.tsx. */
   return (
-    /* (правка 98) Светлая тема удалена — только тёмные.
-       (правка 441) + тема «Студия» (dark-calm, Calm Studio). */
-    <SettingsChoice<'dark-gray' | 'dark' | 'dark-calm'>
-      value={theme === 'dark' || theme === 'dark-calm' ? theme : 'dark-gray'}
-      onChange={(v) => {
-        setTheme(v)
-        pushPrefs() // (правка 804)
-      }}
-      options={[
-        {
-          value: 'dark-gray',
-          label: <span className="inline-flex items-center gap-1.5"><MoonIcon className="w-3.5 h-3.5" />{tt("Серая")}</span>,
-        },
-        {
-          value: 'dark',
-          label: <span className="inline-flex items-center gap-1.5"><MoonIcon className="w-3.5 h-3.5" />{tt("Чёрная")}</span>,
-        },
-        {
-          value: 'dark-calm',
-          label: <span className="inline-flex items-center gap-1.5"><SparklesIcon className="w-3.5 h-3.5" />{tt("Студия")}</span>,
-        },
-      ]}
-    />
+    /* (правка 1398) пока тема одна — одна колонка, без пустых мест под
+       будущие темы; когда вариантов станет больше, вернуть grid-cols-3. */
+    <div className="grid grid-cols-1 gap-1 rounded-lg border border-border bg-surface-2 p-1">
+      <button
+        type="button"
+        onClick={() => {
+          setTheme('dark')
+          pushPrefs() // (правка 804)
+        }}
+        className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md bg-surface-4 px-2 text-[11.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] transition-colors"
+      >
+        <MoonIcon className="h-3 w-3" />
+        {tt("Минимал")}
+      </button>
+    </div>
   )
 }
 

@@ -184,13 +184,20 @@ export function controlNetSize(
 
 /**
  * Фактическое число кадров генерации: сетка 17n+5 от длительности,
- * кламп вниз к кадрам контрольного видео.
+ * кламп вниз к кадрам контрольного видео — тоже по сетке 17n+5.
+ *
+ * (правка 1380) Раньше при коротком контрольном видео возвращалось сырое
+ * число кадров источника (например, 120), а H3 всё равно округлял длину
+ * вверх внутри узла (до 124). Итог не совпадал ни с контрольным видео, ни
+ * с метаданными, а VRAM-автотюн считал по sourceFrames. Теперь оба клампа
+ * лежат на одной сетке, и это число уходит в H3 как длина клипа.
  */
 export function controlNetFrames(duration: number, sourceFrames: number): number {
   const want = Math.max(5, Math.round(duration * 24))
   const snapped = want + (((5 - want) % 17) + 17) % 17
   const cap = Math.max(5, Math.round(sourceFrames))
-  return Math.min(snapped, cap)
+  const capGrid = 5 + 17 * Math.floor((cap - 5) / 17)
+  return Math.max(5, Math.min(snapped, capGrid))
 }
 
 /**
@@ -504,7 +511,10 @@ export function buildControlNetWorkflow(p: ControlNetGenParams): Record<string, 
     refVideos: [], // подменится ниже
     mode: 'ref',
     aspectRatio, // (правка 523) из target size, не '16:9'
-    duration: p.duration ?? 5,
+    // (правка 1380) Ровно та длина, что уже согласована с контрольным
+    // видео и его метаданными; иначе H3 округлит сырые секунды вверх и
+    // выйдет за пределы контрольного ролика.
+    duration: frames / 24,
     seed: p.seed ?? -1,
     pipeline: p.pipeline === 'full' ? 'full' : 'draft',
     targetDimensions: { width, height },

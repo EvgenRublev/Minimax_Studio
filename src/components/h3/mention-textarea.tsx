@@ -173,7 +173,7 @@ const POPUP_WIDTH = 288
  * difference desynchronizes click/selection from the visible text.
  */
 const TEXT_CLASSES =
-  'w-full rounded-md border border-border bg-[var(--surface-2)] px-3 py-2 text-sm font-sans leading-relaxed text-foreground placeholder:text-muted-foreground/50 min-h-[200px] resize-none'
+  'w-full rounded-xl border border-border bg-[var(--surface-2)] px-3 py-2 text-sm font-sans leading-relaxed text-foreground placeholder:text-muted-foreground/50 min-h-[200px] resize-none'
 
 /**
  * Textarea with "@" mention autocomplete and live tag highlighting.
@@ -644,7 +644,7 @@ export const MentionTextarea = forwardRef<MentionTextareaHandle, MentionTextarea
           placeholder={placeholder}
           className={cn(
             TEXT_CLASSES,
-            'relative bg-transparent text-transparent caret-[var(--primary)] focus:outline-none focus:ring-1 focus:ring-mode/50',
+            'block relative bg-transparent text-transparent caret-[var(--primary)] focus:outline-none focus:ring-1 focus:ring-mode/50',
             className,
           )}
           rows={6}

@@ -27,7 +27,7 @@ import {
   HistoryIcon,
   StarIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -509,8 +509,8 @@ export function ControlNetView() {
       style={colorVar(MODE_COLOR.controlnet)}
     >
       {/* ═══ Панель параметров ═══ */}
-      <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+      <aside className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
         {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
             вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
             в actions, группы параметров делит hairline контейнера .ui-stack. */}
@@ -1079,7 +1079,7 @@ export function ControlNetView() {
         </div>
 
         {/* Статус */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={busy}
             phase={phase}
@@ -1104,25 +1104,12 @@ export function ControlNetView() {
       </aside>
 
       {/* ═══ Центральная колонка: промпт + галерея (правка 502) ═══ */}
-      <section className="flex-1 min-w-0 flex flex-col overflow-hidden bg-[var(--surface-1)]">
+      <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
         {/* (правка 515) Карточка промпта — ТОЧНО как на вкладке «Генерация»:
             MentionTextarea + PromptEditButton (карандаш) + VoiceInputButton
             (диктовка) + PromptEditorDialog (полноэкранный редактор) +
             PromptQuality (живые подсказки) + История + Готовые примеры. */}
-        <div className="p-5 pb-3 space-y-3 shrink-0">
-          <div className="flex items-center justify-between shrink-0">
-            <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-              <SparklesIcon className="w-4 h-4 text-warning" />
-              {' '}{tt("Описание видео")}
-            </Label>
-            <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
-              <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Ctrl</kbd>
-              {' + '}
-              <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Enter</kbd>
-              {tt("— запустить")}
-            </span>
-          </div>
-
+        <div className="px-5 pt-3 pb-3 space-y-3 shrink-0">
           <div className="relative">
             <MentionTextarea
               value={prompt}
@@ -1137,7 +1124,7 @@ export function ControlNetView() {
                 color: 'bg-kind-image/15 text-kind-image',
                 previewUrl: r.previewUrl,
               }))}
-              className="h-[220px] pr-12"
+              className="h-[220px] pr-14"
             />
             {/* (правка 717) Кнопки поля — вертикальная колонка с ровными
                 интервалами (PromptFieldTools). */}
@@ -1193,7 +1180,7 @@ export function ControlNetView() {
           <PromptQuality prompt={prompt} refsCount={refImages.length} />
 
           {/* (правка 515) История + Готовые примеры — портал-дропдауны, как в generate-view */}
-          <div className="flex items-center gap-1.5">
+          <div className="hidden items-center gap-1.5">
             <button
               ref={historyBtnRef}
               type="button"
@@ -1341,7 +1328,7 @@ export function ControlNetView() {
             )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-3">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--background)] px-5 pt-4 pb-5">
           <VideoGalleryGrid
             folder={outputFolder}
             files={gallery.files}

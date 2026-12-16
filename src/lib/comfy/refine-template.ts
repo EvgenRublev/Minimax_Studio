@@ -24,6 +24,7 @@ import { clampPreviewFrames } from './preview-limit'
 // (правка 1058) Ручки тайлового режима: типы/дефолты/климпы — в отдельном
 // модуле без импортов (его же использует клиентская вкладка Refine).
 import { resolveTesseraTiles, type TesseraTileParams } from './tessera-params'
+import { resolveSeed } from './seed'
 /**
  * Refine — генеративный v2v-апскейл готового видео (латентная схема Pass 2).
  *
@@ -333,7 +334,7 @@ function tesseraCanvas(sourceWidth: number, sourceHeight: number, outW: number, 
 export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // (правка 1278) Фото-Refine: PNG вместо mp4, 22 копии кадра, PNG на выходе.
   const photoMode = p.photoMode === true
-  const seed = !p.seed || p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
+  const seed = resolveSeed(p.seed) // (правка 1385)
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
   // (рецепт «лёгкий ×2», по мотивам MMH3UltimateUpscale): steps=2 → вместо
   // лестницы ManualSigmas берём BasicScheduler(2 шага, denoise 0.2) — шум
@@ -378,7 +379,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // напрямую от cond-узла. В обоих случаях внутри уже может быть цепочка
   // ассетов (rm_apply), поэтому ссылки идут через condTail, а не через
   // голый condNodeId.
-  const condConsumer: [string, number] = p.chunkJob
+  // (правка 1384) фото-Refine идёт без Audio Guide: conditioning — сразу condTail.
+  const condConsumer: [string, number] = p.chunkJob || photoMode
     ? condTail
     : (['r_ag', 0] as [string, number])
   const final = refineDimensions(p.sourceWidth, p.sourceHeight, p.targetShortSide)
@@ -429,7 +431,10 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   const cropNode = tesseraOn ? (tess!.Wt !== final.outW || tess!.Ht !== final.outH) : needsCrop
   // (правка 376) Lossless-ветка: затравка из сохранённого AV-латента.
   // (правка 1278) у картинки латента нет — фото-режим всегда идёт пиксельным путём.
-  const latentMode = !photoMode && !!p.sourceLatent && !tesseraOn
+  // (правка 1386) Зацикленный источник идёт только пиксельным путём: в
+  // сохранённом латенте 17k+5 кадров, а в mp4 — 17k; комбинация loop +
+  // sourceLatent давала ссылки на r_len/r_apad, которых в latent-ветке нет.
+  const latentMode = !photoMode && !!p.sourceLatent && !tesseraOn && p.loop !== true
   // Сетка 17k+5 от фактических кадров исходника (эквивалент 'r_cap'), но
   // на сервере: в latent-ветке mp4 целиком в граф не грузится. Формула та
   // же, что у ComfyMathExpression 'r_cap': max(5, a - ((a - 5) % 17)).
@@ -1219,7 +1224,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     // модель ведёт губы по реальному звуку. Всегда в графе (кроме legacy
     // chunkJob: у куска нет своего среза аудио — гайд от начала дорожки
     // разъехался бы с кадрами куска); сэмплер берёт хвост цепочки.
-    ...(!p.chunkJob && {
+    // (правка 1384) у картинки нет звука: r_ag (даже с тишиной) не строим.
+    ...(!p.chunkJob && !photoMode && {
       'r_ag': {
         inputs: {
           // (правка 1057) в тайловом тракте conditioning идёт ОТ TesseraEncode:
@@ -1778,7 +1784,7 @@ export function planChunkWindows(
 }
 
 export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<string, unknown> {
-  const seed = !p.seed || p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
+  const seed = resolveSeed(p.seed) // (правка 1385)
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
   // (правка 272) SIGMA_LADDERS (σ_start 0.9035) — как в D-версии (рабочая).
   // Latent-цепочка + хвост предыдущего рендера обеспечивает непрерывность;

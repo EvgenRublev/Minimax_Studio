@@ -29,10 +29,9 @@ import {
   ChevronDownIcon,
   DicesIcon,
   ImageIcon,
-  SparklesIcon,
   UploadIcon,
 } from 'lucide-react' // (правка 1213) иконки масштаба превью и «Обновить» уехали в preview-size-segment; (правка 1279) иконки карточки галереи — в photo-gallery
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Badge } from '@/components/ui/badge'
@@ -462,7 +461,7 @@ export function PhotoView() {
   if (!mounted) {
     return (
       <div className="flex-1 flex min-h-0">
-        <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
+        <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
           <div className="flex-1 flex items-center justify-center p-4">
             <div className="text-xs text-muted-foreground">{tt('Загрузка…')}</div>
           </div>
@@ -500,9 +499,9 @@ export function PhotoView() {
     : 0.9035
 
   return (
-    <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.photo)}>
+    <div className="flex-1 flex min-h-0 min-w-0" style={colorVar(MODE_COLOR.photo)}>
       {/* ══════════ LEFT: панель параметров ══════════ */}
-      <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
+      <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
         {/* (правка 1197) та же шапка и тот же стек групп, что в «Генерации»
             и «Refine»: вкладки должны отличать подписью и цветовым кодом,
             а не версткой. */}
@@ -513,7 +512,7 @@ export function PhotoView() {
           title={tt('Параметры')}
           actions={<Pill>{'MiniMax H3'}</Pill>}
         />
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           {/* Режим: Текст / Референсы («Кадры» для картинок не делается —
               правка идёт референсом, а не ключевым кадром) */}
           <div className="space-y-1.5">
@@ -904,7 +903,7 @@ export function PhotoView() {
         </div>
 
         {/* Pinned bottom: статус и запуск — как в «Генерации» */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={busy}
             phase={phase}
@@ -932,21 +931,9 @@ export function PhotoView() {
       </div>
 
       {/* ══════════ RIGHT: промпт и результаты ══════════ */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface-1)]">
-        <div className="p-5 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
+      <div className="flex-1 flex flex-col min-w-0">
+        <div className="px-5 pt-3 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
           <div className="space-y-2 flex flex-col">
-            <div className="flex items-center justify-between shrink-0">
-              <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-                <SparklesIcon className="w-4 h-4 text-mode" />
-                {' '}{tt('Описание картинки')}
-              </Label>
-              <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Ctrl</kbd>
-                {' + '}
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Enter</kbd>
-                {' '}{tt('— запустить')}
-              </span>
-            </div>
             <div className="relative">
               <MentionTextarea
                 value={prompt}
@@ -954,7 +941,7 @@ export function PhotoView() {
                 onKeyDown={handleKeyDown}
                 mentions={mentions}
                 placeholder={tt('Описание картинки…')}
-                className="h-[180px] pr-12"
+                className="h-[180px] pr-14"
               />
               {/* Кнопки поля — той же колонкой, что в «Генерации» (правка 1181) */}
               <PromptFieldTools>
@@ -980,19 +967,10 @@ export function PhotoView() {
                 onSubmit={(req) => requestImprovePrompt(prompt, { mode: 'photo', fixRequest: req })}
               />
             </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setPromptEditorOpen(true)}
-                className="text-[11px] text-muted-foreground hover:text-foreground underline-offset-2 hover:underline"
-              >
-                {tt('Полный редактор')}
-              </button>
-              <PromptQuality prompt={prompt} refsCount={mode === 'ref' ? refs.length : 0} />
-            </div>
+            <PromptQuality prompt={prompt} refsCount={mode === 'ref' ? refs.length : 0} />
           </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="hidden flex-wrap items-center gap-1.5">
             {freeResolution ? (
               <Badge className="text-[10px] bg-mode/15 text-mode border-mode/30 hover:bg-mode/15">
                 {tt('Свободное ·')} {curAspect} · {(finalResolution || 0.7).toFixed(2)} MP
@@ -1010,6 +988,7 @@ export function PhotoView() {
         </div>
 
         <PhotoGallery
+          className="bg-[var(--background)]"
           photos={visiblePhotos}
           totalCount={folderPhotos.length}
           likedCount={likedCount}
@@ -1035,15 +1014,9 @@ export function PhotoView() {
               /* (правка 1266) Папка выбрана — пустой список значит «в ЭТОЙ папке
                  пока нет картинок», а не «студия вообще ничего не генерировала»:
                  та же подсказка, что у видеогрида (правка 1001). */
-              <>
-                <div>{tt('В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.', { p1: outputFolder })}</div>
-                <div className="text-[12px] text-muted-foreground/70">{tt('Сменить папку — внизу панели параметров; «Общая папка» показывает картинки из всех папок.')}</div>
-              </>
+              <div>{tt('В папке «{{p1}}» пока нет картинок. Новые генерации лягут в неё.', { p1: outputFolder })}</div>
             ) : (
-              <>
-                <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
-                <div className="text-[12px] text-muted-foreground/70">{tt('Картинки из общей папки и папок проектов')}</div>
-              </>
+              <div>{tt('Здесь появятся сгенерированные картинки. Опишите сцену и нажмите «Создать изображение».')}</div>
             )
           }
         />

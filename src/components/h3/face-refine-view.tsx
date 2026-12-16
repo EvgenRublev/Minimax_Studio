@@ -24,7 +24,7 @@ import {
   Loader2Icon,
   XIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -370,8 +370,8 @@ export function FaceRefineView() {
       style={colorVar(MODE_COLOR['face-refine'])}
     >
       {/* ═══ Панель параметров ═══ */}
-      <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+      <aside className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
         {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
             вкладки (MODE_COLOR), а не зашитый жёлтый; подсказка — в actions,
             группы параметров делит hairline контейнера .ui-stack. */}
@@ -921,7 +921,7 @@ export function FaceRefineView() {
         </div>
 
         {/* Статус */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={busy}
             phase={phase}

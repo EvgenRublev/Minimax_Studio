@@ -38,7 +38,7 @@
  */
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import {
   ClapperboardIcon,
   CopyIcon,
@@ -82,6 +82,13 @@ import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Slider } from '@/components/ui/slider'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { useMontageTarget } from '@/lib/montage-target-store' // (правка 855)
@@ -6553,19 +6560,24 @@ export function MontageView() {
               <div className="flex items-center gap-1.5">
                 <div className="relative min-w-0 flex-1">
                   <FolderOpenIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
-                  <select
-                    className="h-8 w-full cursor-pointer appearance-none rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-6 text-xs text-foreground outline-none transition-colors focus:border-mode/40"
-                    value={folderFilter}
-                    onChange={(e) => setFolderFilter(e.target.value)}
-                    title={tt("Папка галереи")}
+                  <Select
+                    value={folderFilter === '' ? '__root__' : folderFilter}
+                    onValueChange={(v) => setFolderFilter(v === '__root__' ? '' : v)}
                   >
-                    <option value="__all__">{tt("Все видео")}</option>
-                    <option value="">{tt("Общая")}</option>
-                    {folders.map((f) => (
-                      <option key={f} value={f}>{f}</option>
-                    ))}
-                  </select>
-                  <span className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 text-[9px] text-muted-foreground">▾</span>
+                    <SelectTrigger
+                      className="h-8 w-full pl-7 pr-6 text-xs"
+                      title={tt("Папка галереи")}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__all__">{tt("Все видео")}</SelectItem>
+                      <SelectItem value="__root__">{tt("Общая")}</SelectItem>
+                      {folders.map((f) => (
+                        <SelectItem key={f} value={f}>{f}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 </div>
                 <div className="relative min-w-0 flex-1">
                   <SearchIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />

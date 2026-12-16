@@ -44,7 +44,7 @@ import {
   XIcon,
   CheckCircle2Icon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -53,7 +53,6 @@ import { Pill, ViewHeader } from '@/components/h3/kit/view'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import {
   Select,
   SelectContent,
@@ -722,8 +721,8 @@ export function UpscaleView() {
   return (
     <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.upscale)}>
       {/* LEFT: панель параметров (как во вкладке «Генерация»; правка 472 — фон surface-1, как у Refine/Tile/FPS) */}
-      <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+      <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
         {/* (правка 1197) общая шапка вкладки: иконка в цветовом коде самой
             вкладки (MODE_COLOR), а не зашитный pink/violet; подсказка —
             в actions, группы параметров делит hairline контейнера .ui-stack. */}
@@ -819,8 +818,6 @@ export function UpscaleView() {
             </div>
           </div>
 
-          <Separator className="bg-border opacity-50" />
-
           {/* (правка 77) Сворачиваемый блок: параметры режима */}
           <div className="space-y-1.5">
             {collapseHeader(
@@ -853,7 +850,7 @@ export function UpscaleView() {
         </div>
 
         {/* Закреплённый блок: статус job + единая кнопка запуска/остановки. */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           {/* (правка 475) панель статуса/превью — surface-1, в цвет панели настроек */}
           {isBusy ? (
             <div className="space-y-2">
@@ -1103,31 +1100,6 @@ export function UpscaleView() {
             />
           </div>
 
-          {/* CTA row */}
-          <div className="flex items-center gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">
-              {file && (
-                <Badge variant="secondary" className="text-[10px] max-w-[280px] truncate" title={file.name}>
-                  {file.name} · {humanBytes(file.size)}
-                </Badge>
-              )}
-              {svcRunning && runtimeReady && (
-                <Badge className="bg-mode/10 text-mode border-mode/30 text-[10px]">
-                  {tt("готово к работе")}
-                </Badge>
-              )}
-              {svcRunning && !runtimeReady && (
-                <Badge className="bg-warning/10 text-warning border-warning/30 text-[10px]">
-                  <Loader2Icon className="w-3 h-3 animate-spin" /> {' '}{tt("ждём рантайм DLSS…")}
-                </Badge>
-              )}
-              {!svcRunning && !disabled && (
-                <Badge variant="secondary" className="text-[10px]">
-                  {tt("сервис не запущен")}
-                </Badge>
-              )}
-            </div>
-          </div>
         </div>
 
         {/* Results — ОБЩАЯ галерея (та же, что в «Генерация» и «Галерея») */}

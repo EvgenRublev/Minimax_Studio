@@ -206,6 +206,11 @@ if (!run('photo editor project test', process.execPath, ['scripts/photo-editor-p
 // снимается апдейтером. Список один, проверяется по фактическому листингу архива.
 if (!run('pack excludes test', process.execPath, ['scripts/pack-excludes-test.mjs'])) process.exit(1);
 
+// (правки 1380–1387) Контракты генерации: ControlNet-сетка, папки для
+// inputSource, Face Refine 24 fps/сетка, seed, фото-Refine без Audio Guide,
+// loop+latent, FPS > 240 и VRAM-план с RefMod.
+if (!run('generation contracts test', process.execPath, ['scripts/generation-contracts-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

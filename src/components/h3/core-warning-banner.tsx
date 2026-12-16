@@ -90,7 +90,7 @@ export function CoreWarningBanner() {
     const title = tt('Работает откатное ядро ComfyUI') + `: ${info.version}`
     const detail = tt('Оно медленнее, но держит большие разрешения на картах 8-12 ГБ. Вернуться можно в любой момент — модели и ноды не трогаются.')
     return (
-      <div className="flex items-center gap-3 px-4 py-2.5 bg-warning/10 border-b border-warning/20 shrink-0">
+      <div className="flex items-center gap-3 px-4 py-2.5 bg-warning/10 border-b border-warning/20 rounded-b-xl shrink-0">
         <AlertTriangleIcon className="w-4 h-4 text-warning shrink-0" />
         <div className="flex-1 min-w-0">
           <p className="text-xs text-warning font-medium truncate" title={title}>{title}</p>
@@ -129,7 +129,7 @@ export function CoreWarningBanner() {
 
   return (
     <>
-      <div className="flex items-center gap-3 px-4 py-2.5 bg-destructive/10 border-b border-destructive/20 shrink-0">
+      <div className="flex items-center gap-3 px-4 py-2.5 bg-destructive/10 border-b border-destructive/20 rounded-b-xl shrink-0">
         <AlertTriangleIcon className="w-4 h-4 text-destructive shrink-0" />
         <div className="flex-1 min-w-0">
           <p className="text-xs text-destructive font-medium truncate" title={title}>{title}</p>

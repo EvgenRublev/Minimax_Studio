@@ -17,7 +17,7 @@
  * board-media.mediaKindOf): тянуть в lib компонентный модуль нельзя — он
  * импортирует галереи, а галереи будут импортировать этот хелпер (цикл).
  */
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { t } from '@/lib/i18n'
 import { itemBounds, useBoardStore, type BoardMediaRef } from './board-store'
 import type { BoardPoint } from './board-geometry'

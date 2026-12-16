@@ -17,7 +17,7 @@ import {
   ArrowRightIcon,
   ChevronDownIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { reloadAssistantChats } from '@/lib/assistant-chats-sync'
 import { useTranslation } from 'react-i18next' // (правка 955)

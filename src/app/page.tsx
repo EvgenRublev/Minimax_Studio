@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
+import { cn } from '@/lib/utils'
 import { StudioSidebar, type TabType, type VideoSubType, type PhotoSubType } from '@/components/h3/sidebar'
 import { AppTopBar, AppBottomBar } from '@/components/h3/app-top-bar' // (правка 987) (правка 1242: низ — прогресс)
 import { GenerateView } from '@/components/h3/generate-view'
@@ -53,7 +54,7 @@ import { sweepOrphanRefineItems } from '@/lib/refine-queue'
 // (правка 442) Ассистент — не вкладка, а правая панель на «Генерации» и
 // «Продлении»; событие «открыть ассистента» разворачивает панель через стор.
 import { useAssistantPanel } from '@/lib/assistant-panel-store'
-import { toast } from 'sonner' // (правка 790) тосты проверки обновлений
+import { toast } from '@/lib/toast' // (правка 790) тосты проверки обновлений
 import { useTranslation } from 'react-i18next' // (правка 955) // (правка 891)
 
 /* (правка 1242) Верхние разделы сайдбара. Восемь видеоредакторов больше НЕ
@@ -291,7 +292,12 @@ export default function Home() {
         onPhotoSub={setPhotoSub}
       />
 
-      <div className="flex-1 min-h-0 flex overflow-hidden">
+      {/* Предупреждения — над рядом панелей, чтобы они не сдвигали только
+          контент относительно сайдбара; верх/низ панелей остаются выровнены. */}
+      <ModelsWarningBanner onOpenSettings={() => setSettingsOpen(true)} />
+      <CoreWarningBanner />
+
+      <div className="flex-1 min-h-0 flex overflow-hidden gap-2 pl-4 pr-2 py-2">
         {/* Sidebar */}
         <StudioSidebar
           activeTab={activeTab}
@@ -299,13 +305,15 @@ export default function Home() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        {/* Main Content */}
-        <main className="flex-1 min-w-0 relative flex flex-col">
-          {/* Models not downloaded warning */}
-          <ModelsWarningBanner onOpenSettings={() => setSettingsOpen(true)} />
-          {/* (правка 911) Ядро ComfyUI старее нужного — установщик не запускался */}
-          <CoreWarningBanner />
-
+        {/* Main Content — панель без внешней рамки */}
+        <main
+          className={cn(
+            'flex-1 min-w-0 relative flex flex-col overflow-hidden rounded-xl bg-[var(--surface-0)]',
+            // «Обучение» — большое информационное поле: выравниваем его по
+            // высоте с левой панелью и даём заметные отступы по бокам.
+            activeTab === 'learn' && 'my-3 mx-3',
+          )}
+        >
           <div className="flex-1 min-h-0 relative">
           <AnimatePresence mode="wait">
             <motion.div
@@ -320,14 +328,12 @@ export default function Home() {
             </motion.div>
           </AnimatePresence>
           </div>
-          {/* (правка 1242) сводка генерации с полосой прогресса — внизу окна,
-              она была в центре верхней панели, пока там не появились
-              подвкладки. (правка 1247) панель внутри main: она начинается
-              ПРАВЕЕ сайдбара и тянется до правого края окна — под левыми
-              вкладками её нет; и стоит постоянно, не появляется и не исчезает */}
-          <AppBottomBar />
         </main>
       </div>
+
+      {/* Панель прогресса — на всю ширину окна, под сайдбаром и основной
+          областью; сайдбар заканчивается выше неё. */}
+      <AppBottomBar />
 
       {/* Settings dialog (connection, GPU memory) — opened from the sidebar */}
       <PrefsSync />

@@ -39,7 +39,7 @@ import {
   FilmIcon,
   Trash2Icon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
 import { getClipboardImageFiles, hasClipboardImage } from '@/lib/paste-utils'
@@ -1130,21 +1130,21 @@ export function AssistantView({
           кнопка сворачивания панели справа. (правка 1197) без размытых цветных
           пятен и без градиентной плашки под иконкой: метка берёт цвет
           ассистента (--assistant), заголовок — общий для всех вкладок. */}
-      <div className={cn('shrink-0 border-b border-border', inPanel ? 'px-3 pt-3 pb-2' : 'px-4 pt-4 pb-3')}>
-        <div className={cn('flex gap-3', inPanel ? 'items-center' : 'items-end justify-between')}>
+      <div className={cn('shrink-0 border-b border-border', inPanel ? 'px-3 py-1.5' : 'px-4 pt-4 pb-3')}>
+        <div className={cn('flex gap-2', inPanel ? 'items-center' : 'items-end justify-between')}>
           {inPanel && (
             <button
               type="button"
               onClick={() => setChatListOpen((o) => !o)}
               title={tt("Список чатов")}
               className={cn(
-                'shrink-0 w-8 h-8 rounded-lg border flex items-center justify-center transition-colors',
+                'shrink-0 w-7 h-7 rounded-lg border flex items-center justify-center transition-colors',
                 chatListOpen
                   ? 'border-warning/50 bg-warning/15 text-warning'
                   : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:text-foreground',
               )}
             >
-              <MessageSquareIcon className="w-4 h-4" />
+              <MessageSquareIcon className="w-3.5 h-3.5" />
             </button>
           )}
           <div className="min-w-0 flex-1">
@@ -1152,11 +1152,6 @@ export function AssistantView({
               <BotIcon className={cn('shrink-0 text-assistant', inPanel ? 'w-4 h-4' : 'w-[18px] h-[18px]')} />
               {tt("Ассистент")}
             </h1>
-            <p className={cn('ui-view-sub mt-1 truncate', inPanel && 'text-[10px]')}>
-              {inPanel
-                ? tt("Локальная LLM: {{p1}}", { p1: llmDisplayName(status?.modelId, status?.modelName) })
-                : tt("Локальная LLM ({{p1}}) · видит картинки · чаты сохраняются", { p1: llmDisplayName(status?.modelId, status?.modelName) })}
-            </p>
           </div>
           {modelReady && (
             <div className="flex items-center gap-2 shrink-0">
@@ -1179,9 +1174,9 @@ export function AssistantView({
               type="button"
               onClick={onCollapse}
               title={tt("Свернуть панель")}
-              className="shrink-0 w-8 h-8 rounded-lg border border-border bg-[var(--surface-2)] flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
+              className="shrink-0 w-7 h-7 rounded-lg border border-border bg-[var(--surface-2)] flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
             >
-              <ChevronRightIcon className="w-4 h-4" />
+              <ChevronRightIcon className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
@@ -1191,9 +1186,9 @@ export function AssistantView({
       {!modelReady ? (
         /* ── Model not downloaded yet ── */
         <div className="flex-1 flex items-center justify-center p-6">
-          <div className="max-w-md w-full rounded-2xl border border-warning/25 bg-warning/5 p-6 text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl gradient-creative flex items-center justify-center mx-auto shadow-lg shadow-none">
-              <BotIcon className="w-7 h-7 text-white" />
+          <div className="max-w-md w-full rounded-xl border border-border bg-surface-2 p-6 text-center space-y-4">
+            <div className="w-12 h-12 rounded-xl border border-border bg-surface-3 flex items-center justify-center mx-auto">
+              <BotIcon className="w-5 h-5 text-muted-foreground" />
             </div>
             <div>
               <h3 className="text-sm font-semibold text-foreground">
@@ -1244,7 +1239,7 @@ export function AssistantView({
             ) : (
               <Button
                 onClick={startDownload}
-                className="bg-[var(--warning)] hover:brightness-95 text-black border-0 font-semibold gap-2"
+                className="gap-2"
               >
                 <DownloadIcon className="w-4 h-4" />
                 {' '}{tt("Скачать модель (")}{sizeLabel || '~5.7 ГБ'})
@@ -1265,7 +1260,8 @@ export function AssistantView({
               const el = e.currentTarget
               stickToBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
             }}
-            className="flex-1 overflow-y-auto px-6 pb-4 min-h-0"
+            // (правка 1397) верхний отступ: первый пузырь не прилипает к шапке
+            className="flex-1 overflow-y-auto px-6 pt-4 pb-4 min-h-0"
           >
             {messages.length === 0 && (
               <div className="h-full flex items-center justify-center">
@@ -1556,7 +1552,7 @@ export function AssistantView({
           </div>
 
           {/* Quick actions + input (правка 87: центрировано, max-width) */}
-          <div className="shrink-0 border-t border-border px-4 py-3 bg-[var(--surface-0)]/90 backdrop-blur-sm">
+          <div className="shrink-0 border-t border-border px-4 py-3 bg-[var(--surface-1)]">
           <div className="max-w-3xl mx-auto space-y-2">
             {!streaming && (
               <div className="flex items-center gap-1.5 flex-wrap">
@@ -1720,13 +1716,13 @@ export function AssistantView({
                       void send()
                     }
                   }}
-                  placeholder={tt("Опишите идею сцены… (Enter — отправить, Shift+Enter — новая строка)")}
+                  placeholder={tt("Опишите идею…")}
                   rows={1}
                   // (правка 452) Точный вертикальный ритм: 11+20+11 + 2px рамки =
                   // ровно 44px (h-11 кнопок) — текст, плейсхолдер и кнопки стоят
                   // на одной оси. placeholder:text-xs убран: уменьшенный шрифт
                   // ломал baseline и плейсхолдер висел выше центра.
-                  className="w-full resize-none rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-[11px] pr-12 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis focus:outline-none focus:ring-1 focus:ring-warning/50 min-h-[44px] max-h-[188px] overflow-y-auto"
+                  className="block w-full resize-none rounded-xl border border-border bg-[var(--surface-1)] px-3.5 py-[11px] pr-12 text-sm leading-5 text-foreground placeholder:text-muted-foreground/50 placeholder:whitespace-nowrap placeholder:overflow-hidden placeholder:text-ellipsis focus:outline-none focus:ring-1 focus:ring-warning/50 min-h-[44px] max-h-[188px] overflow-y-auto"
                 />
                 {/* (правка 139) Микрофон: явный flex-center контейнер h-11, чтобы кнопка 32px
                     гарантированно стояла ровно по вертикали поля (раньше inline-flex 32px в

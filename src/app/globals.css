@@ -435,6 +435,13 @@
   -webkit-app-region: no-drag;
 }
 
+/* (правка 1400) Пока открыт полноэкранный просмотрщик видео, верхняя панель
+   лежит под шапкой окна. Без этого drag-зона шапки перехватывала центр кнопок
+   плеера; inline-стиль DesktopTitleBar перекрываем через !important. */
+body.h3-lightbox-open .h3-titlebar {
+  -webkit-app-region: no-drag !important;
+}
+
 ::-webkit-scrollbar-track {
   background: transparent;
 }
@@ -972,8 +979,9 @@ input[type="checkbox"]:disabled {
   border-style: solid;
   border-color: transparent;
   /* (правка 1293) рамка выделения рисуется ПОВЕРХ всего содержимого карточки:
-     панель видеоплеера (.board-player__bar, z-index:2 с нижним градиентом)
-     перекрывала нижнюю кромку рамки выделения. Ручки ресайза — над рамкой
+     панель видеоплеера (.board-player__bar, z-index:2; градиент —
+     .board-player::after, z-index:1) перекрывала нижнюю кромку рамки.
+     Ручки ресайза — над рамкой
      (у .board-handle z-index:4), чтобы рамка не резала квадратики на кромке. */
   z-index: 3;
   /* (правка 1255) РАМКА ОДНА и её толщина адаптивная: `--frame-w` считает
@@ -1046,6 +1054,11 @@ input[type="checkbox"]:disabled {
   align-items: center;
   justify-content: center;
   background: var(--surface-2);
+  /* (правка 1401) плашка «Перегенерация», подписи «шаг/процент» и полоса
+     больше не растут до 2.6× вместе с карточкой: на больших карточках они
+     выглядели гигантскими. Масштаб этих элементов ограничен 1.2×; колесо
+     ожидания и статус по-прежнему используют полный --regen-k. */
+  --regen-chrome-k: min(var(--regen-k, 1), 1.2);
   /* (правка 1251) контур цвета вкладки (его добавила правка 1238, чтобы оверлей
      не сливался с досой, когда там ещё нет кадра) убран: карточка перегенерации
      обязана выглядеть как остальные карточки доски — у работ рамки нет с
@@ -1098,23 +1111,23 @@ input[type="checkbox"]:disabled {
 }
 .board-card__regen-badge {
   position: absolute;
-  left: calc(8px * var(--regen-k, 1));
-  top: calc(8px * var(--regen-k, 1));
+  left: calc(8px * var(--regen-chrome-k, 1));
+  top: calc(8px * var(--regen-chrome-k, 1));
   display: inline-flex;
   align-items: center;
-  gap: calc(5px * var(--regen-k, 1));
-  border-radius: calc(7px * var(--regen-k, 1));
+  gap: calc(5px * var(--regen-chrome-k, 1));
+  border-radius: calc(7px * var(--regen-chrome-k, 1));
   border: 1px solid color-mix(in srgb, var(--mode) 45%, transparent);
   background: rgb(0 0 0 / 62%);
-  padding: calc(4px * var(--regen-k, 1)) calc(10px * var(--regen-k, 1));
-  font-size: calc(12px * var(--regen-k, 1));
+  padding: calc(4px * var(--regen-chrome-k, 1)) calc(10px * var(--regen-chrome-k, 1));
+  font-size: calc(12px * var(--regen-chrome-k, 1));
   font-weight: 600;
   color: var(--mode);
   backdrop-filter: blur(4px);
 }
 .board-card__regen-badge-spin {
-  width: calc(13px * var(--regen-k, 1));
-  height: calc(13px * var(--regen-k, 1));
+  width: calc(13px * var(--regen-chrome-k, 1));
+  height: calc(13px * var(--regen-chrome-k, 1));
   animation: board-regen-spin 1.2s linear infinite;
 }
 .board-card__regen-foot {
@@ -1124,9 +1137,9 @@ input[type="checkbox"]:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: calc(6px * var(--regen-k, 1));
-  padding: calc(16px * var(--regen-k, 1)) calc(14px * var(--regen-k, 1)) calc(12px * var(--regen-k, 1));
-  font-size: calc(16px * var(--regen-k, 1));
+  gap: calc(6px * var(--regen-chrome-k, 1));
+  padding: calc(16px * var(--regen-chrome-k, 1)) calc(14px * var(--regen-chrome-k, 1)) calc(12px * var(--regen-chrome-k, 1));
+  font-size: calc(16px * var(--regen-chrome-k, 1));
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   font-family: var(--font-mono, monospace);
@@ -1141,7 +1154,7 @@ input[type="checkbox"]:disabled {
   position: absolute;
   left: 0;
   bottom: 0;
-  height: calc(7px * var(--regen-k, 1));
+  height: calc(7px * var(--regen-chrome-k, 1));
   background: var(--mode);
   box-shadow: 0 0 8px color-mix(in srgb, var(--mode) 60%, transparent);
   transition: width 0.4s ease-out;
@@ -1281,17 +1294,34 @@ input[type="checkbox"]:disabled {
   height: 100%;
   object-fit: contain;
 }
-.board-player__bar {
+/* (правка 1404) нижний градиент — отдельный слой на кромке карточки: в дизайне
+   панель контролов сдвинули внутрь (12 px по бокам, 10 px снизу), и фон
+   панели уехал вместе с ней. Теперь градиент растянут на всю ширину и до
+   нижнего края карточки. 42 px = 32 px панели (22 px контролы + 2×5 px) +
+   10 px нижнего отступа — верх градиента остаётся на прежнем уровне. */
+.board-player::after {
+  content: '';
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
+  height: 42px;
+  z-index: 1;
+  pointer-events: none;
+  background: linear-gradient(to top, color-mix(in srgb, var(--surface-0) 94%, transparent), transparent);
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+.board-player__bar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
   z-index: 2;
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 7px;
-  background: linear-gradient(to top, color-mix(in srgb, var(--surface-0) 94%, transparent), transparent);
+  gap: 8px;
+  padding: 5px 8px;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.14s ease;
@@ -1299,6 +1329,9 @@ input[type="checkbox"]:disabled {
 .board-player--active .board-player__bar {
   opacity: 1;
   pointer-events: auto;
+}
+.board-player--active::after {
+  opacity: 1;
 }
 .board-player__btn {
   width: 22px;
@@ -1588,10 +1621,10 @@ input[type="checkbox"]:disabled {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 10px;
+  padding: 16px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .board-rail__section {
   display: flex;
@@ -1666,3 +1699,512 @@ input[type="checkbox"]:disabled {
   outline-offset: -6px;
 }
 
+/* ══════════════════════════════════════════════════════════════════════
+ * MINIMAL — редизайн всего интерфейса (правка UI-M1).
+ *
+ * Визуальный язык: почти чёрный нейтральный фон, один белый акцент,
+ * волосяные границы, плоские поверхности. Никаких градиентов, свечений,
+ * цветных подсветок и размытия. Все старые темы (dark / dark-gray /
+ * dark-calm) сведены к одному набору токенов, поэтому интерфейс одинаково
+ * выглядит при любом сохранённом значении темы.
+ * ══════════════════════════════════════════════════════════════════════ */
+
+:root,
+.dark,
+.dark-gray,
+.dark-calm {
+  color-scheme: dark;
+
+  /* Геометрия: один радиус на контрол, один на панель */
+  --radius: 0.5rem;
+  --r-ctl: 8px;
+  --r-panel: 12px;
+  --ctl-h: 32px;
+  --ctl-h-lg: 40px;
+
+  /* Основная палитра — тёмный сланцевый графит + белый акцент
+     и один спокойный сине-сиреневый акцент для активных состояний.
+     (правка UI-M5) Панели отделены от «полотна» сильнее: фон-подложка
+     темнее, панели/карточки светлее, зазоры между ними дают чёткое
+     разделение блоков. */
+  --background: #131318;
+  --foreground: #f7f7f9;
+  --card: #292933;
+  --card-foreground: #f7f7f9;
+  --popover: #2c2c37;
+  --popover-foreground: #f7f7f9;
+  --primary: #f7f7f9;
+  --primary-foreground: #131318;
+  --secondary: #2e2e39;
+  --secondary-foreground: #f7f7f9;
+  --muted: #262630;
+  --muted-foreground: #c6c8d3;
+  --accent: #3a3a47;
+  --accent-foreground: #f7f7f9;
+  --destructive: #ff6b6b;
+  --success: #7ee2a8;
+  --success-foreground: #131318;
+  --warning: #e6b450;
+  --warning-foreground: #131318;
+  --info: #9ec1e8;
+  --info-foreground: #131318;
+  --border: rgba(255, 255, 255, 0.17);
+  --input: rgba(255, 255, 255, 0.24);
+  --ring: rgba(255, 255, 255, 0.5);
+  --chart-1: #e4e4e7;
+  --chart-2: #a1a1aa;
+  --chart-3: #7ee2a8;
+  --chart-4: #e6b450;
+  --chart-5: #ff6b6b;
+  --sidebar: #1d1d25;
+  --sidebar-foreground: #f7f7f9;
+  --sidebar-primary: #f7f7f9;
+  --sidebar-primary-foreground: #131318;
+  --sidebar-accent: #343441;
+  --sidebar-accent-foreground: #f7f7f9;
+  --sidebar-border: rgba(255, 255, 255, 0.15);
+  --sidebar-ring: rgba(255, 255, 255, 0.5);
+  --creative: #f7f7f9;
+  --creative-foreground: #131318;
+
+  /* Поверхности: хорошо различимые ступени (полотно → панель → карточка →
+     контрол → активное). Полотно (фон всего, что не является серой панелью)
+     — тот же #131318, что у нижней панели прогресса. */
+  --surface-0: #131318;
+  --surface-1: #1f1f27;
+  --surface-2: #292933;
+  --surface-3: #343440;
+  --surface-4: #41414f;
+  --toast-surface: #2e2e39;
+
+  /* Заставка — монохром */
+  --splash-a: #f4f4f5;
+  --splash-b: #a1a1aa;
+  --splash-c: #d4d4d8;
+  --splash-glow: transparent;
+
+  /* Смысловые оттенки: приглушены, чтобы не спорить с монохромом */
+  --kind-image: #b8b1e8;
+  --kind-video: #8ecfe0;
+  --kind-audio: #8fd6b3;
+  --kind-dialogue: #e0c27f;
+  --kind-subject: #e3a3c4;
+  --kind-scene: #9cc0e3;
+  --mark-a: #e4e4e7;
+  --mark-b: #a1a1aa;
+  --assistant: #d4d4d8;
+  --feature-loop: #d4d4d8;
+}
+
+/* Старая янтарная перекраска cyan-шкалы (тема «Студия») больше не нужна:
+   всё монохромное. Сбрасываем её на нейтральные ступени. */
+.dark-calm {
+  --color-cyan-50: #fafafa;
+  --color-cyan-100: #f4f4f5;
+  --color-cyan-200: #e4e4e7;
+  --color-cyan-300: #d4d4d8;
+  --color-cyan-400: #a1a1aa;
+  --color-cyan-500: #71717a;
+  --color-cyan-600: #52525b;
+  --color-cyan-700: #3f3f46;
+  --color-cyan-800: #27272a;
+  --color-cyan-900: #18181b;
+  --color-cyan-950: #09090b;
+}
+
+body {
+  letter-spacing: -0.005em;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(255, 255, 255, 0.22);
+  color: var(--foreground);
+}
+
+/* (правка UI-M2) Вторичный текст с пониженной прозрачностью больше не
+   проваливается в фон: выравниваем все opacity-варианты muted до базового
+   читаемого тона. */
+[class*="text-muted-foreground/"] {
+  color: var(--muted-foreground) !important;
+}
+
+/* Скроллбар — тонкая нейтральная полоса во всех темах */
+::-webkit-scrollbar { width: 3px; height: 3px; }
+::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); border-radius: 999px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+.dark ::-webkit-scrollbar-thumb,
+.dark-gray ::-webkit-scrollbar-thumb,
+.dark-calm ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.12); }
+.dark ::-webkit-scrollbar-thumb:hover,
+.dark-gray ::-webkit-scrollbar-thumb:hover,
+.dark-calm ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.24); }
+
+/* ── Плоскость: убираем градиенты, свечения, стекло и тени ─────────── */
+.gradient-creative,
+.dark-calm .gradient-creative {
+  background: var(--surface-4) !important;
+  box-shadow: none !important;
+}
+.gradient-creative-text,
+.dark-calm .gradient-creative-text {
+  background: none !important;
+  -webkit-text-fill-color: currentColor !important;
+  color: inherit;
+}
+.glow-creative,
+.glow-creative-sm,
+.dark-calm .glow-creative,
+.dark-calm .glow-creative-sm { box-shadow: none !important; }
+.aurora-bg::before,
+.dark-calm .aurora-bg::before { display: none !important; }
+.glass {
+  background: var(--surface-1) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+.glass-border { border-color: var(--border) !important; }
+[class*="backdrop-blur"] {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[class*="shadow-"] { box-shadow: none !important; }
+[class*="rounded-xl"],
+[class*="rounded-2xl"],
+[class*="rounded-3xl"] { border-radius: var(--r-panel) !important; }
+
+/* ── Всплывающие поверхности ───────────────────────────────────────── */
+[data-slot="select-content"],
+[data-slot="dropdown-menu-content"],
+[data-slot="popover-content"],
+[data-slot="command-dialog"] {
+  background-color: var(--surface-2) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: var(--r-panel) !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-slot="select-item"] {
+  border-radius: 6px !important;
+  font-size: 12px !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+[data-slot="select-content"] {
+  max-width: min(520px, calc(100vw - 16px)) !important;
+}
+/* (правка UI-M8) В веб-превью масштаб UI задаётся CSS-zoom на <html>.
+   Radix-попапы получают координаты уже в экранных пикселях и затем
+   масштабируются второй раз — список уезжает влево/вверх. Компенсируем:
+   обёртка снимает zoom для расчёта позиции, а контент масштабируется сам
+   с якорем к стороне открытия, чтобы остаться привязанным к триггеру. */
+html[style*="zoom"] [data-radix-popper-content-wrapper] {
+  zoom: calc(1 / var(--ui-zoom, 1)) !important;
+}
+html[style*="zoom"] [data-radix-popper-content-wrapper] > * {
+  scale: var(--ui-zoom, 1) !important;
+  transform-origin: top left !important;
+}
+html[style*="zoom"] [data-radix-popper-content-wrapper] > [data-side="top"] {
+  transform-origin: bottom left !important;
+}
+html[style*="zoom"] [data-radix-popper-content-wrapper] > [data-side="left"] {
+  transform-origin: top right !important;
+}
+[data-slot="select-item"]:focus,
+[data-slot="select-item"][data-highlighted] { background: var(--surface-4) !important; }
+[data-slot="dialog-content"] {
+  background: var(--surface-1) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 16px !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+}
+[data-slot="dialog-overlay"] {
+  background: rgba(4, 4, 6, 0.55) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+  backdrop-filter: blur(10px) !important;
+}
+/* Размытие фона у кастомных модальных окон (не Radix-Dialog). */
+.modal-backdrop {
+  -webkit-backdrop-filter: blur(10px) !important;
+  backdrop-filter: blur(10px) !important;
+}
+[data-slot="dialog-title"] {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  letter-spacing: -0.01em;
+}
+[data-slot="tooltip-content"] {
+  background: var(--surface-4) !important;
+  color: var(--foreground) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: 6px !important;
+  padding: 5px 8px !important;
+  font-size: 11px !important;
+  box-shadow: none !important;
+}
+[data-slot="tooltip-content"] svg {
+  background: var(--surface-4) !important;
+  fill: var(--surface-4) !important;
+}
+
+/* ── Тосты ─────────────────────────────────────────────────────────── */
+[data-sonner-toast] {
+  border-radius: 10px !important;
+  background: var(--toast-surface) !important;
+  border: 1px solid var(--border) !important;
+  box-shadow: none !important;
+}
+[data-sonner-toast] [data-title] { font-weight: 500 !important; }
+
+/* ── Каркас вкладок (.ui-*) ────────────────────────────────────────── */
+.ui-stack > * { padding-block: 18px; }
+.ui-stack > * + * { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+
+/* (правка UI-M5) Меньше декора в шапках вкладок: иконка-плашка режима
+   и бейдж-пилюля убраны — остаются заголовок и действия. */
+.ui-mode-mark { display: none !important; }
+.ui-view-head .ui-pill { display: none !important; }
+
+.ui-panel {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  box-shadow: none;
+}
+.ui-panel__head { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.ui-panel__title {
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--muted-foreground);
+}
+.ui-panel__body { padding: 14px; gap: 12px; }
+.ui-panel__foot { padding: 10px 14px; border-top: 1px solid var(--border); }
+
+.ui-label {
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: var(--muted-foreground);
+}
+.ui-hint {
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted-foreground);
+}
+
+.ui-view-head {
+  padding: 10px 32px;
+  gap: 12px;
+  background: transparent;
+  border-bottom: 1px solid var(--border);
+}
+.ui-view-head--flat { border-bottom: 0 !important; }
+.ui-view-title {
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.ui-view-sub { font-size: 11.5px; color: var(--muted-foreground); }
+.ui-mode-mark {
+  width: 30px;
+  height: 30px;
+  flex: 0 0 30px;
+  border-radius: 9px;
+  color: var(--muted-foreground);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.ui-btn {
+  height: var(--ctl-h);
+  padding: 0 12px;
+  border-radius: var(--r-ctl);
+  border: 1px solid transparent;
+  background: var(--surface-2);
+  color: var(--foreground);
+  font-size: 12px;
+  font-weight: 500;
+  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease, transform 0.08s ease;
+}
+.ui-btn:hover:not(:disabled) { background: var(--surface-3); }
+.ui-btn:active:not(:disabled) { transform: scale(0.985); }
+.ui-btn:disabled { opacity: 0.4; }
+.ui-btn:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.4); outline-offset: 2px; }
+.ui-btn--primary {
+  background: var(--foreground);
+  border-color: transparent;
+  color: var(--background);
+  font-weight: 600;
+}
+.ui-btn--primary:hover:not(:disabled) { background: #ffffff; border-color: transparent; }
+.ui-btn--go { width: 100%; height: var(--ctl-h-lg); font-size: 13px; font-weight: 600; border-radius: 10px; }
+
+.ui-seg {
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+.ui-seg__item {
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.ui-seg__item:hover { background: var(--surface-3); color: var(--foreground); }
+.ui-seg__item:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.35); outline-offset: 1px; }
+.ui-seg__item[aria-checked='true'] {
+  color: var(--foreground);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--mode, var(--primary)) 16%, var(--surface-3));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mode, var(--primary)) 34%, transparent);
+}
+
+.ui-pill {
+  height: 18px;
+  padding: 0 6px;
+  gap: 4px;
+  border-radius: 4px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: transparent;
+  color: var(--muted-foreground);
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.ui-pill--on-media {
+  background: rgba(9, 9, 11, 0.72);
+  border-color: rgba(255, 255, 255, 0.18);
+  backdrop-filter: none;
+  color: #ffffff;
+}
+
+.ui-meter { height: 2px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); }
+.ui-meter__fill { background: rgba(255, 255, 255, 0.7); transition: width 0.4s ease; }
+.ui-meter--warn .ui-meter__fill { background: var(--warning); }
+.ui-meter--busy .ui-meter__fill { background: var(--foreground); }
+
+.ui-icon-seg {
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  background: var(--surface-2);
+}
+.ui-icon-seg__item { width: 26px; height: 26px; border-radius: 6px; color: var(--muted-foreground); }
+.ui-icon-seg__item:hover { background: var(--surface-3); color: var(--foreground); }
+.ui-icon-seg__item:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.35); outline-offset: 1px; }
+.ui-icon-seg__item[aria-pressed='true'] {
+  background: var(--surface-4);
+  color: var(--foreground);
+}
+
+/* Нативные контролы в монохроме */
+input[type="checkbox"] { accent-color: var(--foreground); }
+
+/* (правка UI-M2) Все нативные ползунки — тонкий трек 2 px + маленький
+   светлый ползунок, как у Radix-Slider. Без этого системный range
+   оставался толстым. */
+input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 14px;
+  background: transparent;
+  cursor: pointer;
+  accent-color: var(--foreground);
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--foreground);
+  box-shadow: none;
+}
+input[type="range"]::-moz-range-track {
+  height: 2px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--foreground);
+}
+input[type="range"]:disabled { opacity: 0.4; cursor: not-allowed; }
+input[type="range"]:focus-visible { outline: 1px solid rgba(255, 255, 255, 0.4); outline-offset: 4px; }
+
+/* Доска: та же плоскость, без цветных контуров и теней */
+.board-canvas {
+  background-color: var(--surface-0);
+  background-image: radial-gradient(circle, rgba(255, 255, 255, 0.10) 1px, transparent 1.4px);
+}
+.board-item--selected .board-frame { border-color: rgba(255, 255, 255, 0.75); }
+.board-card__regen-bar { box-shadow: none !important; }
+.board-toolbar,
+.board-item-bar {
+  box-shadow: none !important;
+  border: 1px solid var(--border);
+  background: rgba(13, 13, 15, 0.92) !important;
+  border-radius: 10px;
+}
+.board-tool[aria-pressed='true'] { background: var(--surface-4); color: var(--foreground); }
+.board-note {
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: var(--surface-2);
+  box-shadow: inset 0 2px 0 0 color-mix(in srgb, var(--tone) 55%, transparent);
+}
+
+/* Фокус — тонкая белая линия, без цветных колец */
+:focus-visible { outline-color: rgba(255, 255, 255, 0.35); }
+
+/* (правка UI-M7) Панель «Источники» на доске — такая же карточка, как
+   остальные панели: скруглённая, с тонкой рамкой по всему периметру,
+   без отдельной светлой линии слева. */
+.board-rail:not(.board-rail--collapsed) {
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--surface-1);
+  margin: 12px 8px 12px 8px;
+  overflow: hidden;
+}
+
+/* ══════════════════════════════════════════════════════════════════════
+ * UI-M6 — чистка мелких поясняющих подписей.
+ * Пользователь просил убрать визуальный шум: подсказки под полями,
+ * подзаголовки вкладок и мелкий серый текст (10–11 px). Цветные
+ * предупреждения/ошибки и функциональные подписи-лейблы остаются.
+ * ══════════════════════════════════════════════════════════════════════ */
+.ui-hint,
+.ui-view-sub { display: none !important; }
+
+main p[class*="text-[10px]"]:not([class*="text-warning"]):not([class*="text-destructive"]):not([class*="text-success"]):not([class*="text-mode"]):not([class*="text-foreground"]),
+main p[class*="text-[11px]"]:not([class*="text-warning"]):not([class*="text-destructive"]):not([class*="text-success"]):not([class*="text-mode"]):not([class*="text-foreground"]),
+main span[class*="text-[10px]"][class*="text-muted-foreground"],
+main span[class*="text-[11px]"][class*="text-muted-foreground"] {
+  display: none !important;
+}

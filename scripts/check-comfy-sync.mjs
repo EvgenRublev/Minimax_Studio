@@ -1406,14 +1406,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /png\|jpeg\|jpg\|webp\|bmp/.test(saveGallerySrc)
       && /base64/.test(saveGallerySrc),
       'editor: роут save-to-gallery пишет в output от comfyCore и принимает data-URL картинки')
-    // Живучесть: проект в localStorage — переживает подвкладки и перезапуск.
-    expect(/loadProject\(\)/.test(editorSrc)
-      && /saveProject\(project\)/.test(editorSrc)
-      && /clearProject\(\)/.test(editorSrc)
+    // Живучесть (правка 1390): основной проект — IndexedDB, localStorage —
+    // совместимое чтение для миграции существующих сохранений.
+    expect(/loadStoredProject\(\)/.test(editorSrc)
+      && /saveStoredProject\(project\)/.test(editorSrc)
+      && /clearStoredProject\(\)/.test(editorSrc)
+      && /export async function loadStoredProject/.test(read('src/lib/comfy/photo-editor-project.ts'))
+      && /PROJECT_DB_NAME/.test(read('src/lib/comfy/photo-editor-project.ts'))
       && /h3-photo-editor-v1/.test(read('src/lib/comfy/photo-editor-project.ts')),
-      'editor: проект живёт в localStorage (h3-photo-editor-v1) — переживает подвкладки и перезапуск')
-    expect(/historyDepthFor\(canvasW \* canvasH \* 4\)/.test(editorSrc),
-      'editor: глубина undo/redo — по бюджету памяти, а не 30 снапшотов на весь холст')
+      'editor: проект живёт в IndexedDB с миграцией из localStorage (h3-photo-editor-v1)')
+    expect(/historyDepthFor\(historyEntryBytes\(entry\)\)/.test(editorSrc)
+      && /function historyEntryBytes/.test(editorSrc)
+      && /HISTORY_SINGLE_SNAPSHOT_MAX_BYTES/.test(editorSrc)
+      && /lastSnapshotSkippedRef/.test(editorSrc)
+      && /export const HISTORY_MIN_STEPS = 1/.test(read('src/lib/comfy/photo-editor-project.ts')),
+      'editor: глубина undo/redo — по фактическим байтам записи (включая все слои), тяжёлый снимок не создаётся')
     expect(/\(e\.clientX - rect\.left\) \/ rect\.width\) \* canvasW/.test(editorSrc),
       'editor: экранные координаты — через измеренное отношение rect, масштаб не ломается ни на зуме, ни на масштабе UI (правка 1200, трансформ-вьюпорт 1349)')
     const needEditor = ['Редактор', 'Графический редактор', 'В галерею', 'Сохранение…',
@@ -1441,6 +1448,87 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const missingEditor2 = needEditor2.filter((k) => !(k in views))
     expect(missingEditor2.length === 0,
       `editor: в en/views.json нет строк правки 1336: ${missingEditor2.slice(0, 4).join('; ')}`)
+  }
+
+  // ── Правки 1388–1395: фоторедактор — трансформы, импорт, undo слоёв,
+  //    сохранение в галерею, превью и модальные хоткеи ──
+  {
+    const peNew = read('src/components/h3/photo-editor.tsx')
+    const pepNew = read('src/lib/comfy/photo-editor-project.ts')
+    expect(/function drawLayerAtDocument/.test(peNew)
+      && /drawLayerAtDocument\(cx, old, meta, oldW, oldH\)/.test(peNew)
+      && /offsetX: 0, offsetY: 0, scale: 1/.test(peNew),
+      'photo-editor: поворот/зеркало/кроп/ресайз запекают offset/scale слоёв и сбрасывают их')
+    expect(/function canvasSizeForImage/.test(pepNew)
+      && /isCanvasEmpty\(\)/.test(peNew)
+      && /canvasSizeForImage\(imgW, imgH\)/.test(peNew)
+      && /Холст подстроен под картинку/.test(peNew),
+      'photo-editor: импорт в пустой холст берёт размер картинки (16–8192, с пропорциями)')
+    expect(/kind: 'meta'/.test(peNew) && /snapshotMeta/.test(peNew)
+      && /updateLayerWithHistory/.test(peNew) && /saveDocumentUndo\(\)/.test(peNew)
+      && /activeLayerId/.test(peNew),
+      'photo-editor: undo покрывает слои (meta-снимки) и структурные операции (снимок документа)')
+    expect(/isCanvasEmpty\(\)/.test(peNew)
+      && /Текущая работа будет потеряна/.test(peNew),
+      'photo-editor: «Новый холст» спрашивает подтверждение при непустом документе')
+    expect(/const modalOpen = newDialogOpen \|\| sizeDialogOpen/.test(peNew)
+      && /if \(textOverlay \|\| modalOpen\) return/.test(peNew),
+      'photo-editor: глобальные хоткеи выключены при открытых диалогах')
+    expect(/renderPreviewLayers\(/.test(peNew) && /activeFilter: isAdjustmentNeutral/.test(peNew)
+      && /activePixels/.test(peNew),
+      'photo-editor: превью коррекции/резкости меняет только активный слой')
+    expect(/mainStart/.test(peNew) && /brushSize \* layerScale/.test(peNew)
+      && /fontSize \* \(activeLayerMeta\?\.scale \?\? 1\)/.test(peNew),
+      'photo-editor: превью фигур и текста учитывает трансформ активного слоя')
+    expect(/Math\.min\(5, t\.startScale \* ratio\)/.test(peNew)
+      && /clamp\(num\(m\.scale, 1\), 0\.05, 5\)/.test(pepNew),
+      'photo-editor: масштаб слоя ограничен 5× и в ручках, и при загрузке')
+    expect(/export function floodFill/.test(pepNew) && /Scanline-заливка/.test(pepNew)
+      && /Uint8Array\(width \* height\)/.test(pepNew),
+      'photo-editor-project: scanline-заливка без повторной обработки пикселей')
+    expect(/galleryPreviewUrl\(/.test(peNew) && /\.\.\.width=320|width=320/.test(peNew),
+      'photo-editor: пикер галереи грузит превью шириной 320 px')
+    const saveToGallery = read('src/app/api/comfy/save-to-gallery/route.ts')
+    const proxyNew = read('src/proxy.ts')
+    expect(/localRequestGuard\(req\)/.test(saveToGallery)
+      && /comfy\/save-to-gallery/.test(proxyNew)
+      && /flag: 'wx'/.test(saveToGallery)
+      && /comfy\/save-to-gallery/.test(read('scripts/check-upload-guard.mjs')),
+      'editor: save-to-gallery вне proxy, со своим guard, уникальным именем и в upload-guard')
+    const viewsNew = JSON.parse(read('src/lib/i18n/messages/en/views.json'))
+    const needNow = [
+      'Не удалось сохранить проект — работа может пропасть после перезагрузки',
+      'Холст подстроен под картинку: {{p1}} × {{p2}}',
+      'Не удалось экспортировать PNG',
+      'Текущая работа будет потеряна. Создать новый холст?',
+      'Создать всё равно',
+      'Холст слишком большой для отмены — история для этой операции не сохранена',
+    ]
+    const missingNow = needNow.filter((k) => !(k in viewsNew))
+    expect(missingNow.length === 0,
+      `editor: в en/views.json нет новых строк: ${missingNow.slice(0, 4).join('; ')}`)
+  }
+
+  // ── Правка 1396: вид редактора (zoom/pan) переживает смену подвкладки ──
+  {
+    const peView = read('src/components/h3/photo-editor.tsx')
+    const pepView = read('src/lib/comfy/photo-editor-project.ts')
+    expect(/loadEditorView\(\)/.test(peView)
+      && /saveEditorView\(view\)/.test(peView)
+      && /editorViewCache/.test(peView)
+      && /persistViewNow/.test(peView)
+      && /savedViewRef/.test(peView)
+      && /lastViewSizeRef/.test(peView)
+      && /viewForCanvas\(savedViewRef\.current, dims\.w, dims\.h\)/.test(peView)
+      && /setTimeout\(persistViewNow, 250\)/.test(peView),
+      'photo-editor: вид (zoom/pan) пишется и восстанавливается при повторном входе')
+    expect(/export const EDITOR_VIEW_STORAGE_KEY = 'h3-photo-editor-view-v1'/.test(pepView)
+      && /export function parseEditorView/.test(pepView)
+      && /export function viewForCanvas/.test(pepView)
+      && /export function saveEditorView/.test(pepView),
+      'photo-editor-project: чистые функции вида и ключ h3-photo-editor-view-v1')
+    expect(!/useEffect\(\(\) => \{\s*fitToView\(\)\s*\}, \[canvasW, canvasH, fitToView\]\)/.test(peView),
+      'photo-editor: безусловная автоподгонка при каждом входе убрана')
   }
   /* ── правки 1257/1258: картинка живёт там же, где видео ──
      Раньше фото-тракт писал PNG только в служебную output/photos, а вкладка
@@ -1530,12 +1618,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (правка 1228) карточка картинки — кадр 16:9, как превью в видеогалерее:
     // одна сетка на обе галереи, ряды одной высоты, пропорции файлов в
     // раскладке не участвуют.
-    // (правка 1297) оболочка карточки — как у видеокарточки (surface-2, без
-    // рамки, без hover-зума), картинка object-contain (как картинки в «Галерее»,
-    // правка 1258): портретную не режет «до головы».
-    expect(/'group relative aspect-video rounded-lg bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(pView)
-      && /className="w-full h-full object-contain pointer-events-none rounded-lg"/.test(pView),
-      'photo: карточка картинки больше не в оболочке видеогалереи (16:9, contain — правка 1297)')
+    // (правка 1297 + MINIMAL) рамка и rounded-xl — новый плоский стиль;
+    // 16:9 + object-contain сохранены, портретную не режет «до головы».
+    expect(/'group relative aspect-video overflow-hidden rounded-xl border border-border bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(pView)
+      && /className="w-full h-full object-contain pointer-events-none rounded-xl"/.test(pView),
+      'photo: карточка картинки — кадр 16:9 + object-contain (оболочка MINIMAL: rounded-xl + border)')
     expect(!/aspect-square w-full object-cover/.test(pView),
       'photo: карточка картинки больше не обрезается квадратом (полоска рефов осталась квадратной)')
     const grid = read('src/components/h3/video-gallery-grid.tsx')
@@ -1607,10 +1694,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(liveAt >= 0 && cardsAt < Infinity && liveAt < cardsAt,
       'photo: живая карточка — первая ячейка сетки, готовые карточки не сдвигает')
     // карточка 16:9 без пересчётов: ряды одинаковой высоты (как видео);
-    // (правка 1297) оболочка и вписывание — как у видеокарточки
-    expect(/'group relative aspect-video rounded-lg bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(photoView)
-      && /className="w-full h-full object-contain pointer-events-none rounded-lg"/.test(photoView),
-      'photo: карточка картинки — оболочка видеогалереи 16:9 + contain (правка 1297)')
+    // (MINIMAL) оболочка — rounded-xl + border, вписывание — object-contain
+    expect(/'group relative aspect-video overflow-hidden rounded-xl border border-border bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(photoView)
+      && /className="w-full h-full object-contain pointer-events-none rounded-xl"/.test(photoView),
+      'photo: карточка картинки — оболочка MINIMAL 16:9 + contain')
     // пересчётов больше нет: ни ResizeObserver, ни замера ширины, ни inline-пропорций
     expect(!/new ResizeObserver/.test(photoView) && !/clientWidth/.test(photoView)
       && !/aspectRatio:/.test(photoView) && !/gridTemplateColumns/.test(photoView)
@@ -3188,14 +3275,15 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'sidebar: VideoSubType держит восемь видеорежимов')
     expect(/export function VideoSubTabs/.test(sidebar) && /export const videoSubItems/.test(sidebar),
       'sidebar: полоса подвкладок экспортируется — её рисует верхняя панель')
-    /* ── правка 1244: чем помечена активная подвкладка ──
-       Полоска bottom-0 под текстом ложилась на надпись (по жалобе со
-       скриншота) и спорила с нижней кромкой шапки: теперь это пилюля с
-       тонким контуром цвета режима, линия под подписью запрещена. */
+    /* ── правка 1244 + дизайн MINIMAL: чем помечена активная подвкладка ──
+       Полоска bottom-0 под текстом ложилась на надпись и спорила с нижней
+       кромкой шапки. MINIMAL заменил контур+иконку на полупрозрачную заливку
+       цветом режима; линия под подписью по-прежнему запрещена. */
     expect(!/inset-x-2 bottom-0 h-\[3px\]/.test(sidebar)
-      && /boxShadow: `inset 0 0 0 1px color-mix\(in srgb, \$\{item\.color\} 40%, transparent\)`/.test(sidebar)
-      && /layoutId="video-sub-active"/.test(sidebar),
-      'sidebar: активная подвкладка — контур пилюли цветом режима, линии под текстом нет')
+      && /backgroundColor: `color-mix\(in srgb, \$\{item\.color\} 18%, transparent\)`/.test(sidebar)
+      && /color: item\.color/.test(sidebar)
+      && !/layoutId="video-sub-active"/.test(sidebar),
+      'sidebar: активная подвкладка — полупрозрачная заливка цветом режима, без линии/иконок (MINIMAL)')
     expect(/MODE_COLOR\.generate/.test(sidebar) && /MODE_COLOR\.controlnet/.test(sidebar)
       && /MODE_COLOR\['face-refine'\]/.test(sidebar),
       'sidebar: подвкладки красятся теми же цветами режимов, что и раньше (правка 1197)')
@@ -3208,22 +3296,22 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'app-top-bar: контейнер подвкладок центрирован по ширине шапки')
     expect(/export function AppBottomBar/.test(topbar) && /<GenerationInfo \/>/.test(topbar),
       'app-top-bar: сводка генерации живёт в AppBottomBar')
-    // (правка 1245) снизу нижнего бара — 16 px: полоса прогресса не должна
-    // упираться в нижнюю кромку окна (по жалобе со скриншота)
-    expect(/shrink-0 items-center border-t border-border bg-\[var\(--surface-1\)\] px-4 pt-2\.5 pb-4/.test(topbar),
-      'app-top-bar: под полосой прогресса есть нижний отступ (pb-4), а не py-2')
-    /* ── правка 1247: панель прогресса постоянна и не заходит под сайдбар ──
-       Раньше она появлялась только с задачей, и окно каждый раз подпрыгивало
-       на свою высоту; плюс она лежала по всей ширине — под левыми вкладками. */
+    // (правка 1245 + MINIMAL + 1399) нижний бар — самостоятельная полоса на
+    // фоне полотна: pt-0 pb-5 выравнивают верхний зазор до панели (20 px
+    // отступов каркаса) с нижним зазором до кромки окна (20 px).
+    expect(/relative z-40 flex w-full shrink-0 items-center bg-background px-5 pt-0 pb-5/.test(topbar),
+      'app-top-bar: нижняя панель MINIMAL — на всю ширину, bg-background, px-5 pt-0 pb-5 (равные зазоры)')
+    /* ── правка 1247: панель прогресса постоянна; MINIMAL вынес её под сайдбар
+       на всю ширину окна, чтобы низ был единой плоской полосой. */
     expect(!/if \(!any\) return null/.test(topbar),
       'app-top-bar: нижняя панель не прячется, когда задачи нет — высота окна постоянна')
     expect(/if \(!current\) \{[\s\S]{0,900}state="idle"/.test(topbar),
       'app-top-bar: в простое панель рисует спокойную подпись и пустой трек тем же каркасом')
-    const mainOpen = page.indexOf('<main className=')
+    const mainOpen = page.search(/<main[\s>]/)
     const mainClose = page.indexOf('</main>')
     const bottomAt = page.indexOf('<AppBottomBar />')
-    expect(mainOpen >= 0 && bottomAt > mainOpen && bottomAt < mainClose,
-      'page: AppBottomBar внутри main — панель начинается правее сайдбара, а не под ним')
+    expect(mainOpen >= 0 && mainClose > mainOpen && bottomAt > mainClose,
+      'page: AppBottomBar — после main, на всю ширину окна (MINIMAL); сайдбар заканчивается выше')
     const headerBody = topbar.slice(topbar.indexOf('export function AppTopBar'), topbar.indexOf('export function AppBottomBar'))
     expect(!/<GenerationInfo \/>/.test(headerBody),
       'app-top-bar: в шапке больше нет GenerationInfo — иначе прогресс займёт место подвкладок')
@@ -4109,6 +4197,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/\.board-player \{/.test(read('src/app/globals.css'))
       && /var\(--mode, var\(--primary\)\)/.test(read('src/app/globals.css')),
       'board: панель плеера и бегунок одеты в токены темы')
+    expect(/\.board-player::after \{[\s\S]{0,500}left: 0;[\s\S]{0,100}right: 0;[\s\S]{0,100}bottom: 0;[\s\S]{0,700}linear-gradient/.test(read('src/app/globals.css'))
+      && !/\.board-player__bar \{[^}]*background: linear-gradient/.test(read('src/app/globals.css'))
+      && /\.board-player--active::after \{[\s\S]{0,80}opacity: 1/.test(read('src/app/globals.css')),
+      'board: градиент плеера лежит на кромке карточки, а не уезжает вместе с панелью контролов')
 
     /* (правка 1223) панель контролов — только на выбранной карточке, и в ней
        есть ползунок громкости */
@@ -4301,9 +4393,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /railSort === 'folder' \? railSortByFolder\(filtered\) : railSortByDate\(filtered\)/.test(railSrc)
       && /sorted\.slice\(0, RAIL_LIMIT\)/.test(railSrc),
       'board-rail: фильтр папки и порядок применяются ДО лимита в 60 карточек')
-    expect(/<select[\s\S]{0,500}Все папки/.test(railSrc) && /board-rail__group/.test(railSrc)
+    expect(/<Select\b/.test(railSrc) && /\{tt\('Все папки'\)\}/.test(railSrc)
+      && /board-rail__group/.test(railSrc)
       && /showGroups/.test(railSrc),
-      'board-rail: в рейке есть селектор папки, переключатель порядка и заголовки групп')
+      'board-rail: в рейке есть селектор папки (Radix Select), переключатель порядка и заголовки групп')
     expect(/if \(railFolder && !folderOptions\.includes\(railFolder\)\) setRailFolder\(''\)/.test(railSrc),
       'board-rail: фильтр по удалённой или переименованной папке снимается сам')
     expect(/railSort: 'folder'/.test(read('src/lib/board-store.ts'))
@@ -4415,13 +4508,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'board-canvas: направляющие рисуются в экранном оверлее — 1 px при любом зуме')
     expect(/\.board-guide \{[\s\S]{0,200}stroke: var\(--mode\)/.test(read('src/app/globals.css')),
       'board: у направляющих цвет вкладки и тонкий штрих')
-    expect(/Ctrl при переносе — привязка по краям, центрам и равным отступам/.test(read('src/components/h3/board-view.tsx')),
-      'board: подсказка внизу учит привязке, иначе о ней никто не узнает')
     const boardView = read('src/components/h3/board-view.tsx')
     expect(/uploadInputFile/.test(boardView),
       'board: файлы с ПК уходят в существующий /api/comfy/upload (ComfyUI input/)')
-    expect(/MODE_COLOR\.board/.test(boardView) && /mode="board"/.test(boardView),
-      'board: шапка и подсветки берут цвет вкладки из единой кодировки')
+    expect(/colorVar\(MODE_COLOR\.board\)/.test(boardView),
+      'board: цвет вкладки задаётся через --mode (MINIMAL-шапка без ViewHeader)')
 
     // тема: компоненты доски не красят hex-классами (правило правки 1197),
     // палитра стикеров живёт в токенах --board-*
@@ -4521,9 +4612,11 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         'board-regen: карточку больше не тянет под пропорцию превью (прыжок в финале)')
       expect(/onNatural=\{applyNatural\}/.test(itemSrc),
         'board: обычная карточка работы по-прежнему приводит размер к настоящим пикселям файла')
-      expect(/\.board-card__regen-foot \{[\s\S]{0,600}font-size: calc\(16px \* var\(--regen-k, 1\)\)/.test(regenCss)
-        && /\.board-card__regen-bar \{[\s\S]{0,200}height: calc\(7px \* var\(--regen-k, 1\)\)/.test(regenCss),
-        'board-regen: шаги/проценты и полоса крупные и растут вместе с карточкой')
+      expect(/--regen-chrome-k: min\(var\(--regen-k, 1\), 1\.2\)/.test(regenCss)
+        && /\.board-card__regen-badge \{[\s\S]{0,500}font-size: calc\(12px \* var\(--regen-chrome-k, 1\)\)/.test(regenCss)
+        && /\.board-card__regen-foot \{[\s\S]{0,600}font-size: calc\(16px \* var\(--regen-chrome-k, 1\)\)/.test(regenCss)
+        && /\.board-card__regen-bar \{[\s\S]{0,200}height: calc\(7px \* var\(--regen-chrome-k, 1\)\)/.test(regenCss),
+        'board-regen: плашка, шаги/проценты и полоса масштабируются с карточкой не больше 1.2×')
       /* ── правка 1248: интерфейс прогона масштабируется от ширины карточки ──
          Фиксированные 13 px подписи на карточке 600–900 px выглядели
          микроскопически: коэффициент ставит board-item, им пользуются все
@@ -4531,8 +4624,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       expect(/'--regen-k': uiScale\.toFixed\(3\)/.test(itemSrc)
         && /Math\.max\(0\.75, Math\.min\(2\.6, item\.width \/ 380\)\)/.test(itemSrc),
         'board-item: карточка задаёт коэффициент интерфейса прогона от своей ширины')
-      expect((regenCss.match(/var\(--regen-k, 1\)/g) || []).length >= 12,
-        'board-regen: плашка, подписи, спиннер и полоса считаются одним коэффициентом')
+      expect((regenCss.match(/var\(--regen-(?:chrome-k|k), 1\)/g) || []).length >= 16,
+        'board-regen: плашка, подписи, спиннер и полоса считаются от коэффициента карточки')
       const hook = strip(read('src/hooks/use-video-gen.ts'))
       expect(/params\.clientToken/.test(hook) && /return queueId/.test(hook),
         'use-video-gen: generate() принимает чужой clientToken и возвращает queueId')
@@ -4648,9 +4741,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         && /onDropFiles\(Array\.from\(files\), at\)/.test(canvas),
         'board-canvas: картинка/файл из системного буфера заводятся на доску тем же путём, что drop')
 
-      const viewSrc = strip(read('src/components/h3/board-view.tsx'))
-      expect(/Ctrl\+C\/X\/V — копировать\/вырезать\/вставить/.test(viewSrc),
-        'board-view: подсказка внизу доски перечисляет новые клавиши')
+      // (дизайн MINIMAL) нижняя строка подсказок убрана; сами клавиши
+      // проверяются по коду board-canvas выше, без привязки к тексту.
     }
 
     /* ── правка 1239: «Отправить на Доску» из галерей и просмотров ──
@@ -6134,6 +6226,24 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     && /assetInputDir \+ path\.sep/.test(chatRoute)
     && /path\.resolve\(assetInputDir, previewName\)/.test(chatRoute),
     'ассистент: preview ассета разрешается только внутри ComfyUI input/')
+  // (правка 1405) Digest — не гарантия, что модель реально «увидит» ассет:
+  // на одном и том же ассете она описала другого персонажа. Теперь к ходу
+  // прикрепляется само превью-изображение (при наличии зрения), а модель
+  // получает право подробно описывать его как референс — но без тегов.
+  expect(/assetPreviewMediaParts\.push\(\{ type: 'image', image: outPath \}\)/.test(chatRoute)
+    && /attachAssetPreviewMedia\(messages, assetPreviewMediaParts, previewLabel\)/.test(chatRoute)
+    && /llmVisionAvailable\(\)/.test(chatRoute),
+    'ассистент: реальные превью ассетов прикрепляются к ходу при доступном зрении')
+  expect(/INTERNAL VISUAL CONTEXT — ASSET PREVIEWS/.test(chatRoute)
+    && /RefMod has no tags/.test(chatRoute),
+    'ассистент: у превью ассетов есть подпись «не референс, без тегов»')
+  expect(/описывай видимые признаки ассета/.test(chatRoute)
+    && /описывай видимые признаки ассета/.test(streamSrc),
+    'ассистент: ассет разрешено подробно описывать как референс (в обоих блоках)')
+  expect(/Если картинки-референса нет, а приложен ассет/.test(streamSrc),
+    'ассистент: правка без референса, но с ассетом описана без меток <Picture N>')
+  expect(/chatMode === 'photo'[\s\S]{0,160}byMode\.photo/.test(streamSrc),
+    'ассистент: библиотека ассетов догружается и для фото-чата')
 
   // Поведенческая часть: ассистентский сборщик ассетов — чистый модуль,
   // импортируем и прогоняем (ловим дырявую нумерацию и «призраков» с силой 0).
@@ -6554,6 +6664,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'плеер: заголовок гнётся (min-w-0), а не выталкивает кнопки за край')
   expect((lightbox.match(/onPointerEnter=\{\(\) => \{/g) || []).length >= 2,
     'плеер: обе панели держат контролы, пока в них курсор (нет гонки авто-скрытия)')
+  expect(/classList\.add\('h3-lightbox-open'\)/.test(lightbox)
+    && /classList\.remove\('h3-lightbox-open'\)/.test(lightbox)
+    && /body\.h3-lightbox-open \.h3-titlebar[\s\S]{0,80}-webkit-app-region:\s*no-drag\s*!important/.test(read('src/app/globals.css')),
+    'плеер: на время лайтбокса с Electron-шапки снимается drag-зона — центр верхних кнопок кликабелен')
 
   // Поведенческая часть: хелпер вызывается на стабе <video> и canvas. Ловим
   // два регресса: кадр начали брать с экрана (мыло вместо FullHD) и имя файла
@@ -6621,6 +6735,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/isTextEntryTarget\(e\.target\)/.test(src),
       `буфер обмена: ${name} обязан оставлять Ctrl+C текстовым полям`)
     expect(/Ctrl\+C — копия в буфер/.test(src), `буфер обмена: ${name} не показывает подсказку про Ctrl+C`)
+    expect(/classList\.add\('h3-lightbox-open'\)/.test(src)
+      && /classList\.remove\('h3-lightbox-open'\)/.test(src),
+      `${name}: на время просмотра снимает drag-зону Electron-шапки — верхние кнопки кликабельны`)
   }
   expect(/ref=\{viewerImgRef\}/.test(refViewer) && /ref=\{viewerVideoRef\}/.test(refViewer),
     'буфер обмена: у просмотрщика картинок нет ref-ов на <img>/<video> — копировать кадр будет не с чего')

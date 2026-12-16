@@ -10,9 +10,10 @@
  *   • глубина истории под размер холста (бюджет памяти вместо жёстких 30
  *     снапшотов: 1920×1080 ImageData ≈ 8 МБ, тридцать таких — 250 МБ,
  *     что в Electron не забывается; см. раздел 3 плана, пункт 4);
- *   • сериализация/разбор проекта и персист в localStorage — чтобы работа
- *     переживала переключение подвкладок и перезапуск студии (раздел 4,
- *     вариант «сериализация»): пиксели слоёв уезжают PNG-строками.
+ *   • сериализация/разбор проекта и персист — чтобы работа переживала
+ *     переключение подвкладок и перезапуск студии: пиксели слоёв уезжают
+ *     PNG-строками, основной снимок живёт в IndexedDB (правка 1390), а
+ *     localStorage остался совместимым источником для миграции.
  *
  * Модуль серверно-безопасен (ни DOM, ни хуков) — офлайн-тест
  * scripts/photo-editor-project-test.mjs грузит его swc-загрузчиком.
@@ -61,16 +62,55 @@ export const DEFAULT_CANVAS = { w: 1024, h: 768 } as const
 
 // ─── Глубина истории ─────────────────────────────────────────────────────────
 
-/** Бюджет памяти снапшотов (ImageData ≈ w×h×4 байт на шаг). */
+/**
+ * (правка 1391) Бюджет памяти снапшотов (ImageData ≈ w×h×4 байт на шаг).
+ * Глубина считается по ФАКТИЧЕСКИМ байтам записи (с учётом всех слоёв
+ * document-снимка) и не имеет искусственного пола в 10 шагов: на 4K/8K один
+ * такой шаг уже больше бюджета, и десять копий гарантированно роняли вкладку.
+ */
 export const HISTORY_BUDGET_BYTES = 64 * 1024 * 1024
-export const HISTORY_MIN_STEPS = 10
+export const HISTORY_MIN_STEPS = 1
 export const HISTORY_MAX_STEPS = 30
+/**
+ * (правка 1391) Жёсткий потолок ОДНОГО снимка. Даже один 8K-слой — 256 МиБ,
+ * а document-снимок умножает это на число слоёв. Такие снимки не создаём
+ * вовсе (операция идёт без undo с предупреждением), иначе вкладка падает ещё
+ * до того, как сработает бюджет стека.
+ */
+export const HISTORY_SINGLE_SNAPSHOT_MAX_BYTES = 128 * 1024 * 1024
 
 /** Сколько шагов истории держим под данный размер снапшота (в байтах). */
 export function historyDepthFor(snapshotBytes: number): number {
   if (!Number.isFinite(snapshotBytes) || snapshotBytes <= 0) return HISTORY_MAX_STEPS
   const byBudget = Math.floor(HISTORY_BUDGET_BYTES / snapshotBytes)
   return Math.max(HISTORY_MIN_STEPS, Math.min(HISTORY_MAX_STEPS, byBudget))
+}
+
+/**
+ * (правка 1389) Размер холста для импортированной в пустой редактор картинки.
+ * Обычная картинка в пределах 16–8192 px даёт ровно свои пиксели; гигантская
+ * пропорционально уменьшается до 8192 по большей стороне, крошечная —
+ * увеличивается до 16 по меньшей (иначе проект не пройдёт parseProject).
+ */
+export const IMAGE_CANVAS_MIN = 16
+export const IMAGE_CANVAS_MAX = 8192
+
+export function canvasSizeForImage(w: number, h: number): { w: number; h: number } | null {
+  if (!Number.isFinite(w) || !Number.isFinite(h) || w < 1 || h < 1) return null
+  let scale = 1
+  const maxSide = Math.max(w, h)
+  if (maxSide > IMAGE_CANVAS_MAX) scale = IMAGE_CANVAS_MAX / maxSide
+  const scaledMin = Math.min(w, h) * scale
+  if (scaledMin < IMAGE_CANVAS_MIN) {
+    const up = IMAGE_CANVAS_MIN / scaledMin
+    // Экстремальные пропорции (например 1×100000) невозможно уместить и в
+    // минимум, и в максимум: не раздуваем вторую сторону за 8192.
+    if (maxSide * scale * up <= IMAGE_CANVAS_MAX) scale *= up
+  }
+  return {
+    w: Math.max(IMAGE_CANVAS_MIN, Math.min(IMAGE_CANVAS_MAX, Math.round(w * scale))),
+    h: Math.max(IMAGE_CANVAS_MIN, Math.min(IMAGE_CANVAS_MAX, Math.round(h * scale))),
+  }
 }
 
 // ─── Сериализация проекта ────────────────────────────────────────────────────
@@ -131,17 +171,30 @@ export function parseProject(json: string | null): EditorProject | null {
   }
   if (!data || typeof data !== 'object') return null
   const d = data as Record<string, unknown>
+  // (правка 1395) Неизвестную версию формата не пытаемся читать как v1:
+  // лучше начать с чистого холста, чем показать слои с неверными смыслами.
+  if (d.version !== undefined && d.version !== 1) return null
   const w = Math.round(num(d.w, 0))
   const h = Math.round(num(d.h, 0))
   if (w < 8 || h < 8 || w > 8192 || h > 8192) return null
   if (!Array.isArray(d.layers)) return null
   const layers: SerializedLayer[] = []
+  const usedIds = new Set<string>()
   for (const entry of d.layers) {
     if (!entry || typeof entry !== 'object') continue
     const e = entry as Record<string, unknown>
     const meta = normalizeLayer(entry)
     if (!meta) continue
     if (typeof e.png !== 'string' || !e.png.startsWith('data:image/')) continue
+    // (правка 1395) Дубли id из повреждённой записи дали бы один canvas на два
+    // слоя и React-коллизии. Второй и далее получают стабильный суффикс.
+    if (usedIds.has(meta.id)) {
+      let n = 2
+      let nextId = `${meta.id}#${n}`
+      while (usedIds.has(nextId)) nextId = `${meta.id}#${++n}`
+      meta.id = nextId
+    }
+    usedIds.add(meta.id)
     layers.push({ meta, png: e.png })
   }
   if (layers.length === 0) return null // все слои битые — начинаем с чистого холста
@@ -197,6 +250,222 @@ export function clearProject(): void {
     localStorage.removeItem(PROJECT_STORAGE_KEY)
   } catch {
     /* ignore */
+  }
+}
+
+// ─── (правка 1390) Основное хранилище проекта — IndexedDB ────────────────────
+//
+// localStorage режет origin примерно 5–10 МБ. Проект фоторедактора — это PNG
+// каждого слоя в base64: одна фотография 1920×1080 уже даёт ~8–10 МБ JSON,
+// поэтому прежняя запись молча падала по QuotaExceededError, а после
+// перезагрузки пользователь получал старый холст. IndexedDB хранит тот же
+// JSON-снимок, но с дисковым запасом; чтение старого ключа сохранено для
+// миграции существующих проектов.
+
+export const PROJECT_DB_NAME = 'h3-photo-editor'
+export const PROJECT_DB_STORE = 'projects'
+export const PROJECT_DB_KEY = 'current'
+
+let projectDbPromise: Promise<IDBDatabase | null> | null = null
+let projectWriteChain: Promise<unknown> = Promise.resolve()
+
+function openProjectDb(): Promise<IDBDatabase | null> {
+  if (typeof indexedDB === 'undefined') return Promise.resolve(null)
+  if (projectDbPromise) return projectDbPromise
+  projectDbPromise = new Promise((resolve) => {
+    let request: IDBOpenDBRequest
+    try {
+      request = indexedDB.open(PROJECT_DB_NAME, 1)
+    } catch {
+      resolve(null)
+      return
+    }
+    request.onupgradeneeded = () => {
+      const db = request.result
+      if (!db.objectStoreNames.contains(PROJECT_DB_STORE)) db.createObjectStore(PROJECT_DB_STORE)
+    }
+    request.onsuccess = () => {
+      const db = request.result
+      db.onversionchange = () => db.close()
+      resolve(db)
+    }
+    request.onerror = () => resolve(null)
+    request.onblocked = () => resolve(null)
+  })
+  return projectDbPromise
+}
+
+async function idbGetProject(): Promise<string | null> {
+  const db = await openProjectDb()
+  if (!db) return null
+  return new Promise((resolve) => {
+    try {
+      const req = db.transaction(PROJECT_DB_STORE, 'readonly').objectStore(PROJECT_DB_STORE).get(PROJECT_DB_KEY)
+      req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null)
+      req.onerror = () => resolve(null)
+    } catch {
+      resolve(null)
+    }
+  })
+}
+
+async function idbPutProject(json: string): Promise<boolean> {
+  const db = await openProjectDb()
+  if (!db) return false
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_DB_STORE, 'readwrite')
+      tx.objectStore(PROJECT_DB_STORE).put(json, PROJECT_DB_KEY)
+      tx.oncomplete = () => resolve(true)
+      tx.onerror = () => resolve(false)
+      tx.onabort = () => resolve(false)
+    } catch {
+      resolve(false)
+    }
+  })
+}
+
+async function idbDeleteProject(): Promise<void> {
+  const db = await openProjectDb()
+  if (!db) return
+  await new Promise<void>((resolve) => {
+    try {
+      const tx = db.transaction(PROJECT_DB_STORE, 'readwrite')
+      tx.objectStore(PROJECT_DB_STORE).delete(PROJECT_DB_KEY)
+      tx.oncomplete = () => resolve()
+      tx.onerror = () => resolve()
+      tx.onabort = () => resolve()
+    } catch {
+      resolve()
+    }
+  })
+}
+
+function enqueueProjectWrite(task: () => Promise<boolean>): Promise<boolean> {
+  const run = projectWriteChain.then(task, task)
+  projectWriteChain = run.then(() => undefined, () => undefined)
+  return run
+}
+
+/** Загрузка проекта: сначала IndexedDB, затем миграция старого localStorage. */
+export async function loadStoredProject(): Promise<EditorProject | null> {
+  await projectWriteChain
+  const stored = await idbGetProject()
+  if (stored) {
+    const project = parseProject(stored)
+    if (project) return project
+  }
+  const legacy = loadProject()
+  if (legacy) void saveStoredProject(legacy)
+  return legacy
+}
+
+/**
+ * Сохранение проекта: IndexedDB, при отказе — localStorage. true — снимок
+ * реально записан; false — оба хранилища недоступны/переполнены (UI обязан
+ * показать предупреждение, а не молчать, как раньше).
+ */
+export function saveStoredProject(project: EditorProject): Promise<boolean> {
+  const json = JSON.stringify(project)
+  return enqueueProjectWrite(async () => {
+    if (await idbPutProject(json)) {
+      clearProject()
+      return true
+    }
+    return saveProject(project)
+  })
+}
+
+/** Очистка обоих хранилищ (команда «Новый холст»). */
+export async function clearStoredProject(): Promise<void> {
+  await enqueueProjectWrite(async () => {
+    await idbDeleteProject()
+    clearProject()
+    return true
+  })
+}
+
+// ─── (правка 1396) Вид редактора (zoom/pan) между заходами ───────────────────
+//
+// Компонент размонтируется при переключении подвкладок, поэтому zoom/pan
+// храним отдельно от пикселей проекта — это маленькая запись (~100 байт).
+// Основное хранилище — localStorage: вид нужен синхронно при монтировании,
+// чтобы не показывать кадр с чужим масштабом. Размер холста в записи нужен,
+// чтобы после смены/подгрузки другого документа не применять старый вид.
+
+export interface EditorViewState {
+  zoom: number
+  panX: number
+  panY: number
+  canvasW: number
+  canvasH: number
+}
+
+export const EDITOR_VIEW_STORAGE_KEY = 'h3-photo-editor-view-v1'
+export const EDITOR_VIEW_ZOOM_MIN = 0.05
+export const EDITOR_VIEW_ZOOM_MAX = 8
+
+export function parseEditorView(raw: string | null): EditorViewState | null {
+  if (!raw) return null
+  let data: unknown
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    return null
+  }
+  if (!data || typeof data !== 'object') return null
+  const d = data as Record<string, unknown>
+  if (typeof d.zoom !== 'number' || !Number.isFinite(d.zoom)) return null
+  if (typeof d.panX !== 'number' || !Number.isFinite(d.panX)) return null
+  if (typeof d.panY !== 'number' || !Number.isFinite(d.panY)) return null
+  const canvasW = Math.round(num(d.canvasW, 0))
+  const canvasH = Math.round(num(d.canvasH, 0))
+  if (canvasW < 1 || canvasH < 1 || canvasW > 8192 || canvasH > 8192) return null
+  return {
+    zoom: clamp(d.zoom, EDITOR_VIEW_ZOOM_MIN, EDITOR_VIEW_ZOOM_MAX),
+    panX: d.panX,
+    panY: d.panY,
+    canvasW,
+    canvasH,
+  }
+}
+
+/** Вид пригоден только для того же размера холста; иначе нужен новый fit. */
+export function viewForCanvas(
+  view: EditorViewState | null,
+  canvasW: number,
+  canvasH: number,
+): EditorViewState | null {
+  return view && view.canvasW === canvasW && view.canvasH === canvasH ? view : null
+}
+
+export function loadEditorView(): EditorViewState | null {
+  if (typeof localStorage === 'undefined') return null
+  try {
+    return parseEditorView(localStorage.getItem(EDITOR_VIEW_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
+export function saveEditorView(view: EditorViewState): boolean {
+  if (typeof localStorage === 'undefined') return false
+  if (!Number.isFinite(view.zoom) || !Number.isFinite(view.panX) || !Number.isFinite(view.panY)) return false
+  const canvasW = Math.round(view.canvasW)
+  const canvasH = Math.round(view.canvasH)
+  if (canvasW < 1 || canvasH < 1 || canvasW > 8192 || canvasH > 8192) return false
+  const payload: EditorViewState = {
+    zoom: clamp(view.zoom, EDITOR_VIEW_ZOOM_MIN, EDITOR_VIEW_ZOOM_MAX),
+    panX: view.panX,
+    panY: view.panY,
+    canvasW,
+    canvasH,
+  }
+  try {
+    localStorage.setItem(EDITOR_VIEW_STORAGE_KEY, JSON.stringify(payload))
+    return true
+  } catch {
+    return false // квота/приватный режим: вид просто не переживёт перезапуск
   }
 }
 
@@ -301,6 +570,87 @@ export function unsharpPixels(
     out[i * 4 + 3] = src[i * 4 + 3]
   }
   return out
+}
+
+// ─── (правка 1395) Заливка — чистая функция над ImageData ────────────────────
+
+/** #RRGGBB → RGBA (альфа всегда 255). Невалидный цвет — чёрный. */
+export function hexToRgba(hex: string): [number, number, number, number] {
+  const m = hex.match(/^#?([0-9a-f]{6})$/i)
+  if (!m) return [0, 0, 0, 255]
+  const v = parseInt(m[1], 16)
+  return [(v >> 16) & 255, (v >> 8) & 255, v & 255, 255]
+}
+
+/**
+ * Scanline-заливка (правка 1395): раньше наивный стек клал соседей каждой
+ * залитой точки и на большом однотонном поле раздувал очередь в миллионы
+ * элементов. Теперь заполняется horizontal span, а `visited` не даёт
+ * повторно обрабатывать пиксели (важно и при tolerance > 0, когда цвет
+ * заливки может сам подходить под исходный).
+ */
+export function floodFill(
+  imageData: ImageData,
+  startX: number,
+  startY: number,
+  hex: string,
+  tolerance = 0,
+): void {
+  const { width, height, data } = imageData
+  startX = Math.floor(startX)
+  startY = Math.floor(startY)
+  if (startX < 0 || startX >= width || startY < 0 || startY >= height) return
+  const startIdx = (startY * width + startX) * 4
+  const sR = data[startIdx]
+  const sG = data[startIdx + 1]
+  const sB = data[startIdx + 2]
+  const sA = data[startIdx + 3]
+  const [fR, fG, fB, fA] = hexToRgba(hex)
+  if (sR === fR && sG === fG && sB === fB && sA === fA) return
+  const matches = (idx: number): boolean =>
+    Math.abs(data[idx] - sR) <= tolerance &&
+    Math.abs(data[idx + 1] - sG) <= tolerance &&
+    Math.abs(data[idx + 2] - sB) <= tolerance &&
+    Math.abs(data[idx + 3] - sA) <= tolerance
+
+  const visited = new Uint8Array(width * height)
+  const stack: number[] = [startY * width + startX]
+  while (stack.length > 0) {
+    const seed = stack.pop()!
+    if (visited[seed] || !matches(seed * 4)) continue
+    const y = Math.floor(seed / width)
+    let left = seed
+    let right = seed
+    while (left % width > 0 && !visited[left - 1] && matches((left - 1) * 4)) left--
+    while (right % width < width - 1 && !visited[right + 1] && matches((right + 1) * 4)) right++
+    const leftX = left % width
+    const rightX = right % width
+    for (let p = left; p <= right; p++) {
+      visited[p] = 1
+      const idx = p * 4
+      data[idx] = fR
+      data[idx + 1] = fG
+      data[idx + 2] = fB
+      data[idx + 3] = fA
+    }
+    for (const ny of [y - 1, y + 1]) {
+      if (ny < 0 || ny >= height) continue
+      let x = leftX
+      while (x <= rightX) {
+        let p = ny * width + x
+        while (x <= rightX && (visited[p] || !matches(p * 4))) {
+          x++
+          p++
+        }
+        if (x > rightX) break
+        stack.push(p)
+        while (x <= rightX && !visited[p] && matches(p * 4)) {
+          x++
+          p++
+        }
+      }
+    }
+  }
 }
 
 // ─── (правка 1349) Свободный зум — чистая арифметика вьюпорта ───────────────

@@ -41,10 +41,10 @@ function CaptionButton({
       onClick={onClick}
       title={title}
       className={
-        'h3-no-drag h-full w-11 flex items-center justify-center text-[#8b8b94] transition-colors ' +
+        'h3-no-drag h-full w-11 flex items-center justify-center text-muted-foreground transition-colors ' +
         (danger
           ? 'hover:bg-destructive/80 hover:text-white'
-          : 'hover:bg-white/10 hover:text-white')
+          : 'hover:bg-white/5 hover:text-foreground')
       }
     >
       {children}
@@ -71,12 +71,12 @@ export function DesktopTitleBar() {
 
   return (
     <header
-      className="h3-titlebar h-9 shrink-0 flex items-center gap-2.5 pl-3 bg-[#1c1c20] border-b border-black/40 select-none"
+      className="h3-titlebar h-8 shrink-0 flex items-center gap-2 pl-3 bg-background border-b border-border select-none"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
       onDoubleClick={() => api.maximizeToggle()}
     >
-      <img src="/logo.svg" alt="" width={16} height={16} className="shrink-0" draggable={false} />
-      <span className="text-[11px] font-medium tracking-wide text-[#8b8b94] select-none">
+      <img src="/logo.svg" alt="" width={14} height={14} className="shrink-0 opacity-70" draggable={false} />
+      <span className="text-[10px] font-medium uppercase tracking-[0.16em] text-muted-foreground select-none">
         MiniMax H3 Studio 7
       </span>
       <span className="flex-1" />
@@ -87,7 +87,7 @@ export function DesktopTitleBar() {
           type="button"
           onClick={() => api.close()}
           title={t("Закрыть")}
-          className="h3-no-drag h-7 w-8 mr-1 flex items-center justify-center rounded-md text-[#8b8b94] hover:bg-destructive/80 hover:text-white transition-colors"
+          className="h3-no-drag h-7 w-8 mr-1 flex items-center justify-center rounded-md text-muted-foreground hover:bg-destructive/80 hover:text-white transition-colors"
         >
           <XIcon className="w-3.5 h-3.5" />
         </button>

@@ -66,8 +66,9 @@ export interface QueueItem {
 /* ──────────────────── Accent colors ──────────────────── */
 
 export const TYPE_ACCENT: Record<QueueItemType, string> = {
-  music: '#10B981',
-  sound: '#14B8A6',
+  // (редизайн MINIMAL, правка UI-M4) тот же спокойный акцент, что у режимов
+  music: '#8B9CF7',
+  sound: '#8B9CF7',
   // (правка 1069) Дальше — ровно цвета вкладок из MODE_COLOR. До правки
   // очередь жила своей копией палитры и разъехалась с сайдбаром.
   video: MODE_COLOR.generate,

@@ -1,7 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import type { VideoGenerateParams } from '@/lib/comfy/video-config'
 import { useGenProgress, type GenPhase } from '@/lib/gen-progress-store'
 import { useGenQueue } from '@/lib/gen-queue-store'

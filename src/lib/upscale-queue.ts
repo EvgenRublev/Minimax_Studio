@@ -12,7 +12,7 @@
  */
 import { useGenQueue, type QueueItem } from './gen-queue-store'
 import { useUpscaleService, isUpscaleJobActive } from './upscale-service'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { useGalleryRefresh } from './gallery-refresh-store'
 import { t } from '@/lib/i18n' // (правка 955)
 

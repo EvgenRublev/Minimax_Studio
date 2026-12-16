@@ -27,7 +27,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ImageIcon, Wand2Icon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { RefineSettings } from './refine-settings'
 import { RefPreviewThumb } from './ref-preview-thumb'
@@ -371,6 +371,9 @@ export function PhotoRefineView() {
       // (правка 1281) свои референсы и ассеты едут так же, как в видео-Refine
       ...(userRefs.length > 0 && { refImages: userRefs.map((r) => r.path) }),
       ...(refModsSel ? { refMods: refModsSel } : {}),
+      // (правка 1384) тот же флаг подсказки, что у видео-Refine/генерации:
+      // без него refine-queue всегда слал true и выключенный тумблер не работал.
+      ...(refModsSel ? { refModHint: useRefModSelection.getState().hint } : {}),
     })
     toast.info(tt('Refine поставлен в очередь: {{p1}}', { p1: src.filename }))
   }, [outputFolder, target, targetMp, steps, strength, detail, refDetail, prompt, userRefs, tt])
@@ -383,9 +386,9 @@ export function PhotoRefineView() {
   return (
     <div className="flex h-full w-full min-w-0" style={colorVar(MODE_COLOR.refine)}>
       {/* ═══ Панель параметров — ОБЩАЯ с «Видео → Refine» (правка 1281) ═══ */}
-      <aside className="w-[390px] shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col">
+      <aside className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
         <ViewHeader compact mode="refine" icon={Wand2Icon} title="Refine" />
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           <RefineSettings
             target={target}
             steps={steps}
@@ -470,7 +473,7 @@ export function PhotoRefineView() {
         </div>
 
         {/* Статус и запуск — тот же GenerationStatus, что в видео-Refine */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={busy}
             phase={phase}

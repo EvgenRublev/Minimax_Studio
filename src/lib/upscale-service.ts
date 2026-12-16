@@ -19,7 +19,7 @@
  *    состояние, потому что при attach сразу идёт свежий tick.
  */
 import { create } from 'zustand'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { t } from '@/lib/i18n' // (правка 955)
 import { notifyGenerationDone } from '@/lib/sound' // (правка 1113)
 

@@ -17,6 +17,7 @@ import { insertRefMods, type RefModSelection } from './refmod-graph'
 import { FREE_MAX_MP_4K } from './resolution-tiers'
 // (правка 1262) форма узла латентного апскейлера (3D/2D) — одна на все графы
 import { latentUpscalerNode, latentUpscalerTitle, type LatentUpscalerBackend } from './latent-upscaler'
+import { resolveSeed } from './seed'
 /**
  * MiniMax H3 Reference-to-Video — Two-Pass Latent Upscaler workflow.
  *
@@ -1195,7 +1196,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       contextWindow: undefined,
     }
   }
-  const seed = p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
+  const seed = resolveSeed(p.seed) // (правка 1385)
   // (правка 386) входы VHS-вывода из настроек формата
   const vhsEnc = vhsEncodeInputs(p.videoFormat)
   const finalRes = p.finalResolution ?? 0.7
@@ -2378,7 +2379,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
  *   получает ВЫХОД preview-ноды.
  */
 function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
-  const seed = p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
+  const seed = resolveSeed(p.seed) // (правка 1385)
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
 
   // Клипы: из extendClips или из одного промпта

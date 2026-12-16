@@ -30,6 +30,7 @@ import { clampSharpness, normalizeLatentUpscalerBackend, type LatentUpscalerBack
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1089)
 import { autotuneH3Chunks } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { st } from '@/lib/i18n/server'
+import { resolveSeed } from '@/lib/comfy/seed'
 
 /**
  * POST /api/comfy/controlnet — генерация H3 по контрольному видео
@@ -124,6 +125,8 @@ export async function POST(req: NextRequest) {
     if (!body?.sourceFilename && !body?.inputSource) {
       return NextResponse.json({ error: st("sourceFilename (или inputSource) обязателен") }, { status: 400 })
     }
+    // (правка 1385) Фактический seed — в H3-граф и в сайдкар.
+    body.seed = resolveSeed(body.seed)
 
     const quickBlock = assertGenerationAllowed()
     if (quickBlock) {
@@ -372,7 +375,10 @@ export async function POST(req: NextRequest) {
           sourceHeight: probe.height,
           sourceFrames: probe.frames,
           controlType,
-          duration: body.duration,
+          // (правка 1380) H3 должен получить ту же длину, что посчитали
+          // controlNetFrames: с клампом под контрольное видео и на сетке
+          // 17n+5. Иначе длительность в графе расходится с метаданными.
+          duration: frames / 24,
           targetShortSide: body.targetShortSide,
           // (правка 716) Уникальный префикс временной карты референса:
           // cleanup будет удалять только карты ЭТОГО джоба (параллельные
@@ -416,8 +422,11 @@ export async function POST(req: NextRequest) {
           lowVramHeadChunks: body.lowVramHeadChunks,
           boundedTokenChunk: body.boundedTokenChunk,
           vramTotalGb: cnVramGb,
-          boundedAttention: boundedFor(size.genW, size.genH, probe.frames), // (правки 1089, 1092, 1095)
-          vramFitsFull: cnTune(size.genW, size.genH, probe.frames).profile !== 'safe', // (правка 1312)
+          // (правка 1380) считаем по фактической длине генерации, а не по
+          // длине исходника: иначе короткий контроль и длинная карточка
+          // дают заниженную оценку VRAM.
+          boundedAttention: boundedFor(size.genW, size.genH, frames), // (правки 1089, 1092, 1095)
+          vramFitsFull: cnTune(size.genW, size.genH, frames).profile !== 'safe', // (правка 1312)
           h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
           latentUpscaler3D: body.latentUpscaler3D, // (правка 806)
           // (правка 1262) бэкенд апскейлера и резкость — из настроек программы

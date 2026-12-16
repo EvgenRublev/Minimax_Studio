@@ -6,6 +6,13 @@
  */
 import { useEffect, useState } from 'react'
 import { FolderIcon } from 'lucide-react'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { useTranslation } from 'react-i18next'
 import { cn } from '@/lib/utils'
 
@@ -41,16 +48,20 @@ export function OutputFolderPicker({
     >
       <FolderIcon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className="shrink-0">{t("Папка:")}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="h-8 min-w-0 flex-1 rounded-md border border-border bg-[var(--surface-2)] px-2 text-[11px] text-foreground outline-none focus:border-mode/60 focus:ring-1 focus:ring-mode/30"
+      <Select
+        value={value || '__root__'}
+        onValueChange={(v) => onChange(v === '__root__' ? '' : v)}
       >
-        <option value="">{t("Общая папка")}</option>
-        {list.map((f) => (
-          <option key={f} value={f}>{f}</option>
-        ))}
-      </select>
+        <SelectTrigger className="h-8 w-full min-w-0 flex-1 text-[11px]">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="__root__">{t("Общая папка")}</SelectItem>
+          {list.map((f) => (
+            <SelectItem key={f} value={f}>{f}</SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </label>
   )
 }

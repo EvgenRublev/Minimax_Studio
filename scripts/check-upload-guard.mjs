@@ -40,6 +40,7 @@ const uploadRoutes = [
   'loras',
   'comfy/upload',
   'comfy/diffusion-models',
+  'comfy/save-to-gallery',
   'upscale/upload',
   'montage/video',
   'montage/audio',

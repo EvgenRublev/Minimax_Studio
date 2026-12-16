@@ -15,6 +15,7 @@ import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue, TYPE_LABEL } from '@/lib/gen-queue-store'
 import { VideoSubTabs, PhotoSubTabs, type VideoSubType, type PhotoSubType } from '@/components/h3/sidebar'
 import { QueueIndicator } from '@/components/queue-indicator'
+import { NotificationCenter } from '@/components/h3/notification-center'
 // (правка 1199) полоса прогресса генерации — общий индикатор каркаса
 import { Meter } from '@/components/h3/kit/view'
 import { useTranslation } from 'react-i18next'
@@ -114,10 +115,7 @@ function GenerationInfo() {
     return (
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-xs font-medium text-muted-foreground/70">{t('Генерации нет')}</span>
-          <span className="min-w-0 truncate text-[11px] text-muted-foreground/60">
-            {t('Полоса оживает, когда запускаешь видео, картинку, Refine, апскейл или любую другую задачу.')}
-          </span>
+          <span className="shrink-0 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">{t('Генерации нет')}</span>
         </div>
         <Meter className="mt-1.5" pct={0} state="idle" label={t('Прогресс генерации')} />
       </div>
@@ -147,14 +145,14 @@ function GenerationInfo() {
   return (
     <div className="min-w-0 flex-1">
       <div className="flex min-w-0 items-center gap-2">
-        <span className="shrink-0 text-xs font-medium text-mode">
+        <span className="shrink-0 text-[11px] font-medium uppercase tracking-[0.12em] text-foreground">
           {t(TYPE_LABEL[current.type])} · {statusLabel}
         </span>
         {hasPct && (
-          <span className="shrink-0 text-[11px] font-mono tabular-nums text-mode">{pct}%</span>
+          <span className="shrink-0 text-[11px] font-mono tabular-nums text-foreground">{pct}%</span>
         )}
         {startedAt > 0 && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground/70">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
             {formatElapsed(Date.now() - startedAt)}
           </span>
         )}
@@ -164,30 +162,26 @@ function GenerationInfo() {
           </span>
         )}
         {cw && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-mode/90">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
             {t('Окно')} {cw.index}{cw.total > 0 ? `/${cw.total}` : ''}: {t('кадры')} {cw.start}–{cw.end}{cw.frames > 0 ? ` ${t('из')} ${cw.frames}` : ''}
           </span>
         )}
         {step != null && total != null && total > 0 && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground/70">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
             {t('шаг')} {step}/{total}
           </span>
         )}
         {step == null && stage != null && totalStages != null && totalStages > 0 && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground/70">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
             {t('этап')} {stage}/{totalStages}
           </span>
         )}
         {nodeMs != null && nodeMs > 2000 && (
-          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground/50">
+          <span className="shrink-0 text-[10px] font-mono tabular-nums text-muted-foreground">
             {Math.round(nodeMs / 1000)}{t('с')}
           </span>
         )}
       </div>
-      {/* (правка 1199) Полоса — общий индикатор каркаса, а не своя 4-пиксельная
-          плашка: после перевода палитры на токены заливка стала полупрозрачной,
-          и прогресс генерации в верхней панели перестал быть виден. 6 px,
-          сплошная заливка акцентом темы, трек чуть темнее фона панели. */}
       <Meter
         className="mt-1.5"
         pct={pct}
@@ -219,23 +213,21 @@ export function AppTopBar({
   return (
     <header className="relative z-40 flex h-14 w-full shrink-0 items-center border-b border-border bg-[var(--surface-1)]">
       {/* Слева — бренд, ширина совпадает с сайдбаром */}
-      <div className="flex h-full w-[240px] shrink-0 items-center gap-2.5 border-r border-border px-4">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg gradient-creative shadow-lg ">
-          <span className="text-sm font-bold tracking-tight text-white">H3</span>
+      <div className="flex h-full w-[224px] shrink-0 items-center gap-2.5 px-3.5">
+        <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground">
+          <span className="text-[10px] font-bold leading-none tracking-tight text-background">H3</span>
         </div>
         <div className="flex min-w-0 flex-col">
-          <span className="truncate text-sm font-semibold leading-tight text-foreground">
-            MiniMax H3 <span className="gradient-creative-text font-bold">Studio 7</span>
+          <span className="truncate text-[13px] font-medium leading-tight tracking-tight text-foreground">
+            MiniMax H3 Studio 7
           </span>
-          <span className="truncate text-[10px] text-muted-foreground">by Evgen Rublev</span>
+          <span className="truncate text-[10px] leading-tight text-muted-foreground">
+            by Evgen Rublev
+          </span>
         </div>
       </div>
 
-      {/* Центр — (правка 1242) подвкладки раздела «Видео»; раньше здесь жил
-          прогресс генерации, он уехал в AppBottomBar. На остальных разделах
-          центр пуст: у них своих подвкладок нет.
-          (правка 1246) полоса ЦЕНТРУЕТСЯ в свободном месте: раньше она
-          прижималась к блоку бренда и справа оставалась пустая дыра */}
+      {/* Центр — подвкладки активного раздела */}
       <div className="flex min-w-0 flex-1 items-center justify-center">
         {activeTab === 'video' && videoSub && onVideoSub ? (
           <VideoSubTabs active={videoSub} onChange={onVideoSub} />
@@ -244,8 +236,9 @@ export function AppTopBar({
         ) : null}
       </div>
 
-      {/* Справа — очередь задач */}
-      <div className="flex h-full shrink-0 items-center border-l border-border px-3">
+      {/* Справа — уведомления и очередь задач */}
+      <div className="flex h-full shrink-0 items-center gap-2 px-2.5">
+        <NotificationCenter />
         <QueueIndicator activeTab={effectiveTab} embedded />
       </div>
     </header>
@@ -261,11 +254,13 @@ export function AppTopBar({
  */
 export function AppBottomBar() {
   return (
-    /* (правка 1245) снизу — отступ 16 px, а не 8: полоса прогресса упиралась
-       в нижнюю кромку окна и визуально сливалась с панелью задач Windows.
-       (правка 1247) панель стоит ВНУТРИ main, то есть начинается правее
-       сайдбара и тянется до правого края окна — под левыми вкладками её нет */
-    <footer className="relative z-40 flex w-full shrink-0 items-center border-t border-border bg-[var(--surface-1)] px-4 pt-2.5 pb-4">
+    /* (правка 1245) снизу — отступ, чтобы полоса прогресса не упиралась в
+       нижнюю кромку окна; (дизайн MINIMAL) панель вынесена под сайдбар и main
+       на всю ширину окна — низ приложения стал единой плоской полосой.
+       (правка 1399) прогресс поднят: верхний внутренний отступ 0, нижний 20 px.
+       Внешние зазоры — от панели сверху до текста и от полоски до низа окна —
+       теперь одинаковые (20 px); высота панели не изменилась. */
+    <footer className="relative z-40 flex w-full shrink-0 items-center bg-background px-5 pt-0 pb-5">
       <GenerationInfo />
     </footer>
   )

@@ -633,6 +633,18 @@ export function RefViewerDialog({
     }
   }, [data])
 
+  // (правка 1402) Та же drag-зона Electron-шапки, что и в видеоплеере:
+  // верхняя панель просмотрщика лежит в первых 32 px окна. Пока просмотр
+  // открыт, снимаем drag с шапки (правило в globals.css); после закрытия
+  // возвращаем, чтобы окно снова можно было таскать за верхнюю кромку.
+  useEffect(() => {
+    if (!data) return
+    document.body.classList.add('h3-lightbox-open')
+    return () => {
+      document.body.classList.remove('h3-lightbox-open')
+    }
+  }, [data])
+
   const content = (
     <AnimatePresence>
       {data && (

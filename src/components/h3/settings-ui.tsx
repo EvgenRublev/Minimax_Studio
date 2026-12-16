@@ -36,7 +36,7 @@ export function SettingsAside({
     <aside
       className={cn(
         SETTINGS_PANEL_WIDTH,
-        'shrink-0 border-r border-border bg-[var(--surface-1)] flex flex-col',
+        'shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden',
         className,
       )}
     >
@@ -61,7 +61,7 @@ export function SettingsHeader({
     <div className="flex items-center justify-between gap-2">
       <div className="flex items-center gap-2 min-w-0">
         {icon}
-        <h2 className="text-sm font-semibold text-foreground truncate">{title}</h2>
+        <h2 className="text-[13px] font-semibold tracking-tight text-foreground truncate">{title}</h2>
         {hint && <HintIcon text={hint} />}
       </div>
       {right}
@@ -78,7 +78,7 @@ export function HintIcon({ text, className }: { text: string; className?: string
           type="button"
           aria-label={text}
           className={cn(
-            'inline-flex items-center justify-center text-muted-foreground/60 hover:text-mode transition-colors shrink-0',
+            'inline-flex items-center justify-center text-muted-foreground/60 hover:text-foreground transition-colors shrink-0',
             className,
           )}
         >
@@ -119,19 +119,19 @@ export function SettingsCard({
   return (
     <section
       className={cn(
-        'overflow-hidden rounded-lg border bg-[var(--surface-2)]',
+        'overflow-hidden rounded-xl border bg-surface-1',
         tone === 'danger' ? 'border-destructive/25' : 'border-border',
         className,
       )}
     >
-      <header className="flex items-center gap-2.5 border-b border-border/60 px-3.5 py-2.5">
+      <header className="flex items-center gap-2.5 border-b border-border px-4 py-3">
         {icon && (
-          <span className={cn('shrink-0', tone === 'danger' ? 'text-destructive' : 'text-mode')}>
+          <span className={cn('shrink-0', tone === 'danger' ? 'text-destructive' : 'text-muted-foreground')}>
             {icon}
           </span>
         )}
         <div className="min-w-0 flex-1">
-          <h3 className={cn('text-sm font-medium leading-tight', tone === 'danger' ? 'text-destructive' : 'text-foreground')}>
+          <h3 className={cn('text-[13px] font-medium leading-tight', tone === 'danger' ? 'text-destructive' : 'text-foreground')}>
             {title}
           </h3>
           {description && (
@@ -140,7 +140,7 @@ export function SettingsCard({
         </div>
         {action && <div className="flex shrink-0 items-center gap-1.5">{action}</div>}
       </header>
-      <div className="divide-y divide-border/50">{children}</div>
+      <div className="divide-y divide-border/60">{children}</div>
     </section>
   )
 }
@@ -162,9 +162,9 @@ export function SettingsRow({
   className?: string
 }) {
   return (
-    <div className={cn('flex items-center justify-between gap-4 px-3.5 py-2.5', disabled && 'opacity-50', className)}>
+    <div className={cn('flex items-center justify-between gap-4 px-4 py-3', disabled && 'opacity-50', className)}>
       <div className="min-w-0 flex-1">
-        <p className="text-xs font-medium text-foreground/90">{label}</p>
+        <p className="text-[12.5px] font-medium text-foreground">{label}</p>
         {description && (
           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{description}</p>
         )}
@@ -189,13 +189,13 @@ export function SettingsField({
   className?: string
 }) {
   return (
-    <div className={cn('px-3.5 py-3', className)}>
+    <div className={cn('px-4 py-3.5', className)}>
       {/* Контролы не растягиваем на всю ширину карточки: узкая колонка
           читается лучше и совпадает с шириной панелей самого приложения. */}
       <div className="max-w-[480px]">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-xs font-medium text-foreground/90">{label}</p>
-          {value && <span className="shrink-0 text-xs font-mono tabular-nums text-foreground/80">{value}</span>}
+          <p className="text-[12.5px] font-medium text-foreground">{label}</p>
+          {value && <span className="shrink-0 text-[11px] font-mono tabular-nums text-muted-foreground">{value}</span>}
         </div>
         {description && (
           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{description}</p>
@@ -209,7 +209,7 @@ export function SettingsField({
 /** Мелкое примечание внизу карточки. */
 export function SettingsNote({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <p className={cn('px-3.5 py-2.5 text-[11px] leading-relaxed text-muted-foreground', className)}>
+    <p className={cn('px-4 py-3 text-[11px] leading-relaxed text-muted-foreground', className)}>
       {children}
     </p>
   )
@@ -240,14 +240,14 @@ export function SettingsToggle({
       onClick={() => onChange(!checked)}
       className={cn(
         'relative h-5 w-9 shrink-0 rounded-full border transition-colors',
-        checked ? 'bg-mode/40 border-mode/50' : 'bg-[var(--surface-4)] border-border',
+        checked ? 'bg-foreground border-foreground' : 'bg-surface-4 border-border',
         disabled && 'opacity-50 pointer-events-none',
       )}
     >
       <span
         className={cn(
-          'absolute top-0.5 h-3.5 w-3.5 rounded-full bg-white transition-all',
-          checked ? 'left-[18px]' : 'left-0.5',
+          'absolute top-0.5 h-3.5 w-3.5 rounded-full transition-all',
+          checked ? 'left-[18px] bg-background' : 'left-0.5 bg-muted-foreground',
         )}
       />
     </button>
@@ -279,7 +279,7 @@ export function SettingsChoice<T extends string>({
   const gridCols =
     columns === 2 ? 'grid-cols-2' : columns === 3 ? 'grid-cols-3' : columns === 4 ? 'grid-cols-4' : 'grid-cols-5'
   return (
-    <div className={cn('grid gap-1.5', gridCols, disabled && 'opacity-50 pointer-events-none', className)}>
+    <div className={cn('grid gap-1 rounded-lg border border-transparent bg-surface-2 p-1', gridCols, disabled && 'opacity-50 pointer-events-none', className)}>
       {options.map((opt) => (
         <button
           key={opt.value}
@@ -288,10 +288,10 @@ export function SettingsChoice<T extends string>({
           disabled={disabled}
           onClick={() => onChange(opt.value)}
           className={cn(
-            'h-8 min-w-0 truncate rounded-md border px-2 text-xs font-medium transition-colors',
+            'h-7 min-w-0 truncate rounded-md px-2 text-[11.5px] font-medium transition-colors',
             value === opt.value
-              ? 'border-mode/50 bg-mode/15 text-mode'
-              : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:border-mode/30 hover:text-foreground',
+              ? 'bg-surface-4 text-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)]'
+              : 'text-muted-foreground hover:bg-surface-3 hover:text-foreground',
           )}
         >
           {opt.label}

@@ -114,10 +114,12 @@ export const videoSubItems = (t: (key: string) => string) => [
 export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onChange: (sub: VideoSubType) => void }) {
   const { t } = useTranslation()
   return (
-    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Видео»')}>
+    <nav
+      className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+      aria-label={t('Раздел «Видео»')}
+    >
       {videoSubItems(t).map((item) => {
         const isActive = active === item.id
-        const Icon = item.icon
         return (
           <button
             key={item.id}
@@ -125,24 +127,21 @@ export function VideoSubTabs({ active, onChange }: { active: VideoSubType; onCha
             onClick={() => onChange(item.id)}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'relative flex shrink-0 items-center gap-2 rounded-[var(--r-ctl)] px-3 py-2 text-sm transition-colors',
-              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
+              'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] transition-colors duration-150',
+              isActive
+                ? 'font-semibold'
+                : 'font-medium text-muted-foreground hover:bg-[var(--surface-2)] hover:text-foreground',
             )}
-            /* (правка 1244) вместо полоски под текстом — тонкий контур цвета
-               режима вокруг активной пилюли: он не пересекает надпись и не
-               спорит с нижней кромкой шапки, а цветовой код вкладки (1197)
-               остаётся читаемым */
-            style={isActive ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${item.color} 40%, transparent)` } : undefined}
+            style={
+              isActive
+                ? {
+                    backgroundColor: `color-mix(in srgb, ${item.color} 18%, transparent)`,
+                    color: item.color,
+                  }
+                : undefined
+            }
           >
-            {isActive && (
-              <motion.span
-                layoutId="video-sub-active"
-                className="absolute inset-0 -z-[1] rounded-[var(--r-ctl)] bg-[var(--surface-2)]"
-                transition={{ duration: 0.2, ease: 'easeInOut' }}
-              />
-            )}
-            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
-            <span className="truncate font-medium">{t(item.label)}</span>
+            <span className="truncate">{t(item.label)}</span>
           </button>
         )
       })}
@@ -169,10 +168,12 @@ export const photoSubItems = (t: (key: string) => string) => [
 export function PhotoSubTabs({ active, onChange }: { active: PhotoSubType; onChange: (sub: PhotoSubType) => void }) {
   const { t } = useTranslation()
   return (
-    <nav className="flex min-w-0 items-center gap-1 overflow-x-auto px-2" aria-label={t('Раздел «Изображения»')}>
+    <nav
+      className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
+      aria-label={t('Раздел «Изображения»')}
+    >
       {photoSubItems(t).map((item) => {
         const isActive = active === item.id
-        const Icon = item.icon
         return (
           <button
             key={item.id}
@@ -180,20 +181,21 @@ export function PhotoSubTabs({ active, onChange }: { active: PhotoSubType; onCha
             onClick={() => onChange(item.id)}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'relative flex shrink-0 items-center gap-2 rounded-[var(--r-ctl)] px-3 py-2 text-sm transition-colors',
-              isActive ? 'text-foreground' : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]/60',
+              'relative flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12px] transition-colors duration-150',
+              isActive
+                ? 'font-semibold'
+                : 'font-medium text-muted-foreground hover:bg-[var(--surface-2)] hover:text-foreground',
             )}
-            style={isActive ? { boxShadow: `inset 0 0 0 1px color-mix(in srgb, ${item.color} 40%, transparent)` } : undefined}
+            style={
+              isActive
+                ? {
+                    backgroundColor: `color-mix(in srgb, ${item.color} 18%, transparent)`,
+                    color: item.color,
+                  }
+                : undefined
+            }
           >
-            {isActive && (
-              <motion.span
-                layoutId="photo-sub-active"
-                className="absolute inset-0 -z-[1] rounded-[var(--r-ctl)] bg-[var(--surface-2)]"
-                transition={{ duration: 0.2, ease: 'easeInOut' }}
-              />
-            )}
-            <Icon className="w-4 h-4 shrink-0" style={isActive ? { color: item.color } : undefined} />
-            <span className="truncate font-medium">{t(item.label)}</span>
+            <span className="truncate">{t(item.label)}</span>
           </button>
         )
       })}
@@ -245,22 +247,12 @@ function ComfyHealthDot({ collapsed }: { collapsed: boolean }) {
   }, [])
 
   const dot = (
-    <span className="relative flex h-2 w-2 shrink-0">
-      {state !== 'checking' && (
-        <span
-          className={cn(
-            'absolute inline-flex h-full w-full rounded-full opacity-60',
-            state === 'up' ? 'animate-ping bg-success' : 'bg-destructive',
-          )}
-        />
+    <span
+      className={cn(
+        'h-1.5 w-1.5 shrink-0 rounded-full',
+        state === 'up' ? 'bg-success' : state === 'down' ? 'bg-destructive' : 'bg-muted-foreground/50',
       )}
-      <span
-        className={cn(
-          'relative inline-flex h-2 w-2 rounded-full',
-          state === 'up' ? 'bg-success' : state === 'down' ? 'bg-destructive' : 'bg-muted-foreground',
-        )}
-      />
-    </span>
+    />
   )
 
   if (collapsed) {
@@ -269,7 +261,7 @@ function ComfyHealthDot({ collapsed }: { collapsed: boolean }) {
         <TooltipTrigger asChild>
           <div className="flex items-center justify-center py-1.5">{dot}</div>
         </TooltipTrigger>
-        <TooltipContent side="right" className="bg-[var(--surface-3)] border-border text-foreground">
+        <TooltipContent side="right" className="bg-[var(--surface-4)] border-border text-foreground">
           {state === 'up' ? t('ComfyUI подключен') : state === 'down' ? t('ComfyUI недоступен') : t('Проверка…')}
         </TooltipContent>
       </Tooltip>
@@ -277,7 +269,7 @@ function ComfyHealthDot({ collapsed }: { collapsed: boolean }) {
   }
 
   return (
-    <div className="flex items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground">
+    <div className="flex items-center gap-2 px-2.5 py-1.5 text-[11px] text-muted-foreground">
       {dot}
       <span>{state === 'up' ? t('ComfyUI подключен') : state === 'down' ? t('ComfyUI недоступен') : t('Проверка…')}</span>
     </div>
@@ -298,20 +290,16 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
     <TooltipProvider delayDuration={0}>
       <motion.aside
         initial={false}
-        animate={{ width: collapsed ? 68 : 240 }}
-        transition={{ duration: 0.2, ease: 'easeInOut' }}
-        className="flex flex-col h-full border-r border-border bg-[var(--surface-1)] relative z-20"
+        animate={{ width: collapsed ? 60 : 224 }}
+        transition={{ duration: 0.18, ease: 'easeInOut' }}
+        className="flex flex-col self-stretch my-3 rounded-xl border border-border bg-[var(--surface-1)] relative z-20"
       >
         {/* (правка 987) Логотип и название переехали в общий верхний бар
             (AppTopBar) — сайдбар начинается сразу с навигации. */}
 
-        {/* Navigation (правка 1197) — цветовая кодировка вкладок сохранена, но
-            работает она спокойнее: у активной вкладки цветная иконка и тонкая
-            полоса слева, фон подсветки нейтральный. Подпись больше не
-            «въезжает» по opacity при каждом рендере — движение оставлено там,
-            где оно отвечает на действие человека (полоса переезжает между
-            вкладками). */}
-        <nav className="flex-1 py-3 px-2 space-y-1">
+        {/* MINIMAL: навигация без цветовой кодировки — активный пункт
+            отмечается светлой плашкой и тонкой белой полосой слева. */}
+        <nav className="flex-1 py-3 px-2 space-y-0.5">
           {navItems(t).map((item) => {
             const isActive = activeTab === item.id
             const Icon = item.icon
@@ -321,30 +309,26 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
                 key={item.id}
                 onClick={() => onTabChange(item.id)}
                 className={cn(
-                  'w-full flex items-center gap-3 rounded-[var(--r-panel)] transition-colors duration-150 group relative',
-                  collapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2.5',
+                  'w-full flex items-center gap-2.5 rounded-md transition-colors duration-150 group relative',
+                  collapsed ? 'justify-center px-0 py-2' : 'px-2.5 py-2',
                   isActive
                     ? 'bg-[var(--surface-3)] text-foreground'
                     : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]'
                 )}
               >
-                {/* Active indicator */}
                 {isActive && (
                   <motion.div
                     layoutId="sidebar-active"
-                    className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-5 rounded-r-full"
+                    className="absolute left-0 top-1/2 -translate-y-1/2 h-4 w-[2px] rounded-full"
                     style={{ backgroundColor: item.color }}
-                    transition={{ duration: 0.2, ease: 'easeInOut' }}
+                    transition={{ duration: 0.18, ease: 'easeInOut' }}
                   />
                 )}
                 <Icon
-                  className={cn(
-                    'w-[18px] h-[18px] shrink-0 transition-colors',
-                    isActive ? '' : 'group-hover:text-foreground'
-                  )}
+                  className="w-[17px] h-[17px] shrink-0 transition-colors"
                   style={isActive ? { color: item.color } : undefined}
                 />
-                {!collapsed && <span className="text-sm font-medium truncate">{t(item.label)}</span>}
+                {!collapsed && <span className="truncate text-[13px] font-normal">{t(item.label)}</span>}
               </button>
             )
 
@@ -352,7 +336,7 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
               return (
                 <Tooltip key={item.id}>
                   <TooltipTrigger asChild>{button}</TooltipTrigger>
-                  <TooltipContent side="right" className="bg-[var(--surface-3)] border-border text-foreground">
+                  <TooltipContent side="right" className="bg-[var(--surface-4)] border-border text-foreground">
                     {t(item.label)}
                   </TooltipContent>
                 </Tooltip>
@@ -376,16 +360,16 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
               <button
                 onClick={() => setConsoleOpen(true)}
                 className={cn(
-                  'w-full flex items-center gap-3 rounded-lg text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)] transition-colors',
-                  collapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2.5'
+                  'w-full flex items-center gap-2.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)] transition-colors',
+                  collapsed ? 'justify-center px-0 py-2' : 'px-2.5 py-2'
                 )}
               >
-                <TerminalIcon className="w-[18px] h-[18px] shrink-0" />
-                {!collapsed && <span className="text-sm font-medium">{t('Консоль')}</span>}
+                <TerminalIcon className="w-[17px] h-[17px] shrink-0" />
+                {!collapsed && <span className="text-[13px] font-normal">{t('Консоль')}</span>}
               </button>
             </TooltipTrigger>
             {collapsed && (
-              <TooltipContent side="right" className="bg-[var(--surface-3)] border-border text-foreground">
+              <TooltipContent side="right" className="bg-[var(--surface-4)] border-border text-foreground">
                 {t('Консоль')}
               </TooltipContent>
             )}
@@ -395,16 +379,16 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
               <button
                 onClick={onOpenSettings}
                 className={cn(
-                  'w-full flex items-center gap-3 rounded-lg text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)] transition-colors',
-                  collapsed ? 'justify-center px-0 py-2.5' : 'px-3 py-2.5'
+                  'w-full flex items-center gap-2.5 rounded-md text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)] transition-colors',
+                  collapsed ? 'justify-center px-0 py-2' : 'px-2.5 py-2'
                 )}
               >
-                <SettingsIcon className="w-[18px] h-[18px] shrink-0" />
-                {!collapsed && <span className="text-sm font-medium">{t('Настройки')}</span>}
+                <SettingsIcon className="w-[17px] h-[17px] shrink-0" />
+                {!collapsed && <span className="text-[13px] font-normal">{t('Настройки')}</span>}
               </button>
             </TooltipTrigger>
             {collapsed && (
-              <TooltipContent side="right" className="bg-[var(--surface-3)] border-border text-foreground">
+              <TooltipContent side="right" className="bg-[var(--surface-4)] border-border text-foreground">
                 {t('Настройки')}
               </TooltipContent>
             )}
@@ -414,7 +398,7 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
         {/* Collapse toggle */}
         <button
           onClick={() => setCollapsed(!collapsed)}
-          className="absolute -right-3 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full bg-[var(--surface-3)] border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-[var(--surface-4)] transition-colors z-30"
+          className="absolute -right-2 top-1/2 -translate-y-1/2 w-5 h-5 rounded-md bg-[var(--surface-1)] border border-border flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-[var(--surface-3)] transition-colors z-30"
         >
           {collapsed ? (
             <ChevronRightIcon className="w-3 h-3" />

@@ -16,7 +16,7 @@ import {
   PowerIcon,
   PowerOffIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { loraDisplayName } from '@/lib/lora-name'
 import { useModelUploadStore } from '@/lib/model-upload-store'

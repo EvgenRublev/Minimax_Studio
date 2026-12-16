@@ -12,7 +12,7 @@
  */
 import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 
 import { usePhotoStore, type PhotoFile } from '@/lib/photo-store'
 import { normalizeMetaMods, useRefModSelection } from '@/lib/refmod-selection-store'

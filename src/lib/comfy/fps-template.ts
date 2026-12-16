@@ -77,7 +77,10 @@ function pickOption<T extends string>(allowed: readonly T[], value: T | undefine
 /** Round fps to a safe positive number (ComfyUI VHS_VideoCombine). */
 function safeFps(n: number): number {
   if (!Number.isFinite(n) || n <= 0) return 24
-  return Math.max(1, Math.min(240, Math.round(n * 100) / 100))
+  // (правка 1386) Не режем целевой fps потолком 240: при 120 fps × 4
+  // уменьшение fps при прежнем числе кадров растягивало ролик. VHS принимает
+  // floatOrInt без верхней границы, поэтому сохраняем фактический fps.
+  return Math.max(1, Math.round(n * 100) / 100)
 }
 
 export function buildFpsWorkflow(p: FpsParams): Record<string, unknown> {

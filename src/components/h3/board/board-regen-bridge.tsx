@@ -22,7 +22,7 @@
  * токен переживает и перезагрузку страницы (оба стора персистны).
  */
 import { useEffect } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { useTranslation } from 'react-i18next'
 import { useVideoGen } from '@/hooks/use-video-gen'
 import { useGenQueue, type QueueItem } from '@/lib/gen-queue-store'

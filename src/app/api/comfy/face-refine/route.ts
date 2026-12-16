@@ -31,8 +31,19 @@ import { st } from '@/lib/i18n/server'
 import { promisify } from 'util'
 import { execFile } from 'child_process'
 import { resolveFfmpeg } from '@/lib/thumb'
+import { resolveSeed } from '@/lib/comfy/seed'
 
 const execFileAsync = promisify(execFile)
+
+/** (правка 1382) Сетка H3 — 17k+5 кадров. */
+const h3GridUp = (n: number): number => {
+  const f = Math.max(5, Math.round(n))
+  return f + (((5 - f) % 17) + 17) % 17
+}
+const h3GridDown = (n: number): number => {
+  const f = Math.max(5, Math.round(n))
+  return Math.max(5, 5 + 17 * Math.floor((f - 5) / 17))
+}
 
 /**
  * POST /api/comfy/face-refine — перерисовка мелких лиц в готовом видео
@@ -216,57 +227,67 @@ export async function POST(req: NextRequest) {
         )
       }
 
-      // (правка 1125) Сетка H3 — 17k+5 кадров. Если исходник не по сетке, H3
-      // округляет длину ВВЕРХ и добивает хвост референсным контентом; после
-      // stitch это давало шумный квадрат на лице в последних кадрах (особенно
-      // после «Обрезать», где длина почти никогда не попадает на сетку).
-      // Паддим ВХОД клоном последнего кадра до сетки — модель видит реальные
-      // кадры, без подмены контентом, — а в графе режем итог обратно до
-      // исходной длины (GetImageRangeFromBatch). Звук VHS подрезает по -shortest.
-      if (probe.frames > 0 && (((probe.frames - 5) % 17) + 17) % 17 !== 0) {
-        let aligned = probe.frames
-        while ((((aligned - 5) % 17) + 17) % 17 !== 0) aligned++
-        const pad = aligned - probe.frames
-        if (pad > 0 && pad <= 16) {
-          try {
-            const bin = await resolveFfmpeg()
-            const ext = path.extname(inName)
-            const paddedName = `${inName.slice(0, inName.length - ext.length)}_gridpad${ext}`
-            const paddedPath = path.join(cfg.inputDir, paddedName)
-            const fps = probe.fps && probe.fps > 0 ? probe.fps : 24
-            await execFileAsync(bin, [
-              '-hide_banner', '-loglevel', 'error',
-              '-i', destPath,
-              '-vf', `tpad=stop_mode=clone:stop_duration=${(pad / fps).toFixed(4)}`,
-              '-frames:v', String(aligned),
-              '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10',
-              '-pix_fmt', 'yuv420p', '-an', '-y', paddedPath,
-            ])
-            const pp = await probeVideoFile(paddedPath)
-            if (pp.frames >= probe.frames + pad) {
-              // (правка 1146) Итог режем ВНИЗ до ближайшей валидной сетки
-              // 17k+5, а не до исходной off-grid длины: иначе сохранённый
-              // .latent получается вне сетки, и следующий lossless-рефайн его
-              // отвергает (resolveSourceLatent: tokens%5 != 2). Потеря — до
-              // 16 кадров хвоста, зато mp4 и латент совпадают и валидны.
-              const outGrid = 5 + 17 * Math.floor((probe.frames - 5) / 17)
-              trimFrames = outGrid >= 5 ? outGrid : probe.frames
-              console.log(`[face-refine] сетка H3: ${probe.frames} → ${aligned} кадров (клон хвоста), итог обрежется до ${trimFrames}`)
-              inName = paddedName
-            } else {
-              await fs.unlink(paddedPath).catch(() => {})
-              console.warn(`[face-refine] паддинг не дал нужную длину (${pp.frames}), работаю без него`)
-            }
-          } catch (e) {
-            console.warn(`[face-refine] паддинг до сетки не удался: ${e instanceof Error ? e.message : String(e)}`)
-          }
-        }
-      }
       // Промпт и референсы — из сайдкара исходника: Face Refine перерисовывает
       // ЛИЦО, сцена и персонажи должны остаться теми же.
       const chain = readPromptChain(sub, safeName)
       if (chain && !body.prompt?.trim()) promptSource = 'draft-meta'
       metaRefs = readMetaImageRefs(sub, safeName)
+    }
+
+    // ─── (правки 1125, 1382, 1383) Подготовка входа для H3 ───
+    // H3 работает на сетке 17k+5 и в 24 fps. Для файла с диска и копии из
+    // галереи одинаково: если источник не 24 fps или не на сетке, делаем
+    // производный 24-fps mp4 (аудио сохраняем!), добиваем хвост клоном
+    // последнего кадра до сетки и режем итог вниз до валидной сетки.
+    const sourceFps = probe.fps && probe.fps > 0 ? probe.fps : 24
+    const needs24 = Math.abs(sourceFps - 24) > 0.01
+    const baseFrames = Math.max(5, needs24
+      ? Math.round(probe.durationSec * 24)
+      : Math.round(probe.frames))
+    const alignedFrames = h3GridUp(baseFrames)
+    let workName = inName
+    let workFrames = baseFrames
+    // Кадр клика пришёл с превью исходника (его fps), а H3 увидит 24-fps вход.
+    const frameScale = needs24 ? 24 / sourceFps : 1
+    if (needs24 || alignedFrames !== baseFrames) {
+      try {
+        const bin = await resolveFfmpeg()
+        const ext = path.extname(inName)
+        const stem = inName.slice(0, inName.length - ext.length)
+        const preparedName = `${stem}_h3prep.mp4`
+        const preparedPath = path.join(cfg.inputDir, preparedName)
+        const sourcePath = path.join(cfg.inputDir, inName)
+        await execFileAsync(bin, [
+          '-hide_banner', '-loglevel', 'error',
+          '-i', sourcePath,
+          '-map', '0:v:0', '-map', '0:a:0?',
+          // fps=24 убирает рассинхрон 25/30/60 fps; tpad добивает клоном
+          // последнего кадра; -frames:v фиксирует сетку. Аудио НЕ отбрасываем:
+          // прежний паддинг с -an делал итоговый ролик без звука.
+          '-vf', `fps=24,tpad=stop_mode=clone:stop_duration=${(alignedFrames / 24 + 1).toFixed(4)}`,
+          '-frames:v', String(alignedFrames),
+          '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '10',
+          '-pix_fmt', 'yuv420p',
+          '-c:a', 'aac', '-b:a', '192k',
+          '-movflags', '+faststart', '-y', preparedPath,
+        ])
+        const pp = await probeVideoFile(preparedPath)
+        if (pp.frames >= alignedFrames) {
+          workName = preparedName
+          workFrames = pp.frames
+          if (alignedFrames !== baseFrames) trimFrames = h3GridDown(baseFrames)
+          console.log(
+            `[face-refine] вход ${inName}: ${probe.frames} кадров ${sourceFps} fps → ` +
+            `${pp.frames} кадров 24 fps` +
+            (trimFrames ? `, итог обрежется до ${trimFrames}` : ''),
+          )
+        } else {
+          await fs.unlink(preparedPath).catch(() => {})
+          console.warn(`[face-refine] подготовка входа не дала нужную длину (${pp.frames}), работаю без неё`)
+        }
+      } catch (e) {
+        console.warn(`[face-refine] подготовка входа не удалась: ${e instanceof Error ? e.message : String(e)}`)
+      }
     }
 
     // ─── Промпт: пользовательский > цепочка из меты исходника ───
@@ -285,11 +306,14 @@ export async function POST(req: NextRequest) {
     // промпт, только если значение выйдет за max виджета (16384), а промах
     // на десяток пикселей из-за масштаба превью безвреден.
     const fp = body.facePoint
+    const rawPointFrame = fp && Number.isFinite(fp.frame) ? Math.round(fp.frame as number) : 0
+    // (правка 1383) клик пришёл с превью исходника; H3 увидит 24-fps вход.
+    const pointFrame = Math.round(rawPointFrame * frameScale)
     const facePoint = fp && Number.isFinite(fp.x) && Number.isFinite(fp.y)
       ? {
           x: Math.max(0, Math.min(Math.max(1, probe.width) - 1, Math.round(fp.x as number))),
           y: Math.max(0, Math.min(Math.max(1, probe.height) - 1, Math.round(fp.y as number))),
-          frame: Math.max(0, Math.min(Math.max(0, probe.frames - 1), Math.round(fp.frame ?? 0))),
+          frame: Math.max(0, Math.min(Math.max(0, workFrames - 1), pointFrame)),
         }
       : undefined
 
@@ -318,7 +342,7 @@ export async function POST(req: NextRequest) {
     // RandomNoise требует неотрицательный сид: -1 ComfyUI не принимает.
     // Конкретный сид разрешаем сами (как вкладка «Генерация») и пишем его в
     // метаданные — иначе повтор не воспроизвести.
-    const seed = (body.seed ?? -1) < 0 ? Math.floor(Math.random() * 2 ** 31) : (body.seed ?? -1)
+    const seed = resolveSeed(body.seed)
 
     // (правка 1089) Bounded attention — общее авторешение по VRAM + настройка
     // auto/on/off (Face Refine не использует Veda, поэтому исключение не нужно).
@@ -327,7 +351,8 @@ export async function POST(req: NextRequest) {
     // (правка 1312) Face Refine перегенерирует кроп (канва 512–1344) горсткой
     // кадров: решение «дробить ли attention» считается по бюджету этой канвы,
     // а не по факту «карта меньше 12 ГБ».
-    const frSeq = h3TransientGB(canvas, canvas, Math.max(5, probe.frames)).seq
+    // (правка 1382) H3 увидит подготовленный вход (сетка/24 fps), а не сырой probe.
+    const frSeq = h3TransientGB(canvas, canvas, Math.max(5, workFrames)).seq
     const frTune = autotuneH3Chunks({
       seqTokens: frSeq,
       vramGb,
@@ -358,12 +383,13 @@ export async function POST(req: NextRequest) {
     // (правка 1162) Face Refine идёт на базовой модели без LoRA: узел fr_lora
     // условный (p.lora не передаётся), поэтому в графе его нет.
     const workflow = buildFaceRefineWorkflow({
-      sourceVideo: inName,
+      // (правки 1382, 1383) подготовленный вход (сетка H3, 24 fps), если он нужен
+      sourceVideo: workName,
       diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
       boundedAttention, // (правка 1089)
       // (правка 1095) token_chunk из настроек (0 = 4096)
       boundedTokenChunk: body.boundedTokenChunk,
-      sourceFrames: probe.frames, // (правка 1132) длительность превью
+      sourceFrames: workFrames, // (правки 1132, 1382) длительность превью по факту
       vramTotalGb: vramGb, // (правка 1133)
       previewEnabled: cfg.livePreview, // (правка 1133)
       prompt,
@@ -399,7 +425,7 @@ export async function POST(req: NextRequest) {
       // пойдёт по lossless-латентному пути.
       width: probe.width,
       height: probe.height,
-      frames: probe.frames,
+      frames: workFrames,
       // (правка 1125) сколько кадров оставить после stitch: вход мог быть
       // добит клоном хвоста до сетки H3, лишнее отрезаем в графе
       trimFrames,

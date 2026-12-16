@@ -23,7 +23,7 @@
  */
 import { useEffect, useRef, useState } from 'react'
 import { MicIcon, Loader2Icon, SquareIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { useVoiceDictation } from '@/lib/use-voice-dictation'
 import { useTranslation } from 'react-i18next' // (правка 955)
@@ -178,7 +178,7 @@ export function VoiceInputButton({
       className={cn(
         'inline-flex items-center justify-center rounded-full border transition-all select-none',
         variant === 'overlay'
-          ? 'absolute bottom-2 right-2 z-10 h-8 w-8 shadow-sm backdrop-blur-sm'
+          ? 'absolute bottom-3 right-3 z-10 h-8 w-8 shadow-sm backdrop-blur-sm'
           : 'h-8 w-8',
         recording
           ? 'border-destructive/60 bg-destructive/20 text-destructive animate-pulse'

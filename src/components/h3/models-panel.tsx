@@ -21,7 +21,7 @@ import {
   Trash2Icon,
   GaugeIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next' // (правка 955)
 

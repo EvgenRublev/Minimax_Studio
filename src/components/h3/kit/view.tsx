@@ -26,6 +26,7 @@ export function ViewHeader({
   sub,
   actions,
   compact,
+  flat,
   className,
 }: {
   mode?: ModeColorKey | string
@@ -34,11 +35,13 @@ export function ViewHeader({
   sub?: React.ReactNode
   actions?: React.ReactNode
   compact?: boolean
+  /** Без нижней разделительной линии под шапкой. */
+  flat?: boolean
   className?: string
 }) {
   return (
     <div
-      className={cn('ui-view-head', compact && 'py-2.5 px-3 border-b-0', className)}
+      className={cn('ui-view-head', flat && 'ui-view-head--flat', compact && 'py-2.5 px-3 border-b-0', className)}
       style={modeStyle(mode)}
     >
       {Icon && (

@@ -7,7 +7,7 @@
  * cinema vocabulary chips and scene skeletons from the Learn guide.
  */
 import { useState, useEffect, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -207,14 +207,8 @@ export function PromptEditorDialog({
             <DialogTitle className="text-base font-semibold">
               {tt("Редактор промпта")}
             </DialogTitle>
-            {mentions && mentions.length > 0 && (
-              <p className="text-[10px] text-muted-foreground mt-0.5">
-                {tt("Введите")}{' '} <span className="font-mono text-foreground/80">@</span> {' '}{tt("для вставки референса")}
-              </p>
-            )}
           </div>
           <div className="flex items-center gap-1.5">
-            <span className="text-xs text-muted-foreground mr-2">{text.length} {' '}{tt("символов")}</span>
             {/* (правка 560) «Исправить промпт» — открывает окно задания. */}
             <button
               type="button"
@@ -256,20 +250,21 @@ export function PromptEditorDialog({
             {onSaveAndRun ? (
               <Button
                 size="sm"
+                variant="outline"
                 onClick={handleSaveAndRun}
-                className="bg-[var(--primary)] hover:bg-[var(--primary)]/90 text-white border-0 font-semibold"
+                className="border-[color-mix(in_srgb,var(--mode)_45%,transparent)] bg-[color-mix(in_srgb,var(--mode)_18%,transparent)] text-[var(--mode)] hover:bg-[color-mix(in_srgb,var(--mode)_28%,transparent)] font-semibold"
                 title="Ctrl+Enter"
               >
                 {tt("Сохранить и запустить")}
               </Button>
             ) : null}
-            <Button size="sm" variant={onSaveAndRun ? 'outline' : 'default'} onClick={handleSave}>
+            <Button size="sm" variant="outline" onClick={handleSave}>
               {tt("Сохранить")}
             </Button>
           </div>
         </DialogHeader>
 
-        <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 px-3 py-2">
+        <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-4 px-4 py-3">
           {/* Editor + quality checklist */}
           <div className="flex-1 min-h-0 flex flex-col gap-2">
             {/* (правка 74) Круглый микрофон ВНУТРИ поля редактора */}
@@ -281,7 +276,7 @@ export function PromptEditorDialog({
                 onKeyDown={handleKeyDownFs}
                 placeholder={placeholder}
                 mentions={mentions}
-                className="w-full h-full resize-none rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/50 pr-10"
+                className="w-full h-full resize-none rounded-xl focus:outline-none focus:ring-2 focus:ring-primary/50 pr-10"
               />
               {/* (правка 118) hotkey: диалог монтируется последним → пока открыт, клавишу принимает он */}
               <VoiceInputButton
@@ -290,7 +285,7 @@ export function PromptEditorDialog({
                 title={tt("Голосовой ввод — вставка по курсору")}
               />
             </div>
-            <PromptQuality prompt={text} refsCount={mentions?.length ?? 0} className="shrink-0" />
+            <PromptQuality prompt={text} refsCount={mentions?.length ?? 0} className="hidden" />
           </div>
 
           {/* Right panel: insert / history / examples */}
@@ -320,7 +315,7 @@ export function PromptEditorDialog({
             </div>
             {rightTab === 'insert' && (
               <div className="flex-1 overflow-y-auto space-y-4 min-h-0 px-1">
-            {panelBlock(<TagsIcon className="w-3.5 h-3.5" />, 'Референсы (вставить тег)', (
+            {panelBlock(<TagsIcon className="w-3.5 h-3.5" />, 'Референсы', (
               <div className="flex flex-wrap gap-1.5">
                 {(mentions ?? []).map((m) => (
                   <button
@@ -333,13 +328,11 @@ export function PromptEditorDialog({
                     {m.trigger.replace(/[<>]/g, '')}
                   </button>
                 ))}
-                {(!mentions || mentions.length === 0) && (
-                  <p className="text-[10px] text-muted-foreground/70">{tt("Загрузите референсы на вкладке генерации.")}</p>
-                )}
+                {(!mentions || mentions.length === 0) && null}
               </div>
             ))}
 
-            {panelBlock(<MessageSquareQuoteIcon className="w-3.5 h-3.5" />, 'Реплика (озвучка)', (
+            {panelBlock(<MessageSquareQuoteIcon className="w-3.5 h-3.5" />, 'Реплика', (
               <div className="space-y-1">
                 <button
                   type="button"
@@ -383,7 +376,7 @@ export function PromptEditorDialog({
                     onClick={() => insert(s.text)}
                     className="w-full text-left px-2 py-1.5 rounded-md text-xs border border-border bg-[var(--surface-2)]/70 text-foreground/85 hover:border-mode/40 transition-colors"
                   >
-                    {tt(s.label)} <span className="text-muted-foreground/60">{tt("— вставить скелет")}</span>
+                    {tt(s.label)}
                   </button>
                 ))}
               </div>
@@ -406,11 +399,7 @@ export function PromptEditorDialog({
                     </button>
                   )}
                 </div>
-                {historyEntries.length === 0 && (
-                  <p className="px-2 py-4 text-xs text-muted-foreground text-center">
-                    {tt("Пока пусто — запущенные промпты сохраняются здесь автоматически.")}
-                  </p>
-                )}
+                {historyEntries.length === 0 && null}
                 {historyEntries.map((e) => (
                   <div
                     key={e.id}
@@ -468,9 +457,7 @@ export function PromptEditorDialog({
                     </p>
                   </div>
                 ))}
-                <p className="px-2 py-2 text-[10px] text-muted-foreground/60 border-t border-border mt-2">
-                  {tt("Заменяет текущий промпт. Промпты — на английском: модель понимает его лучше всего.")}
-                </p>
+                {null}
               </div>
             )}
           </aside>
@@ -547,7 +534,7 @@ export function PromptEditorDialog({
 export function PromptFieldTools({ children }: { children: React.ReactNode }) {
   return (
     <div
-      className="absolute right-2 top-2 z-10 flex flex-col items-center gap-1.5"
+      className="absolute right-3 top-3 z-10 flex flex-col items-center gap-1.5"
       data-prompt-field-tools=""
     >
       {children}

@@ -19,7 +19,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 // (правка 1206) «Избранное» картинки — тост об ошибке, как в видеогалерее
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { t } from '@/lib/i18n'
 import type { CropRect } from './crop' // (правка 1181) тот же тип кропа, что у референсов
 // (правка 1273) пресеты-добавки к промпту (стиль/грейд/плёнка/ракурс)

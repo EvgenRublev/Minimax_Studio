@@ -231,7 +231,7 @@ export function PhotoGallery({
 
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
-      <div className="flex items-center justify-between gap-2 py-2">
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 py-2 bg-[var(--background)]">
         <div className="text-xs text-muted-foreground">
           {/* (правка 1266) счёт — по картинкам выбранной папки, как в видеогалерее:
               «5/12» = 5 избранных из 12 в этой папке. */}
@@ -326,7 +326,7 @@ export function PhotoGallery({
                    :focus-visible кольца после просмотрщика больше нет
                    (правка 1291 решал то же для старой кнопки). */
                 className={cn(
-                  'group relative aspect-video rounded-lg bg-[var(--surface-2)] cursor-pointer transition-shadow',
+                  'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
                   selected && 'ring-2 ring-mode/75',
                   // (правка 1305) кольцо выбранной для сравнения пары — как у видео
                   cmpSelected && 'ring-2 ring-[var(--ring)] border-[var(--ring)]',
@@ -360,7 +360,7 @@ export function PhotoGallery({
                   // (правка 1297) object-contain, как у картинки в видеогриде
                   // (правка 1258): сетка держит ряд 16:9, но портретную
                   // картинку резать «до головы» хуже, чем поля по краям.
-                  className="w-full h-full object-contain pointer-events-none rounded-lg"
+                  className="w-full h-full object-contain pointer-events-none rounded-xl"
                 />
 
                 {/* (правка 1305) метка выбранного для сравнения: A — «до» (слева),
@@ -449,17 +449,24 @@ export function PhotoGallery({
                        размере окна. */
                     const _btn = actionBtnRefs.current[i]!
                     const _rect = _btn.getBoundingClientRect()
-                    const _MENU_W = 224 // 14rem
-                    const _MENU_H = 360 // запас: 8 пунктов по ~34 px
-                    const _top = Math.max(4, Math.min(_rect.bottom + 4, window.innerHeight - _MENU_H - 4))
-                    let _left = _rect.right - _MENU_W
-                    if (_left < 4) _left = Math.max(4, _rect.left)
+                    const _gap = 4
+                    const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
+                    const _spaceAbove = _rect.top - _gap * 2
+                    const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
                     const itemCls = 'flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left'
                     return createPortal(
                       <div
                         data-photo-actions-menu
-                        className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl"
-                        style={{ top: _top, left: _left, width: '14rem' }}
+                        className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
+                        style={{
+                          ...(_openUp
+                            ? { bottom: window.innerHeight - _rect.top + _gap }
+                            : { top: _rect.bottom + _gap }),
+                          right: Math.max(4, window.innerWidth - _rect.right),
+                          width: '14rem',
+                          maxWidth: 'calc(100vw - 8px)',
+                          maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
+                        }}
                         onClick={(e) => e.stopPropagation()}
                       >
                         {/* (правка 1181) «Скачать» — файл из галереи должен быть доступен и здесь */}

@@ -20,7 +20,9 @@
  *   3) сверяет каждый узел: класс зарегистрирован; обязательные входы переданы
  *      (значением или линком); неизвестные имена входов; значение DynamicCombo
  *      совпало с ключом опции и опция получила свои входы (тот самый scale);
- *      ссылки указывают на существующий узел и существующий выход.
+ *      ссылки указывают на существующий узел и существующий выход;
+ *      (правка 1387) литералы проверяются на тип/combo/min-max, ссылки — на
+ *      совместимость типов по слотам, граф — на циклы зависимостей.
  *
  * Запуск: node scripts/audit-gen-graphs.mjs [--json] [--verbose]
  * Код выхода 0 — расхождений нет.
@@ -381,6 +383,100 @@ function collectRealParams() {
 
 const LINK = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === 'string' && typeof v[1] === 'number'
 
+// (правка 1387) Имена, под которыми классы регистрируются в ComfyUI, но лежат
+// в python-файлах под именами классов (VHS/VFI). В дампе схем это алиасы.
+const SCHEMA_ALIAS = {
+  'VHS_LoadVideo': 'LoadVideoUpload',
+  'VHS_LoadVideoPath': 'LoadVideoPath',
+  'RIFE VFI': 'RIFE_VFI',
+  'FILM VFI': 'FILM_VFI',
+}
+const schemaFor = (reg, cls) => (cls ? (reg.get(cls) ?? reg.get(SCHEMA_ALIAS[cls])) : undefined)
+
+const IO_LINK_TYPE = {
+  Model: 'MODEL', Vae: 'VAE', Clip: 'CLIP', Conditioning: 'CONDITIONING', Latent: 'LATENT',
+  Image: 'IMAGE', Mask: 'MASK', Audio: 'AUDIO', Sigmas: 'SIGMAS', Guider: 'GUIDER',
+  Sampler: 'SAMPLER', Noise: 'NOISE', Video: 'VIDEO',
+}
+const SKIP_LINK_KIND = new Set(['Int', 'INT', 'Float', 'FLOAT', 'Boolean', 'BOOLEAN', 'String', 'STRING',
+  'Combo', 'COMBO', 'DynamicCombo', 'floatOrInt', '?', 'Autogrow'])
+
+function kindSet(kind) {
+  if (!kind) return null
+  if (kind === 'MatchType' || kind === 'AnyType') return ['*']
+  if (kind === 'imageOrLatent') return ['IMAGE', 'LATENT']
+  if (kind === 'floatOrInt') return null
+  if (Object.prototype.hasOwnProperty.call(IO_LINK_TYPE, kind)) return [IO_LINK_TYPE[kind]]
+  const low = kind.toLowerCase()
+  if (['int', 'float', 'boolean', 'string', 'combo', 'dynamiccombo', 'autogrow', '?'].includes(low)) return null
+  return kind.split(/[|,]/).map((s) => s.trim()).filter(Boolean)
+}
+
+function findSpec(schema, name, inputs) {
+  if (schema.inputs && Object.prototype.hasOwnProperty.call(schema.inputs, name)) return schema.inputs[name]
+  if (name.includes('.') && schema.dynamic) {
+    const pre = name.slice(0, name.indexOf('.'))
+    const sub = name.slice(name.indexOf('.') + 1)
+    const opts = schema.dynamic.get(pre)
+    const sel = inputs[pre]
+    const opt = Array.isArray(opts) ? opts.find((o) => o.key === sel) : null
+    const found = opt && Array.isArray(opt.inputs) ? opt.inputs.find((x) => (typeof x === 'string' ? x : x.name) === sub) : null
+    if (found && typeof found === 'object') return found
+  }
+  return null
+}
+
+function checkLiteral(kind, spec, value) {
+  const out = []
+  if (!kind) return out
+  // Неполные параметры сайдкаров — не повод считать граф сломанным: значение
+  // могло не дойти до шаблона. Обязательность входа проверяется отдельно.
+  if (value === null || value === undefined) return out
+  if (kind === 'DynamicCombo' || kind === 'Autogrow') return out
+  if (kind === 'Combo' || kind === 'COMBO') {
+    if (Array.isArray(spec.options) && spec.options.length && !spec.options.includes(value)) {
+      out.push({ kind: 'bad_combo_value', msg: `значение ${JSON.stringify(value)} не среди [${spec.options.join(', ')}]` })
+    }
+    return out
+  }
+  if (kind === 'INT' || kind === 'Int' || kind === 'floatOrInt') {
+    if (typeof value !== 'number' || !Number.isFinite(value) || !Number.isInteger(value)) {
+      out.push({ kind: 'bad_input_type', msg: `ожидается целое число, получено ${JSON.stringify(value)}` })
+      return out
+    }
+  } else if (kind === 'FLOAT' || kind === 'Float') {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      out.push({ kind: 'bad_input_type', msg: `ожидается число, получено ${JSON.stringify(value)}` })
+      return out
+    }
+  } else if (kind === 'BOOLEAN' || kind === 'Boolean') {
+    if (typeof value !== 'boolean') {
+      out.push({ kind: 'bad_input_type', msg: `ожидается boolean, получено ${JSON.stringify(value)}` })
+      return out
+    }
+  } else if (kind === 'STRING' || kind === 'String') {
+    if (typeof value !== 'string') {
+      out.push({ kind: 'bad_input_type', msg: `ожидается строка, получено ${JSON.stringify(value)}` })
+      return out
+    }
+  } else if (!SKIP_LINK_KIND.has(kind) && kindSet(kind)) {
+    // Ссылочный тип (MODEL/LATENT/IMAGE/...), а передан литерал.
+    out.push({ kind: 'literal_for_link', msg: `для типа ${kind} передан литерал ${JSON.stringify(value).slice(0, 80)} вместо ссылки` })
+    return out
+  } else {
+    return out
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    if (typeof spec.min === 'number' && value < spec.min) {
+      out.push({ kind: 'below_min', msg: `${value} < min ${spec.min}` })
+    }
+    if (typeof spec.max === 'number' && value > spec.max) {
+      out.push({ kind: 'above_max', msg: `${value} > max ${spec.max}` })
+    }
+  }
+  return out
+}
+
 function checkGraph(name, graph, reg, known, findings, soft) {
   const nodes = graph && typeof graph === 'object' ? graph : {}
   for (const [id, node] of Object.entries(nodes)) {
@@ -390,7 +486,7 @@ function checkGraph(name, graph, reg, known, findings, soft) {
       findings.push({ kind: 'no_class', graph: name, node: id, msg: 'у узла нет class_type' })
       continue
     }
-    const schema = reg.get(cls)
+    const schema = schemaFor(reg, cls)
     const inputs = node.inputs && typeof node.inputs === 'object' ? node.inputs : {}
     const given = new Set(Object.keys(inputs))
     if (!schema) {
@@ -404,7 +500,8 @@ function checkGraph(name, graph, reg, known, findings, soft) {
     }
     // обязательные входы: значением или линком
     for (const req of schema.required) {
-      if (!given.has(req)) {
+      const prefixPresent = [...given].some((k) => k.startsWith(`${req}.`))
+      if (!given.has(req) && !prefixPresent) {
         findings.push({ kind: 'missing_required', graph: name, node: id, cls, input: req, where: schema.file })
       }
     }
@@ -419,8 +516,9 @@ function checkGraph(name, graph, reg, known, findings, soft) {
         continue
       }
       for (const sub of opt.inputs) {
-        const prefixed = `${dname}.${sub}`
-        if (!given.has(prefixed) && !given.has(sub)) {
+        const subName = typeof sub === 'string' ? sub : sub.name
+        const prefixed = `${dname}.${subName}`
+        if (!given.has(prefixed) && !given.has(subName)) {
           findings.push({ kind: 'missing_combo_input', graph: name, node: id, cls, input: prefixed, where: schema.file })
         }
       }
@@ -435,7 +533,20 @@ function checkGraph(name, graph, reg, known, findings, soft) {
       if (/^(ref_image|ref_video|ref_audio|image_\d|video_\d|audio_\d)/.test(k)) continue
       findings.push({ kind: 'unknown_input', graph: name, node: id, cls, input: k, where: schema.file })
     }
-    // ссылки: узел существует и индекс выхода не вылезает
+    // (правка 1387) значения литералов: тип, combo-список, min/max
+    const fromSidecar = name.startsWith('sidecar:')
+    for (const [k, v] of Object.entries(inputs)) {
+      if (LINK(v)) continue
+      // Сами сайдкары бывают неполными (старые/прерванные прогоны):
+      // NaN/undefined там — пробел данных, а не ошибка шаблона.
+      if (fromSidecar && (v === null || v === undefined || (typeof v === 'number' && !Number.isFinite(v)))) continue
+      const spec = findSpec(schema, k, inputs)
+      if (!spec) continue
+      for (const issue of checkLiteral(spec.kind, spec, v)) {
+        findings.push({ kind: issue.kind, graph: name, node: id, cls, input: k, msg: issue.msg, where: schema.file })
+      }
+    }
+    // ссылки: узел существует, индекс выхода не вылезает, тип совместим
     for (const [k, v] of Object.entries(inputs)) {
       if (!LINK(v)) continue
       const [src, idx] = v
@@ -443,10 +554,48 @@ function checkGraph(name, graph, reg, known, findings, soft) {
         findings.push({ kind: 'dangling_link', graph: name, node: id, cls, input: k, msg: `нет узла ${src}` })
         continue
       }
-      const srcSchema = reg.get(nodes[src].class_type)
+      const srcSchema = schemaFor(reg, nodes[src].class_type)
       if (srcSchema && typeof srcSchema.outputs === 'number' && idx >= srcSchema.outputs) {
         findings.push({ kind: 'bad_output_index', graph: name, node: id, cls, input: k, msg: `${src} (${nodes[src].class_type}) имеет ${srcSchema.outputs} выходов, просим ${idx}` })
       }
+      const spec = findSpec(schema, k, inputs)
+      const expected = spec ? kindSet(spec.kind) : null
+      const actualKind = srcSchema && Array.isArray(srcSchema.output_types) ? srcSchema.output_types[idx] : null
+      const actual = kindSet(actualKind)
+      if (expected && actual && !expected.includes('*') && !actual.includes('*')
+        && !expected.some((t) => actual.includes(t))) {
+        findings.push({
+          kind: 'link_type_mismatch', graph: name, node: id, cls, input: k,
+          msg: `вход ${spec.kind} (${expected.join('|')}) получает ${actualKind} (${actual.join('|')}) из ${src} (${nodes[src].class_type})[${idx}]`,
+        })
+      }
+    }
+  }
+  // (правка 1387) циклы зависимостей ComfyUI отвергает на валидации
+  const ids = Object.keys(nodes)
+  const idset = new Set(ids)
+  const indeg = new Map(ids.map((id) => [id, 0]))
+  const adj = new Map(ids.map((id) => [id, []]))
+  for (const [id, node] of Object.entries(nodes)) {
+    for (const v of Object.values(node?.inputs && typeof node.inputs === 'object' ? node.inputs : {})) {
+      if (!LINK(v) || !idset.has(v[0])) continue
+      adj.get(v[0]).push(id)
+      indeg.set(id, indeg.get(id) + 1)
+    }
+  }
+  const queue = ids.filter((id) => indeg.get(id) === 0)
+  let visited = 0
+  while (queue.length) {
+    const id = queue.shift()
+    visited++
+    for (const nxt of adj.get(id)) {
+      indeg.set(nxt, indeg.get(nxt) - 1)
+      if (indeg.get(nxt) === 0) queue.push(nxt)
+    }
+  }
+  if (visited !== ids.length) {
+    for (const id of ids.filter((x) => indeg.get(x) > 0)) {
+      findings.push({ kind: 'dependency_cycle', graph: name, node: id, cls: nodes[id]?.class_type, msg: 'узел входит в цикл зависимостей' })
     }
   }
 }
@@ -480,7 +629,13 @@ function toRegistry(dump) {
       optional: new Set(s.optional || []),
       dynamic,
       outputs: s.outputs ?? null,
+      // (правка 1387) типы и диапазоны для проверки значений и ссылок
+      inputs: s.inputs || {},
+      output_types: s.output_types ?? null,
     })
+  }
+  for (const [alias, target] of Object.entries(SCHEMA_ALIAS)) {
+    if (!reg.has(alias) && reg.has(target)) reg.set(alias, reg.get(target))
   }
   return { reg, known: new Set(dump.registered || []) }
 }
@@ -560,7 +715,8 @@ async function main() {
   const H3 = (p) => h3.buildMiniMaxH3Workflow(p)
   const h3base = {
     prompt: 't', refImages: [], aspectRatio: '16:9', duration: 5, seed: 7,
-    finalResolution: 720, diffusionModel: 'model.safetensors', outputSubfolder: '',
+    // (правка 1387) реалистичное значение: 720 «Мп» уводило 2D-апскейлер за max 8192
+    finalResolution: 0.7, diffusionModel: 'model.safetensors', outputSubfolder: '',
     latentUpscalerBackend: '2d', latentUpscalerSharpness: 1, previewEnabled: true,
   }
   const R = (p) => refine.buildRefineWorkflow(p)
@@ -612,7 +768,8 @@ async function main() {
     ['gen:loop', H3, { ...h3base, mode: 't2v', loop: true, loopPadClips: 2, loopViews: 1 }],
     ['gen:ctx-window', H3, {
       ...h3base, mode: 't2v', duration: 12, contextWindow: { length: 124, overlap: 39 },
-      sparseAttention: true, sparseTau: 0.11, sparseStartPercent: 10, sparseEndPercent: 80,
+      // (правка 1387) доли 0..1, а не проценты 10/80 (schema max = 1)
+      sparseAttention: true, sparseTau: 0.11, sparseStartPercent: 0.1, sparseEndPercent: 0.8,
       sparseMinTokens: 1024, sparseExtraTokens: 256,
       boundedAttention: true, boundedTokenChunk: 3072, lowVramAttention: true, lowVramHeadChunks: 8,
       chunkFeedForward: true, chunkFFChunks: 8, chunkFFThreshold: 12288, vramTotalGb: 12,
@@ -690,7 +847,9 @@ async function main() {
   }
 
   const HARD = new Set(['missing_required', 'missing_combo_input', 'bad_combo_value',
-    'unknown_class', 'dangling_link', 'bad_output_index', 'no_class'])
+    'unknown_class', 'dangling_link', 'bad_output_index', 'no_class',
+    // (правка 1387) значения, типы ссылок и циклы
+    'bad_input_type', 'literal_for_link', 'below_min', 'above_max', 'link_type_mismatch', 'dependency_cycle'])
   const uniqAll = new Map()
   for (const f of findings) {
     const key = `${f.kind}|${f.cls}|${f.node}|${f.input ?? f.msg ?? ''}`

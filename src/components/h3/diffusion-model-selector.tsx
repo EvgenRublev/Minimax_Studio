@@ -9,7 +9,7 @@
  * настроек больше не сбрасывает индикатор и не прерывает загрузку.)
  */
 import { useState, useEffect, useCallback, useRef } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { PackageIcon, ChevronDownIcon, CheckIcon, RotateCcwIcon, PlusIcon, Loader2Icon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'

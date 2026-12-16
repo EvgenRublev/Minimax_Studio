@@ -43,7 +43,7 @@ import {
   Trash2Icon,
   XIcon,
 } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) цветовой код вкладки на корне: от него зависят подсветки полей и пилюли
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -484,7 +484,7 @@ export function GalleryView() {
   }
 
   return (
-    <div className="flex-1 flex flex-row min-h-0 bg-[var(--surface-1)]" style={colorVar(MODE_COLOR.gallery)}>
+    <div className="flex-1 flex flex-row min-h-0" style={colorVar(MODE_COLOR.gallery)}>
       {/* Main content */}
       <div className="flex-1 flex flex-col min-h-0 min-w-0">
         {/* Header (правка 1197) — общий примитив шапки: метка в цветовом коде
@@ -494,6 +494,7 @@ export function GalleryView() {
         <ViewHeader
           mode="gallery"
           icon={FilmIcon}
+          flat
           title={t("Галерея")}
           sub={
             <>
@@ -540,7 +541,7 @@ export function GalleryView() {
       </div>
 
       {/* Right rail: folders (правка 91) — (правка 1014) шире и со сворачиванием. */}
-      <div className="w-[340px] border-l border-border flex flex-col bg-[var(--surface-0)]/60 shrink-0">
+      <div className="w-[340px] shrink-0 my-3 mr-2 ml-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
         <div className="p-3 border-b border-border flex items-center gap-2">
           <span className="text-xs font-medium text-foreground flex-1">{t("Папки")}</span>
           <Button

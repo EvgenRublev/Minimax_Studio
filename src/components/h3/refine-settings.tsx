@@ -36,7 +36,7 @@ import { applyCropToRef, comfyInputUrl, cropOriginalSrc } from '@/lib/crop'
 // держит такой же список
 import type { RefineUserRef } from '@/lib/refine-target-store'
 import { cn } from '@/lib/utils'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { SettingSlider } from './setting-slider'
 import {
   REFINE_CHUNKS_SIGMA,
@@ -360,7 +360,7 @@ export function RefineSettings({
                       ? t("Опишите сцену: что происходит, персонажи, стиль, свет. Пусто — универсальный промпт детализации…")
                       : t("Пусто — промпт из метаданных оригинала. Можно поправить его перед рефайном; теги <Picture N> остаются валидными…")}
                     disabled={uploadingRefs}
-                    className="min-h-[72px] resize-y bg-[var(--surface-2)] border-border text-xs pr-14"
+                    className="min-h-[72px] resize-y rounded-xl bg-[var(--surface-2)] border-border text-xs pr-14"
                   />
                   {/* (правка 691) «Исправить промпт» + «Очистить» — правый верх
                       поля, те же кнопки что на вкладках «Генерация»/«ControlNet».

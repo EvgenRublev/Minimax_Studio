@@ -352,6 +352,7 @@
   "Метки {{p1}} убраны из промпта (не поддерживаются в режиме «{{p2}}»).": "The {{p1}} tags were removed from the prompt (not supported in \"{{p2}}\" mode).",
   "Микрофон": "Microphone",
   "микшируется с базой без нормализации.": "is mixed with the base without normalization.",
+  "Минимал": "Minimal",
   "Минимальная длина видео (токены)": "Minimum video length (tokens)",
   "Модели и кастомные ноды скачивать заново не нужно. Если вы не уверены, что установка прошла, — версия ядра показана в этом баннере и обновляется сама.": "You do not need to download the models and custom nodes again. If you are not sure the installation worked, the core version is shown in this banner and updates itself.",
   "Модели распознавания": "Recognition models",

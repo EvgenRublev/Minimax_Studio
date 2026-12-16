@@ -39,13 +39,13 @@ interface StepDef {
 
 function Step({ n, title, text }: { n: number } & StepDef) {
   return (
-    <div className="flex items-start gap-3 rounded-xl border border-border bg-[var(--surface-2)] px-3.5 py-3">
-      <span className="w-7 h-7 rounded-lg gradient-creative text-white text-sm font-bold flex items-center justify-center shrink-0 shadow-md ">
+    <div className="flex items-start gap-3 rounded-lg border border-border bg-surface-2 px-3.5 py-3">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-surface-3 text-[11px] font-medium text-muted-foreground">
         {n}
       </span>
       <div className="min-w-0">
-        <p className="text-sm font-semibold text-foreground">{title}</p>
-        <p className="text-xs text-muted-foreground leading-relaxed mt-0.5">{text}</p>
+        <p className="text-[13px] font-medium text-foreground">{title}</p>
+        <p className="mt-0.5 text-[11.5px] leading-relaxed text-muted-foreground">{text}</p>
       </div>
     </div>
   )
@@ -63,45 +63,42 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="modal-backdrop fixed inset-0 z-[10000] flex items-center justify-center bg-black/70 p-4"
       onClick={() => onClose(hideForever)}
     >
       <motion.div
-        initial={{ scale: 0.95, opacity: 0 }}
+        initial={{ scale: 0.97, opacity: 0 }}
         animate={{ scale: 1, opacity: 1 }}
-        exit={{ scale: 0.95, opacity: 0 }}
-        className="w-full max-w-lg max-h-[85vh] rounded-2xl border border-border bg-[var(--surface-3)] shadow-2xl overflow-hidden flex flex-col"
+        exit={{ scale: 0.97, opacity: 0 }}
+        className="w-full max-w-lg max-h-[85vh] rounded-2xl border border-border bg-surface-1 overflow-hidden flex flex-col"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Градиентная планка-акцент (идентичность H3 Studio) */}
-        <div className="h-1.5 gradient-creative shrink-0" />
-
-        {/* Header (правка 113 — крупнее, как в шапках вкладок) */}
-        <div className="overflow-hidden flex items-center gap-3.5 px-5 pt-4 pb-3.5 border-b border-border shrink-0">
-          <span className="w-12 h-12 rounded-2xl gradient-creative flex items-center justify-center shrink-0 shadow-lg ">
-            <SparklesIcon className="w-6 h-6 text-white" />
+        {/* Header */}
+        <div className="overflow-hidden flex items-center gap-3.5 px-5 py-4 border-b border-border shrink-0">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-surface-2">
+            <SparklesIcon className="h-4 w-4 text-muted-foreground" />
           </span>
           <div className="flex-1 min-w-0">
-            <h2 className="text-lg font-semibold text-foreground leading-tight">
-              {t("Добро пожаловать в")}{' '} <span className="gradient-creative-text">MiniMax H3 Studio 7</span>
+            <h2 className="text-[17px] font-semibold leading-tight tracking-tight text-foreground">
+              {t("Добро пожаловать в")}{' '} MiniMax H3 Studio 7
             </h2>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="mt-1 text-[11.5px] text-muted-foreground">
               {t("Генерация видео со звуком — прямо на вашей видеокарте")}
             </p>
           </div>
           <button
             type="button"
             onClick={() => onClose(hideForever)}
-            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)] transition-colors shrink-0"
+            className="p-2 rounded-lg text-muted-foreground hover:text-foreground hover:bg-surface-2 transition-colors shrink-0"
             title={t("Закрыть")}
           >
             <XIcon className="w-4.5 h-4.5" />
           </button>
         </div>
 
-        {/* Steps (краткая инструкция, правка 113 — карточки) */}
-        <div className="px-5 py-4 space-y-2.5 overflow-y-auto">
-          <p className="text-xs text-muted-foreground/70 font-medium">
+        {/* Steps (краткая инструкция) */}
+        <div className="px-5 py-4 space-y-2 overflow-y-auto">
+          <p className="text-[10px] font-medium uppercase tracking-[0.14em] text-muted-foreground">
             {t("Чтобы начать — три шага")}
           </p>
           <Step
@@ -121,19 +118,19 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
           />
 
           {/* (правка 132) Предупреждение про файл подкачки — частая причина ошибок */}
-          <div className="rounded-xl border border-warning/40 bg-warning/10 px-3.5 py-3 space-y-2">
+          <div className="rounded-lg border border-warning/25 bg-warning/[0.05] px-3.5 py-3 space-y-2">
             <div className="flex items-center gap-2">
-              <span className="w-8 h-8 rounded-lg bg-warning/20 flex items-center justify-center shrink-0">
-                <AlertTriangleIcon className="w-4 h-4 text-warning" />
+              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-warning/10">
+                <AlertTriangleIcon className="w-3.5 h-3.5 text-warning" />
               </span>
-              <p className="text-sm font-semibold text-warning">{t("Важно: увеличьте файл подкачки")}</p>
+              <p className="text-[12.5px] font-medium text-warning">{t("Важно: увеличьте файл подкачки")}</p>
             </div>
-            <p className="text-xs text-muted-foreground leading-relaxed">
+            <p className="text-[11.5px] text-muted-foreground leading-relaxed">
               {t("Для работы программы нужен большой файл подкачки (virtual memory). Если он небольшой — программа может выдавать ошибку «не хватает памяти».")}
             </p>
-            <div className="rounded-lg bg-[var(--surface-2)] px-3 py-2 text-xs text-foreground/80 leading-relaxed space-y-1">
+            <div className="rounded-lg border border-border bg-surface-2 px-3 py-2 text-[11.5px] text-foreground/80 leading-relaxed space-y-1">
               <p className="font-medium text-foreground">{t("Как увеличить:")}</p>
-              <p>1. Win + R → <code className="font-mono bg-[var(--surface-3)] px-1 rounded">sysdm.cpl</code> → Enter</p>
+              <p>1. Win + R → <code className="font-mono bg-surface-3 px-1 rounded">sysdm.cpl</code> → Enter</p>
               <p>{t("2. Вкладка «Дополнительно» → «Быстродействие» → «Параметры» → «Виртуальная память» → «Изменить»")}</p>
               <p>{t("3. Снять галочку «Автоматически определять»")}</p>
               <p>{t("4. Выбрать диск, поле «Максимальный размер (МБ)» = 32768 (или больше)")}</p>
@@ -141,18 +138,18 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
             </div>
           </div>
 
-          {/* Ссылка на подробный тур (правка 113 — ярче) */}
-          <div className="rounded-xl border border-mode/25 bg-mode/10 px-3.5 py-2.5 flex items-center gap-3">
-            <span className="w-8 h-8 rounded-lg bg-mode/15 flex items-center justify-center shrink-0">
-              <GraduationCapIcon className="w-4 h-4 text-mode" />
+          {/* Ссылка на подробный тур */}
+          <div className="rounded-lg border border-border bg-surface-2 px-3.5 py-2.5 flex items-center gap-3">
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-surface-3">
+              <GraduationCapIcon className="w-3.5 h-3.5 text-muted-foreground" />
             </span>
-            <p className="text-xs text-mode/90 flex-1 min-w-0 leading-relaxed">
-              {t("Подробный пошаговый тур с картинками — на вкладке")}{' '} <span className="font-semibold text-mode">{t("«Обучение»")}</span>
+            <p className="text-[11.5px] text-muted-foreground flex-1 min-w-0 leading-relaxed">
+              {t("Подробный пошаговый тур с картинками — на вкладке")}{' '} <span className="font-medium text-foreground">{t("«Обучение»")}</span>
             </p>
             <button
               type="button"
               onClick={() => onGoLearn(hideForever)}
-              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-mode bg-mode/20 hover:bg-mode/30 border border-mode/30 transition-colors"
+              className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium text-foreground bg-surface-3 hover:bg-surface-4 border border-border transition-colors"
             >
               {t("Открыть")}{' '}
               <ArrowRightIcon className="w-3.5 h-3.5" />
@@ -160,8 +157,8 @@ export function WelcomeDialog({ onClose, onOpenSettings, onGoLearn }: WelcomeDia
           </div>
         </div>
 
-        {/* Footer (правка 113 — галочка «больше не показывать» + кнопки) */}
-        <div className="border-t border-border bg-[var(--surface-2)]/40 px-5 py-3.5 space-y-3 shrink-0">
+        {/* Footer (галочка «больше не показывать» + кнопки) */}
+        <div className="border-t border-border px-5 py-3.5 space-y-3 shrink-0">
           <label className="flex items-center gap-2.5 cursor-pointer select-none group">
             <input
               type="checkbox"

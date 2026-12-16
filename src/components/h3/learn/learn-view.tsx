@@ -29,7 +29,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Segmented, ViewHeader } from '@/components/h3/kit/view'
+import { ViewHeader } from '@/components/h3/kit/view'
 import { Button } from '@/components/ui/button'
 import { LEARN_STEPS } from './learn-steps'
 import { LearnQuickStart } from './learn-quickstart' // (правка 973)
@@ -55,7 +55,7 @@ export function LearnView() {
   const [subTab, setSubTab] = useState<SubTab>('quick')
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 bg-[var(--surface-1)]" style={colorVar(MODE_COLOR.learn)}>
+    <div className="flex-1 flex flex-col min-h-0" style={colorVar(MODE_COLOR.learn)}>
       {/* Header (правка 1197) — общая шапка вкладки вместо градиентной плашки
           с размытыми пятнами: иконка в цветовом коде вкладки, заголовок 15 px,
           одна строка пояснения. */}
@@ -65,16 +65,34 @@ export function LearnView() {
         title={tt("Обучение")}
         sub={tt("Простой экскурс для новичков: что нажимать и в каком порядке")}
       />
-      {/* Подвкладки — тот же сегментированный переключатель, что в «Refine»:
-          раньше это были четыре псевдо-кнопки со своей подсветкой и тенью */}
-      <div className="shrink-0 px-4 pb-3">
-        <Segmented
-          mode="learn"
-          label={tt("Обучение")}
-          value={subTab}
-          onChange={(next) => setSubTab(next)}
-          options={SUB_TABS.map((s) => ({ value: s.id as SubTab, label: tt(s.label) }))}
-        />
+      {/* Подвкладки — компактные кнопки по центру, а не растянутый на всю
+          ширину сегмент. Отступ сверху отделяет их от линии под шапкой. */}
+      <div
+        className="shrink-0 flex flex-wrap items-center justify-center gap-2 px-4 pt-5 pb-4"
+        role="tablist"
+        aria-label={tt("Разделы обучения")}
+      >
+        {SUB_TABS.map((s) => {
+          const active = subTab === s.id
+          return (
+            <button
+              key={s.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setSubTab(s.id)}
+              className={cn(
+                'inline-flex h-9 items-center gap-2 rounded-xl border px-4 text-sm transition-colors',
+                active
+                  ? 'border-mode/55 bg-mode/15 text-foreground font-semibold'
+                  : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
+              )}
+            >
+              {s.icon}
+              <span>{tt(s.label)}</span>
+            </button>
+          )
+        })}
       </div>
 
       {/* Content — switches between the three sub-tabs */}

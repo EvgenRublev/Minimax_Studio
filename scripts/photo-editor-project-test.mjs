@@ -2,12 +2,13 @@
 /**
  * (правка 1335) Офлайн-тест: чистая логика проекта фоторедактора.
  *
- * Ловим регрессию переноса мини-фотошопа: разбор проекта из localStorage
- * должен переживать битые записи (чужой blend → Normal, кривые opacity/scale →
- * клампы, отсутствующий png → слой отбрасывается), а если все слои битые —
- * null (студия начинает с чистого холста, а не падает). Глубина истории
- * считается по бюджету памяти, а не константой: маленький холст — до 30
- * шагов, большой — не ниже 10.
+ * Ловим регрессию переноса мини-фотошопа: разбор проекта должен переживать
+ * битые записи (чужой blend → Normal, кривые opacity/scale → клампы,
+ * отсутствующий png → слой отбрасывается), а если все слои битые — null
+ * (студия начинает с чистого холста, а не падает). (правки 1389, 1391, 1395, 1396)
+ * Глубина истории считается по фактическим байтам снимка (с учётом всех слоёв
+ * документа): маленький холст — до 30 шагов, 4K/8K — 1 шаг, без пола в 10.
+ * Вид редактора (zoom/pan) проверяется на разбор, клампы и round-trip.
  *
  * .ts грузится тем же swc-загрузчиком, что у preset-thumbs-test (правка 1331).
  *
@@ -37,6 +38,14 @@ function loadTs(absFile) {
 }
 
 const pe = loadTs(path.join(ROOT, 'src/lib/comfy/photo-editor-project.ts'))
+
+// (правка 1396) минимальный localStorage для проверки вида редактора
+const lsStore = new Map()
+globalThis.localStorage = {
+  getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
+  setItem: (k, v) => { lsStore.set(k, String(v)) },
+  removeItem: (k) => { lsStore.delete(k) },
+}
 
 let failed = 0
 const ok = (cond, name) => {
@@ -106,14 +115,45 @@ ok(round && round.layers.length === 2
 ok(pe.serializeProject(100, 100, [], () => PNG) === null,
   'serializeProject: пустой список слоёв → null')
 
+// 5b. (правки 1395) Дубли id и неизвестная версия формата
+const dup = pe.parseProject(JSON.stringify({
+  w: 1024, h: 768,
+  layers: [
+    { meta: { id: 'same', name: 'A', opacity: 100, blendMode: 'source-over', scale: 1 }, png: PNG },
+    { meta: { id: 'same', name: 'B', opacity: 100, blendMode: 'source-over', scale: 1 }, png: PNG },
+  ],
+}))
+ok(dup && dup.layers.length === 2 && dup.layers[0].meta.id !== dup.layers[1].meta.id,
+  'parseProject: дубли id слоёв разводятся на уникальные')
+ok(pe.parseProject(JSON.stringify({
+  version: 99, w: 1024, h: 768,
+  layers: [{ meta: { id: 'a' }, png: PNG }],
+})) === null, 'parseProject: неизвестная версия → null, а не чтение как v1')
+
 // 6. Глубина истории по бюджету памяти
 const snap1024 = 1024 * 768 * 4 // ≈ 3,1 МБ
 const snapFhd = 1920 * 1080 * 4 // ≈ 8,3 МБ
 ok(pe.historyDepthFor(snap1024) === 21, 'historyDepthFor: 1024×768 → 21 шаг (64 МБ / 3,1 МБ)')
-ok(pe.historyDepthFor(snapFhd) === 10, 'historyDepthFor: 1920×1080 → 10 шагов (кламп снизу)')
+ok(pe.historyDepthFor(snapFhd) === 8, 'historyDepthFor: 1920×1080 → 8 шагов (без пола в 10)')
+ok(pe.historyDepthFor(snapFhd * 5) === 1,
+  'historyDepthFor: документ из 5 слоёв 1920×1080 → 1 шаг (все слои посчитаны)')
+ok(pe.historyDepthFor(4096 * 4096 * 4) === 1, 'historyDepthFor: 4K → 1 шаг, а не 10 копий по 64 МБ')
 ok(pe.historyDepthFor(64) === 30, 'historyDepthFor: крихкий снапшот → 30 шагов (кламп сверху)')
 ok(pe.historyDepthFor(0) === 30, 'historyDepthFor: нулевой размер → максимум')
 ok(pe.HISTORY_BUDGET_BYTES === 64 * 1024 * 1024, 'historyDepthFor: бюджет — 64 МБ')
+ok(pe.HISTORY_MIN_STEPS === 1, 'historyDepthFor: нижний пол — 1 шаг, а не 10')
+ok(pe.HISTORY_SINGLE_SNAPSHOT_MAX_BYTES === 128 * 1024 * 1024,
+  'historyDepthFor: потолок одного снимка — 128 МБ (8K-слой не создаётся)')
+
+// 6b. (правка 1389) Размер холста из картинки
+ok(JSON.stringify(pe.canvasSizeForImage(1000, 800)) === JSON.stringify({ w: 1000, h: 800 }),
+  'canvasSizeForImage: обычная картинка → свои пиксели')
+ok(JSON.stringify(pe.canvasSizeForImage(12000, 6000)) === JSON.stringify({ w: 8192, h: 4096 }),
+  'canvasSizeForImage: гигантская пропорционально ограничена 8192')
+ok(JSON.stringify(pe.canvasSizeForImage(10, 20)) === JSON.stringify({ w: 16, h: 32 }),
+  'canvasSizeForImage: крошечная поднята до минимума 16 с сохранением пропорций')
+ok(pe.canvasSizeForImage(0, 100) === null && pe.canvasSizeForImage(NaN, 100) === null,
+  'canvasSizeForImage: некорректные размеры → null')
 
 // 7. Дефолтный холст и пресеты
 ok(pe.DEFAULT_CANVAS.w === 1024 && pe.DEFAULT_CANVAS.h === 768, 'DEFAULT_CANVAS — 1024×768, как у демо')
@@ -121,6 +161,32 @@ ok(pe.CANVAS_PRESETS.length === 5 && pe.CANVAS_PRESETS.every((p) => p.w >= 640 &
   'CANVAS_PRESETS: пять пресетов, все в разумных пределах')
 ok(pe.PROJECT_STORAGE_KEY === 'h3-photo-editor-v1', 'ключ хранилища в конвенции h3-*')
 ok(pe.BLEND_MODE_VALUES.length === 16, 'BLEND_MODE_VALUES: все 16 режимов на месте')
+
+// 7a. (правка 1396) Вид редактора: zoom/pan между заходами
+ok(pe.EDITOR_VIEW_STORAGE_KEY === 'h3-photo-editor-view-v1',
+  'VIEW: ключ вида в конвенции h3-*')
+const viewRaw = pe.parseEditorView(JSON.stringify({
+  zoom: 1.25, panX: 120, panY: -40, canvasW: 1280, canvasH: 720,
+}))
+ok(viewRaw && viewRaw.zoom === 1.25 && viewRaw.panX === 120 && viewRaw.panY === -40
+  && viewRaw.canvasW === 1280 && viewRaw.canvasH === 720,
+  'parseEditorView: валидный вид разобран')
+ok(pe.parseEditorView('{битый') === null
+  && pe.parseEditorView(JSON.stringify({ zoom: 'x', panX: 0, panY: 0, canvasW: 100, canvasH: 100 })) === null
+  && pe.parseEditorView(JSON.stringify({ zoom: 1, panX: 0, panY: 0, canvasW: 0, canvasH: 100 })) === null,
+  'parseEditorView: битые/неполные записи → null')
+ok(pe.parseEditorView(JSON.stringify({ zoom: 99, panX: 0, panY: 0, canvasW: 100, canvasH: 100 }))?.zoom === 8
+  && pe.parseEditorView(JSON.stringify({ zoom: 0.001, panX: 0, panY: 0, canvasW: 100, canvasH: 100 }))?.zoom === 0.05,
+  'parseEditorView: zoom кламп 0.05–8')
+ok(pe.viewForCanvas(viewRaw, 1280, 720) === viewRaw
+  && pe.viewForCanvas(viewRaw, 1024, 768) === null
+  && pe.viewForCanvas(null, 1280, 720) === null,
+  'viewForCanvas: вид применяется только к тому же размеру холста')
+ok(pe.saveEditorView(viewRaw) === true
+  && pe.loadEditorView()?.zoom === 1.25
+  && pe.loadEditorView()?.panX === 120
+  && lsStore.has('h3-photo-editor-view-v1'),
+  'saveEditorView/loadEditorView: вид переживает запись и чтение')
 
 // 8. (правка 1346) Коррекция и резкость — чистая логика
 ok(pe.isAdjustmentNeutral(pe.ADJUSTMENT_NEUTRAL) === true, 'isAdjustmentNeutral: нейтральные значения → true')
@@ -146,6 +212,36 @@ for (let i = 0; i < 5; i++) {
 const barOut = pe.unsharpPixels(bar, 5, 1, 0.6, 1)
 ok(barOut[4 * 2] < 128 && barOut[4 * 4] < 128, 'unsharpPixels: ореол затемняет фон вокруг светлой полосы')
 ok(barOut[4 * 3 + 3] === 255, 'unsharpPixels: альфа не тронута')
+
+// 7b. (правка 1395) Scanline-заливка не заходит за барьер
+const fw = 3
+const fh = 3
+const fdata = new Uint8ClampedArray(fw * fh * 4)
+for (let y = 0; y < fh; y++) {
+  for (let x = 0; x < fw; x++) {
+    const i = (y * fw + x) * 4
+    const barrier = x === 1
+    fdata[i] = barrier ? 255 : 0
+    fdata[i + 1] = barrier ? 255 : 0
+    fdata[i + 2] = barrier ? 255 : 0
+    fdata[i + 3] = 255
+  }
+}
+pe.floodFill({ width: fw, height: fh, data: fdata }, 0, 0, '#ff0000')
+let fillOk = true
+for (let y = 0; y < fh; y++) {
+  for (let x = 0; x < fw; x++) {
+    const i = (y * fw + x) * 4
+    if (x === 0) {
+      if (fdata[i] !== 255 || fdata[i + 1] !== 0 || fdata[i + 2] !== 0) fillOk = false
+    } else if (x === 1) {
+      if (fdata[i] !== 255 || fdata[i + 1] !== 255 || fdata[i + 2] !== 255) fillOk = false
+    } else if (fdata[i] !== 0 || fdata[i + 1] !== 0 || fdata[i + 2] !== 0) {
+      fillOk = false
+    }
+  }
+}
+ok(fillOk, 'floodFill: залит только связный участок слева от белого барьера')
 
 // ── Правка 1349: zoomAroundPoint — якорь зума под курсором ──
 const z1 = pe.zoomAroundPoint({ x: 0, y: 0 }, 1, 2, { x: 100, y: 50 })

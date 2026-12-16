@@ -1,7 +1,8 @@
-import { NextResponse } from 'next/server'
+import { NextRequest, NextResponse } from 'next/server'
 import { writeFile, mkdir } from 'fs/promises'
 import { join } from 'path'
 import { getAppConfig } from '@/lib/app-config'
+import { localRequestGuard } from '@/lib/local-request-guard'
 
 /**
  * POST /api/comfy/save-to-gallery  (правка 1335)
@@ -16,7 +17,13 @@ import { getAppConfig } from '@/lib/app-config'
  */
 export const dynamic = 'force-dynamic'
 
-export async function POST(req: Request) {
+export async function POST(req: NextRequest) {
+  // (правка 1392) Маршрут выведен из matcher'а proxy: иначе Next 16 буферизует
+  // JSON с PNG до 10 МБ и большие работы редактора не сохраняются. Guard
+  // вызываем здесь сами, как у остальных тяжёлых upload-маршрутов.
+  const blocked = localRequestGuard(req)
+  if (blocked) return blocked
+
   let body: { dataUrl?: string; filename?: string }
   try {
     body = await req.json()
@@ -51,12 +58,38 @@ export async function POST(req: Request) {
   // Имя файла — безопасное и уникальное; пути пользователя вычищаются.
   const rawName = (body.filename || '').trim() || `editor_${Date.now()}.${ext}`
   const safeName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_')
-  const finalName = safeName.replace(/\.(png|jpe?g|webp|bmp)$/i, `.${ext}`)
+  const imageExt = /\.(png|jpe?g|webp|bmp)$/i
+  // (правка 1392) Если имя без расширения — дописываем фактическое; иначе
+  // меняем расширение под тип data-URL.
+  const finalName = imageExt.test(safeName)
+    ? safeName.replace(imageExt, `.${ext}`)
+    : `${safeName}.${ext}`
+  const stem = finalName.replace(imageExt, '')
 
   try {
     const outputDir = getAppConfig().outputDir // = join(comfyCore, 'output')
     await mkdir(outputDir, { recursive: true })
-    await writeFile(join(outputDir, finalName), buf)
+    // (правка 1392) Имя из комментария «уникальное» теперь действительно
+    // уникальное: wx не перезаписывает существующую работу, а добавляет -N.
+    for (let n = 0; n < 10_000; n++) {
+      const name = n === 0 ? finalName : `${stem}-${n}.${ext}`
+      try {
+        await writeFile(join(outputDir, name), buf, { flag: 'wx' })
+        return NextResponse.json({
+          filename: name,
+          subfolder: '',
+          type: 'output',
+          url: `/api/comfy/file?filename=${encodeURIComponent(name)}&type=output`,
+        })
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw err
+      }
+    }
+    return NextResponse.json(
+      { error: 'Не удалось подобрать свободное имя файла в галерее.' },
+      { status: 500 },
+    )
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     return NextResponse.json(
@@ -64,11 +97,4 @@ export async function POST(req: Request) {
       { status: 500 },
     )
   }
-
-  return NextResponse.json({
-    filename: finalName,
-    subfolder: '',
-    type: 'output',
-    url: `/api/comfy/file?filename=${encodeURIComponent(finalName)}&type=output`,
-  })
 }

@@ -17,7 +17,7 @@
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { acquireComfyTurn, isComfyTurnActive } from '@/lib/comfy-turn'

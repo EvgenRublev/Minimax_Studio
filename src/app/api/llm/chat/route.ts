@@ -87,6 +87,49 @@ function appendSystemBlock(messages: ChatMessages, block: string): void {
   }
 }
 
+/**
+ * (правка 1405) Прикрепляет фактические превью ассетов (RefMod) к текущему
+ * ходу как обычные изображения. Digest превью уже даёт текстовое описание, но
+ * модель может его проигнорировать/спутать с чужим референсом — а для правки
+ * картинки и карточек персонажа нужно видеть само содержимое ассета. Подпись
+ * добавляется в первый текстовый part того же user-сообщения (а не отдельным
+ * part после медиа): порядок медиа в шаблоне чата остаётся прежним, а модель
+ * сразу знает, что последние изображения — ассеты, у которых НЕТ тегов.
+ */
+function attachAssetPreviewMedia(
+  messages: ChatMessages,
+  mediaParts: Array<Record<string, unknown>>,
+  label: string,
+): void {
+  if (mediaParts.length === 0) return
+  let lastUserIdx = -1
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (messages[i].role === 'user') { lastUserIdx = i; break }
+  }
+  if (lastUserIdx < 0) return
+  const current = messages[lastUserIdx]
+  if (Array.isArray(current.content)) {
+    const parts = [...(current.content as Array<Record<string, unknown>>)]
+    const textIdx = parts.findIndex((p) => p && p.type === 'text' && typeof p.text === 'string')
+    if (textIdx >= 0) {
+      parts[textIdx] = { ...parts[textIdx], text: `${String(parts[textIdx].text)}\n\n${label}` }
+    } else {
+      parts.unshift({ type: 'text', text: label })
+    }
+    parts.push(...mediaParts)
+    messages[lastUserIdx] = { role: 'user', content: parts }
+  } else {
+    const existingText = typeof current.content === 'string' ? current.content : ''
+    messages[lastUserIdx] = {
+      role: 'user',
+      content: [
+        { type: 'text', text: `${existingText}\n\n${label}` },
+        ...mediaParts,
+      ],
+    }
+  }
+}
+
 export async function POST(req: NextRequest) {
 
   try {
@@ -779,7 +822,11 @@ export async function POST(req: NextRequest) {
         ].filter(Boolean).join('|')
         const allowDigest = body?.useRefDigest !== false
         const assetLines: string[] = []
+        const assetTmpDir = path.join(cfg.comfyCore, 'models', 'llm', '_tmp_vision')
+        const assetPreviewMediaParts: Array<Record<string, unknown>> = []
+        const assetPreviewLabels: string[] = []
         let assetNum = 0
+        let assetPreviewSeq = 0
         for (const a of assetSpecs.slice(0, ASSET_LIMIT)) {
           if (req.signal?.aborted) break
           assetNum++
@@ -798,14 +845,18 @@ export async function POST(req: NextRequest) {
           // clientу мы не доверяем (тот же класс проверки, что у референсов).
           const previewName = String(a?.preview ?? '').split(/[\\/]/).pop() ?? ''
           const previewIsVideo = /\.(mp4|mov|webm|mkv|avi|m4v)$/i.test(previewName)
+          const previewAbs = previewName ? path.resolve(assetInputDir, previewName) : null
+          const previewSafe = previewAbs
+            && previewAbs.startsWith(assetInputDir + path.sep)
+            && existsSync(previewAbs)
+            ? previewAbs
+            : null
           let visual = ''
           if (allowDigest && previewName && (!previewIsVideo || cfg.llmVideoVision)) {
-            const abs = path.resolve(assetInputDir, previewName)
-            const safe = abs.startsWith(assetInputDir + path.sep) && existsSync(abs) ? abs : null
-            if (safe) {
+            if (previewSafe) {
               const res = await getReferenceDigest({
                 ref: { path: previewName, trigger, kind: previewIsVideo ? 'video' : 'image' },
-                resolvedPath: safe,
+                resolvedPath: previewSafe,
                 backend,
                 modelId: assetModelKey,
                 videoVision: cfg.llmVideoVision,
@@ -828,6 +879,28 @@ export async function POST(req: NextRequest) {
               visual = '\n  (the asset preview file is not on disk: do NOT invent how this asset looks)'
             }
           }
+          // (правка 1405) Даём основной модели само изображение превью, а не
+          // только текст-digest. Только при доступном зрении: без mmproj
+          // картинка — пустое место, и врать о её содержимом нельзя.
+          if (previewSafe && !previewIsVideo && llmVisionAvailable()) {
+            assetPreviewSeq++
+            const outPath = path.join(assetTmpDir, `assetpreview_${Date.now()}_${assetPreviewSeq}.jpg`)
+            try {
+              mkdirSync(assetTmpDir, { recursive: true })
+              await sharp(previewSafe)
+                .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
+                .jpeg({ quality: 80 })
+                .toFile(outPath)
+              assetPreviewMediaParts.push({ type: 'image', image: outPath })
+              tempFiles.push(outPath)
+            } catch {
+              // Тот же fallback, что у референсов: пусть модель увидит хотя бы
+              // оригинал, если sharp не смог пережать файл.
+              assetPreviewMediaParts.push({ type: 'image', image: previewSafe })
+            }
+            assetPreviewLabels.push(`${name} (${kindLabel})`)
+            visual += '\n  the actual preview image of this asset is attached to the current user turn — you can SEE it directly; it is NOT a reference and has NO tag.'
+          }
           assetLines.push(
             // (правка 1179) Метка без номера и без скобок: «[Asset 1]» модель
             // читает как ещё один тег и начинает ставить <Picture 1>.
@@ -842,12 +915,25 @@ export async function POST(req: NextRequest) {
             'Это НЕ запрос пользователя: эти ассеты УЖЕ подмешаны в текущую генерацию как латентные референсы (pack ComfyUI-MiniMaxH3Mod), DiT смотрит на них во всех слоях. Контекст для последнего пользовательского сообщения.',
             '1) Тегов у RefMod НЕТ и быть не может: ЗАПРЕЩЕНО писать в промпт <Asset 1>, <Picture 1>, <Subject 1> или любую другую метку «для ассета». Ассеты НЕ занимают и не сдвигают слоты <Picture N>/<Video N>/<Audio N>: метки берутся ТОЛЬКО из списка референсов выше. Если картинок-референсов в этом прогоне нет — <Picture N> в промпте быть не должно вообще, ни при каких условиях.',
             '2) Ассет — это НЕ картинка-референс: просить «добавить картинку персонажа», если он уже среди ассетов, ошибки нет — он уже в прогоне. Просят сменить или убрать — скажи снять строку в полосе «Ассеты».',
-            '3) Описывай сцену СОГЛАСОВАННО с ассетом (см. описание и визуальную картину ниже), но не пересказывай ассет в каждом шоте и не выдумывай его деталей, которых там нет.',
+            '3) Описывай сцену СОГЛАСОВАННО с ассетом (см. описание и визуальную картину ниже; если приложены превью — по ним). В обычном промпте не пересказывай ассет целиком в каждом шоте. Но когда задача — описать/отредактировать картинку или сделать карточку (лист) персонажа/локации/предмета, подробно описывай видимые признаки ассета (лицо, волосы, одежду, материалы, цвета, окружение) так же, как референс: это разрешено и нужно. Запрещены только теги, не описание.',
             '4) Если в промпте уже есть строка вида «identity: …; background: …» — это подсказка из описаний ассетов, которую студия дописывает сама; дублировать её не нужно.',
+            ...(assetPreviewLabels.length > 0
+              ? [`5) К этому ходу приложены НАСТОЯЩИЕ превью ассетов (обычные изображения в конце сообщения, порядок: ${assetPreviewLabels.join('; ')}). Ты ВИДИШЬ их содержимое. Это НЕ референсы и НЕ теги — не пиши для них <Picture N>, <Video N>, <Audio N>, <Asset N> или <Subject N>; описывать их видимое содержимое словами можно и нужно, когда пользователь просит описание, правку или карточку.`]
+              : []),
             ...assetLines,
           ].join('\n')
           appendSystemBlock(messages, assetBlock)
           console.log('[llm] refModAssets:', assetLines.length, 'asset blocks in system context')
+          if (assetPreviewMediaParts.length > 0) {
+            const previewLabel = [
+              'INTERNAL VISUAL CONTEXT — ASSET PREVIEWS (NOT generation references, NO tags):',
+              `the images appended at the end of this message show the attached assets in this order: ${assetPreviewLabels.join(', ')}.`,
+              'You can SEE their actual content. Use it as a visual source to describe the asset (like a reference), edit an image, or build a character/location/object sheet; describe visible appearance in words when asked.',
+              'Never emit <Picture N>, <Video N>, <Audio N>, <Asset N> or <Subject N> for these assets. RefMod has no tags; only the generation references listed above may have tags.',
+            ].join(' ')
+            attachAssetPreviewMedia(messages, assetPreviewMediaParts, previewLabel)
+            console.log('[llm] refModAssets: preview images attached:', assetPreviewMediaParts.length)
+          }
         }
       }
 

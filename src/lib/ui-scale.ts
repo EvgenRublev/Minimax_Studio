@@ -20,13 +20,19 @@ export function applyUiScale(pct: number): void {
     // Убираем старый шрифтовой масштаб, иначе он сложится с zoom.
     document.documentElement.style.fontSize = ''
     document.documentElement.style.zoom = ''
+    document.documentElement.style.setProperty('--ui-zoom', '1')
     return
   }
   // Fallback для браузера: CSS zoom масштабирует и блоки, и текст.
   try {
     document.documentElement.style.zoom = pct === 100 ? '' : String(factor)
     document.documentElement.style.fontSize = ''
+    // Компенсация для Radix-попапов: при CSS-zoom их координаты и размеры
+    // иначе умножаются на масштаб ещё раз (см. globals.css).
+    document.documentElement.style.setProperty('--ui-zoom', String(factor))
   } catch {
     document.documentElement.style.fontSize = pct === 100 ? '' : `${pct}%`
+    document.documentElement.style.zoom = ''
+    document.documentElement.style.setProperty('--ui-zoom', '1')
   }
 }

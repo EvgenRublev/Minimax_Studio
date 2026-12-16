@@ -3,6 +3,7 @@ import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { clampPreviewFrames } from './preview-limit'
 import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) превью: 8 fps реального времени
 import { REFINER_LORA_NAME, clampRefinerStrength } from './refiner-lora' // (правка 1158)
+import { resolveSeed } from './seed'
 /**
  * Tile Upscale — латентный tiled-апскейл готового видео
  * (MMH3UltimateUpscale — монолитная нода: temporal chunks → latent upscale →
@@ -259,7 +260,7 @@ export function computeTileGeometry(opts: {
 }
 
 export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, unknown> {
-  const seed = !p.seed || p.seed < 0 ? Math.floor(Math.random() * 2 ** 31) : p.seed
+  const seed = resolveSeed(p.seed) // (правка 1385)
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
   const prompt = (p.prompt ?? '').trim()
 

@@ -10,7 +10,7 @@ import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { XIcon, InfoIcon, Loader2Icon, ImageIcon, FilmIcon, AudioLinesIcon, ArrowDownToLineIcon, RotateCcwIcon, LayersIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useGenStore } from '@/lib/gen-store'
@@ -399,7 +399,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
+      className="modal-backdrop fixed inset-0 z-[9999] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4"
       onClick={onClose}
     >
       <motion.div

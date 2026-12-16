@@ -19,6 +19,7 @@ import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora' // (правка 1158)
 import { resolveConfiguredDiffusionModel, modelExists } from '@/lib/model-downloader' // (правка 1158)
 import { st } from '@/lib/i18n/server'
+import { resolveSeed } from '@/lib/comfy/seed'
 
 /**
  * POST /api/comfy/tile-upscale — tiled latent upscale (MMH3UltimateUpscale).
@@ -78,6 +79,8 @@ export async function POST(req: NextRequest) {
     if (!body?.sourceFilename && !body?.inputSource) {
       return NextResponse.json({ error: st("sourceFilename (или inputSource) обязателен") }, { status: 400 })
     }
+    // (правка 1385) Фактический seed — в граф и сайдкар.
+    body.seed = resolveSeed(body.seed)
 
     const quickBlock = assertGenerationAllowed()
     if (quickBlock) {
@@ -250,7 +253,8 @@ export async function POST(req: NextRequest) {
             chunkFrames: body.chunkFrames,
             temporalOverlap: body.temporalOverlap,
             anchorStrength: body.anchorStrength,
-            outputSubfolder: '',
+            // (правка 1381) файл с диска тоже уважает выбор папки (правка 997)
+            outputSubfolder: outSub,
             targetResolution: body.targetResolution,
             denoise: body.denoise,
             steps: body.steps,

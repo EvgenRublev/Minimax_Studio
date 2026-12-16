@@ -12,7 +12,7 @@
  * (whose own polling would have stopped).
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { useGenQueue } from '@/lib/gen-queue-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'

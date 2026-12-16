@@ -30,7 +30,7 @@ import { FilmIcon, ImageIcon, ImagePlusIcon, UploadIcon, XIcon, SparklesIcon } f
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { assetKindLabel, useRefModLibrary, type AssetKind, type RefModAssetView } from '@/lib/refmods-store'
 // (правка 1204) исходники ассета живут в ComfyUI input/ — их показывает общий

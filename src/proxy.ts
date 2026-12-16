@@ -45,6 +45,6 @@ export const config = {
   // Всё, кроме статики и тяжёлых upload-роутов. Для upload'ов guard вызывается
   // внутри самих роутов: proxy буферизует тело и обрезает его по 10 МБ (Next 16).
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/(?:loras|comfy/upload|comfy/diffusion-models|upscale/upload|montage/video|montage/audio|assistant/attachment|stt/transcribe)).*)',
+    '/((?!_next/static|_next/image|favicon.ico|api/(?:loras|comfy/upload|comfy/diffusion-models|comfy/save-to-gallery|upscale/upload|montage/video|montage/audio|assistant/attachment|stt/transcribe)).*)',
   ],
 }

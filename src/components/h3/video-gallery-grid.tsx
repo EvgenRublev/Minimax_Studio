@@ -597,8 +597,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
 
   return (
     <>
-      {/* Toolbar */}
-      <div className="flex items-center justify-between gap-2 mb-3">
+      {/* Toolbar — закреплена сверху при прокрутке сетки */}
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 mb-3 bg-[var(--background)] py-2 -mt-2">
         <div className="flex items-center gap-2 min-w-0">
           <Badge variant="secondary" className="text-xs shrink-0">
             {shownFiles.length} {' '}
@@ -713,7 +713,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.9 }}
               className={cn(
-                'group relative aspect-video rounded-lg bg-[var(--surface-2)] cursor-pointer transition-shadow',
+                'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
                 // (правка 729) Подсветка выбранных для сравнения.
                 // (правка 1197) без цветного свечения: `shadow-[0_0_14px_…]`
                 // на тёмном фоне читался как неон, а цвет кольца теперь из темы.
@@ -777,7 +777,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                   /* (правка 1258) object-contain, а не cover: сетка держит ряд
                      16:9, но обрезать портретную картинку «до головы» хуже, чем
                      поля по краям — здесь кадр виден целиком. */
-                  className="w-full h-full object-contain pointer-events-none rounded-lg"
+                  className="w-full h-full object-contain pointer-events-none rounded-xl"
                 />
               ) : (
               <video
@@ -788,7 +788,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                 loop
                 preload="none"
                 playsInline
-                className="w-full h-full object-cover pointer-events-none rounded-lg"
+                className="w-full h-full object-cover pointer-events-none rounded-xl"
                 onLoadedMetadata={(e) => { e.currentTarget.currentTime = 0; }}
               />
               )}
@@ -871,20 +871,22 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
                      к вьюпорту, чтобы не вылезло за нижний/левый край. */
                   const _btn = actionBtnRefs.current[index]!
                   const _rect = _btn.getBoundingClientRect()
-                  const _MENU_W = 224 // 14rem
-                  const _MENU_H = 600 // запас: реальный рост ~500px + пункт «На Доску» (правка 1239)
-                  const _top = Math.max(4, Math.min(_rect.bottom + 4, window.innerHeight - _MENU_H - 4))
-                  // Меню занимает [left .. left+_MENU_W]; правый край = правый край кнопки.
-                  let _left = _rect.right - _MENU_W
-                  if (_left < 4) _left = Math.max(4, _rect.left) // слишком узко — сдвигаем вправо
+                  const _gap = 4
+                  const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
+                  const _spaceAbove = _rect.top - _gap * 2
+                  const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
                   return createPortal(
                   <div
                     data-video-actions-menu
-                    className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl"
+                    className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
                     style={{
-                      top: _top,
-                      left: _left,
+                      ...(_openUp
+                        ? { bottom: window.innerHeight - _rect.top + _gap }
+                        : { top: _rect.bottom + _gap }),
+                      right: Math.max(4, window.innerWidth - _rect.right),
                       width: '14rem',
+                      maxWidth: 'calc(100vw - 8px)',
+                      maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
                     }}
                     onClick={(e) => e.stopPropagation()}
                   >

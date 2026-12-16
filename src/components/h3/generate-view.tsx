@@ -29,7 +29,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { SettingSlider } from './setting-slider'
 import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 // (правка 829) «Зациклено»: фактическое число кадров — та же формула, что у
@@ -1041,7 +1041,7 @@ export function GenerateView() {
     return (
       <div className="flex-1 flex min-h-0">
         {/* (правка 472) панель — surface-1, как у Refine/Tile/FPS (единый вид) */}
-        <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
+        <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
           <div className="flex-1 flex items-center justify-center p-4">
             <div className="text-xs text-muted-foreground">{tt("Загрузка…")}</div>
           </div>
@@ -1113,7 +1113,7 @@ export function GenerateView() {
       style={colorVar(MODE_COLOR.generate)}
     >
       {/* LEFT: Settings panel (правка 472: surface-1, как у Refine/Tile/FPS) */}
-      <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
+      <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
         {/* (правка 1197) шапка — общий примитив; группы параметров разделены
             hairline (`.ui-stack`) вместо рамки вокруг каждой и вместо
             отдельного Separator. */}
@@ -1124,7 +1124,7 @@ export function GenerateView() {
           title={tt("Параметры")}
           actions={<Pill>{'MiniMax H3'}</Pill>}
         />
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           {/* (правка 146) Режим генерации: текст / кадры / референсы */}
           <div className="space-y-1.5">
             <Label
@@ -1151,10 +1151,10 @@ export function GenerateView() {
                   title={tt(hint)}
                   onClick={() => patchVideo({ mode: m })}
                   className={cn(
-                    'h-8 rounded-md border px-1 text-xs font-medium transition-all min-w-0 truncate text-center',
+                    'h-8 rounded-md px-1 text-xs font-medium transition-colors min-w-0 truncate text-center',
                     video.mode === m
-                      ? 'bg-mode/15 border-mode/50 text-mode'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/30',
+                      ? 'bg-mode/15 text-foreground'
+                      : 'bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                   )}
                 >
                   {tt(label)}
@@ -1162,120 +1162,6 @@ export function GenerateView() {
               ))}
             </div>
           </div>
-
-          {/* (правка 829) «Зациклено»: бесшовный цикл — конец переходит в начало.
-              Круговой латент-паддинг: сэмплер видит латент с обёрнутыми клипами
-              по краям (стык денойзится как обычная граница клипов), декод отдаёт
-              ровно один цикл. В продлении недоступно — там своя схема стыковки. */}
-          {(() => {
-            const loopDisabled = video.mode === 'extend'
-            const loopOn = video.loop === true && !loopDisabled
-            return (
-              <div className="space-y-1.5">
-                <label
-                  className={cn(
-                    'flex items-start gap-2 rounded-lg border p-2.5 transition-all',
-                    loopDisabled
-                      ? 'border-border bg-[var(--surface-2)] opacity-50 cursor-not-allowed'
-                      : loopOn
-                        ? 'border-loop/40 bg-loop/10 cursor-pointer'
-                        : 'border-border bg-[var(--surface-2)] hover:border-loop/30 cursor-pointer',
-                  )}
-                  title={loopDisabled
-                    ? tt("Зацикливание недоступно в режиме продления: там видео собирается из клипов, и стык задаётся исходником.")
-                    : tt("Сэмплер получает латент с обёрнутыми клипами по краям, поэтому конец плавно переходит в начало. Ролик можно ставить на повтор без шва в картинке и звуке.")}
-                >
-                  <input
-                    type="checkbox"
-                    checked={loopOn}
-                    disabled={loopDisabled}
-                    onChange={(e) => {
-                      const on = e.target.checked
-                      // (правка 1007) при включении сразу поднимаем первый проход
-                      // до 8 шагов; выше уже выставленное значение не трогаем.
-                      patchVideo(on
-                        ? {
-                          loop: true,
-                          ...(video.pipeline === 'draft'
-                            ? { draftSteps: Math.max(8, video.draftSteps ?? 0) }
-                            : { firstSamplerSteps: Math.max(8, video.firstSamplerSteps ?? 0) }),
-                        }
-                        : { loop: false })
-                    }}
-                    className="mt-0.5 accent-[var(--feature-loop)]"
-                  />
-                  <span className="min-w-0 flex-1 space-y-1">
-                    <span className="flex items-center justify-between gap-1.5">
-                      <span className="flex items-center gap-1.5">
-                        <span className={cn('text-xs font-medium', loopOn ? 'text-loop' : 'text-foreground/80')}>
-                          {tt("Зациклено")}
-                        </span>
-                        <span className="text-[10px] text-muted-foreground/70">
-                          {tt("бесшовный повтор")}
-                        </span>
-                      </span>
-                      {loopOn && (
-                        <span className="text-[10px] font-mono text-loop/80">
-                          {loopInfo.frames} {' '}{tt("кадр ·")}{' '} {Math.round(loopInfo.seconds)} {' '}{tt("с")}
-                        </span>
-                      )}
-                    </span>
-                    {loopOn && (
-                      <span className="block text-[10px] leading-relaxed text-muted-foreground/80">
-                        {tt("Описывайте состояние, а не события: статичная камера, одно циклическое движение, без «потом» и накопительных эффектов. Референс-картинка помогает; first/last-frame якоря — мешают.")}
-                      </span>
-                    )}
-                  </span>
-                </label>
-                {/* (правка 1008) Настройки лупа: 2 вида — чистый звук,
-                   1 вид + rotate — ровнее движение в точке стыка. */}
-                {loopOn && (
-                  <div className="space-y-1 px-1">
-                    <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
-                      <span className="shrink-0">{tt("Видов:")}</span>
-                      <button
-                        type="button"
-                        onClick={() => patchVideo({ loopViews: 2 })}
-                        className={cn(
-                          'rounded-md border px-1.5 py-0.5 transition-colors',
-                          video.loopViews !== 1
-                            ? 'border-mode/50 bg-mode/10 text-mode'
-                            : 'border-border text-muted-foreground hover:border-mode/30',
-                        )}
-                        title={tt("Второй вид со сдвигом на полцикла убирает «кашу» в звуке на стыке, но занимает примерно вдвое больше времени.")}
-                      >
-                        2 · {tt("звук")}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => patchVideo({ loopViews: 1 })}
-                        className={cn(
-                          'rounded-md border px-1.5 py-0.5 transition-colors',
-                          video.loopViews === 1
-                            ? 'border-mode/50 bg-mode/10 text-mode'
-                            : 'border-border text-muted-foreground hover:border-mode/30',
-                        )}
-                        title={tt("Один вид быстрее; сдвиг точки склейки включён автоматически.")}
-                      >
-                        1 · {tt("движение")}
-                      </button>
-                    </div>
-                    <p className="text-[10px] leading-relaxed text-muted-foreground/70">
-                      {video.loopViews === 1
-                        ? tt("1 вид: точка склейки сдвигается на каждом шаге автоматически. Если звук на стыке «кашей» — верните 2 вида.")
-                        : tt("2 вида: чище звук на стыке. Если дёргается картинка — попробуйте 1 вид со сдвигом склейки.")}
-                    </p>
-                  </div>
-                )}
-                {loopOn && loopInfo.overTrained && (
-                  <p className="text-[10px] leading-relaxed text-warning/90 px-1">
-                    {tt("С обёрнутым контекстом длина превышает обученный диапазон H3 (~362 кадра) — стык может выйти заметным.")}
-                  </p>
-                )}
-              </div>
-            )
-          })()}
-
 
           {/* Пайплайн: драфт (один проход) / полное (два прохода) */}
           <div className="space-y-1.5">
@@ -1358,7 +1244,7 @@ export function GenerateView() {
                         setResolution(resolveResolution(q, aspect, presets))
                       }}
                     >
-                      <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md disabled:cursor-not-allowed disabled:opacity-50">
+                      <SelectTrigger className="w-full h-8 bg-[var(--surface-2)] border-transparent text-[13px] rounded-lg disabled:cursor-not-allowed disabled:opacity-50">
                         <SelectValue placeholder={tt("Разрешение")} />
                       </SelectTrigger>
                       <SelectContent className="bg-[var(--surface-3)] border-border">
@@ -1392,7 +1278,7 @@ export function GenerateView() {
                         setResolution(resolveResolution(quality, a, presets))
                       }}
                     >
-                      <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md disabled:cursor-not-allowed disabled:opacity-50">
+                      <SelectTrigger className="w-full h-8 bg-[var(--surface-2)] border-transparent text-[13px] rounded-lg disabled:cursor-not-allowed disabled:opacity-50">
                         <SelectValue placeholder={video.mode === 'flf' ? tt("Из кадра") : tt("Соотношение")} />
                       </SelectTrigger>
                       {video.mode !== 'flf' && (
@@ -1414,10 +1300,10 @@ export function GenerateView() {
                   onClick={toggleFreeResolution}
                   aria-pressed={freeOn}
                   className={cn(
-                    'w-full flex items-center gap-2 px-3 py-2 rounded-lg border text-xs font-medium transition-all',
+                    'w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium transition-colors',
                     freeOn
-                      ? 'bg-mode/15 border-mode/40 text-mode hover:bg-mode/20'
-                      : 'bg-[var(--surface-2)] border-border text-muted-foreground hover:border-mode/40 hover:text-foreground',
+                      ? 'bg-mode/15 text-foreground'
+                      : 'bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                   )}
                 >
                   <SlidersHorizontalIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1891,6 +1777,119 @@ export function GenerateView() {
                 animate={{ opacity: 1, height: 'auto' }}
                 className="space-y-3 pl-1 overflow-hidden"
               >
+                {/* (правка 829) «Зациклено»: бесшовный цикл — конец переходит в начало.
+                    Круговой латент-паддинг: сэмплер видит латент с обёрнутыми клипами
+                    по краям (стык денойзится как обычная граница клипов), декод отдаёт
+                    ровно один цикл. В продлении недоступно — там своя схема стыковки. */}
+                {(() => {
+                  const loopDisabled = video.mode === 'extend'
+                  const loopOn = video.loop === true && !loopDisabled
+                  return (
+                    <div className="space-y-1.5">
+                      <label
+                        className={cn(
+                          'flex items-start gap-2 rounded-lg p-2.5 transition-colors',
+                          loopDisabled
+                            ? 'bg-[var(--surface-2)] opacity-50 cursor-not-allowed'
+                            : loopOn
+                              ? 'bg-mode/10 cursor-pointer'
+                              : 'bg-[var(--surface-2)] hover:bg-[var(--surface-3)] cursor-pointer',
+                        )}
+                        title={loopDisabled
+                          ? tt("Зацикливание недоступно в режиме продления: там видео собирается из клипов, и стык задаётся исходником.")
+                          : tt("Сэмплер получает латент с обёрнутыми клипами по краям, поэтому конец плавно переходит в начало. Ролик можно ставить на повтор без шва в картинке и звуке.")}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={loopOn}
+                          disabled={loopDisabled}
+                          onChange={(e) => {
+                            const on = e.target.checked
+                            // (правка 1007) при включении сразу поднимаем первый проход
+                            // до 8 шагов; выше уже выставленное значение не трогаем.
+                            patchVideo(on
+                              ? {
+                                loop: true,
+                                ...(video.pipeline === 'draft'
+                                  ? { draftSteps: Math.max(8, video.draftSteps ?? 0) }
+                                  : { firstSamplerSteps: Math.max(8, video.firstSamplerSteps ?? 0) }),
+                              }
+                              : { loop: false })
+                          }}
+                          className="mt-0.5 accent-[var(--feature-loop)]"
+                        />
+                        <span className="min-w-0 flex-1 space-y-1">
+                          <span className="flex items-center justify-between gap-1.5">
+                            <span className="flex items-center gap-1.5">
+                              <span className={cn('text-xs font-medium', loopOn ? 'text-loop' : 'text-foreground/80')}>
+                                {tt("Зациклено")}
+                              </span>
+                              <span className="text-[10px] text-muted-foreground/70">
+                                {tt("бесшовный повтор")}
+                              </span>
+                            </span>
+                            {loopOn && (
+                              <span className="text-[10px] font-mono text-loop/80">
+                                {loopInfo.frames} {' '}{tt("кадр ·")}{' '} {Math.round(loopInfo.seconds)} {' '}{tt("с")}
+                              </span>
+                            )}
+                          </span>
+                          {loopOn && (
+                            <span className="block text-[10px] leading-relaxed text-muted-foreground/80">
+                              {tt("Описывайте состояние, а не события: статичная камера, одно циклическое движение, без «потом» и накопительных эффектов. Референс-картинка помогает; first/last-frame якоря — мешают.")}
+                            </span>
+                          )}
+                        </span>
+                      </label>
+                      {/* (правка 1008) Настройки лупа: 2 вида — чистый звук,
+                         1 вид + rotate — ровнее движение в точке стыка. */}
+                      {loopOn && (
+                        <div className="space-y-1 px-1">
+                          <div className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
+                            <span className="shrink-0">{tt("Видов:")}</span>
+                            <button
+                              type="button"
+                              onClick={() => patchVideo({ loopViews: 2 })}
+                              className={cn(
+                                'rounded-md border px-1.5 py-0.5 transition-colors',
+                                video.loopViews !== 1
+                                  ? 'border-mode/50 bg-mode/10 text-mode'
+                                  : 'border-border text-muted-foreground hover:border-mode/30',
+                              )}
+                              title={tt("Второй вид со сдвигом на полцикла убирает «кашу» в звуке на стыке, но занимает примерно вдвое больше времени.")}
+                            >
+                              2 · {tt("звук")}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => patchVideo({ loopViews: 1 })}
+                              className={cn(
+                                'rounded-md border px-1.5 py-0.5 transition-colors',
+                                video.loopViews === 1
+                                  ? 'border-mode/50 bg-mode/10 text-mode'
+                                  : 'border-border text-muted-foreground hover:border-mode/30',
+                              )}
+                              title={tt("Один вид быстрее; сдвиг точки склейки включён автоматически.")}
+                            >
+                              1 · {tt("движение")}
+                            </button>
+                          </div>
+                          <p className="text-[10px] leading-relaxed text-muted-foreground/70">
+                            {video.loopViews === 1
+                              ? tt("1 вид: точка склейки сдвигается на каждом шаге автоматически. Если звук на стыке «кашей» — верните 2 вида.")
+                              : tt("2 вида: чище звук на стыке. Если дёргается картинка — попробуйте 1 вид со сдвигом склейки.")}
+                          </p>
+                        </div>
+                      )}
+                      {loopOn && loopInfo.overTrained && (
+                        <p className="text-[10px] leading-relaxed text-warning/90 px-1">
+                          {tt("С обёрнутым контекстом длина превышает обученный диапазон H3 (~362 кадра) — стык может выйти заметным.")}
+                        </p>
+                      )}
+                    </div>
+                  )
+                })()}
+
                 {/* Root: Seed */}
                 <SeedBlock />
 
@@ -2193,7 +2192,7 @@ export function GenerateView() {
 
         {/* Pinned bottom: generation status */}
         {/* (правка 475) панель статуса/превью — surface-1, в цвет панели настроек */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={isGenerating}
             phase={phase}
@@ -2226,24 +2225,10 @@ export function GenerateView() {
       </div>
 
       {/* RIGHT: prompt + results */}
-      <div className="flex-1 flex flex-col min-w-0 bg-[var(--surface-1)]">
+      <div className="flex-1 flex flex-col min-w-0">
         {/* Prompt card — takes all available space, results grid stays at bottom */}
-        <div className="p-5 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
+        <div className="px-5 pt-3 pb-3 space-y-3 overflow-hidden flex flex-col shrink-0">
           <div className="space-y-2 flex flex-col">
-            <div className="flex items-center justify-between shrink-0">
-              <Label className="text-sm font-medium text-foreground flex items-center gap-2">
-                <SparklesIcon className="w-4 h-4 text-mode" />
-                {' '}{tt("Описание видео")}
-              </Label>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Ctrl</kbd>
-                  {' + '}
-                  <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Enter</kbd>
-                  {tt("— запустить")}
-                </span>
-              </div>
-            </div>
             <div className="relative">
               <MentionTextarea
                 value={video.prompt}
@@ -2251,7 +2236,7 @@ export function GenerateView() {
                 onKeyDown={handleKeyDown}
                 placeholder="A girl with <Picture 1> walks through the market from <Video 1> and says: <d>Almost there.</d> …"
                 mentions={mentions}
-                className="h-[220px] pr-12"
+                className="h-[220px] pr-14"
               />
               {/* (правка 717) Кнопки поля — вертикальная колонка с ровными
                   интервалами (PromptFieldTools). Раньше каждая позиционировалась
@@ -2302,7 +2287,7 @@ export function GenerateView() {
                 Dropdowns render in a portal (document.body) — inside the
                 panel they would fall behind the video gallery stacking
                 contexts. */}
-            <div className="flex items-center gap-1.5">
+            <div className="hidden items-center gap-1.5">
               <button
                 ref={historyBtnRef}
                 type="button"
@@ -2342,6 +2327,7 @@ export function GenerateView() {
                 <SparklesIcon className="w-3 h-3" />
                 {' '}{tt("Примеры")}
               </button>
+              <div className="flex min-w-0 flex-wrap items-center gap-1.5">{badges}</div>
             </div>
 
             {(historyOpen || examplesOpen) && (
@@ -2449,15 +2435,10 @@ export function GenerateView() {
                 document.body
               )}
           </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-0">{badges}</div>
-
-          </div>
         </div>
 
         {/* Results */}
-        <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0">
+        <div className="flex-1 overflow-y-auto px-5 pt-4 pb-5 min-h-0 bg-[var(--background)]">
           <VideoGalleryGrid
             folder={outputFolder}
             files={visibleFiles}

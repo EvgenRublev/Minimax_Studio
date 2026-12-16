@@ -33,7 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -700,7 +700,7 @@ export function ExtendView() {
     <div className="flex-1 flex min-h-0 min-w-0" style={colorVar(MODE_COLOR.extend)}>
       {/* ═══════════ LEFT: Settings panel (400px) ═══════════ */}
       {/* (правка 472) фон — surface-1, как у Refine/Tile/FPS (единый вид) */}
-      <div className="w-[390px] shrink-0 border-r border-border flex flex-col bg-[var(--surface-1)]">
+      <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
         {/* (правка 1197) общая шапка вкладки и общий стек групп параметров */}
         <ViewHeader
           compact
@@ -709,7 +709,7 @@ export function ExtendView() {
           title={t("Параметры продления")}
           actions={<Pill>{'MiniMax H3'}</Pill>}
         />
-        <div className="flex-1 overflow-y-auto p-4 ui-stack">
+        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
 
           {/* Source video (required) */}
           <div className="space-y-2">
@@ -1127,7 +1127,7 @@ export function ExtendView() {
 
         {/* Pinned bottom: generation status */}
         {/* (правка 475) панель статуса/превью — surface-1, в цвет панели настроек */}
-        <div className="shrink-0 border-t border-border p-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
+        <div className="shrink-0 rounded-b-xl border-t border-border px-6 py-3 bg-[var(--surface-1)]/90 backdrop-blur-sm">
           <GenerationStatus
             isGenerating={isGenerating}
             phase={phase}
@@ -1165,28 +1165,10 @@ export function ExtendView() {
 
       {/* ═══════════ RIGHT: Clips + Gallery (flex-1) ═══════════ */}
       {/* (правка 302) Правая панель: жёстко ограничена по ширине (flex-1 + overflow-hidden). */}
-      <div style={{ minWidth: 0, overflow: 'hidden' }} className="flex-1 flex flex-col bg-[var(--surface-1)]">
+      <div style={{ minWidth: 0, overflow: 'hidden' }} className="flex-1 flex flex-col">
         {/* Clips card: inline overflow-hidden гарантирует обрезку переполнения. */}
-        <div style={{ overflow: 'hidden', maxWidth: '100%' }} className="p-5 pb-3 space-y-3">
+        <div style={{ overflow: 'hidden', maxWidth: '100%' }} className="px-5 pt-3 pb-3 space-y-3">
           <div style={{ minWidth: 0 }} className="space-y-2">
-            <div className="flex items-center justify-between shrink-0">
-              <Label
-                className="text-sm font-medium text-foreground flex items-center gap-2"
-                title={t("Каждый клип продолжает предыдущий — вместе они склеиваются с исходником в один ролик.")}
-              >
-                <SparklesIcon className="w-4 h-4 text-mode" />
-                {' '}{t("Клипы продления")}{' '}
-                <span className="text-[10px] font-normal text-muted-foreground/60">
-                  {video.extendClips.length} {' '}{t("клип(ов)")}
-                </span>
-              </Label>
-              <span className="text-[10px] text-muted-foreground/70 hidden sm:block">
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Ctrl</kbd>
-                {' + '}
-                <kbd className="px-1.5 py-0.5 rounded border border-border bg-[var(--surface-2)] font-mono text-[10px]">Enter</kbd>
-                {t("— запустить")}
-              </span>
-            </div>
 
             {/* (правка 304) Лента клипов: overflow-x-auto + w-max —
                 стандартный паттерн: внутренняя строка шириной по контенту,
@@ -1266,7 +1248,7 @@ export function ExtendView() {
                       }}
                       placeholder={t("Что происходит в этом клипе: действие, ракурс, движение камеры...")}
                       mentions={clipMentions}
-                      className="h-full min-h-0 pr-12"
+                      className="h-full min-h-0 pr-14"
                     />
                   </div>
                   <div className="flex items-center gap-2">
@@ -1343,14 +1325,14 @@ export function ExtendView() {
 
             {/* Badges. (правка 1097) Текстовая плашка про диапазон длительности
                 убрана: превышение видно по красному бейджу и по тосту при запуске. */}
-            <div className="flex flex-wrap items-center gap-1.5">{badges}</div>
+            <div className="hidden flex-wrap items-center gap-1.5">{badges}</div>
           </div>
 
         </div>
 
         {/* (правка 302) Results gallery — flex-1 + overflow-y-auto.
             Галерея получает оставшееся место, скроллится вертикально. */}
-        <div style={{ flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }} className="px-5 pb-5">
+        <div style={{ flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }} className="bg-[var(--background)] px-5 pt-4 pb-5">
           <VideoGalleryGrid
             folder={outputFolder}
             files={galleryFiles}

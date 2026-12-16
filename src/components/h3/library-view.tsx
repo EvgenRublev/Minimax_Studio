@@ -77,7 +77,7 @@ import {
   saveFrameSize,
 } from '@/lib/film-library-size'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 

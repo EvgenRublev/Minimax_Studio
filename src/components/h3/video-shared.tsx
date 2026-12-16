@@ -10,6 +10,7 @@ import * as React from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Slider } from '@/components/ui/slider'
 import { DicesIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useGenStore } from '@/lib/gen-store'
@@ -248,16 +249,17 @@ export function DurationSlider({ min, max, fps, hint, disabled }: DurationSlider
           </Badge>
         </span>
       </Label>
-      <input
-        type="range"
+      {/* (правка UI-M2) Тот же тонкий Radix-слайдер, что и у остальных
+          параметров, вместо толстого системного range. */}
+      <Slider
+        value={[Math.min(curSec, secMax)]}
         min={secMin}
         max={secMax}
         step={1}
-        value={Math.min(curSec, secMax)}
-        title={t("Ползунок: до {{p1}} с. Дольше — введите число в поле слева.", { p1: secMax })}
-        onChange={(e) => setVideoLength(framesForSec(Number(e.target.value)))}
+        onValueChange={([v]) => setVideoLength(framesForSec(v))}
         disabled={disabled}
-        className="w-full accent-[var(--primary)]"
+        title={t("Ползунок: до {{p1}} с. Дольше — введите число в поле слева.", { p1: secMax })}
+        className="py-1"
       />
     </div>
   )

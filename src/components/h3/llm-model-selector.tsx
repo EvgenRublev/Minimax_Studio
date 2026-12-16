@@ -6,7 +6,16 @@
  * Listed with VRAM recommendations. (правка 48)
  */
 import { useState, useEffect, useCallback } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Loader2Icon } from 'lucide-react'
 import { MODELS } from '@/lib/models-config'
 import { useTranslation } from 'react-i18next' // (правка 955)
@@ -219,32 +228,36 @@ export function LlmModelSelector() {
   return (
     <div className="max-w-[480px] space-y-2 px-3.5 py-3">
       <div className="flex items-center gap-2">
-        <select
-          value={selected}
-          onChange={(e) => handleSelect(e.target.value)}
-          disabled={saving}
-          className="h-8 w-full rounded-md border border-border bg-[var(--surface-1)] px-2.5 text-xs text-foreground focus:border-mode/60 focus:outline-none focus:ring-1 focus:ring-mode/40"
-        >
-          {customPath && (
-            <option value="llm_custom">{t("Своя модель (GGUF):")}{' '} {customBase}</option>
-          )}
-          {localModels.length > 0 && (
-            <optgroup label={t('Найдено на диске')}>
-              {localModels.map((m) => (
-                <option key={m.path} value={`local:${m.path}`}>
-                  {m.name} — {m.sizeGb} ГБ ({m.source})
-                </option>
+        <Select value={selected} onValueChange={handleSelect} disabled={saving}>
+          <SelectTrigger className="h-8 w-full text-xs">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {customPath && (
+              <SelectItem value="llm_custom">
+                {t("Своя модель (GGUF):")} {customBase}
+              </SelectItem>
+            )}
+            {localModels.length > 0 && (
+              <SelectGroup>
+                <SelectLabel>{t('Найдено на диске')}</SelectLabel>
+                {localModels.map((m) => (
+                  <SelectItem key={m.path} value={`local:${m.path}`}>
+                    {m.name} — {m.sizeGb} ГБ ({m.source})
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            )}
+            <SelectGroup>
+              <SelectLabel>{t('Встроенные')}</SelectLabel>
+              {LLM_OPTIONS.map((opt) => (
+                <SelectItem key={opt.id} value={opt.filename}>
+                  {t(opt.label)} — {opt.sizeLabel}{missing.has(opt.filename) ? ` · ${t('нет файла')}` : ''}
+                </SelectItem>
               ))}
-            </optgroup>
-          )}
-          <optgroup label={t('Встроенные')}>
-            {LLM_OPTIONS.map((opt) => (
-              <option key={opt.id} value={opt.filename}>
-                {t(opt.label)} — {opt.sizeLabel}{missing.has(opt.filename) ? ` · ${t('нет файла')}` : ''}
-              </option>
-            ))}
-          </optgroup>
-        </select>
+            </SelectGroup>
+          </SelectContent>
+        </Select>
         {saving && <Loader2Icon className="w-3.5 h-3.5 shrink-0 animate-spin text-muted-foreground" />}
       </div>
       {selected !== 'llm_custom' && missing.has(selected) && (

@@ -22,11 +22,9 @@
  */
 import { useCallback, useEffect, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
-import { LayersIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { ViewHeader } from '@/components/h3/kit/view'
 import { type BoardPoint } from '@/lib/board-geometry'
 import { mediaKindOf } from './board/board-media'
 import { addMediaToBoard } from '@/lib/board-send'
@@ -41,8 +39,6 @@ export function BoardView() {
   const container = useBoardStore((s) => s.container)
   const viewport = useBoardStore((s) => s.viewport)
   const items = useBoardStore((s) => s.items)
-  const selected = useBoardStore((s) => s.selected)
-  const zoom = useBoardStore((s) => s.targetViewport.zoom)
 
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const videoInputRef = useRef<HTMLInputElement | null>(null)
@@ -105,31 +101,6 @@ export function BoardView() {
   return (
     <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.board)}>
       <div className="flex-1 flex flex-col min-w-0">
-        <ViewHeader
-          mode="board"
-          icon={LayersIcon}
-          title={tt('Доска')}
-          sub={tt('Раскладка готовых работ: картинки, видео, заметки и связывающие стрелки')}
-        />
-
-        {/* (правка 1302) строка информации о доске (элементы/зум/горячие
-           клавиши) перенесена ВВЕРХ: внизу она перекрывала нижний край
-           холста и обрезки карточек, а читать её нужно до начала работы. */}
-        <div className="board-status">
-          <span className="ui-num">
-            {tt('Элементов')}: {Object.keys(items).length}
-          </span>
-          {selected.length ? (
-            <span className="ui-num">
-              {tt('Выделено')}: {selected.length}
-            </span>
-          ) : null}
-          <span className="ui-num">{Math.round(zoom * 100)}%</span>
-          <span className="min-w-0 flex-1 truncate opacity-70">
-            {tt('колесо — зум к курсору · Shift + колесо — пан по горизонтали · средняя кнопка, Alt или пробел — пан, где бы курсор ни был · двойной клик по пустому месту — заметка · двойной клик по надписи или заметке — правка текста · Delete — убрать выделенное · Ctrl+C/X/V — копировать/вырезать/вставить · Ctrl при переносе — привязка по краям, центрам и равным отступам · G — точки фона')}
-          </span>
-        </div>
-
         <div className="flex-1 flex min-h-0">
           {/* обёртка канваса — relative: плавающий тулбар центрируется над самим
               холстом, а не над холстом вместе с рейкой источников */}

@@ -10,7 +10,7 @@
  * «Генерации» (правка 895), кадров «Кадры», референсы «Продления», ControlNet,
  * Refine и фото человека в Face Refine.
  */
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { uploadInputFile } from './upload'
 import { t } from '@/lib/i18n' // (правка 955)
 

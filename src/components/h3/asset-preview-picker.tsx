@@ -20,7 +20,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { CropIcon, ImagePlusIcon, ImageIcon, RotateCcwIcon, UploadIcon } from 'lucide-react'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 // (правка 1214) превью можно взять из галереи картинок, а не только с диска
 import { PhotoGalleryPicker } from './photo-gallery-picker'

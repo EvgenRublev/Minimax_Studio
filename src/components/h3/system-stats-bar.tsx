@@ -1,8 +1,8 @@
 'use client'
 
 import { useEffect, useState } from 'react'
-import { AlertTriangleIcon, CpuIcon, MemoryStickIcon, MonitorCogIcon, Trash2Icon } from 'lucide-react'
-import { toast } from 'sonner'
+import { AlertTriangleIcon, Trash2Icon } from 'lucide-react'
+import { toast } from '@/lib/toast'
 import { useTranslation } from 'react-i18next' // (правка 955)
 import { cn } from '@/lib/utils'
 import { Meter } from '@/components/h3/kit/view' // (правка 1197)
@@ -146,11 +146,10 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
   }
 
   return (
-    <div className="px-3 py-2 space-y-1.5 border-t border-border">
+    <div className="px-3 py-2 space-y-1 border-t border-border">
       {/* GPU VRAM — (правка 787) turns amber with an exclamation when nearly full */}
       {stats.gpu_available && stats.vram_total_gb > 0 && (
         <div className="flex items-center gap-2">
-          <MonitorCogIcon className={cn('w-3 h-3 shrink-0', vramWarn ? 'text-[var(--warning)]' : 'text-muted-foreground')} />
           <span className={cn('text-[10px] w-10 shrink-0', vramWarn ? 'text-[var(--warning)]' : 'text-muted-foreground')}>VRAM</span>
           <StatBar
             value={stats.vram_used_gb}
@@ -173,7 +172,6 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       {/* GPU Utilization */}
       {stats.gpu_available && (
         <div className="flex items-center gap-2">
-          <MonitorCogIcon className="w-3 h-3 text-muted-foreground shrink-0" />
           <span className="text-[10px] text-muted-foreground w-10 shrink-0">GPU</span>
           <Meter pct={stats.gpu_util_percent} className="flex-1" title={`GPU: ${stats.gpu_util_percent.toFixed(0)}%`} />
           <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
@@ -185,7 +183,6 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       {/* RAM */}
       {stats.ram_total_gb > 0 && (
         <div className="flex items-center gap-2">
-          <MemoryStickIcon className="w-3 h-3 text-muted-foreground shrink-0" />
           <span className="text-[10px] text-muted-foreground w-10 shrink-0">RAM</span>
           <StatBar value={stats.ram_used_gb} max={stats.ram_total_gb} label="RAM" />
           <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">
@@ -195,8 +192,7 @@ export function SystemStatsBar({ collapsed }: { collapsed: boolean }) {
       )}
 
       {/* CPU */}
-      <div className="flex items-center gap-1.5">
-        <CpuIcon className="w-3 h-3 text-muted-foreground shrink-0" />
+      <div className="flex items-center gap-2">
         <span className="text-[10px] text-muted-foreground w-10 shrink-0">CPU</span>
         <Meter pct={stats.cpu_percent} className="flex-1" title={`CPU: ${stats.cpu_percent.toFixed(0)}%`} />
         <span className="text-[10px] font-mono text-muted-foreground tabular-nums shrink-0">

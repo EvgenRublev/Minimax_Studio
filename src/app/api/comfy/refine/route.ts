@@ -29,6 +29,7 @@ import { st } from '@/lib/i18n/server'
 // (правка 1175) Ассеты (RefMod): разбор выбора + доступность нод пака.
 import { resolveRefMods } from '@/lib/refmod-select'
 import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
+import { resolveSeed } from '@/lib/comfy/seed'
 
 /**
  * POST /api/comfy/refine — генеративный v2v-апскейл готового видео
@@ -316,6 +317,8 @@ export async function POST(req: NextRequest) {
     if (!body?.sourceFilename && !body?.inputSource) {
       return NextResponse.json({ error: st("sourceFilename (или inputSource) обязателен") }, { status: 400 })
     }
+    // (правка 1385) Конкретный seed пишем в граф и сайдкар (0 — валиден).
+    body.seed = resolveSeed(body.seed)
 
     // Fast-path 409 (как в /api/comfy/generate): ассистент занят — не тратим
     // время на копирование и пробу файла.
@@ -836,7 +839,8 @@ export async function POST(req: NextRequest) {
               boundedTokenChunk: body.boundedTokenChunk,
               vramTotalGb: vramGb,
               previewEnabled: cfg.livePreview, // (правка 1133)
-              outputSubfolder: '',
+              // (правка 1381) файл с диска тоже уважает выбор папки (правка 997)
+              outputSubfolder: outSub,
               ...veda, // (правка 408)
               ...sparse, // (правка 466)
               ...loraParams, // (правка 483)
@@ -897,6 +901,8 @@ export async function POST(req: NextRequest) {
       const run = await runGeneration(() =>
         submitRefine({
           sourceVideo: inName,
+          // (правка 1381) результат — в выбранную папку, как в галерейной ветке
+          outputSubfolder: outSub,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)

@@ -8,7 +8,7 @@
  *
  * Используется кнопкой «Повторить» на карточках галереи и в диалоге метаданных.
  */
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { useGenStore, type VideoRefItem } from './gen-store'
 // (правка 1206) «Повторить» для картинки — в стор вкладки «Изображения»
 import { usePhotoStore, PHOTO_SIGMA_VARIANTS, type PhotoSettings } from './photo-store'

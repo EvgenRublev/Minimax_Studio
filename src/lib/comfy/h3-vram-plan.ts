@@ -316,7 +316,9 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
       const geo = h3WindowGeometry(MIN_WINDOW_SECONDS)
       if (geo.context_length < frames) {
         window = { seconds: MIN_WINDOW_SECONDS, length: geo.context_length, overlap: geo.context_overlap }
-        const seq = seqFor(input.width, input.height, geo.context_length)
+        // (правка 1386) аварийная ветка тоже обязана учитывать токены ассетов:
+        // иначе при RefMod пик и размеры кусков занижены.
+        const seq = seqWithRefs(input.width, input.height, geo.context_length)
         const chunk = boundedTokenChunk(vramGb, seq, input.tokenChunk)
         const chunks = autoChunkFFChunks((seq * 2 * 14336 * 2) / GIB, input.ffChunks, vramGb, ffTarget)
         const est = estimatePeak(seq, input.bounded, chunk, input.bounded ? Math.max(8, chunks) : chunks)

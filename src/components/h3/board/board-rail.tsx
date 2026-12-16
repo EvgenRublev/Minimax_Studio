@@ -43,6 +43,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ChevronLeftIcon, ChevronRightIcon, ClockIcon, FilmIcon, FolderTreeIcon, ImageIcon, PlusIcon, UploadIcon } from 'lucide-react'
 import { GalleryRefreshButton, PreviewSizeSegment } from '../preview-size-segment'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { previewGridRowHeight, readPreviewSize, savePreviewSize, type PreviewSize } from '@/lib/preview-size'
 import { Segmented } from '../kit/view'
 import { PHOTO_DND_MIME } from '../photo-view'
@@ -311,7 +318,7 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
       >
         <span className="board-rail__resizer-line" />
       </div>
-      <div className="flex items-center gap-2 px-3 py-2.5 border-b border-border">
+      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-border">
         <span className="ui-label min-w-0 flex-1">{tt('Источники')}</span>
         <span className="shrink-0 text-[10px] text-muted-foreground/60 tabular-nums">{items.length}</span>
         <button
@@ -325,7 +332,7 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
         </button>
       </div>
 
-      <div className="px-3 pt-2.5">
+      <div className="px-4 pt-2.5">
         <Segmented<SourceKind>
           value={kind}
           mode="board"
@@ -341,20 +348,26 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
       {/* (правка 1259) папка и порядок. Селектор режет список по папке
           (подпапки входят), кнопка меняет порядок: группами по папкам или
           «свежее сверху», как было раньше. */}
-      <div className="flex items-center gap-2 px-3 pt-2">
-        <select
-          value={railFolder}
-          onChange={(e) => setRailFolder(e.target.value)}
-          title={tt('Показывать работы только этой папки, вместе с подпапками')}
-          className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground focus:outline-none focus:ring-1 focus:ring-ring/40"
+      <div className="flex items-center gap-2 px-4 pt-2">
+        <Select
+          value={railFolder || '__all__'}
+          onValueChange={(v) => setRailFolder(v === '__all__' ? '' : v)}
         >
-          <option value="">{tt('Все папки')}</option>
-          {folderOptions.map((f) => (
-            <option key={f} value={f}>
-              {f} · {railCountInFolder(allOfKind, f)}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            className="h-8 min-w-0 flex-1 text-xs"
+            title={tt('Показывать работы только этой папки, вместе с подпапками')}
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__all__">{tt('Все папки')}</SelectItem>
+            {folderOptions.map((f) => (
+              <SelectItem key={f} value={f}>
+                {f} · {railCountInFolder(allOfKind, f)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <button
           type="button"
           onClick={() => setRailSort(railSort === 'folder' ? 'date' : 'folder')}
@@ -371,7 +384,7 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
       </div>
       {/* (правка 1240) масштаб превью — общий с галереями сегмент — своим рядом,
           чтобы не толкаться с заголовком; «Обновить» переехал сюда же */}
-      <div className="flex items-center gap-2 px-3 pt-2">
+      <div className="flex items-center gap-2 px-4 pt-2">
         <PreviewSizeSegment value={previewSize} onChange={changePreviewSize} />
         <span className="flex-1" />
         <GalleryRefreshButton

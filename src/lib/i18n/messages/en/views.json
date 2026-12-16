@@ -1337,5 +1337,16 @@
   "Сохранено": "Saved",
   "Фильмов пока нет — добавьте фильм: укажите название и загрузите кадры с компьютера": "No films yet — add one: type a title and upload frames from your computer",
   "Обновить": "Refresh",
-  "Закрыть": "Close"
+  "Закрыть": "Close",
+  "Не удалось сохранить проект — работа может пропасть после перезагрузки": "Could not save the project — work may be lost after reload",
+  "Холст подстроен под картинку: {{p1}} × {{p2}}": "Canvas resized to image: {{p1}} × {{p2}}",
+  "Не удалось экспортировать PNG": "Could not export PNG",
+  "Текущая работа будет потеряна. Создать новый холст?": "Current work will be lost. Create a new canvas?",
+  "Создать всё равно": "Create anyway",
+  "Холст слишком большой для отмены — история для этой операции не сохранена": "Canvas is too large for undo — history was not saved for this operation",
+  "Уведомления": "Notifications",
+  "Очистить все": "Clear all",
+  "Уведомлений нет": "No notifications",
+  "Опишите идею…": "Describe your idea…",
+  "Разделы обучения": "Learning sections"
 }

@@ -72,7 +72,7 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
   if (!mounted) {
     return (
       <div
-        className="shrink-0 border-l border-border bg-[var(--surface-1)]"
+        className="shrink-0 my-3 mr-2 ml-2 rounded-xl border border-border bg-[var(--surface-1)]"
         style={{ width: ASSISTANT_PANEL_DEFAULT }}
       />
     )
@@ -85,13 +85,16 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
           type="button"
           onClick={() => setCollapsed(false)}
           title={t("Развернуть ассистента")}
-          className="w-7 h-7 rounded-md flex items-center justify-center text-muted-foreground hover:text-warning hover:bg-[var(--surface-2)] transition-colors"
+          className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-[var(--surface-2)] hover:text-[var(--mode,var(--primary))]"
         >
           <ChevronLeftIcon className="w-4 h-4" />
         </button>
         <span
-          className="text-[10px] tracking-[0.12em] uppercase text-muted-foreground/60 select-none"
-          style={{ writingMode: 'vertical-rl' }}
+          className="text-[10px] tracking-[0.12em] uppercase select-none"
+          style={{
+            writingMode: 'vertical-rl',
+            color: 'color-mix(in srgb, var(--muted-foreground) 65%, transparent)',
+          }}
         >
           {t("Ассистент")}
         </span>
@@ -102,7 +105,7 @@ export function AssistantPanel({ mode }: { mode: AssistantChatMode }) {
   return (
     <div
       ref={panelRef}
-      className="relative shrink-0 border-l border-border bg-[var(--surface-1)] flex flex-col min-h-0"
+      className="relative shrink-0 my-3 mr-2 ml-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col min-h-0 overflow-hidden"
       style={{ width }}
     >
       {/* Resize-ручка: полоса у левой границы, подсвечивается при hover/drag */}

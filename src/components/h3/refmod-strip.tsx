@@ -262,11 +262,11 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
           <BoxesIcon className="h-4 w-4" />
           {t('Ассеты')}
         </span>
-        <span className="text-xs text-muted-foreground/70">
-          {selected.length > 0
-            ? t('выбрано') + ': ' + selected.length
-            : t('референсы из библиотеки')}
-        </span>
+        {selected.length > 0 && (
+          <span className="text-xs text-muted-foreground/70">
+            {t('выбрано') + ': ' + selected.length}
+          </span>
+        )}
         <div className="ml-auto flex items-center gap-1.5">
           <Button
             type="button"
@@ -283,11 +283,7 @@ export function RefModStrip({ mode }: { mode: RefModMode }) {
         </div>
       </div>
 
-      {!nodesAvailable && (
-        <p className="rounded-md border border-warning/25 bg-mode/5 p-2.5 text-xs leading-snug text-mode">
-          {t('Ядро ComfyUI без нод RefMod: ассеты в этот прогон не добавляются. Поможет обновление ядра ComfyUI в настройках программы.')}
-        </p>
-      )}
+      {!nodesAvailable && null}
 
       {/* (правка 1176) Текстовая подсказка: тегов у RefMod нет, единственный
           текстовый канал — описания ассетов. Пояснение здесь не пишем: UI и так

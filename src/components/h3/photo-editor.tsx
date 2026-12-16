@@ -13,17 +13,17 @@
  *     пересчёта. Рендер композитит все видимые слои на главный canvas,
  *     второй оверлей-canvas — предпросмотр кисти/фигуры и рамки трансформации.
  *   • Возможности: слои (видимость/прозрачность/16 blend-режимов/порядок/
- *     дублирование/масштаб/смещение), 9 инструментов (V/B/E/G/R/O/L/T/I),
+ *     дублирование/масштаб/смещение), 10 инструментов (V/B/E/G/R/O/L/C/T/I),
  *     undo/redo, импорт изображения как слоя, экспорт PNG, «В галерею»,
- *     зум 10–400 % к курсору, пан средней кнопкой, сетка, хоткеи, превью слоёв.
+ *     зум 5–800 % к курсору, пан средней кнопкой, сетка, хоткеи, превью слоёв.
  *   • Адаптация под студию: цвета — токены темы (правка 1197: hex в классах
  *     запрещён; hex живёт только там, где цвет уходит в canvas-2D); все
  *     подписи — через i18n; экранные координаты — беззум-инвариантные
  *     (правка 1200: масштаб UI не ломает арифметику — всё считается через
  *     отношения rect.width/холст, а не через голый zoom); история — по
  *     бюджету памяти (historyDepthFor), а не 30 снапшотов на большой холст.
- *   • Живучесть (план, вариант «сериализация»): проект уходит в localStorage
- *     (h3-photo-editor-v1) — переживает переключение подвкладок и перезапуск;
+ *   • Живучесть (план, вариант «сериализация»): проект уходит в IndexedDB
+ *     (правка 1390), старый localStorage-ключ h3-photo-editor-v1 мигрирует;
  *     при монтировании восстанавливается, при размонтировании — пишется.
  */
 
@@ -83,7 +83,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors' // (правка 1197) единая кодировка цветов
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store' // (правка 134)
@@ -93,18 +93,28 @@ import {
   ADJUSTMENT_NEUTRAL,
   CANVAS_PRESETS,
   DEFAULT_CANVAS,
+  EDITOR_VIEW_ZOOM_MAX,
+  EDITOR_VIEW_ZOOM_MIN,
   adjustmentFilterString,
-  clearProject,
+  canvasSizeForImage,
+  clearStoredProject,
+  floodFill,
+  HISTORY_SINGLE_SNAPSHOT_MAX_BYTES,
   historyDepthFor,
   isAdjustmentNeutral,
-  loadProject,
-  saveProject,
+  loadEditorView,
+  loadStoredProject,
+  saveEditorView,
+  saveStoredProject,
   serializeProject,
   unsharpPixels,
+  viewForCanvas,
   zoomAroundPoint,
   type AdjustmentValues,
   type BlendMode,
+  type EditorProject,
   type EditorTool,
+  type EditorViewState,
   type LayerMeta,
 } from '@/lib/comfy/photo-editor-project'
 
@@ -179,6 +189,13 @@ const BLEND_MODES: { value: BlendMode; label: string }[] = [
 
 const FONTS = ['Arial', 'Helvetica', 'Times New Roman', 'Courier New', 'Georgia', 'Verdana', 'Impact']
 
+/**
+ * (правка 1396) Последний вид редактора на время жизни SPA. Компонент
+ * размонтируется при смене подвкладки, а localStorage может быть переполнен
+ * или недоступен — этот кэш всё равно вернёт масштаб/пан при возврате.
+ */
+let editorViewCache: EditorViewState | null = null
+
 /** Canvas + ctx слоя — в ref Map, НЕ в state (ядро архитектуры, план 2.1). */
 interface LayerCanvas {
   canvas: HTMLCanvasElement
@@ -193,6 +210,9 @@ interface LayerCanvas {
  *    глобальными операциями: поворот, зеркало, кроп, ресайз. Раньше они
  *    стирали стеки и Ctrl+Z после них «мертвел» — теперь откатываются
  *    вместе с размером холста.
+ *  • (правка 1391) 'meta' — только метаданные слоёв и активный слой: для
+ *    перемещения/масштаба, прозрачности, blend, видимости и порядка. Пиксели
+ *    не копируем — такие операции не должны стоить десятков мегабайт.
  */
 type HistoryEntry =
   | { kind: 'layer'; layerId: string; imageData: ImageData }
@@ -201,7 +221,18 @@ type HistoryEntry =
       canvasW: number
       canvasH: number
       layers: Array<{ meta: LayerMeta; imageData: ImageData }>
+      activeLayerId: string | null
     }
+  | { kind: 'meta'; layers: LayerMeta[]; activeLayerId: string | null }
+
+/** Байты пиксельных снимков — по ним (а не по одному размеру холста) режем историю. */
+function historyEntryBytes(entry: HistoryEntry): number {
+  if (entry.kind === 'layer') return entry.imageData.data.byteLength
+  if (entry.kind === 'document') {
+    return entry.layers.reduce((n, layer) => n + layer.imageData.data.byteLength, 0)
+  }
+  return 0 // meta-снимок: только маленькие объекты, ограничен числом шагов
+}
 
 /** Одна картинка пикера «Из галереи» (форма /api/comfy/files?type=image). */
 interface GalleryItem {
@@ -292,43 +323,126 @@ function hitTestLayer(
   return null
 }
 
-function hexToRgba(hex: string): [number, number, number, number] {
-  const m = hex.match(/^#?([0-9a-f]{6})$/i)
-  if (!m) return [0, 0, 0, 255]
-  const v = parseInt(m[1], 16)
-  return [(v >> 16) & 255, (v >> 8) & 255, v & 255, 255]
+/**
+ * (правка 1388) Рисует слой в координатах документа С УЧЁТОМ его offset/scale.
+ * Глобальные операции (поворот, зеркало, кроп, ресайз) раньше копировали
+ * только raw-canvas, а метаданные слоя оставляли прежними — картинка после
+ * операции визуально «прыгала». Теперь трансформ слоя запекается в пиксели,
+ * а метаданные положения/масштаба сбрасываются в единицу.
+ */
+function drawLayerAtDocument(
+  cx: CanvasRenderingContext2D,
+  source: HTMLCanvasElement,
+  meta: LayerMeta,
+  w: number,
+  h: number,
+): void {
+  cx.save()
+  cx.imageSmoothingEnabled = true
+  cx.imageSmoothingQuality = 'high'
+  cx.translate(meta.offsetX, meta.offsetY)
+  cx.scale(meta.scale || 1, meta.scale || 1)
+  cx.drawImage(source, 0, 0, w, h)
+  cx.restore()
 }
 
-function floodFill(imageData: ImageData, startX: number, startY: number, hex: string, tolerance = 0) {
-  const { width, height, data } = imageData
-  startX = Math.floor(startX)
-  startY = Math.floor(startY)
-  if (startX < 0 || startX >= width || startY < 0 || startY >= height) return
-  const startIdx = (startY * width + startX) * 4
-  const sR = data[startIdx]
-  const sG = data[startIdx + 1]
-  const sB = data[startIdx + 2]
-  const sA = data[startIdx + 3]
-  const [fR, fG, fB, fA] = hexToRgba(hex)
-  if (sR === fR && sG === fG && sB === fB && sA === fA) return
-  const stack: number[] = [startX, startY]
-  while (stack.length > 0) {
-    const y = stack.pop()!
-    const x = stack.pop()!
-    if (x < 0 || x >= width || y < 0 || y >= height) continue
-    const idx = (y * width + x) * 4
-    if (
-      Math.abs(data[idx] - sR) > tolerance ||
-      Math.abs(data[idx + 1] - sG) > tolerance ||
-      Math.abs(data[idx + 2] - sB) > tolerance ||
-      Math.abs(data[idx + 3] - sA) > tolerance
-    ) continue
-    data[idx] = fR
-    data[idx + 1] = fG
-    data[idx + 2] = fB
-    data[idx + 3] = fA
-    stack.push(x + 1, y, x - 1, y, x, y + 1, x, y - 1)
+/**
+ * (правка 1393) Превью «Коррекции»/«Резкости» по тем же слоям и с тем же
+ * порядком/прозрачностью/blend, что и итоговый композит. Фильтр (или уже
+ * обработанные пиксели активного слоя) применяется ТОЛЬКО к активному слою —
+ * раньше превью показывало изменённым весь холст, а применялось изменение к
+ * одному слою, что вводило в заблуждение при нескольких слоях.
+ */
+function renderPreviewLayers(
+  ctx: CanvasRenderingContext2D,
+  metas: LayerMeta[],
+  canvases: Map<string, LayerCanvas>,
+  docW: number,
+  docH: number,
+  targetW: number,
+  targetH: number,
+  opts: {
+    activeLayerId?: string | null
+    activeFilter?: string | null
+    activePixels?: HTMLCanvasElement | null
+  } = {},
+): void {
+  ctx.clearRect(0, 0, targetW, targetH)
+  if (docW < 1 || docH < 1) return
+  const sx = targetW / docW
+  const sy = targetH / docH
+  ctx.imageSmoothingEnabled = true
+  ctx.imageSmoothingQuality = 'medium'
+  for (const meta of metas) {
+    if (!meta.visible) continue
+    const lc = canvases.get(meta.id)
+    if (!lc) continue
+    ctx.globalAlpha = meta.opacity / 100
+    ctx.globalCompositeOperation = meta.blendMode
+    if (meta.id === opts.activeLayerId) {
+      if (opts.activePixels) {
+        ctx.drawImage(opts.activePixels, 0, 0, targetW, targetH)
+      } else {
+        ctx.filter = opts.activeFilter || 'none'
+        ctx.drawImage(
+          lc.canvas,
+          meta.offsetX * sx,
+          meta.offsetY * sy,
+          docW * meta.scale * sx,
+          docH * meta.scale * sy,
+        )
+        ctx.filter = 'none'
+      }
+    } else {
+      ctx.drawImage(
+        lc.canvas,
+        meta.offsetX * sx,
+        meta.offsetY * sy,
+        docW * meta.scale * sx,
+        docH * meta.scale * sy,
+      )
+    }
   }
+  ctx.globalAlpha = 1
+  ctx.globalCompositeOperation = 'source-over'
+  ctx.filter = 'none'
+}
+
+/**
+ * (правка 1389) Пустой холст — один слой, без истории, трансформ identity,
+ * полностью белый или полностью прозрачный. Сканируем полосами, чтобы не
+ * держать в памяти ImageData всего 8K-полотна. Смесь белого и прозрачного
+ * (следы ластика) уже не «чистый лист» — импорт не должен менять размер.
+ */
+function layerIsBlank(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d')
+  if (!ctx || canvas.width < 1 || canvas.height < 1) return false
+  const w = canvas.width
+  const h = canvas.height
+  const rows = Math.max(1, Math.min(h, Math.floor(4_000_000 / Math.max(4, w * 4))))
+  let sawOpaque = false
+  let sawTransparent = false
+  for (let y = 0; y < h; y += rows) {
+    let block: Uint8ClampedArray
+    try {
+      block = ctx.getImageData(0, y, w, Math.min(rows, h - y)).data
+    } catch {
+      return false // tainted/недоступный canvas — не считаем пустым
+    }
+    for (let i = 0; i < block.length; i += 4) {
+      const a = block[i + 3]
+      if (a === 0) sawTransparent = true
+      else if (a === 255 && block[i] === 255 && block[i + 1] === 255 && block[i + 2] === 255) sawOpaque = true
+      else return false
+      if (sawOpaque && sawTransparent) return false
+    }
+  }
+  return true
+}
+
+/** (правка 1395) Превью-URL для пикера галереи: полный файл грузится только при импорте. */
+function galleryPreviewUrl(url: string): string {
+  return `${url}${url.includes('?') ? '&' : '?'}width=320`
 }
 
 function getThumbnail(canvas: HTMLCanvasElement, size = 40): string {
@@ -393,6 +507,8 @@ export function PhotoEditorView() {
   const [zoom, setZoom] = useState(1)
   const [showGrid, setShowGrid] = useState(false)
   const [newDialogOpen, setNewDialogOpen] = useState(false)
+  // (правка 1394) подтверждение «Новый холст» при непустом документе
+  const [newConfirmOpen, setNewConfirmOpen] = useState(false)
   // (правка 1345) разрешение холста и экспортной картинки
   const [sizeDialogOpen, setSizeDialogOpen] = useState(false)
   const [sizeW, setSizeW] = useState('')
@@ -422,12 +538,22 @@ export function PhotoEditorView() {
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
   const [cursor, setCursor] = useState('crosshair')
   const [saving, setSaving] = useState(false)
+  // (правка 1390) если и IndexedDB, и localStorage не смогли записать проект
+  const [persistFailed, setPersistFailed] = useState(false)
 
   const layerCanvasesRef = useRef<Map<string, LayerCanvas>>(new Map())
   const mainCanvasRef = useRef<HTMLCanvasElement>(null)
   const overlayCanvasRef = useRef<HTMLCanvasElement>(null)
   const undoStackRef = useRef<HistoryEntry[]>([])
   const redoStackRef = useRef<HistoryEntry[]>([])
+  // (правка 1391) один meta-снимок на непрерывное движение ползунка/слоя
+  const lastMetaHistoryRef = useRef<{ key: string; at: number } | null>(null)
+  const transformHistorySavedRef = useRef(false)
+  const activeLayerIdRef = useRef<string | null>(null)
+  const aliveRef = useRef(true)
+  const persistWarnedRef = useRef(false)
+  const historyWarnedRef = useRef(false)
+  const lastSnapshotSkippedRef = useRef(false)
   const drawingRef = useRef(false)
   const lastPointRef = useRef<{ x: number; y: number } | null>(null)
   const shapeStartRef = useRef<{ x: number; y: number } | null>(null)
@@ -465,9 +591,35 @@ export function PhotoEditorView() {
   const canvasSizeRef = useRef({ w: canvasW, h: canvasH })
   useEffect(() => { canvasSizeRef.current = { w: canvasW, h: canvasH } }, [canvasW, canvasH])
 
+  // (правка 1396) Вид (zoom/pan) переживает размонтирование редактора:
+  // savedViewRef — прочитанный при входе вид, lastViewSizeRef — для какого
+  // размера холста он уже применён, viewReadyRef — можно ли писать новый.
+  const savedViewRef = useRef<EditorViewState | null>(null)
+  const lastViewSizeRef = useRef<{ w: number; h: number } | null>(null)
+  const viewReadyRef = useRef(false)
+  const persistViewNowRef = useRef<() => void>(() => {})
+
+  const persistViewNow = useCallback(() => {
+    if (!viewReadyRef.current) return
+    const { w, h } = canvasSizeRef.current
+    if (w < 1 || h < 1) return
+    const view: EditorViewState = {
+      zoom: zoomRef.current,
+      panX: panOffsetRef.current.x,
+      panY: panOffsetRef.current.y,
+      canvasW: w,
+      canvasH: h,
+    }
+    editorViewCache = view
+    saveEditorView(view)
+  }, [])
+  useEffect(() => { persistViewNowRef.current = persistViewNow }, [persistViewNow])
+
   // (правка 1335) персист: свежие данные для отложенной записи
   const layersRef = useRef<LayerMeta[]>([])
   useEffect(() => { layersRef.current = layers }, [layers])
+  // (правка 1391) активный слой нужен и снимкам истории, и отложенному персисту
+  useEffect(() => { activeLayerIdRef.current = activeLayerId }, [activeLayerId])
 
   const activeLayerMeta = layers.find((l) => l.id === activeLayerId) ?? null
 
@@ -481,6 +633,9 @@ export function PhotoEditorView() {
   useEffect(() => {
     let cancelled = false
     layerCanvasesRef.current.clear()
+    // (правка 1396) сначала вид из памяти SPA, затем из localStorage; применяем
+    // его после загрузки проекта, если размер холста совпал.
+    savedViewRef.current = editorViewCache ?? loadEditorView()
     const makeDefault = () => {
       const bg = createLayer(layerCanvasesRef, DEFAULT_CANVAS.w, DEFAULT_CANVAS.h, tt('Фон'), '#ffffff')
       setLayers([bg])
@@ -489,9 +644,22 @@ export function PhotoEditorView() {
       setCanvasH(DEFAULT_CANVAS.h)
       setMounted(true)
     }
-    const project = loadProject()
-    if (project) {
-      Promise.all(project.layers.map((l) => restoreLayerCanvas(l.png))).then((results) => {
+    const boot = async () => {
+      // (правка 1390) Основное хранилище — IndexedDB; loadStoredProject сам
+      // подхватывает старый localStorage-ключ и переносит его.
+      let project: EditorProject | null = null
+      try {
+        project = await loadStoredProject()
+      } catch {
+        project = null
+      }
+      if (cancelled) return
+      if (!project) {
+        makeDefault()
+        return
+      }
+      try {
+        const results = await Promise.all(project.layers.map((l) => restoreLayerCanvas(l.png)))
         if (cancelled) return
         const metas: LayerMeta[] = []
         results.forEach((r, i) => {
@@ -512,10 +680,11 @@ export function PhotoEditorView() {
         setLayers(metas)
         setActiveLayerId(metas[metas.length - 1].id) // активен верхний слой
         setMounted(true)
-      })
-    } else {
-      makeDefault()
+      } catch {
+        if (!cancelled) makeDefault()
+      }
     }
+    void boot()
     return () => { cancelled = true }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -547,70 +716,173 @@ export function PhotoEditorView() {
   // тысячи раз), но при размонтировании (переключение подвкладок) — сразу:
   // cleanup-эффект вычитывает последнюю версию через ref.
 
-  const persistNow = useCallback(() => {
+  const persistNow = useCallback(async (): Promise<boolean> => {
     const metas = layersRef.current
-    if (!metas.length) return
-    const project = serializeProject(canvasW, canvasH, metas, (id) => {
-      const lc = layerCanvasesRef.current.get(id)
-      return lc ? lc.canvas.toDataURL('image/png') : null
-    })
-    if (project) saveProject(project) // переполнение квоты — молча пропускаем
-  }, [canvasW, canvasH])
+    if (!metas.length) return true
+    try {
+      const project = serializeProject(canvasW, canvasH, metas, (id) => {
+        const lc = layerCanvasesRef.current.get(id)
+        return lc ? lc.canvas.toDataURL('image/png') : null
+      })
+      if (!project) return true
+      const ok = await saveStoredProject(project)
+      if (!ok) {
+        if (!persistWarnedRef.current) {
+          persistWarnedRef.current = true
+          // Предупреждаем и при записи в момент размонтирования: иначе
+          // последний штрих мог бы пропасть молча.
+          toast.error(tt('Не удалось сохранить проект — работа может пропасть после перезагрузки'))
+        }
+      } else {
+        persistWarnedRef.current = false
+      }
+      if (aliveRef.current) {
+        setPersistFailed(!ok)
+      }
+      return ok
+    } catch {
+      if (!persistWarnedRef.current) {
+        persistWarnedRef.current = true
+        toast.error(tt('Не удалось сохранить проект — работа может пропасть после перезагрузки'))
+      }
+      if (aliveRef.current) setPersistFailed(true)
+      return false
+    }
+  }, [canvasW, canvasH, tt])
 
-  const persistNowRef = useRef<() => void>(() => {})
+  const persistNowRef = useRef<() => Promise<boolean>>(async () => true)
   useEffect(() => { persistNowRef.current = persistNow }, [persistNow])
 
   useEffect(() => {
     if (!mounted || layers.length === 0) return
-    const id = setTimeout(() => persistNowRef.current(), 600)
+    const id = setTimeout(() => { void persistNowRef.current() }, 600)
     return () => clearTimeout(id)
-  }, [layers, tick, mounted])
+  }, [layers, tick, mounted, persistNow])
 
   // Размонтирование: запись без задержки — работа переживает уход с подвкладки.
-  useEffect(() => () => persistNowRef.current(), [])
+  useEffect(() => {
+    aliveRef.current = true
+    return () => {
+      // (правка 1396) вид пишем синхронно до размонтирования — именно он
+      // сейчас терялся при переходе на другую вкладку и возврате.
+      persistViewNowRef.current()
+      aliveRef.current = false
+      void persistNowRef.current()
+    }
+  }, [])
 
   // ─── Undo / Redo (глубина — по бюджету памяти) ───────────────────────────
+
+  // (правка 1391) Глубина — по фактическим байтам записи: document-снимок
+  // содержит пиксели ВСЕХ слоёв, поэтому именно его байты решают, сколько
+  // шагов останется. Meta-снимки почти бесплатны и ограничены 30 шагами.
+  const pushStack = useCallback((stack: HistoryEntry[], entry: HistoryEntry) => {
+    stack.push(entry)
+    const maxHistory = historyDepthFor(historyEntryBytes(entry))
+    while (stack.length > maxHistory) stack.shift()
+  }, [])
+
+  const pushUndo = useCallback((entry: HistoryEntry) => {
+    pushStack(undoStackRef.current, entry)
+    redoStackRef.current = []
+  }, [pushStack])
+
+  const warnHistoryTooBig = useCallback(() => {
+    if (historyWarnedRef.current) return
+    historyWarnedRef.current = true
+    toast.warning(tt('Холст слишком большой для отмены — история для этой операции не сохранена'))
+  }, [tt])
+
+  const clearHistory = useCallback(() => {
+    undoStackRef.current = []
+    redoStackRef.current = []
+    lastMetaHistoryRef.current = null
+  }, [])
 
   const saveUndo = useCallback(() => {
     const ctx = getActiveCtx()
     if (!ctx || !activeLayerId) return
+    if (canvasW * canvasH * 4 > HISTORY_SINGLE_SNAPSHOT_MAX_BYTES) {
+      warnHistoryTooBig()
+      // Операция не будет записана — старые снимки уже нельзя безопасно
+      // применять к новому состоянию, поэтому историю очищаем.
+      clearHistory()
+      return
+    }
     const snapshot = ctx.getImageData(0, 0, canvasW, canvasH)
-    // (правка 1335) 30 снапшотов 1920×1080 ≈ 250 МБ; бюджет 64 МБ режет
-    // глубину под размер холста (см. historyDepthFor в проекте).
-    const maxHistory = historyDepthFor(canvasW * canvasH * 4)
-    undoStackRef.current.push({ kind: 'layer', layerId: activeLayerId, imageData: snapshot })
-    if (undoStackRef.current.length > maxHistory) undoStackRef.current.shift()
-    redoStackRef.current = []
-  }, [getActiveCtx, activeLayerId, canvasW, canvasH])
+    pushUndo({ kind: 'layer', layerId: activeLayerId, imageData: snapshot })
+    lastMetaHistoryRef.current = null
+  }, [getActiveCtx, activeLayerId, canvasW, canvasH, clearHistory, pushUndo, warnHistoryTooBig])
+
+  const snapshotMeta = useCallback((): HistoryEntry | null => {
+    if (!layersRef.current.length) return null
+    return {
+      kind: 'meta',
+      layers: layersRef.current.map((l) => ({ ...l })),
+      activeLayerId: activeLayerIdRef.current,
+    }
+  }, [])
 
   // (правка 1349) Снапшот ВСЕГО документа (размер + пиксели всех слоёв) —
   // перед глобальными операциями (поворот, зеркало, кроп, ресайз): Ctrl+Z
   // обязан откатывать и их, раньше стеки просто стирались.
   const snapshotDocument = useCallback((): HistoryEntry | null => {
+    lastSnapshotSkippedRef.current = false
     const { w, h } = canvasSizeRef.current
     const map = layerCanvasesRef.current
+    const count = layersRef.current.reduce((n, m) => n + (map.has(m.id) ? 1 : 0), 0)
+    if (count > 0 && w * h * 4 * count > HISTORY_SINGLE_SNAPSHOT_MAX_BYTES) {
+      warnHistoryTooBig()
+      lastSnapshotSkippedRef.current = true
+      return null
+    }
     const snapLayers: Array<{ meta: LayerMeta; imageData: ImageData }> = []
     for (const m of layersRef.current) {
       const lc = map.get(m.id)
       if (!lc) continue
-      snapLayers.push({ meta: m, imageData: lc.ctx.getImageData(0, 0, w, h) })
+      snapLayers.push({ meta: { ...m }, imageData: lc.ctx.getImageData(0, 0, w, h) })
     }
     if (!snapLayers.length) return null
-    return { kind: 'document', canvasW: w, canvasH: h, layers: snapLayers }
-  }, [])
-
-  const pushUndo = useCallback((entry: HistoryEntry) => {
-    const { w, h } = canvasSizeRef.current
-    const maxHistory = historyDepthFor(w * h * 4)
-    undoStackRef.current.push(entry)
-    if (undoStackRef.current.length > maxHistory) undoStackRef.current.shift()
-    redoStackRef.current = []
-  }, [])
+    return {
+      kind: 'document',
+      canvasW: w,
+      canvasH: h,
+      layers: snapLayers,
+      activeLayerId: activeLayerIdRef.current,
+    }
+  }, [warnHistoryTooBig])
 
   const saveDocumentUndo = useCallback(() => {
     const entry = snapshotDocument()
+    if (entry) {
+      pushUndo(entry)
+      lastMetaHistoryRef.current = null
+    } else if (lastSnapshotSkippedRef.current) {
+      // (правка 1391) см. clearHistory: устаревшие записи не должны откатывать
+      // уже изменённый документ, если текущий снимок не поместился.
+      clearHistory()
+    }
+  }, [clearHistory, snapshotDocument, pushUndo])
+
+  const saveMetaUndo = useCallback(() => {
+    const entry = snapshotMeta()
     if (entry) pushUndo(entry)
-  }, [snapshotDocument, pushUndo])
+    lastMetaHistoryRef.current = null
+  }, [pushUndo, snapshotMeta])
+
+  /** (правка 1391) Один meta-снимок на непрерывное изменение одного свойства. */
+  const pushMetaUndo = useCallback((coalesceKey?: string) => {
+    const now = Date.now()
+    const last = lastMetaHistoryRef.current
+    if (coalesceKey && last && last.key === coalesceKey && now - last.at < 700) {
+      last.at = now
+      return
+    }
+    const entry = snapshotMeta()
+    if (!entry) return
+    pushUndo(entry)
+    lastMetaHistoryRef.current = coalesceKey ? { key: coalesceKey, at: now } : null
+  }, [pushUndo, snapshotMeta])
 
   // Восстановление документа из снапшота: канвасы слоёв перестраиваются в
   // размере снапшота. Композит и превью обновятся через эффекты [layers, w/h].
@@ -629,69 +901,193 @@ export function PhotoEditorView() {
     for (const [id, lc] of next) map.set(id, lc)
     setCanvasW(entry.canvasW)
     setCanvasH(entry.canvasH)
-    setLayers(entry.layers.map((s) => s.meta))
+    const restoredLayers = entry.layers.map((s) => ({ ...s.meta }))
+    setLayers(restoredLayers)
+    // (правка 1391) Активный слой снимка мог быть добавлен уже после него —
+    // выбираем существующий, иначе после undo инструменты молча не работают.
+    const wanted = entry.activeLayerId && restoredLayers.some((l) => l.id === entry.activeLayerId)
+      ? entry.activeLayerId
+      : restoredLayers[restoredLayers.length - 1]?.id ?? null
+    setActiveLayerId(wanted)
+    activeLayerIdRef.current = wanted
+    panOffsetRef.current = { x: 0, y: 0 }
     setPanOffset({ x: 0, y: 0 })
+    setCropRect(null)
+  }, [])
+
+  const restoreMeta = useCallback((entry: Extract<HistoryEntry, { kind: 'meta' }>) => {
+    const restoredLayers = entry.layers.map((l) => ({ ...l }))
+    setLayers(restoredLayers)
+    const wanted = entry.activeLayerId && restoredLayers.some((l) => l.id === entry.activeLayerId)
+      ? entry.activeLayerId
+      : restoredLayers[restoredLayers.length - 1]?.id ?? null
+    setActiveLayerId(wanted)
+    activeLayerIdRef.current = wanted
+    setCropRect(null)
   }, [])
 
   const undo = useCallback(() => {
-    const entry = undoStackRef.current.pop()
+    let entry = undoStackRef.current.pop()
+    // (правка 1391) Не тратим шаг undo впустую, если в стеках остался снимок
+    // слоя, которого уже нет (например, старые записи до этой правки).
+    while (entry?.kind === 'layer' && !layerCanvasesRef.current.has(entry.layerId)) {
+      entry = undoStackRef.current.pop()
+    }
     if (!entry) {
       toast.info(tt('Нет действий для отмены'))
       return
     }
+    lastMetaHistoryRef.current = null
     if (entry.kind === 'document') {
       // (правка 1349) Откат глобальной операции: текущий документ кладётся
       // в redo, затем восстанавливается снапшот (размер + все слои).
       const cur = snapshotDocument()
-      if (cur) redoStackRef.current.push(cur)
+      if (cur) pushStack(redoStackRef.current, cur)
       restoreDocument(entry)
+      forceTick()
+      return
+    }
+    if (entry.kind === 'meta') {
+      const cur = snapshotMeta()
+      if (cur) pushStack(redoStackRef.current, cur)
+      restoreMeta(entry)
       forceTick()
       return
     }
     const lc = layerCanvasesRef.current.get(entry.layerId)
     if (!lc) return
-    redoStackRef.current.push({ kind: 'layer', layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
+    pushStack(redoStackRef.current, {
+      kind: 'layer',
+      layerId: entry.layerId,
+      imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH),
+    })
     lc.ctx.putImageData(entry.imageData, 0, 0)
     doComposite()
     forceTick()
-  }, [canvasW, canvasH, doComposite, restoreDocument, snapshotDocument, tt])
+  }, [canvasW, canvasH, doComposite, forceTick, pushStack, restoreDocument, restoreMeta, snapshotDocument, snapshotMeta, tt])
 
   const redo = useCallback(() => {
-    const entry = redoStackRef.current.pop()
+    let entry = redoStackRef.current.pop()
+    while (entry?.kind === 'layer' && !layerCanvasesRef.current.has(entry.layerId)) {
+      entry = redoStackRef.current.pop()
+    }
     if (!entry) {
       toast.info(tt('Нет действий для повтора'))
       return
     }
+    lastMetaHistoryRef.current = null
     if (entry.kind === 'document') {
       const cur = snapshotDocument()
-      if (cur) undoStackRef.current.push(cur)
+      if (cur) pushStack(undoStackRef.current, cur)
       restoreDocument(entry)
+      forceTick()
+      return
+    }
+    if (entry.kind === 'meta') {
+      const cur = snapshotMeta()
+      if (cur) pushStack(undoStackRef.current, cur)
+      restoreMeta(entry)
       forceTick()
       return
     }
     const lc = layerCanvasesRef.current.get(entry.layerId)
     if (!lc) return
-    undoStackRef.current.push({ kind: 'layer', layerId: entry.layerId, imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH) })
+    pushStack(undoStackRef.current, {
+      kind: 'layer',
+      layerId: entry.layerId,
+      imageData: lc.ctx.getImageData(0, 0, canvasW, canvasH),
+    })
     lc.ctx.putImageData(entry.imageData, 0, 0)
     doComposite()
     forceTick()
-  }, [canvasW, canvasH, doComposite, restoreDocument, snapshotDocument, tt])
+  }, [canvasW, canvasH, doComposite, forceTick, pushStack, restoreDocument, restoreMeta, snapshotDocument, snapshotMeta, tt])
 
   // ─── Операции со слоями ──────────────────────────────────────────────────
 
+  /**
+   * (правка 1389) «Пустой» холст для импорта первой картинки и подтверждения
+   * «Новый»: один слой, без истории, identity-трансформ, полностью белый или
+   * прозрачный. Проверка пикселей важна после перезагрузки — история не
+   * переживает рестарт, и пустой «Фон» с рисунком иначе считался бы чистым.
+   */
+  const isCanvasEmpty = useCallback((): boolean => {
+    if (undoStackRef.current.length || redoStackRef.current.length) return false
+    if (layersRef.current.length !== 1 || layerCanvasesRef.current.size !== 1) return false
+    const meta = layersRef.current[0]
+    const lc = layerCanvasesRef.current.get(meta.id)
+    if (!lc) return false
+    if (!meta.visible || meta.opacity !== 100 || meta.blendMode !== 'source-over') return false
+    if (meta.offsetX !== 0 || meta.offsetY !== 0 || meta.scale !== 1) return false
+    const { w, h } = canvasSizeRef.current
+    if (lc.canvas.width !== w || lc.canvas.height !== h) return false
+    return layerIsBlank(lc.canvas)
+  }, [])
+
   const handleNew = useCallback((w: number, h: number) => {
     layerCanvasesRef.current.clear()
-    clearProject() // (правка 1335) «Новый холст» начинается с чистого листа
+    void clearStoredProject() // (правка 1390) оба хранилища — с чистого листа
     const bg = createLayer(layerCanvasesRef, w, h, tt('Фон'), '#ffffff')
     setLayers([bg])
     setActiveLayerId(bg.id)
+    activeLayerIdRef.current = bg.id
     setCanvasW(w)
     setCanvasH(h)
+    panOffsetRef.current = { x: 0, y: 0 }
+    zoomRef.current = 1
     setPanOffset({ x: 0, y: 0 })
-    undoStackRef.current = []
-    redoStackRef.current = []
+    clearHistory()
+    historyWarnedRef.current = false
+    setCropRect(null)
+    setTextOverlay(null)
+    setNewConfirmOpen(false)
     setZoom(1)
-  }, [tt])
+  }, [clearHistory, tt])
+
+  // ─── (правка 1346) Поворот / зеркало / кроп / коррекция / резкость ────────
+
+  // Перестройка ВСЕХ слоёв в новый холст: перед ней снапшот документа — Ctrl+Z
+  // откатывает поворот/зеркало/кроп/ресайз вместе с размером. (правка 1388)
+  // Трансформ слоя (offset/scale) запекается в пиксели; метаданные положения
+  // сбрасываются, иначе после операции к уже перестроенным пикселям повторно
+  // применялись бы старые offset/scale.
+  const rebuildAllLayers = useCallback(
+    (
+      nw: number,
+      nh: number,
+      draw: (
+        cx: CanvasRenderingContext2D,
+        old: HTMLCanvasElement,
+        meta: LayerMeta,
+        oldW: number,
+        oldH: number,
+      ) => void,
+    ) => {
+      saveDocumentUndo()
+      const { w: oldW, h: oldH } = canvasSizeRef.current
+      const map = layerCanvasesRef.current
+      const next: Array<[string, LayerCanvas]> = []
+      for (const meta of layersRef.current) {
+        const lc = map.get(meta.id)
+        if (!lc) continue
+        const c = document.createElement('canvas')
+        c.width = nw
+        c.height = nh
+        const cx = c.getContext('2d')!
+        cx.imageSmoothingEnabled = true
+        cx.imageSmoothingQuality = 'high'
+        draw(cx, lc.canvas, meta, oldW, oldH)
+        next.push([meta.id, { canvas: c, ctx: cx }])
+      }
+      map.clear()
+      for (const [id, lc] of next) map.set(id, lc)
+      setLayers((prev) => prev.map((l) => ({ ...l, offsetX: 0, offsetY: 0, scale: 1 })))
+      setCanvasW(nw)
+      setCanvasH(nh)
+      panOffsetRef.current = { x: 0, y: 0 }
+      setPanOffset({ x: 0, y: 0 })
+      setCropRect(null)
+      forceTick()
+    }, [forceTick, saveDocumentUndo])
 
   // (правка 1345) Размер холста: все слои перерисовываются в новый размер
   // (resample), как Image Size в фотошопе. (правка 1349) Перед ресайзом
@@ -703,74 +1099,31 @@ export function PhotoEditorView() {
       setSizeDialogOpen(false)
       return
     }
-    saveDocumentUndo()
-    const map = layerCanvasesRef.current
-    const next: Array<[string, LayerCanvas]> = []
-    for (const [id, lc] of map) {
-      const c = document.createElement('canvas')
-      c.width = nw
-      c.height = nh
-      const cx = c.getContext('2d')!
-      cx.imageSmoothingEnabled = true
-      cx.imageSmoothingQuality = 'high'
-      cx.drawImage(lc.canvas, 0, 0, nw, nh)
-      next.push([id, { canvas: c, ctx: cx }])
-    }
-    map.clear()
-    for (const [id, lc] of next) map.set(id, lc)
-    setCanvasW(nw)
-    setCanvasH(nh)
-    setPanOffset({ x: 0, y: 0 })
+    rebuildAllLayers(nw, nh, (cx, old, meta, oldW, oldH) => {
+      cx.scale(nw / oldW, nh / oldH)
+      drawLayerAtDocument(cx, old, meta, oldW, oldH)
+    })
     setSizeDialogOpen(false)
-    doComposite()
-    forceTick()
     toast.success(tt('Размер холста: {{p1}} × {{p2}}', { p1: nw, p2: nh }))
-  }, [canvasW, canvasH, doComposite, forceTick, saveDocumentUndo, tt])
-
-  // ─── (правка 1346) Поворот / зеркало / кроп / коррекция / резкость ────────
-
-  // Перестройка ВСЕХ слоёв в новый холст (правка 1349): перед ней снапшот
-  // документа — Ctrl+Z откатывает поворот/зеркало вместе с размером холста.
-  const rebuildAllLayers = useCallback(
-    (nw: number, nh: number, draw: (cx: CanvasRenderingContext2D, old: HTMLCanvasElement) => void) => {
-      saveDocumentUndo()
-      const map = layerCanvasesRef.current
-      const next: Array<[string, LayerCanvas]> = []
-      for (const [id, lc] of map) {
-        const c = document.createElement('canvas')
-        c.width = nw
-        c.height = nh
-        const cx = c.getContext('2d')!
-        draw(cx, lc.canvas)
-        next.push([id, { canvas: c, ctx: cx }])
-      }
-      map.clear()
-      for (const [id, lc] of next) map.set(id, lc)
-      setCanvasW(nw)
-      setCanvasH(nh)
-      setPanOffset({ x: 0, y: 0 })
-      setCropRect(null)
-      doComposite()
-      forceTick()
-    }, [doComposite, forceTick, saveDocumentUndo])
+  }, [canvasW, canvasH, rebuildAllLayers, tt])
 
   const rotateCanvas = useCallback(() => {
     const { w, h } = canvasSizeRef.current
     // По часовой: новый холст h×w (translate до rotate — порядок важён).
-    rebuildAllLayers(h, w, (cx, old) => {
+    rebuildAllLayers(h, w, (cx, old, meta, oldW, oldH) => {
       cx.translate(h, 0)
       cx.rotate(Math.PI / 2)
-      cx.drawImage(old, 0, 0)
+      drawLayerAtDocument(cx, old, meta, oldW, oldH)
     })
     toast.success(tt('Холст повёрнут на 90°'))
   }, [rebuildAllLayers, tt])
 
   const mirrorCanvas = useCallback(() => {
     const { w, h } = canvasSizeRef.current
-    rebuildAllLayers(w, h, (cx, old) => {
+    rebuildAllLayers(w, h, (cx, old, meta, oldW, oldH) => {
       cx.translate(w, 0)
       cx.scale(-1, 1)
-      cx.drawImage(old, 0, 0)
+      drawLayerAtDocument(cx, old, meta, oldW, oldH)
     })
     toast.success(tt('Отражение применено'))
   }, [rebuildAllLayers, tt])
@@ -783,28 +1136,16 @@ export function PhotoEditorView() {
     const y = Math.round(cropRect.y)
     const w = Math.max(1, Math.round(cropRect.w))
     const h = Math.max(1, Math.round(cropRect.h))
-    saveDocumentUndo() // (правка 1349) Ctrl+Z откатывает кроп вместе с размером
-    const map = layerCanvasesRef.current
-    const next: Array<[string, LayerCanvas]> = []
-    for (const [id, lc] of map) {
-      const c = document.createElement('canvas')
-      c.width = w
-      c.height = h
-      const cx = c.getContext('2d')!
-      cx.drawImage(lc.canvas, -x, -y)
-      next.push([id, { canvas: c, ctx: cx }])
-    }
-    map.clear()
-    for (const [id, lc] of next) map.set(id, lc)
-    setCanvasW(w)
-    setCanvasH(h)
-    setPanOffset({ x: 0, y: 0 })
-    setCropRect(null)
+    // (правка 1388) Кроп режет видимый документ: сначала запекаем трансформ
+    // каждого слоя, затем сдвигаем на -x/-y. Прямой drawImage(raw, -x, -y)
+    // резал не то место, если слой был перемещён или масштабирован.
+    rebuildAllLayers(w, h, (cx, old, meta, oldW, oldH) => {
+      cx.translate(-x, -y)
+      drawLayerAtDocument(cx, old, meta, oldW, oldH)
+    })
     setTool('move')
-    doComposite()
-    forceTick()
     toast.success(tt('Кроп применён'))
-  }, [cropRect, doComposite, forceTick, saveDocumentUndo, tt])
+  }, [cropRect, rebuildAllLayers, tt])
 
   // Коррекция: CSS-фильтр ложится в пиксели АКТИВНОГО слоя (undo — до).
   const adjFilter = useMemo(() => adjustmentFilterString(adj), [adj])
@@ -836,8 +1177,7 @@ export function PhotoEditorView() {
   useEffect(() => {
     if (!adjOpen) return
     const pv = adjPreviewRef.current
-    const main = mainCanvasRef.current
-    if (!pv || !main || main.width < 1) return
+    if (!pv || canvasW < 1 || canvasH < 1) return
     const pw = 320
     const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
     if (pv.width !== pw || pv.height !== ph) {
@@ -845,12 +1185,13 @@ export function PhotoEditorView() {
       pv.height = ph
     }
     const pctx = pv.getContext('2d')!
-    pctx.clearRect(0, 0, pw, ph)
-    pctx.imageSmoothingQuality = 'medium'
-    pctx.filter = isAdjustmentNeutral(adj) ? 'none' : adjFilter
-    pctx.drawImage(main, 0, 0, pw, ph)
-    pctx.filter = 'none'
-  }, [adjOpen, adj, adjFilter, canvasW, canvasH, tick])
+    // (правка 1393) Только активный слой получает CSS-фильтр — как и при
+    // «Применить»; раньше превью фильтровало весь композит.
+    renderPreviewLayers(pctx, layers, layerCanvasesRef.current, canvasW, canvasH, pw, ph, {
+      activeLayerId,
+      activeFilter: isAdjustmentNeutral(adj) ? 'none' : adjFilter,
+    })
+  }, [adjOpen, adj, adjFilter, canvasW, canvasH, tick, layers, activeLayerId])
 
   // (правка 1349) Резкость (unsharp) с СИЛОЙ из ползунка диалога: активный
   // слой, undo — до. 100 % = amount 1.0; 60 % — прежняя фиксированная сила.
@@ -875,8 +1216,7 @@ export function PhotoEditorView() {
   useEffect(() => {
     if (!sharpOpen) return
     const pv = sharpPreviewRef.current
-    const main = mainCanvasRef.current
-    if (!pv || !main || main.width < 1) return
+    if (!pv || canvasW < 1 || canvasH < 1) return
     const pw = 320
     const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
     if (pv.width !== pw || pv.height !== ph) {
@@ -884,75 +1224,123 @@ export function PhotoEditorView() {
       pv.height = ph
     }
     const pctx = pv.getContext('2d')!
-    pctx.clearRect(0, 0, pw, ph)
-    pctx.imageSmoothingQuality = 'medium'
-    pctx.drawImage(main, 0, 0, pw, ph)
-    const img = pctx.getImageData(0, 0, pw, ph)
-    const out = unsharpPixels(img.data, pw, ph, sharpAmount / 100, SHARPEN_RADIUS)
-    pctx.putImageData(new ImageData(new Uint8ClampedArray(out), pw, ph), 0, 0)
-  }, [sharpOpen, sharpAmount, canvasW, canvasH, tick])
+    const activeMeta = layers.find((l) => l.id === activeLayerId)
+    const activeLc = activeLayerId ? layerCanvasesRef.current.get(activeLayerId) : undefined
+    let activePixels: HTMLCanvasElement | null = null
+    if (activeMeta && activeLc) {
+      // (правка 1393) unsharp только над активным слоем (в масштабе превью),
+      // затем обычный композит — превью совпадает с «Применить».
+      const tmp = document.createElement('canvas')
+      tmp.width = pw
+      tmp.height = ph
+      const tctx = tmp.getContext('2d')!
+      const sx = pw / canvasW
+      const sy = ph / canvasH
+      tctx.imageSmoothingEnabled = true
+      tctx.imageSmoothingQuality = 'medium'
+      tctx.drawImage(
+        activeLc.canvas,
+        activeMeta.offsetX * sx,
+        activeMeta.offsetY * sy,
+        canvasW * activeMeta.scale * sx,
+        canvasH * activeMeta.scale * sy,
+      )
+      const img = tctx.getImageData(0, 0, pw, ph)
+      const out = unsharpPixels(img.data, pw, ph, sharpAmount / 100, SHARPEN_RADIUS)
+      tctx.putImageData(new ImageData(new Uint8ClampedArray(out), pw, ph), 0, 0)
+      activePixels = tmp
+    }
+    renderPreviewLayers(pctx, layers, layerCanvasesRef.current, canvasW, canvasH, pw, ph, {
+      activeLayerId,
+      activePixels,
+    })
+  }, [sharpOpen, sharpAmount, canvasW, canvasH, tick, layers, activeLayerId])
 
   const addLayer = useCallback(() => {
-    const meta = createLayer(layerCanvasesRef, canvasW, canvasH, `${tt('Слой')} ${layers.length + 1}`)
+    // (правка 1391) Добавление слоя откатывается снимком документа (нужны и
+    // пиксели, и состав стека), в отличие от свойств слоя — там хватает meta.
+    saveDocumentUndo()
+    const meta = createLayer(layerCanvasesRef, canvasW, canvasH, `${tt('Слой')} ${layersRef.current.length + 1}`)
     setLayers((prev) => [...prev, meta])
     setActiveLayerId(meta.id)
-  }, [canvasW, canvasH, layers.length, tt])
+    activeLayerIdRef.current = meta.id
+  }, [canvasW, canvasH, saveDocumentUndo, tt])
 
   const deleteLayer = useCallback((id: string) => {
-    setLayers((prev) => {
-      if (prev.length <= 1) {
-        toast.warning(tt('Нельзя удалить единственный слой'))
-        return prev
-      }
-      const next = prev.filter((l) => l.id !== id)
-      layerCanvasesRef.current.delete(id)
-      if (activeLayerId === id) setActiveLayerId(next[next.length - 1].id)
-      return next
-    })
-  }, [activeLayerId, tt])
+    const prev = layersRef.current
+    if (prev.length <= 1) {
+      toast.warning(tt('Нельзя удалить единственный слой'))
+      return
+    }
+    if (!prev.some((l) => l.id === id)) return
+    saveDocumentUndo()
+    const next = prev.filter((l) => l.id !== id)
+    layerCanvasesRef.current.delete(id)
+    setLayers(next)
+    if (activeLayerIdRef.current === id) {
+      const nextActive = next[next.length - 1].id
+      setActiveLayerId(nextActive)
+      activeLayerIdRef.current = nextActive
+    }
+  }, [saveDocumentUndo, tt])
 
   const duplicateLayer = useCallback((id: string) => {
-    setLayers((prev) => {
-      const idx = prev.findIndex((l) => l.id === id)
-      if (idx < 0) return prev
-      const src = prev[idx]
-      const copy = createLayer(layerCanvasesRef, canvasW, canvasH, `${src.name} ${tt('копия')}`)
-      const srcCanvas = layerCanvasesRef.current.get(id)
-      const copyCanvas = layerCanvasesRef.current.get(copy.id)
-      if (srcCanvas && copyCanvas) copyCanvas.ctx.drawImage(srcCanvas.canvas, 0, 0)
-      const copyMeta: LayerMeta = {
-        ...copy,
-        opacity: src.opacity,
-        blendMode: src.blendMode,
-        visible: src.visible,
-        offsetX: src.offsetX,
-        offsetY: src.offsetY,
-        scale: src.scale,
-      }
-      const next = [...prev]
-      next.splice(idx + 1, 0, copyMeta)
-      setActiveLayerId(copyMeta.id)
-      return next
-    })
-  }, [canvasW, canvasH, tt])
+    const prev = layersRef.current
+    const idx = prev.findIndex((l) => l.id === id)
+    if (idx < 0) return
+    const src = prev[idx]
+    saveDocumentUndo()
+    const copy = createLayer(layerCanvasesRef, canvasW, canvasH, `${src.name} ${tt('копия')}`)
+    const srcCanvas = layerCanvasesRef.current.get(id)
+    const copyCanvas = layerCanvasesRef.current.get(copy.id)
+    if (srcCanvas && copyCanvas) copyCanvas.ctx.drawImage(srcCanvas.canvas, 0, 0)
+    const copyMeta: LayerMeta = {
+      ...copy,
+      opacity: src.opacity,
+      blendMode: src.blendMode,
+      visible: src.visible,
+      offsetX: src.offsetX,
+      offsetY: src.offsetY,
+      scale: src.scale,
+    }
+    const next = [...prev]
+    next.splice(idx + 1, 0, copyMeta)
+    setLayers(next)
+    setActiveLayerId(copyMeta.id)
+    activeLayerIdRef.current = copyMeta.id
+  }, [canvasW, canvasH, saveDocumentUndo, tt])
 
   const moveLayer = useCallback((id: string, dir: 'up' | 'down') => {
-    setLayers((prev) => {
-      const idx = prev.findIndex((l) => l.id === id)
-      if (idx < 0) return prev
-      const target = dir === 'up' ? idx + 1 : idx - 1
-      if (target < 0 || target >= prev.length) return prev
-      const next = [...prev]
-      const tmp = next[idx]
-      next[idx] = next[target]
-      next[target] = tmp
-      return next
-    })
-  }, [])
+    const prev = layersRef.current
+    const idx = prev.findIndex((l) => l.id === id)
+    if (idx < 0) return
+    const target = dir === 'up' ? idx + 1 : idx - 1
+    if (target < 0 || target >= prev.length) return
+    pushMetaUndo()
+    const next = [...prev]
+    const tmp = next[idx]
+    next[idx] = next[target]
+    next[target] = tmp
+    setLayers(next)
+  }, [pushMetaUndo])
 
   const updateLayer = useCallback((id: string, updates: Partial<LayerMeta>) => {
     setLayers((prev) => prev.map((l) => (l.id === id ? { ...l, ...updates } : l)))
   }, [])
+
+  /** (правка 1391) Изменение свойств/трансформа слоя с откатом. Непрерывный
+   *  ползунок передаёт coalesceKey, чтобы один жест дал один шаг undo. */
+  const updateLayerWithHistory = useCallback((
+    id: string,
+    updates: Partial<LayerMeta>,
+    coalesceKey?: string,
+  ) => {
+    const cur = layersRef.current.find((l) => l.id === id)
+    if (!cur) return
+    if (Object.entries(updates).every(([k, v]) => (cur as unknown as Record<string, unknown>)[k] === v)) return
+    pushMetaUndo(coalesceKey)
+    updateLayer(id, updates)
+  }, [pushMetaUndo, updateLayer])
 
   const clearLayer = useCallback(() => {
     const ctx = getActiveCtx()
@@ -970,19 +1358,72 @@ export function PhotoEditorView() {
   const addImageAsLayer = useCallback((src: string, name: string) => {
     const img = new Image()
     img.onload = () => {
-      const meta = createLayer(layerCanvasesRef, canvasW, canvasH, name)
+      // (правка 1389) картинка могла декодироваться уже после ухода со
+      // вкладки — не трогаем refs/state исчезнувшего редактора.
+      if (!aliveRef.current) return
+      const imgW = img.naturalWidth || img.width
+      const imgH = img.naturalHeight || img.height
+      if (!imgW || !imgH) {
+        toast.error(tt('Не удалось загрузить изображение'))
+        return
+      }
+      // (правка 1389) Первая картинка в пустом холсте задаёт размер документа:
+      // обычная — пиксель-в-пиксель, гигантская/крошечная — в пределах 16–8192.
+      const empty = isCanvasEmpty()
+      const { w: oldW, h: oldH } = canvasSizeRef.current
+      const target = empty ? canvasSizeForImage(imgW, imgH) : null
+      const targetW = target?.w ?? oldW
+      const targetH = target?.h ?? oldH
+      // (правка 1391) Импорт как обычная операция со слоем — откатывается.
+      saveDocumentUndo()
+      // (правка 1389) незавершённое выделение кропа относилось к старому
+      // размеру холста — после подстройки под картинку его надо снять.
+      if (empty) setCropRect(null)
+      if (empty && (targetW !== oldW || targetH !== oldH)) {
+        const map = layerCanvasesRef.current
+        for (const [id, lc] of map) {
+          const c = document.createElement('canvas')
+          c.width = targetW
+          c.height = targetH
+          const cx = c.getContext('2d')!
+          cx.imageSmoothingEnabled = true
+          cx.imageSmoothingQuality = 'high'
+          cx.drawImage(lc.canvas, 0, 0, targetW, targetH)
+          map.set(id, { canvas: c, ctx: cx })
+        }
+        setCanvasW(targetW)
+        setCanvasH(targetH)
+        canvasSizeRef.current = { w: targetW, h: targetH }
+      }
+      const meta = createLayer(layerCanvasesRef, targetW, targetH, name)
       const lc = layerCanvasesRef.current.get(meta.id)!
-      const scale = Math.min(canvasW / img.width, canvasH / img.height, 1)
-      const dw = img.width * scale
-      const dh = img.height * scale
-      lc.ctx.drawImage(img, (canvasW - dw) / 2, (canvasH - dh) / 2, dw, dh)
-      setLayers((prev) => [...prev, meta])
+      // В пустом холсте картинка должна заполнить новый документ (включая
+      // апскейл крошечной), в остальных случаях — прежнее «вписать, не увеличивая».
+      const scale = Math.min(targetW / imgW, targetH / imgH, empty ? Number.POSITIVE_INFINITY : 1)
+      const dw = imgW * scale
+      const dh = imgH * scale
+      lc.ctx.imageSmoothingEnabled = true
+      lc.ctx.imageSmoothingQuality = 'high'
+      lc.ctx.drawImage(img, (targetW - dw) / 2, (targetH - dh) / 2, dw, dh)
+      // (правка 1389) Два img.onload могут прийти до перерисовки: обновляем
+      // layersRef сразу, иначе второй импорт сделает снимок документа без
+      // только что добавленного слоя.
+      const nextLayers = [...layersRef.current, meta]
+      layersRef.current = nextLayers
+      setLayers(nextLayers)
       setActiveLayerId(meta.id)
-      toast.success(`${tt('Импортировано')}: ${name}`)
+      activeLayerIdRef.current = meta.id
+      if (empty && (targetW !== oldW || targetH !== oldH)) {
+        toast.success(tt('Холст подстроен под картинку: {{p1}} × {{p2}}', { p1: targetW, p2: targetH }))
+      } else {
+        toast.success(`${tt('Импортировано')}: ${name}`)
+      }
     }
-    img.onerror = () => toast.error(tt('Не удалось загрузить изображение'))
+    img.onerror = () => {
+      if (aliveRef.current) toast.error(tt('Не удалось загрузить изображение'))
+    }
     img.src = src
-  }, [canvasW, canvasH, tt])
+  }, [isCanvasEmpty, saveDocumentUndo, tt])
 
   const handleImport = useCallback((file: File) => {
     const reader = new FileReader()
@@ -996,7 +1437,10 @@ export function PhotoEditorView() {
   const loadGallery = useCallback(async () => {
     setGalleryLoading(true)
     try {
-      const res = await fetch('/api/comfy/files?type=image')
+      // (правка 1395) include_hot: только что сохранённая редактором картинка
+      // видна сразу, не дожидаясь 4-секундного «остывания» листинга.
+      const res = await fetch(`/api/comfy/files?type=image&include_hot=1&_t=${Date.now()}`, { cache: 'no-store' })
+      if (!res.ok) throw new Error(String(res.status))
       const data = await res.json()
       const items: GalleryItem[] = Array.isArray(data.files)
         ? data.files
@@ -1036,29 +1480,40 @@ export function PhotoEditorView() {
   }, [canvasW, canvasH, layers])
 
   const handleExport = useCallback(() => {
-    const { canvas: exportCanvas, w, h } = buildExportCanvas(exportScale)
-    exportCanvas.toBlob((blob) => {
-      if (!blob) return
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = exportScale > 1 ? `image-${w}x${h}.png` : `image-${Date.now()}.png`
-      document.body.appendChild(a)
-      a.click()
-      document.body.removeChild(a)
-      setTimeout(() => URL.revokeObjectURL(url), 1000)
-      toast.success(tt('Экспортировано в PNG'))
-    })
+    try {
+      const { canvas: exportCanvas, w, h } = buildExportCanvas(exportScale)
+      exportCanvas.toBlob((blob) => {
+        // (правка 1393) RangeError/нехватка памяти на гигантском ×4-холсте
+        // или null от toBlob не должны молча оставлять пользователя без файла.
+        if (!blob) {
+          toast.error(tt('Не удалось экспортировать PNG'))
+          return
+        }
+        const url = URL.createObjectURL(blob)
+        const a = document.createElement('a')
+        a.href = url
+        a.download = exportScale > 1 ? `image-${w}x${h}.png` : `image-${Date.now()}.png`
+        document.body.appendChild(a)
+        a.click()
+        document.body.removeChild(a)
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+        toast.success(tt('Экспортировано в PNG'))
+      })
+    } catch {
+      toast.error(tt('Не удалось экспортировать PNG'))
+    }
   }, [buildExportCanvas, exportScale, tt])
 
   // «В галерею»: PNG-композит всех видимых слоёв → POST в output ComfyUI,
   // затем — сигнал обновления галерей студии (правление 134, bump()).
   const handleSaveToGallery = useCallback(async () => {
-    // (правка 1345) «В галерею» — тот же экспортный масштаб: buildExportCanvas.
-    const { canvas: exportCanvas } = buildExportCanvas(exportScale)
-    const dataUrl = exportCanvas.toDataURL('image/png')
+    if (saving) return
     setSaving(true)
     try {
+      // (правка 1392) Долгое кодирование PNG — внутри try и под saving, иначе
+      // двойной клик успевал отправить два запроса до блокировки кнопки.
+      const { canvas: exportCanvas } = buildExportCanvas(exportScale)
+      const dataUrl = exportCanvas.toDataURL('image/png')
       const res = await fetch('/api/comfy/save-to-gallery', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1078,7 +1533,7 @@ export function PhotoEditorView() {
     } finally {
       setSaving(false)
     }
-  }, [buildExportCanvas, exportScale, tt])
+  }, [buildExportCanvas, exportScale, saving, tt])
 
   // ─── Вьюпорт: «уместить», зум к курсору, пан (правка 1349) ───────────────
   // Холст живёт трансформом translate(pan) scale(zoom) (начало 0,0), поэтому
@@ -1092,7 +1547,7 @@ export function PhotoEditorView() {
   const applyZoomAt = useCallback((nextZoomRaw: number, point?: { x: number; y: number }) => {
     const vp = viewportRef.current
     const cur = zoomRef.current
-    const next = Math.max(0.05, Math.min(8, nextZoomRaw))
+    const next = Math.max(EDITOR_VIEW_ZOOM_MIN, Math.min(EDITOR_VIEW_ZOOM_MAX, nextZoomRaw))
     if (next === cur) return
     const rect = vp?.getBoundingClientRect()
     const anchor = point ?? (rect ? { x: rect.width / 2, y: rect.height / 2 } : { x: 0, y: 0 })
@@ -1109,7 +1564,10 @@ export function PhotoEditorView() {
     if (!vp || w <= 0 || h <= 0) return
     const rect = vp.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return // вьюпорт ещё не показан
-    const z = Math.max(0.05, Math.min(8, Math.min(rect.width / w, rect.height / h)))
+    const z = Math.max(
+      EDITOR_VIEW_ZOOM_MIN,
+      Math.min(EDITOR_VIEW_ZOOM_MAX, Math.min(rect.width / w, rect.height / h)),
+    )
     const pan = { x: (rect.width - w * z) / 2, y: (rect.height - h * z) / 2 }
     zoomRef.current = z
     panOffsetRef.current = pan
@@ -1133,9 +1591,43 @@ export function PhotoEditorView() {
   // (правка 1349) Размер документа сменился (загрузка, ресайз, кроп, поворот)
   // → «уместить»: трансформ-вьюпорт не скроллится, без авто-fit большой холст
   // уехал бы за видимую область. Раньше это делали flex-центрирование + скролл.
+  // (правка 1396) При ПОВТОРНОМ входе редактор не делает fit: если для этого
+  // размера холста сохранён вид (zoom/pan), он восстанавливается как есть.
+  // Fit остаётся для первого входа и для явного изменения размера документа.
   useEffect(() => {
+    if (!mounted) return
+    const dims = { w: canvasW, h: canvasH }
+    const prev = lastViewSizeRef.current
+    if (!prev) {
+      const saved = viewForCanvas(savedViewRef.current, dims.w, dims.h)
+      if (saved) {
+        zoomRef.current = saved.zoom
+        panOffsetRef.current = { x: saved.panX, y: saved.panY }
+        setZoom(saved.zoom)
+        setPanOffset({ x: saved.panX, y: saved.panY })
+      } else {
+        fitToView()
+      }
+      lastViewSizeRef.current = dims
+      viewReadyRef.current = true
+      // Сразу закрепляем вид в памяти/localStorage: переключение подвкладки
+      // может случиться до срабатывания debounce-эффекта ниже.
+      persistViewNow()
+      return
+    }
+    if (prev.w === dims.w && prev.h === dims.h) return
+    lastViewSizeRef.current = dims
     fitToView()
-  }, [canvasW, canvasH, fitToView])
+    persistViewNow()
+  }, [canvasW, canvasH, mounted, fitToView, persistViewNow])
+
+  // (правка 1396) Любой zoom колесом/кнопками и пан меняют zoom/pan — пишем
+  // вид через короткий debounce; при размонтировании cleanup сохранит сразу.
+  useEffect(() => {
+    if (!viewReadyRef.current) return
+    const id = setTimeout(persistViewNow, 250)
+    return () => clearTimeout(id)
+  }, [zoom, panOffset, persistViewNow])
 
   // ─── Рисование ───────────────────────────────────────────────────────────
 
@@ -1254,6 +1746,12 @@ export function PhotoEditorView() {
     }
 
     if (tool === 'text') {
+      // (правка 1393) Текст на скрытом слое выглядел бы исчезнувшим: предупреждаем,
+      // как для кисти/заливки.
+      if (!activeMeta.visible) {
+        toast.warning(tt('Активный слой скрыт — сделайте его видимым'))
+        return
+      }
       // Координаты храним КАПИТАЛЬНЫЕ — оверлей ввода позиционируется на экране.
       setTextOverlay({ x: mainPt.x, y: mainPt.y, value: '' })
       return
@@ -1266,6 +1764,9 @@ export function PhotoEditorView() {
     } catch { /* ignore */ }
 
     if (tool === 'move') {
+      // (правка 1391) Один meta-снимок на всё перетаскивание; сам снимок
+      // сделаем при первом реальном движении, чтобы простой клик не съел undo.
+      transformHistorySavedRef.current = false
       const handleSize = 12 / zoom
       const hit = hitTestLayer(mainPt.x, mainPt.y, activeMeta, canvasW, canvasH, handleSize)
       if (hit === null || hit === 'body') {
@@ -1328,6 +1829,12 @@ export function PhotoEditorView() {
 
     if (tool === 'move' && transformRef.current) {
       const t = transformRef.current
+      // (правка 1391) Первое движение сохраняет исходный meta-снимок; дальше
+      // вся протяжка — один шаг undo.
+      if (!transformHistorySavedRef.current) {
+        saveMetaUndo()
+        transformHistorySavedRef.current = true
+      }
       if (t.mode === 'move') {
         updateLayer(activeMeta.id, {
           offsetX: t.startOffsetX + (mainPt.x - t.startMainX),
@@ -1341,7 +1848,9 @@ export function PhotoEditorView() {
         const startW = canvasW * t.startScale
         const startH = canvasH * t.startScale
         const ratio = Math.max(dx / startW, dy / startH)
-        const newScale = Math.max(0.05, Math.min(20, t.startScale * ratio))
+        // (правка 1393) 500 % — тот же потолок, что у ползунка и normalizeLayer;
+        // раньше ручки давали 20×, а после перезапуска слой молча сжимался до 5×.
+        const newScale = Math.max(0.05, Math.min(5, t.startScale * ratio))
         const newW = canvasW * newScale
         const newH = canvasH * newScale
         let newOffsetX = t.startOffsetX
@@ -1415,28 +1924,52 @@ export function PhotoEditorView() {
       const octx = overlay.getContext('2d')!
       octx.clearRect(0, 0, canvasW, canvasH)
       const start = shapeStartRef.current!
+      // (правка 1393) Фигура рисуется в координатах слоя, а оверлей — в
+      // координатах документа. Раньше при scale≠1/смещении превью прыгало
+      // относительно курсора; теперь start/pt переводятся в main и режутся
+      // границами слоя, как реальный commit.
+      const layerScale = activeMeta.scale || 1
+      const mainStart = {
+        x: activeMeta.offsetX + start.x * layerScale,
+        y: activeMeta.offsetY + start.y * layerScale,
+      }
+      const mainPtLayer = {
+        x: activeMeta.offsetX + pt.x * layerScale,
+        y: activeMeta.offsetY + pt.y * layerScale,
+      }
+      const bounds = getLayerBounds(activeMeta, canvasW, canvasH)
+      octx.save()
+      octx.beginPath()
+      octx.rect(bounds.left, bounds.top, bounds.width, bounds.height)
+      octx.clip()
       octx.strokeStyle = brushColor
       octx.fillStyle = brushColor
-      octx.lineWidth = brushSize
+      octx.lineWidth = brushSize * layerScale
       octx.globalAlpha = brushOpacity / 100
       if (tool === 'rect') {
-        if (shapeFill) octx.fillRect(start.x, start.y, pt.x - start.x, pt.y - start.y)
-        else octx.strokeRect(start.x, start.y, pt.x - start.x, pt.y - start.y)
+        if (shapeFill) octx.fillRect(mainStart.x, mainStart.y, mainPtLayer.x - mainStart.x, mainPtLayer.y - mainStart.y)
+        else octx.strokeRect(mainStart.x, mainStart.y, mainPtLayer.x - mainStart.x, mainPtLayer.y - mainStart.y)
       } else if (tool === 'ellipse') {
         octx.beginPath()
-        octx.ellipse((start.x + pt.x) / 2, (start.y + pt.y) / 2, Math.abs(pt.x - start.x) / 2, Math.abs(pt.y - start.y) / 2, 0, 0, Math.PI * 2)
+        octx.ellipse(
+          (mainStart.x + mainPtLayer.x) / 2,
+          (mainStart.y + mainPtLayer.y) / 2,
+          Math.abs(mainPtLayer.x - mainStart.x) / 2,
+          Math.abs(mainPtLayer.y - mainStart.y) / 2,
+          0, 0, Math.PI * 2,
+        )
         if (shapeFill) octx.fill()
         else octx.stroke()
       } else if (tool === 'line') {
         octx.beginPath()
         octx.lineCap = 'round'
-        octx.moveTo(start.x, start.y)
-        octx.lineTo(pt.x, pt.y)
+        octx.moveTo(mainStart.x, mainStart.y)
+        octx.lineTo(mainPtLayer.x, mainPtLayer.y)
         octx.stroke()
       }
-      octx.globalAlpha = 1
+      octx.restore()
     }
-  }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, doComposite, updateLayer, shapeFill])
+  }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, doComposite, updateLayer, shapeFill, saveMetaUndo])
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
     const ctx = getActiveCtx()
@@ -1539,10 +2072,14 @@ export function PhotoEditorView() {
     // вправо, картинка едет вправо (раньше было наоборот).
     const limX = canvasSizeRef.current.w * zoomRef.current
     const limY = canvasSizeRef.current.h * zoomRef.current
-    setPanOffset({
+    const next = {
       x: Math.max(-limX, Math.min(limX, p.startOffsetX + dx)),
       y: Math.max(-limY, Math.min(limY, p.startOffsetY + dy)),
-    })
+    }
+    // (правка 1396) ref обновляем синхронно: cleanup при уходе с подвкладки
+    // должен сохранить именно последний пан, а не значение прошлого рендера.
+    panOffsetRef.current = next
+    setPanOffset(next)
   }, [])
 
   const onContainerPointerUp = useCallback((e: React.PointerEvent) => {
@@ -1571,7 +2108,9 @@ export function PhotoEditorView() {
     const layerPt = mainToLayerCoords(textOverlay.x, textOverlay.y, activeMeta)
     ctx.fillStyle = brushColor
     ctx.globalAlpha = brushOpacity / 100
-    ctx.font = `${fontSize}px ${fontFamily}`
+    // (правка 1393) Семейства с пробелами (Times New Roman, Courier New)
+    // требуют кавычек в canvas-шорткате; без них браузер игнорировал font.
+    ctx.font = `${fontSize}px "${fontFamily.replace(/"/g, '')}"`
     ctx.textBaseline = 'top'
     ctx.fillText(textOverlay.value, layerPt.x, layerPt.y)
     ctx.globalAlpha = 1
@@ -1584,7 +2123,10 @@ export function PhotoEditorView() {
 
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if (textOverlay) return
+      // (правка 1394) Пока открыт любой диалог, глобальные хоткеи не должны
+      // трогать холст под ним: Backspace/Delete иначе очищал активный слой.
+      const modalOpen = newDialogOpen || sizeDialogOpen || adjOpen || sharpOpen || galleryPickerOpen
+      if (textOverlay || modalOpen) return
       const target = e.target as HTMLElement
       const tag = target.tagName
       // (правка 1349) Ctrl+Z глотают только ТЕКСТОВЫЕ поля: ползунки (range)
@@ -1615,7 +2157,7 @@ export function PhotoEditorView() {
     }
     window.addEventListener('keydown', handler)
     return () => window.removeEventListener('keydown', handler)
-  }, [undo, redo, clearLayer, textOverlay])
+  }, [undo, redo, clearLayer, textOverlay, newDialogOpen, sizeDialogOpen, adjOpen, sharpOpen, galleryPickerOpen])
 
   // ─── Render ──────────────────────────────────────────────────────────────
 
@@ -1636,7 +2178,14 @@ export function PhotoEditorView() {
           </div>
         </div>
         <Separator orientation="vertical" className="h-6 mx-1" />
-        <Button variant="outline" size="sm" onClick={() => setNewDialogOpen(true)}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            setNewConfirmOpen(false)
+            setNewDialogOpen(true)
+          }}
+        >
           <FileIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Новый')}
         </Button>
         <input
@@ -1762,6 +2311,13 @@ export function PhotoEditorView() {
           <Grid3x3Icon className="w-4 h-4" />
         </Button>
       </div>
+      {/* (правка 1390) silent-fail больше нет: если оба хранилища не записали
+          проект, пользователь видит предупреждение всё время сессии. */}
+      {persistFailed && (
+        <div className="px-3 py-1.5 text-[11px] text-warning bg-warning/10 border-b border-warning/30 shrink-0">
+          {tt('Не удалось сохранить проект — работа может пропасть после перезагрузки')}
+        </div>
+      )}
 
       {/* Тело: инструменты · холст · свойства/слои */}
       <div className="flex-1 min-h-0 flex">
@@ -1871,7 +2427,9 @@ export function PhotoEditorView() {
                     placeholder={tt('Текст…')}
                     className="bg-transparent border-2 border-dashed border-[var(--mode)] outline-none px-1 text-foreground"
                     style={{
-                      fontSize: fontSize,
+                      // (правка 1393) Итоговый текст рисуется в координатах
+                      // слоя и масштабируется его scale — превью-инпут тоже.
+                      fontSize: Math.max(1, fontSize * (activeLayerMeta?.scale ?? 1)),
                       fontFamily,
                       color: brushColor,
                       minWidth: 100,
@@ -1996,7 +2554,7 @@ export function PhotoEditorView() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      updateLayer(layer.id, { visible: !layer.visible })
+                      updateLayerWithHistory(layer.id, { visible: !layer.visible })
                     }}
                     className="shrink-0"
                   >
@@ -2061,7 +2619,11 @@ export function PhotoEditorView() {
                   min={0}
                   max={100}
                   step={1}
-                  onChange={(v) => updateLayer(activeLayerMeta.id, { opacity: v })}
+                  onChange={(v) => updateLayerWithHistory(
+                    activeLayerMeta.id,
+                    { opacity: v },
+                    `opacity:${activeLayerMeta.id}`,
+                  )}
                   formatValue={(v) => `${v}%`}
                 />
                 <SettingSlider
@@ -2076,11 +2638,15 @@ export function PhotoEditorView() {
                     const oldScale = activeLayerMeta.scale || 1
                     const oldCenterX = activeLayerMeta.offsetX + (canvasW * oldScale) / 2
                     const oldCenterY = activeLayerMeta.offsetY + (canvasH * oldScale) / 2
-                    updateLayer(activeLayerMeta.id, {
-                      scale: newScale,
-                      offsetX: oldCenterX - (canvasW * newScale) / 2,
-                      offsetY: oldCenterY - (canvasH * newScale) / 2,
-                    })
+                    updateLayerWithHistory(
+                      activeLayerMeta.id,
+                      {
+                        scale: newScale,
+                        offsetX: oldCenterX - (canvasW * newScale) / 2,
+                        offsetY: oldCenterY - (canvasH * newScale) / 2,
+                      },
+                      `scale:${activeLayerMeta.id}`,
+                    )
                   }}
                   formatValue={(v) => `${v}%`}
                 />
@@ -2089,7 +2655,7 @@ export function PhotoEditorView() {
                     variant="outline"
                     size="sm"
                     className="h-7 text-xs"
-                    onClick={() => updateLayer(activeLayerMeta.id, { scale: 1, offsetX: 0, offsetY: 0 })}
+                    onClick={() => updateLayerWithHistory(activeLayerMeta.id, { scale: 1, offsetX: 0, offsetY: 0 })}
                     title={tt('Сбросить масштаб и позицию')}
                   >
                     {tt('Сброс')}
@@ -2108,7 +2674,7 @@ export function PhotoEditorView() {
                   <Label className="text-xs text-muted-foreground">{tt('Режим наложения')}</Label>
                   <Select
                     value={activeLayerMeta.blendMode}
-                    onValueChange={(v) => updateLayer(activeLayerMeta.id, { blendMode: v as BlendMode })}
+                    onValueChange={(v) => updateLayerWithHistory(activeLayerMeta.id, { blendMode: v as BlendMode })}
                   >
                     <SelectTrigger className="h-8 text-xs">
                       <SelectValue />
@@ -2129,7 +2695,7 @@ export function PhotoEditorView() {
       {/* (правка 1336) пикер «Из галереи» — сетка картинок из output */}
       {galleryPickerOpen && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
           onClick={() => setGalleryPickerOpen(false)}
         >
           <div
@@ -2162,8 +2728,9 @@ export function PhotoEditorView() {
                     className="group rounded-lg border border-border overflow-hidden bg-[var(--surface-2)]"
                     title={item.filename}
                   >
-                    {/* превью галереи — обычный img: src уже с _t-версией файла */}
-                    <img src={item.url} alt={item.filename} loading="lazy" className="w-full h-24 object-cover" />
+                    {/* (правка 1395) В сетке — лёгкое JPEG-превью (?width=320);
+                        полный файл грузится только при клике-импорте. */}
+                    <img src={galleryPreviewUrl(item.url)} alt={item.filename} loading="lazy" className="w-full h-24 object-cover" />
                     <span className="block px-1.5 py-1 text-[10px] truncate text-muted-foreground group-hover:text-foreground">
                       {item.filename}
                     </span>
@@ -2178,7 +2745,7 @@ export function PhotoEditorView() {
       {/* Диалог «Размер холста» (правка 1345) */}
       {sizeDialogOpen && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
           onClick={() => setSizeDialogOpen(false)}
         >
           <div
@@ -2224,7 +2791,7 @@ export function PhotoEditorView() {
       {/* Диалог «Коррекция» (правка 1346): живое превью + 4 ползунка */}
       {adjOpen && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
           onClick={() => setAdjOpen(false)}
         >
           <div
@@ -2272,7 +2839,7 @@ export function PhotoEditorView() {
       {/* Диалог «Резкость» (правка 1349): сила + живое превью */}
       {sharpOpen && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
           onClick={() => setSharpOpen(false)}
         >
           <div
@@ -2319,8 +2886,11 @@ export function PhotoEditorView() {
       {/* Диалог «Новый холст» */}
       {newDialogOpen && (
         <div
-          className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
-          onClick={() => setNewDialogOpen(false)}
+          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+          onClick={() => {
+            setNewDialogOpen(false)
+            setNewConfirmOpen(false)
+          }}
         >
           <div
             className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-80 space-y-3"
@@ -2337,18 +2907,49 @@ export function PhotoEditorView() {
                 ))}
               </SelectContent>
             </Select>
+            {newConfirmOpen && (
+              <p className="text-xs text-warning leading-snug">
+                {tt('Текущая работа будет потеряна. Создать новый холст?')}
+              </p>
+            )}
             <div className="flex gap-2 justify-end">
-              <Button variant="outline" size="sm" onClick={() => setNewDialogOpen(false)}>{tt('Отмена')}</Button>
               <Button
+                variant="outline"
                 size="sm"
                 onClick={() => {
-                  const preset = CANVAS_PRESETS[newPreset]
-                  handleNew(preset.w, preset.h)
                   setNewDialogOpen(false)
+                  setNewConfirmOpen(false)
                 }}
               >
-                {tt('Создать')}
+                {tt('Отмена')}
               </Button>
+              {newConfirmOpen ? (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    const preset = CANVAS_PRESETS[newPreset]
+                    handleNew(preset.w, preset.h)
+                    setNewDialogOpen(false)
+                  }}
+                >
+                  {tt('Создать всё равно')}
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    if (!isCanvasEmpty()) {
+                      setNewConfirmOpen(true)
+                      return
+                    }
+                    const preset = CANVAS_PRESETS[newPreset]
+                    handleNew(preset.w, preset.h)
+                    setNewDialogOpen(false)
+                  }}
+                >
+                  {tt('Создать')}
+                </Button>
+              )}
             </div>
           </div>
         </div>

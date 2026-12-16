@@ -43,8 +43,15 @@ import {
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
-import { toast } from 'sonner'
+import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) цветовой код вкладки + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
@@ -598,7 +605,7 @@ export function AssetsView() {
       {/* ── Шапка (правка 1197) ── общий вид: метка в цветовом коде вкладки,
           заголовок 15 px, одна строка пояснения; без размытых цветных пятен
           и без подписи, залитой градиентом */}
-      <div className="px-4 pt-4 pb-3 shrink-0 border-b border-border">
+      <div className="px-4 pt-4 pb-3 shrink-0">
         <div className="flex flex-wrap items-center gap-3">
           <div className="ui-mode-mark">
             <BoxesIcon className="h-4 w-4" />
@@ -628,17 +635,17 @@ export function AssetsView() {
                 </button>
               )}
             </div>
-            <select
-              value={sort}
-              onChange={(e) => setSort(e.target.value as SortKey)}
-              className="h-9 rounded-md border border-border bg-[var(--surface-1)] px-2.5 text-sm text-foreground outline-none"
-              title={t('Сортировка')}
-            >
-              <option value="new">{t('Сначала новые')}</option>
-              <option value="old">{t('Сначала старые')}</option>
-              <option value="name">{t('По имени')}</option>
-              <option value="tokens">{t('По токенам')}</option>
-            </select>
+            <Select value={sort} onValueChange={(v) => setSort(v as SortKey)}>
+              <SelectTrigger className="h-9 w-[150px] text-sm" title={t('Сортировка')}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="new">{t('Сначала новые')}</SelectItem>
+                <SelectItem value="old">{t('Сначала старые')}</SelectItem>
+                <SelectItem value="name">{t('По имени')}</SelectItem>
+                <SelectItem value="tokens">{t('По токенам')}</SelectItem>
+              </SelectContent>
+            </Select>
             <Button
               type="button"
               size="sm"

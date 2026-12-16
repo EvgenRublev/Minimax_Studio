@@ -1,6 +1,7 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format'
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { h3PreviewParams } from './minimax-h3-template' // (правка 1132) превью: реальная скорость
+import { resolveSeed } from './seed'
 
 /**
  * Face Refine — перерисовка мелких лиц в готовом видео MiniMax H3.
@@ -198,6 +199,10 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
   const canvas = Math.max(128, Math.min(1344, Math.round((p.canvas ?? 512) / 32) * 32))
   const steps = Math.max(1, Math.min(64, Math.round(p.steps ?? DEFAULT_FACE_STEPS)))
   const denoise = Math.max(0.01, Math.min(1, p.denoise ?? DEFAULT_FACE_DENOISE))
+  // (правка 1385) Шаблон сам по себе обязан отдавать валидный seed: раньше
+  // прямой вызов без seed оставлял -1, а RandomNoise требует >= 0. Маршрут
+  // Face Refine уже нормализует seed — для него поведение не меняется.
+  const seed = resolveSeed(p.seed)
   const select = pick<FaceSelectMode>(
     ['largest_face', 'smallest_face', 'left_most', 'right_most', 'top_most', 'bottom_most', 'centre_most', 'closest_to_xy', 'detector_score'],
     p.select,
@@ -341,7 +346,9 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
     fr_src: {
       inputs: {
         video: p.sourceVideo,
-        force_rate: 0,
+        // (правка 1383) H3 живёт на 24 fps, как и остальные тракты студии;
+        // без нормализации 30/60-fps источник замедлялся и расходился со звуком.
+        force_rate: 24,
         custom_width: 0,
         custom_height: 0,
         frame_load_cap: 0,
@@ -503,7 +510,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
       _meta: { title: `Расписание (${steps} шагов, denoise ${denoise})` },
     },
     fr_noise: {
-      inputs: { noise_seed: p.seed ?? -1 },
+      inputs: { noise_seed: seed },
       class_type: 'RandomNoise',
       _meta: { title: 'Шум' },
     },

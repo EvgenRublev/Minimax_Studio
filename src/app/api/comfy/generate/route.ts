@@ -36,6 +36,7 @@ import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode 
 import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { planH3Vram, formatH3VramPlan } from '@/lib/comfy/h3-vram-plan' // (правка 1131)
 import { st } from '@/lib/i18n/server'
+import { resolveSeed } from '@/lib/comfy/seed'
 
 const execFileAsync = promisify(execFile)
 
@@ -180,6 +181,9 @@ export async function POST(req: NextRequest) {
     }
     body.duration = durationSec
     if (body.seed != null && !Number.isFinite(body.seed)) body.seed = -1
+    // (правка 1385) В граф и сайдкар уходит фактический seed, а не -1:
+    // иначе прямой вызов API/восстановление не воспроизведут прогон.
+    body.seed = resolveSeed(body.seed)
     if (body.refImages != null
         && (!Array.isArray(body.refImages) || body.refImages.some((r) => typeof r !== 'string'))) {
       return NextResponse.json({ error: st("refImages — массив имён файлов") }, { status: 400 })

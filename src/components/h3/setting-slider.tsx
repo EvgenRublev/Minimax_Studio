@@ -125,10 +125,7 @@ export function SettingSlider({
         step={step}
         onValueChange={([v]) => onChange(v)}
         disabled={disabled}
-        className={cn(
-          'py-1 [&_[role=slider]]:h-3.5 [&_[role=slider]]:w-3.5 [&_[role=slider]]:border-0 [&_[role=slider]]:bg-primary [&_[role=slider]]:shadow-[0_0_8px_rgba(139,92,246,0.4)] [&_[role=slider]]:hover:shadow-[0_0_12px_rgba(139,92,246,0.6)]',
-          disabled && 'opacity-40 pointer-events-none',
-        )}
+        className={cn('py-1', disabled && 'opacity-40 pointer-events-none')}
       />
     </div>
   )
