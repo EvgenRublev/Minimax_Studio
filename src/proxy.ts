@@ -44,7 +44,12 @@ export function proxy(request: NextRequest) {
 export const config = {
   // Всё, кроме статики и тяжёлых upload-роутов. Для upload'ов guard вызывается
   // внутри самих роутов: proxy буферизует тело и обрезает его по 10 МБ (Next 16).
+  // (правка 1406) Исключение расширено с `_next/static|_next/image` на весь
+  // `/_next/`: в dev-режиме сюда идут HMR-сокет `/_next/hmr` и служебные
+  // запросы дев-сервера — прокси перехватывал upgrade и рвал websocket
+  // (ERR_INVALID_HTTP_RESPONSE), из-за чего dev-страница не гидратировалась.
+  // В production таких путей нет, кроме статики, — поведение не меняется.
   matcher: [
-    '/((?!_next/static|_next/image|favicon.ico|api/(?:loras|comfy/upload|comfy/diffusion-models|comfy/save-to-gallery|upscale/upload|montage/video|montage/audio|assistant/attachment|stt/transcribe)).*)',
+    '/((?!_next/|favicon.ico|api/(?:loras|comfy/upload|comfy/diffusion-models|comfy/save-to-gallery|upscale/upload|montage/video|montage/audio|assistant/attachment|stt/transcribe)).*)',
   ],
 }

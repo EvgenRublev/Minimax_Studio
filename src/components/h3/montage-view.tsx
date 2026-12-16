@@ -1100,6 +1100,14 @@ export function MontageView() {
   const scrubbingRef = useRef(false)
   /** (правка 858) DOM-узел таймкода транспорта для обновления в 0 мс без ре-рендера */
   const timecodeRef = useRef<HTMLSpanElement | null>(null)
+  /** (правка 1406) таймкод живёт в ДВУХ стабильных детских span: React владеет
+   *  только самими span, а их текст пишет syncPlayheadDOM. Раньше текст был
+   *  children самого span, а syncPlayheadDOM заменял его через textContent —
+   *  React держал ссылки на уже отсоединённые текстовые узлы и после любого
+   *  скраба патчил пустоту: таймкод оставался старым («0:10.0 / 0:17.0» после
+   *  «Очистить»). Внутренние span развязывают владение текстом. */
+  const tcCurRef = useRef<HTMLSpanElement | null>(null)
+  const tcTotRef = useRef<HTMLSpanElement | null>(null)
   /** звук вкл/выкл в превью (зеркало для обработчиков) */
   const mutedRef = useRef(false)
   /** зеркало общей громкости для обработчиков */
@@ -1351,9 +1359,21 @@ export function MontageView() {
   }, [seq, shots, layers, layerLen])
   /** (правка 879) полная длина композиции: учитывает все дорожки, не только V1 */
   const tlEndRef = useRef(0)
-  useEffect(() => { tlEndRef.current = tlEnd }, [tlEnd])
+  // (правка 1406) зеркало обновляется СИНХРОННО при рендере, а не пассивным
+  // эффектом: синхронизация таймкода/плейхеда читает tlEndRef сразу после
+  // мутации DOM, и раньше успевала записать старую сумму (зависший таймкод).
+  tlEndRef.current = tlEnd
   useEffect(() => { ppsRef.current = pps }, [pps])
   useEffect(() => { seqTRef.current = playT }, [playT])
+  // (правка 1406) таймкод при изменениях состояния (стоп, очистка, загрузка
+  // сохранённой монтажки) выставляется из ACTУЛЬНЫХ playT/tlEnd — внутренние
+  // span вне React-владения текстом, поэтому записывать их можно свободно.
+  useEffect(() => {
+    const cur = tcCurRef.current
+    const totEl = tcTotRef.current
+    if (cur) cur.textContent = fmtT(playT)
+    if (totEl) totEl.textContent = fmtT(tlEnd)
+  }, [playT, tlEnd])
   useEffect(() => { trackHRef.current = trackH }, [trackH])
   useEffect(() => { tlHRef.current = tlH }, [tlH])
   useEffect(() => { shotsRef.current = shots }, [shots])
@@ -1736,6 +1756,10 @@ export function MontageView() {
       if (next === old) return
       const track = el.firstElementChild as HTMLElement | null
       if (track) zoomAnchorRef.current = { t: (e.clientX - track.getBoundingClientRect().left) / old, x: e.clientX }
+      // (правка 1406) зеркало обновляем сразу: несколько wheel-событий за один
+      // кадр (быстрое колесо) раньше считали все от СТАРОГО ppsRef и зум
+      // терял ход — гасилась ступень на каждый лишний тик колеса.
+      ppsRef.current = next
       setPps(next)
     }
     // нативный listener: React на wheel вешает passive, в нём preventDefault не работает
@@ -1889,10 +1913,15 @@ export function MontageView() {
     seqTRef.current = t
     const ph = playheadRef.current
     if (ph) ph.style.left = `${t * ppsRef.current}px`
+    // (правка 1406) пишем в стабильные внутренние span таймкода (см. tcCurRef):
+    // React владеет только самими span, текст — только отсюда.
     const tc = timecodeRef.current
     if (tc) {
       const tot = total ?? tlEndRef.current
-      tc.textContent = `${fmtT(t)} / ${fmtT(tot)}`
+      const cur = tcCurRef.current
+      const totEl = tcTotRef.current
+      if (cur) cur.textContent = fmtT(t)
+      if (totEl) totEl.textContent = fmtT(tot)
     }
   }, [])
 
@@ -5289,11 +5318,23 @@ export function MontageView() {
   }, [])
 
   // (правка 879) линейка и вписывание считаются по всей композиции (все дорожки)
-  const rulerStep = tlEnd > 0 ? pickStep(tlEnd, pps) : 1
+  // (правка 1406) разметка посекундная: мелкие штрихи — каждая секунда (при
+  // pps ≥ 8 это ≥ 8 px, видны всегда), средние — rulerStep/5, крупные — с
+  // подписью. Шкала рисуется и на пустом таймлайне (по горизонтали ~10 с),
+  // чтобы место будущих клипов было видно до первого файла.
+  const rulerStep = pickStep(Math.max(tlEnd, 10), pps)
   const rulerTicks: number[] = []
   // (правка 720 v10) шаг через индекс: накопление "+0.1" в float уезжало
   // (метки вида 0.30000000000000004, лишний последний штрих)
   if (tlEnd > 0) for (let i = 0; i * rulerStep <= tlEnd + 0.001; i++) rulerTicks.push(+(i * rulerStep).toFixed(3))
+  else {
+    // пустой таймлайн: подписи только в пределах ширины контента (400 px)
+    for (let i = 0; i * rulerStep <= 10.001; i++) {
+      const t = +(i * rulerStep).toFixed(3)
+      if (t * pps > 370) break
+      rulerTicks.push(t)
+    }
+  }
 
   // (правка 720 v11) стеки истории живут в ref, а histTick заставляет
   // перерисовать состояние кнопок Отмены/Повтора
@@ -5941,7 +5982,9 @@ export function MontageView() {
                 onClick={() => {
                   // (правка 880) очищаем все дорожки одинаково: видеоряды и аудиоряды
                   pushHistory()
-                  stopSeq(false)
+                  // (правка 1406) resetHead=true: плейхед и таймкод встают в ноль,
+                  // иначе после очистки оставался «0:10.0 / 0:17.0» от прошлой позиции
+                  stopSeq(true)
                   setShots([])
                   setLayers([])
                   setAudios([])
@@ -6037,7 +6080,12 @@ export function MontageView() {
               ref={timecodeRef}
               className="rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-1 font-mono text-xs tabular-nums text-foreground/90"
             >
-              {fmtT(playT)} / {fmtT(tlEnd)}
+              {/* (правка 1406) текст таймкода пишут только ref-спаны и
+                  syncPlayheadDOM — React больше не патчит текстовые узлы,
+                  которые им подменили (зависавший таймкод после скраба) */}
+              <span ref={tcCurRef} />
+              {' / '}
+              <span ref={tcTotRef} />
             </span>
           </div>
 
@@ -6123,14 +6171,25 @@ export function MontageView() {
           onDrop={onTimelineDrop}
         >
           <div className="relative" style={{ width: `${Math.max(400, (tlEnd + 5) * pps)}px` }}>
-            {/* линейка времени */}
+            {/* линейка времени — (правка 1406) посекундная разметка: мелкие
+                штрихи на каждую секунду, средние на rulerStep/5, крупные с
+                подписью. Sticky: при прокрутке вниз по дорожкам шкала остаётся
+                перед глазами. Фон — три слоя repeating-линейных градиентов
+                с разной высотой и прибитыми к низу. */}
             <div
-              className="relative mb-1 h-5 cursor-pointer select-none rounded-t border-b border-border/60"
+              className="sticky top-0 z-30 mb-1 h-5 cursor-pointer select-none rounded-t border-b border-border/60 bg-[var(--surface-0)]"
               onPointerDown={startScrub}
               title={tt("Клик или тяните — перемотка")}
-              style={tlEnd > 0 ? {
-                backgroundImage: `repeating-linear-gradient(to right, var(--border) 0 1px, transparent 1px ${(rulerStep / 5) * pps}px)`,
-              } : undefined}
+              style={{
+                backgroundImage: [
+                  'linear-gradient(to right, color-mix(in srgb, var(--muted-foreground) 55%, transparent) 0 1px, transparent 1px)',
+                  'linear-gradient(to right, color-mix(in srgb, var(--muted-foreground) 80%, transparent) 0 1px, transparent 1px)',
+                  'linear-gradient(to right, color-mix(in srgb, var(--foreground) 55%, transparent) 0 1px, transparent 1px)',
+                ].join(', '),
+                backgroundSize: `${pps}px 5px, ${(rulerStep / 5) * pps}px 9px, ${rulerStep * pps}px 100%`,
+                backgroundPosition: '0 100%, 0 100%, 0 0',
+                backgroundRepeat: 'repeat-x, repeat-x, repeat-y',
+              }}
             >
               {rulerTicks.map((t) => (
                 <span
@@ -6508,9 +6567,11 @@ export function MontageView() {
                 </div>
               )
             })}
-            {/* плейхед: линия + головка-флажок (тяните — перемотка) */}
+            {/* плейхед: линия + головка-флажок (тяните — перемотка).
+                (правка 1406) z выше sticky-линейки, чтобы флажок и линия
+                оставались видимыми при прокрутке дорожек. */}
             {tlEnd > 0 && (
-              <div ref={playheadRef} className="pointer-events-none absolute inset-y-0 z-20" style={{ left: `${playT * pps}px` }}>
+              <div ref={playheadRef} className="pointer-events-none absolute inset-y-0 z-40" style={{ left: `${playT * pps}px` }}>
                 <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-destructive shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
                 <div
                   onPointerDown={startScrub}
