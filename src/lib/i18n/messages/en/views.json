@@ -873,6 +873,7 @@
   "Предыдущая (←)": "Previous (←)",
   "Следующая (→)": "Next (→)",
   "Размер чернового прохода: чем меньше, тем быстрее. В конце ролик всё равно доводится до полного разрешения. Шаблон не опускает канву pass 1 ниже ½ MP и ниже 1/1.5 финальной (иначе 3D-апскейлер растягивает латент в разы и по финалу идёт сетка латентных патчей) и не поднимает выше финального разрешения.": "Size of the draft pass: smaller is faster. The final video is still refined to the full resolution. The template never drops the pass-1 canvas below ½ MP or below 1/1.5 of the final one (otherwise the 3D latent upscaler stretches the latent many times over and the finished video shows the latent-patch grid) and never raises it above the final resolution.",
+  "Размер чернового прохода: чем меньше, тем быстрее. При выборе разрешения значение автоматически ставится на безопасный минимум (не ниже ½ MP и 1/2,25 площади финального кадра). Его можно уменьшить или увеличить вручную — при следующей смене разрешения значение снова выставится автоматически.": "Size of the draft pass: smaller is faster. When you choose a resolution, the value is set automatically to the safe minimum (at least ½ MP and 1/2.25 of the final frame area). You can lower or raise it manually — the value will be set automatically again the next time you change the resolution.",
   "Картинка добавлена в референсы": "Image added to references",
   "Картинка не найдена в галерее": "Image not found in the gallery",
   "Не удалось прочитать перетащенную картинку": "Could not read the dragged image",

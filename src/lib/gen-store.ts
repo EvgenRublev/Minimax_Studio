@@ -142,6 +142,11 @@ export interface VideoGenState {
   freeResolution: boolean
   /** Pass 1 low-res resolution in MP (default 0.2). */
   lowResMP: number
+  /** (правка 1408) Пользователь сам менял Low-res MP. false — значение
+   *  автоматически держится на безопасном floor'е (autoPass1Target) и
+   *  пересчитывается при смене разрешения. Ручной выбор не сбрасывается
+   *  ни перезагрузкой, ни переключением других настроек. */
+  lowResMPManual: boolean
   /** (правка 802) Шаги pass 1 — единственный счётчик, сплита сигм нет (default 6, max 30). */
   firstSamplerSteps: number
   /** @deprecated (правка 802) Сплит убран — поле игнорируется, оставлено для старых состояний. */
@@ -300,6 +305,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   finalResolution: 0,
   freeResolution: false,
   lowResMP: 0.2,
+  lowResMPManual: false,
   firstSamplerSteps: 6,
   // Всего шагов в расписании pass 1. По умолчанию столько же, сколько
   // забирает сплит, — «6 из 6». Можно увеличить (например, «6 из 8»).
@@ -512,7 +518,11 @@ export const useGenStore = create<GenStoreState>()(
       // поднимается до 2D; осознанный выбор 3D после включения опции сохраняется.
       // (правка 1274) version 18: пресеты-добавки к промпту (presetStyle/…) —
       // у старых персистов полей нет, миграция ставит 'none'.
-      version: 18,
+      // (правка 1408) version 19: lowResMPManual — ручной выбор Low-res MP.
+      // Старое значение 0.2 было заводским и фактически всегда поднималось
+      // floor'ом, поэтому считаем его авто; остальные значения сохраняем как
+      // осознанный выбор пользователя.
+      version: 19,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -613,6 +623,16 @@ export const useGenStore = create<GenStoreState>()(
         if (oldVersion < 17 && state?.video && state.video.latentUpscalerBackend === '3d') {
           state.video = { ...state.video, latentUpscalerBackend: DEFAULT_BACKEND }
         }
+        // (правка 1408) version 19: 0.2 — старый заводской дефолт, он не был
+        // эффективным (шаблон поднимал канву до floor'а). Всё прочее сохраняем
+        // как ручной выбор, чтобы новая авто-подстановка его не перебила.
+        if (oldVersion < 19 && state?.video) {
+          const lowRes = state.video.lowResMP
+          state.video = {
+            ...state.video,
+            lowResMPManual: typeof lowRes === 'number' && Number.isFinite(lowRes) && lowRes !== 0.2,
+          }
+        }
         return state
       },
       // Deep-merge persisted state with initial state so new fields get defaults
@@ -626,6 +646,9 @@ export const useGenStore = create<GenStoreState>()(
           }
           if (typeof result.video.lowResMP !== 'number' || isNaN(result.video.lowResMP)) {
             result.video.lowResMP = DEFAULT_VIDEO_STATE.lowResMP
+          }
+          if (typeof result.video.lowResMPManual !== 'boolean') {
+            result.video.lowResMPManual = DEFAULT_VIDEO_STATE.lowResMPManual
           }
           if (typeof result.video.draftSteps !== 'number' || isNaN(result.video.draftSteps)) {
             result.video.draftSteps = DEFAULT_VIDEO_STATE.draftSteps

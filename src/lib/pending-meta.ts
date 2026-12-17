@@ -21,7 +21,7 @@ import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { probeVideoFile } from '@/lib/video-probe' // (правка 410)
-import { resolveGenerationFinalDims, framesForDuration, clampLowResMP, computePass1Canvas, MIN_FIRST_PASS_STEPS, type MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
+import { resolveGenerationFinalDims, framesForDuration, clampLowResMP, computePass1Canvas, pass1EnforcesFloor, MIN_FIRST_PASS_STEPS, type MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 // (правка 1262) бэкенд латентного апскейлера и резкость — те же нормализаторы,
 // что у клиента: сайдкар и граф обязаны писать одинаковые значения
 import { clampSharpness, normalizeLatentUpscalerBackend } from '@/lib/comfy/latent-upscaler'
@@ -477,8 +477,9 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     // (правка 424) extend: дополнительный кап по МП исходника — канва pass 1
     // не должна превышать final ни по одной оси (апскейлер только upscale).
     // (правка 810) Для остальных режимов пишем ФАКТИЧЕСКУЮ канву pass 1
-    // (computePass1Canvas): она не меньше floor'а (½ Мп и 1/2.25 финальной
-    // площади, правка 1209) и не меньше ползунка.
+    // (computePass1Canvas): у картинок и запросов без lowResMP она не меньше
+    // floor'а (½ Мп и 1/2.25 финальной площади, правка 1209); в обычной
+    // генерации (правка 1408) — как выставил пользователь в UI.
     low_res_mp: (() => {
       const clamped = clampLowResMP(body.lowResMP ?? 0.2, finalResolution)
       if (genMode0 === 'extend') {
@@ -501,6 +502,7 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
         clamped,
         body.targetDimensions,
         genMode0 === 'flf' || draft0,
+        pass1EnforcesFloor({ lowResMP: body.lowResMP, photoMode: body.photoMode === true }),
       )
       return Math.round(((p1.w * p1.h) / (1024 * 1024)) * 1000) / 1000
     })(),

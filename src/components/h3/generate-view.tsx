@@ -34,7 +34,7 @@ import { SettingSlider } from './setting-slider'
 import { useVideoGen, computeOutputDimensions } from '@/hooks/use-video-gen'
 // (правка 829) «Зациклено»: фактическое число кадров — та же формула, что у
 // узла 46:19 и в метаданных (сетка 17n+5).
-import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_WARN_MP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
+import { framesForDuration, flfNominalFromMegapixels, MIN_FIRST_PASS_STEPS, DEFAULT_FIRST_PASS_STEPS, FREE_WARN_MP, autoPass1Target, lowResCapMP } from '@/lib/comfy/minimax-h3-template' // (правка 1092: границы свободного разрешения)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1158)
 // (правка 1274) пресеты-добавки к промпту: справочник + «не применять»
 // (правка 1331/1332) грид мини-карточек с превью, сброс, редактор своих пресетов
@@ -46,7 +46,7 @@ import { customFragmentMap } from '@/lib/comfy/preset-custom'
 import { overrideFragmentMap, usePresetOverrides } from '@/lib/comfy/preset-overrides'
 // (правка 1164) Тиры 1440p/2160p, их границы по VRAM и базовый потолок
 // «Свободного разрешения» — из общего справочника.
-import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb, tierMegapixels } from '@/lib/comfy/resolution-tiers'
+import { FREE_MAX_MP_BASE, isTierAvailable, tierMinVramGb } from '@/lib/comfy/resolution-tiers'
 
 import { useModelOptions } from '@/hooks/use-model-options'
 import { useGenProgress } from '@/lib/gen-progress-store'
@@ -195,6 +195,12 @@ function AudioRefsBlock({
  * делала невозможным общее поведение. */
 import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
 
+/** (правка 1408) Авто-значение Low-res показываем с точностью поля ввода;
+ *  округляем вверх, чтобы не уйти ниже безопасного floor'а шаблона. */
+function autoLowResValue(mp: number): number {
+  return Math.ceil(mp * 100 - 1e-9) / 100
+}
+
 /* ──────────────── Component ──────────────── */
 
 export function GenerateView() {
@@ -237,6 +243,12 @@ export function GenerateView() {
   const refLimits = (options?.omni_reference_limits as typeof FALLBACK_REF_LIMITS | null) ?? FALLBACK_REF_LIMITS
 
   const presets = useMemo(() => buildPresets(options, true), [options])
+  // (правка 1408) Фактический финальный MP текущего выбора — по нему
+  // считается и авто-Low-res, и потолок ползунка (как в шаблоне H3).
+  const pass1Target = useMemo(
+    () => autoPass1Target(video.resolution, video.finalResolution),
+    [video.resolution, video.finalResolution],
+  )
 
   const refCounts = useMemo(() => {
     const counts = { image: 0, video: 0, audio: 0 }
@@ -307,15 +319,15 @@ export function GenerateView() {
         const mp = m
           ? Math.round((parseInt(m[1], 10) * parseInt(m[2], 10) / 1e6) * 100) / 100
           : 0.7
-        patchVideo({ freeResolution: true, finalResolution: mp })
+        patchVideo({ freeResolution: true, finalResolution: mp, lowResMPManual: false })
       } else {
-        patchVideo({ freeResolution: true })
+        patchVideo({ freeResolution: true, lowResMPManual: false })
       }
       return
     }
     // Выключаем свободное разрешение → сбрасываем finalResolution в 0
     // (0 = «брать из пресета качества»), иначе оставшийся MP перебивает пресет.
-    patchVideo({ freeResolution: false, finalResolution: 0 })
+    patchVideo({ freeResolution: false, finalResolution: 0, lowResMPManual: false })
   }
   // (правка 719) Просмотр рефов переехал в общий компонент RefPreviewThumb
   // (у каждого превью свой просмотрщик), поэтому общего состояния
@@ -324,6 +336,16 @@ export function GenerateView() {
   // mount-gate their DOM to avoid hydration mismatch (React #418).
   const [mounted, setMounted] = useState(false)
   useEffect(() => setMounted(true), [])
+  // (правка 1408) Авто-Low-res: при выборе разрешения и при загрузке, пока
+  // пользователь не менял ползунок вручную. Ручной выбор переживает смену
+  // прочих настроек и перезапуск; смена разрешения снова включает авто.
+  useEffect(() => {
+    if (!mounted || video.lowResMPManual === true) return
+    const auto = Math.min(lowResCapMP(pass1Target.finalMP), autoLowResValue(pass1Target.lowResMP))
+    if (Math.abs(video.lowResMP - auto) > 0.0001) {
+      patchVideo({ lowResMP: auto })
+    }
+  }, [mounted, pass1Target.finalMP, pass1Target.lowResMP, video.lowResMP, video.lowResMPManual, patchVideo])
 
   const addReferenceFiles = useCallback(
     async (files: File[]) => {
@@ -873,6 +895,9 @@ export function GenerateView() {
       draftSteps: v.mode === 'extend' ? undefined : (v.draftSteps != null ? Math.max(MIN_FIRST_PASS_STEPS, v.draftSteps) : 6),
       sigmaVariant: v.sigmaVariant || '3step',
       pass2Sampler: v.pass2Sampler || 'euler',
+      // (правка 1409) Ползунок «Детализация» обязан попасть в снимок запроса:
+      // без этого поля сервер всегда получал 0 и LoRA не включалась в Pass 2.
+      refinerDetail: v.refinerDetail ?? REFINER_LORA_STRENGTH_DEFAULT,
       pass1Sampler: v.pass1Sampler || 'euler',
       pass1Scheduler: v.pass1Scheduler || 'simple',
       // (правка 96, 1162) Встроенных лор нет; LoRA — только Настройки → LoRAs
@@ -1113,6 +1138,9 @@ export function GenerateView() {
       style={colorVar(MODE_COLOR.generate)}
     >
       {/* LEFT: Settings panel (правка 472: surface-1, как у Refine/Tile/FPS) */}
+      {/* (правка 1407) Предупреждение «Цель выше 2 MP…» убрано из UI:
+          шаблон сам поднимает черновой проход и при необходимости включает
+          bounded attention. */}
       <div className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border flex flex-col bg-[var(--surface-1)] overflow-hidden">
         {/* (правка 1197) шапка — общий примитив; группы параметров разделены
             hairline (`.ui-stack`) вместо рамки вокруг каждой и вместо
@@ -1242,6 +1270,7 @@ export function GenerateView() {
                       onValueChange={(q) => {
                         const { aspect } = parseResolution(video.resolution, presets)
                         setResolution(resolveResolution(q, aspect, presets))
+                        patchVideo({ lowResMPManual: false })
                       }}
                     >
                       <SelectTrigger className="w-full h-8 bg-[var(--surface-2)] border-transparent text-[13px] rounded-lg disabled:cursor-not-allowed disabled:opacity-50">
@@ -1276,6 +1305,7 @@ export function GenerateView() {
                       onValueChange={(a) => {
                         const { quality } = parseResolution(video.resolution, presets)
                         setResolution(resolveResolution(quality, a, presets))
+                        patchVideo({ lowResMPManual: false })
                       }}
                     >
                       <SelectTrigger className="w-full h-8 bg-[var(--surface-2)] border-transparent text-[13px] rounded-lg disabled:cursor-not-allowed disabled:opacity-50">
@@ -1327,7 +1357,10 @@ export function GenerateView() {
                         label={tt("Разрешение (MP)")}
                         labelTitle={tt("Точный размер видео в мегапикселях. Рядом показано итоговое разрешение в пикселях; в поле справа можно ввести вручную до {{mp}} MP.", { mp: freeCapMp })}
                         value={freeMP}
-                        onChange={(v) => patchVideo({ finalResolution: Math.min(freeCapMp, Math.max(0.2, Math.round(v * 100) / 100)) })}
+                        onChange={(v) => patchVideo({
+                          finalResolution: Math.min(freeCapMp, Math.max(0.2, Math.round(v * 100) / 100)),
+                          lowResMPManual: false,
+                        })}
                         min={0.2}
                         max={freeCapMp}
                         step={0.05}
@@ -1341,24 +1374,8 @@ export function GenerateView() {
                         inputMax={freeCapMp}
                         inputHint={`0.2–${freeCapMp} MP. Выше ${FREE_WARN_MP} MP — заметно больше VRAM и времени рендера`}
                       />
-                      {/* (правка 1092) Выше предупреждающего порога показываем,
-                          что шаблон поднимет и черновой проход, и bounded attention. */}
-                      {freeOn && freeMP > FREE_WARN_MP && (
-                        <p className="text-[10px] leading-tight text-warning/90">
-                          {tt("Цель выше {{mp}} MP: черновой проход поднимается до половины канвы, attention ставится поблочным — рендер дольше, но без провалов по VRAM.", { mp: FREE_WARN_MP })}
-                        </p>
-                      )}
                     </div>
                   </motion.div>
-                )}
-
-                {/* (правки 1185, 1209) То же предупреждение для пресетов: у тиров
-                    выше 2 MP шаблон поднимает черновой проход до половины канвы
-                    (раньше не делал — отсюда сетка латентных патчей). */}
-                {!freeOn && tierMegapixels(curQuality) > FREE_WARN_MP && (
-                  <p className="text-[10px] leading-tight text-warning/90">
-                    {tt("Цель выше {{mp}} MP: черновой проход поднимается до половины канвы, attention ставится поблочным — рендер дольше, но без провалов по VRAM.", { mp: FREE_WARN_MP })}
-                  </p>
                 )}
               </div>
             )
@@ -1984,20 +2001,17 @@ export function GenerateView() {
                             {!isDraft && (
                             <div className="space-y-1">
                               {(() => {
-                                // (правка 258) Потолок pass 1 поднят 0.5 → 2.0 МП;
-                                // инвариант «не больше финального разрешения» сохранён.
-                                // (правка 327) Гарантированный минимум потолка 1.0 МП —
-                                // зеркалит clampLowResMP в шаблоне.
-                                const finalMP = video.finalResolution > 0 ? video.finalResolution : 0.7
-                                const maxLowRes = Math.min(2, Math.max(finalMP, 1))
+                                // (правка 1408) Потолок тот же, что у clampLowResMP:
+                                // растёт вместе с floor'ом на 1440p/2160p.
+                                const maxLowRes = lowResCapMP(pass1Target.finalMP)
                                 return (
                                   <SettingSlider
                                     label={tt("Low-res разрешение (MP)")}
-                                    labelTitle={tt("Размер чернового прохода: чем меньше, тем быстрее. В конце ролик всё равно доводится до полного разрешения. Шаблон не опускает канву pass 1 ниже ½ MP и ниже 1/1.5 финальной (иначе 3D-апскейлер растягивает латент в разы и по финалу идёт сетка латентных патчей) и не поднимает выше финального разрешения.")}
+                                    labelTitle={tt("Размер чернового прохода: чем меньше, тем быстрее. При выборе разрешения значение автоматически ставится на безопасный минимум (не ниже ½ MP и 1/2,25 площади финального кадра). Его можно уменьшить или увеличить вручную — при следующей смене разрешения значение снова выставится автоматически.")}
                                     value={typeof video.lowResMP === 'number' ? Math.min(video.lowResMP, maxLowRes) : 0.2}
                                     onChange={(v) => {
                                       const clamped = Math.min(maxLowRes, Math.round(v * 100) / 100)
-                                      patchVideo({ lowResMP: clamped })
+                                      patchVideo({ lowResMP: clamped, lowResMPManual: true })
                                     }}
                                     min={0.2}
                                     max={maxLowRes}

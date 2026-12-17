@@ -11,7 +11,7 @@ import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { useGenDurations } from '@/lib/gen-duration-store'
 import { useGenStore } from '@/lib/gen-store'
 import { notifyGenerationDone } from '@/lib/sound'
-import { finalDimsFromMegapixels, framesForDuration, flfNominalDimensions, flfNominalFromMegapixels, clampLowResMP, computePass1Canvas, resolveGenerationFinalDims, MIN_FIRST_PASS_STEPS, PHOTO_DURATION_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1181)
+import { finalDimsFromMegapixels, framesForDuration, flfNominalDimensions, flfNominalFromMegapixels, clampLowResMP, computePass1Canvas, pass1EnforcesFloor, resolveGenerationFinalDims, MIN_FIRST_PASS_STEPS, PHOTO_DURATION_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1181)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM — тот же, что у сервера.
 import { getFreeResolutionCapMp } from '@/hooks/use-gpu-vram'
 import { RESOLUTION_TO_ASPECT } from '@/lib/comfy/resolution-tiers'
@@ -1632,10 +1632,11 @@ export function useVideoGen() {
             const p1 = computePass1Canvas(
               aspectRatio,
               finalDims,
-              clampLowResMP(params.lowResMP ?? 0.2, finalResolution),
-              targetDimensions,
-              genMode === 'flf' || draft,
-            )
+            clampLowResMP(params.lowResMP ?? 0.2, finalResolution),
+            targetDimensions,
+            genMode === 'flf' || draft,
+            pass1EnforcesFloor({ lowResMP: params.lowResMP ?? 0.2, photoMode }),
+          )
             return Math.round(((p1.w * p1.h) / (1024 * 1024)) * 1000) / 1000
           })(),
           video_length: genMode !== 'extend' && params.loop === true

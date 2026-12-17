@@ -502,6 +502,9 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     // Low-res MP (pass 1)
     if (typeof params.low_res_mp === 'number' && params.low_res_mp > 0) {
       patch.lowResMP = params.low_res_mp
+      // (правка 1408) «Повторить» обязан воспроизвести именно эту канву,
+      // а не пересчитать авто-минимум для восстановленного разрешения.
+      patch.lowResMPManual = true
     }
 
     // (правка 147) Режим генерации — восстанавливаем ДО референсов, чтобы

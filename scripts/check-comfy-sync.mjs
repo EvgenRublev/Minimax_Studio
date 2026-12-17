@@ -1307,8 +1307,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const gStore = read('src/lib/gen-store.ts')
     const genView = read('src/components/h3/generate-view.tsx')
     expect(/presetMotion: PRESET_NONE/.test(gStore) && /presetMotion/.test(genView)
-      && /version: 18,/.test(gStore),
-      'presets: gen-store v18 держит пресеты «Генерации» с дефолтом «не применять»')
+      && /version: 19,/.test(gStore),
+      'presets: gen-store держит пресеты «Генерации» с дефолтом «не применять» (версия персиста актуальна)')
     expect(/promptPresets:/.test(genView) && /v\.mode !== 'extend'/.test(genView),
       "presets: submit «Генерации» шлёт promptPresets и НЕ шлёт их в extend")
     expect(pp.PROMPT_PRESETS.motion.some((p) => /The camera (pushes in|pulls out|pans|tilts|trucks|pedestals up|performs an arc shot)/i.test(p.fragment)),
@@ -2366,6 +2366,50 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       const p1 = tpl.computePass1Canvas('16:9 (Widescreen)', mid, 0.2, { width: 1280, height: 720 }, false)
       expect((p1.w * p1.h) / (1024 * 1024) >= tpl.PASS1_MIN_MP - 0.01,
         `разрешения: pass 1 не меньше ½ Мп на 720p с ползунком 0.2 (${p1.w}×${p1.h})`)
+    }
+    // (правка 1408) UI-авто Low-res = тот же безопасный floor, который раньше
+    // применялся скрыто. Ручной выбор из «Генерации» применяется как есть,
+    // картинки и запросы без lowResMP по-прежнему получают жёсткий floor.
+    {
+      const target1080 = tpl.autoPass1Target('1920x1080')
+      expect(target1080.finalMP > 1.9 && target1080.finalMP < 2.1
+        && Math.abs(target1080.lowResMP - tpl.pass1FloorMP(target1080.finalMP)) < 1e-9,
+        `разрешения: авто-Low-res 1080p = floor (${target1080.lowResMP.toFixed(3)} MP от ${target1080.finalMP.toFixed(3)})`)
+      const freeTarget = tpl.autoPass1Target('1920x1080', 2)
+      expect(freeTarget.finalMP > 1.8 && freeTarget.finalMP < 2.2
+        && Math.abs(freeTarget.lowResMP - tpl.pass1FloorMP(freeTarget.finalMP)) < 1e-9,
+        `разрешения: авто-Low-res свободных 2 MP совпадает с floor (${freeTarget.lowResMP.toFixed(3)})`)
+      expect(tpl.lowResCapMP(target1080.finalMP) >= target1080.lowResMP,
+        'разрешения: потолок ползунка не ниже авто-Low-res')
+      expect(tpl.pass1EnforcesFloor({ lowResMP: 0.2 }) === false
+        && tpl.pass1EnforcesFloor({ photoMode: true, lowResMP: 0.2 }) === true
+        && tpl.pass1EnforcesFloor({}) === true,
+        'разрешения: floor жёсткий для картинок и запросов без lowResMP')
+      const f = tpl.computeFinalDimensions(1920, 1080)
+      const autoP1 = tpl.computePass1Canvas('16:9 (Widescreen)', f, 0.2, { width: 1920, height: 1080 }, false, true)
+      const manualP1 = tpl.computePass1Canvas('16:9 (Widescreen)', f, 0.2, { width: 1920, height: 1080 }, false, false)
+      expect(manualP1.w < autoP1.w && manualP1.h < autoP1.h,
+        `разрешения: ручной 0.2 MP ниже floor (${manualP1.w}×${manualP1.h} против ${autoP1.w}×${autoP1.h})`)
+
+      const genViewSrc = read('src/components/h3/generate-view.tsx')
+      const genStoreSrc = read('src/lib/gen-store.ts')
+      expect(/autoPass1Target\(video\.resolution, video\.finalResolution\)/.test(genViewSrc)
+        && /lowResMPManual:\s*true/.test(genViewSrc)
+        && /lowResMPManual:\s*false/.test(genViewSrc)
+        && /lowResMPManual = true/.test(read('src/lib/restore-from-meta.ts')),
+        'генерация: авто-Low-res, ручной выбор и «Повторить» не перебивают друг друга')
+      expect(/autoPass1Target\(video\.resolution, video\.finalResolution\)/.test(genViewSrc)
+        && /lowResCapMP\(pass1Target\.finalMP\)/.test(genViewSrc),
+        'генерация: потолок Low-res считается от фактического финального MP')
+      expect(/lowResMPManual: boolean/.test(genStoreSrc)
+        && /lowResMPManual: false/.test(genStoreSrc)
+        && /oldVersion < 19 && state\?\.video[\s\S]{0,300}lowResMPManual/.test(genStoreSrc),
+        'генерация: ручной Low-res сохраняется и мигрируется из старого персиста')
+      const tplSrc = read('src/lib/comfy/minimax-h3-template.ts')
+      expect(/pass1EnforcesFloor\(p\)/.test(tplSrc)
+        && /pass1EnforcesFloor\(\{ lowResMP: params\.lowResMP \?\? 0\.2, photoMode \}\)/.test(read('src/hooks/use-video-gen.ts'))
+        && /pass1EnforcesFloor\(\{ lowResMP: body\.lowResMP, photoMode: body\.photoMode === true \}\)/.test(read('src/lib/pending-meta.ts')),
+        'генерация: workflow и метаданные одинаково решают, применять ли floor')
     }
     // (правка 1209) Заводская канва картинки 0.6 Мп: ниже неё мелкая фактура
     // (борода, шерсть, ткань) не рисуется в первом проходе, а второй её
@@ -5100,6 +5144,13 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   expect(/body\.refinerLoraStrength/.test(generate) && /body\.pipeline !== 'draft'/.test(generate),
     'generate/route: refiner-LoRA только для pipeline !== draft')
   expect(/refinerDetail/.test(generate), 'generate/route: принимает refinerDetail')
+  // (правка 1409) Слайдер уже управляет стором, сервер и граф готовы — но
+  // снимок параметров из вкладки «Генерация» не содержал refinerDetail, и
+  // сервер всегда получал 0. Проверяем оба звена до запроса.
+  expect(/refinerDetail:\s*v\.refinerDetail/.test(read('src/components/h3/generate-view.tsx')),
+    'generate-view: ползунок «Детализация» уходит в снимок параметров')
+  expect(/refinerDetail:\s*genMode === 'extend' \? undefined : params\.refinerDetail/.test(read('src/hooks/use-video-gen.ts')),
+    'use-video-gen: refinerDetail уходит в запрос /api/comfy/generate')
 
   // (правка 1158) Tile Upscale: отдельный узел tu_refiner в model-цепочке.
   const tileTpl = read('src/lib/comfy/tile-upscale-template.ts')
@@ -5139,7 +5190,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
   expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
     'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
-  expect(/version: 18,/.test(genStore), 'gen-store: версия стора не поднята до 18 (правки 1263/1274)')
+    expect(/version: 19,/.test(genStore), 'gen-store: версия стора не поднята до 19 (правки 1263/1274/1408)')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -5416,7 +5467,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: дефолт бэкенда апскейлера не из общего модуля (правка 1263 — заводской 2D)')
   expect(/latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
     'gen-store: дефолт резкости апскейлера не заводской')
-  expect(/version: 18,/.test(store), 'gen-store: версия персиста не поднята до 18 (правки 1263/1274)')
+  expect(/version: 19,/.test(store), 'gen-store: версия персиста не поднята до 19 (правки 1263/1274/1408)')
   expect(/if \(oldVersion < 17 && state\?\.video && state\.video\.latentUpscalerBackend === '3d'\)/.test(store),
     'gen-store: нет миграции 17 — старый персист с заводским 3D навсегда останется на 3D')
   expect(/result\.video\.latentUpscalerBackend !== '2d' && result\.video\.latentUpscalerBackend !== '3d'/.test(store),

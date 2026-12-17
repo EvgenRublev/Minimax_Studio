@@ -14,7 +14,7 @@ import {
 // (правка 1175) Ассеты (RefMod): узлы вставки готовых референс-адаптеров.
 import { insertRefMods, type RefModSelection } from './refmod-graph'
 // (правка 1164) Тиры разрешений и границы по VRAM — общий справочник API и UI.
-import { FREE_MAX_MP_4K } from './resolution-tiers'
+import { FREE_MAX_MP_4K, RESOLUTION_TO_ASPECT } from './resolution-tiers'
 // (правка 1262) форма узла латентного апскейлера (3D/2D) — одна на все графы
 import { latentUpscalerNode, latentUpscalerTitle, type LatentUpscalerBackend } from './latent-upscaler'
 import { resolveSeed } from './seed'
@@ -855,6 +855,81 @@ export function getLastLoraOutput(
 }
 
 /**
+ * (правка 1209) Максимальный линейный стретч между канвой pass 1 и финалом.
+ * Было ×2 (¼ площади канвы), и на 1080p это ровно упиралось в предел: 960×544 →
+ * 1920×1088. MinimaxH3LatentUpscaler3D растягивал латент вдвое, а pass 2 со
+ * стартовым sigma 0.9035 обязан был дорисовать мелкую фактуру (борода, ткань) —
+ * на живой картинке это дало цветную «чешую» из латентных клеток. ×1.5 —
+ * тот же предел, что уже проверен в двухпроходном продлении (BYPASS_MAX_UPSCALE):
+ * выше него апскейлер домысливает, ниже — только мылит.
+ */
+export const PASS1_MAX_STRETCH = 1.5
+/** (правка 1209) Абсолютный минимум канвы pass 1: четвёрть канвы мелких
+ *  пресетов (480p, 720p) меньше половины мегапикселя, и стретч там не главная
+ *  беда — на такой канве мелкая фактура физически не рисуется. */
+export const PASS1_MIN_MP = 0.5
+
+/**
+ * (правка 1408) Безопасный минимум канвы pass 1 («под капотом»): не меньше
+ * ½ Мп и не меньше 1/2.25 финальной площади (линейный стретч ≤ ×1.5).
+ * В «Генерации» UI выставляет это значение в ползунок при смене разрешения,
+ * после чего ползунок применяется как есть (пользователь может поставить
+ * меньше или больше). Для «Изображений» и запросов без lowResMP floor
+ * по-прежнему жёсткий (computePass1Canvas(..., enforceFloor=true)).
+ */
+export function pass1FloorMP(finalMP: number): number {
+  return Math.min(finalMP, Math.max(PASS1_MIN_MP, finalMP / (PASS1_MAX_STRETCH ** 2)))
+}
+
+/**
+ * (правка 1408) Авто-значение Low-res для текущего выбора разрешения — ровно
+ * тот floor, который раньше применялся только под капотом. Возвращает также
+ * finalMP: по нему UI считает потолок ползунка (lowResCapMP).
+ *
+ * finalResolution > 0 — свободный режим (MP-путь); иначе берётся пресет
+ * `WxH` из resolution. Логика совпадает с use-video-gen для обычной
+ * генерации; для flf lowResMP не используется (там pass 1 = final).
+ */
+export function autoPass1Target(
+  resolution: string,
+  finalResolution?: number,
+): { finalMP: number; lowResMP: number } {
+  const aspect = RESOLUTION_TO_ASPECT[resolution] ?? '16:9 (Widescreen)'
+  const freeMP = Number(finalResolution ?? 0)
+  let final: FinalDimensions
+  if (freeMP > 0) {
+    final = finalDimsFromMegapixels(aspect, freeMP)
+  } else {
+    const m = resolution.match(/(\d+)\s*x\s*(\d+)/i)
+    if (m && RESOLUTION_TO_ASPECT[resolution]) {
+      final = computeFinalDimensions(parseInt(m[1], 10), parseInt(m[2], 10))
+    } else if (m) {
+      const mp = Math.round((parseInt(m[1], 10) * parseInt(m[2], 10) / 1e6) * 100) / 100
+      final = finalDimsFromMegapixels(aspect, mp)
+    } else {
+      final = finalDimsFromMegapixels(aspect, 0.7)
+    }
+  }
+  const finalMP = (final.genW * final.genH) / (1024 * 1024)
+  return { finalMP, lowResMP: pass1FloorMP(finalMP) }
+}
+
+/**
+ * (правка 1408) Кому включать безопасный floor под капотом: «Изображениям» и
+ * запросам без lowResMP. В обычной генерации пользователь видит и может менять
+ * Pass 1 (UI подставляет ползунку autoPass1Target), поэтому его значение
+ * применяется как есть.
+ */
+export function pass1EnforcesFloor(p: Pick<MiniMaxH3Params, 'photoMode' | 'lowResMP'>): boolean {
+  return p.photoMode === true || p.lowResMP === undefined
+}
+
+/** (правка 1408) Потолок Pass 1 в MP — тот же, что у clampLowResMP. */
+export function lowResCapMP(finalRes: number): number {
+  return Math.max(2, finalRes / (PASS1_MAX_STRETCH ** 2))
+}
+
+/**
  * Build the ComfyUI API-format workflow JSON for MiniMax H3 Two-Pass Latent Upscaler.
  */
 /** (правка 258) Pass 1 (low-res) не может быть больше min(2.0, finalRes).
@@ -866,7 +941,10 @@ export function clampLowResMP(lowResMP: number, finalRes: number): number {
   // (правка 327) …кроме гарантированного минимума 1.0 МП: при финале 0.7 Мп
   // черновик можно поднять до 1.0 (лучше детализация первого прохода ценой
   // скорости). Выше финала (>1.0) pass 1 по-прежнему не уходит.
-  return Math.min(lowResMP, Math.min(2, Math.max(finalRes, 1)))
+  // (правка 1408) для 2160p авто-floor (до ~4.7 МП на 21:9) больше 2 МП —
+  // потолок растёт вместе с floor (finalRes / 2.25), иначе авто-значение
+  // срезалось бы обратно к 2 МП.
+  return Math.min(lowResMP, lowResCapMP(finalRes))
 }
 
 /** (правка 812) Ограничение коэффициента латентного апскейла (правка 810)
@@ -1045,21 +1123,6 @@ export const FREE_MAX_MP = FREE_MAX_MP_4K
 /** (правка 1092) Выше этой цели pass 1 обязательно поднимается до минимума. */
 export const FREE_WARN_MP = 2
 /**
- * (правка 1209) Максимальный линейный стретч между канвой pass 1 и финалом.
- * Было ×2 (¼ площади канвы), и на 1080p это ровно упиралось в предел: 960×544 →
- * 1920×1088. MinimaxH3LatentUpscaler3D растягивал латент вдвое, а pass 2 со
- * стартовым sigma 0.9035 обязан был дорисовать мелкую фактуру (борода, ткань) —
- * на живой картинке это дало цветную «чешую» из латентных клеток. ×1.5 —
- * тот же предел, что уже проверен в двухпроходном продлении (BYPASS_MAX_UPSCALE):
- * выше него апскейлер домысливает, ниже — только мылит.
- */
-export const PASS1_MAX_STRETCH = 1.5
-/** (правка 1209) Абсолютный минимум канвы pass 1: четвёрть канвы мелких
- *  пресетов (480p, 720p) меньше половины мегапикселя, и стретч там не главная
- *  беда — на такой канве мелкая фактура физически не рисуется. */
-export const PASS1_MIN_MP = 0.5
-
-/**
  * (правка 810) Канва pass 1 (низкое разрешение) — ЕДИНЫЙ источник истины
  * для workflow и метаданных (pending-meta, use-video-gen).
  *
@@ -1069,6 +1132,10 @@ export const PASS1_MIN_MP = 0.5
  * (правка 1209) В 'full' канва = selectResolution(aspect, max(floor, ползунок)),
  * floor — не меньше ½ Мп и не меньше 1/2.25 финальной площади (линейный
  * стретч ≤ ×1.5).
+ * (правка 1408) enforceFloor=false — явный выбор пользователя из UI: канва
+ * считается от lowResMP как есть (технический минимум 0.05 MP). Его
+ * подставляют «Генерация» через autoPass1Target(); картинки и запросы без
+ * lowResMP остаются с жёстким floor.
  */
 export function computePass1Canvas(
   aspect: string,
@@ -1076,6 +1143,7 @@ export function computePass1Canvas(
   lowResMP: number,
   targetDimensions: { width: number; height: number } | undefined,
   singleCanvas: boolean,
+  enforceFloor = true,
 ): { w: number; h: number } {
   let lowRes: { w: number; h: number }
   if (singleCanvas) {
@@ -1104,7 +1172,11 @@ export function computePass1Canvas(
       finalMP,
       Math.max(PASS1_MIN_MP, finalMP / (PASS1_MAX_STRETCH ** 2)),
     )
-    const wantMP = Math.min(finalMP, Math.max(minPass1MP, lowResMP))
+    const requestedMP = Number.isFinite(lowResMP) ? lowResMP : 0.2
+    const wantMP = Math.min(
+      finalMP,
+      enforceFloor ? Math.max(minPass1MP, requestedMP) : Math.max(0.05, requestedMP),
+    )
     lowRes = selectResolution(aspect, wantMP)
     let guard = 0
     while ((lowRes.w > final.genW || lowRes.h > final.genH) && guard++ < 20) {
@@ -1457,6 +1529,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     lowResMP,
     p.targetDimensions,
     singleCanvas,
+    pass1EnforcesFloor(p),
   )
   const needsCrop = final.genW !== final.outW || final.genH !== final.outH
   // (правка 146) Главный H3-узел зависит от режима: референсы →
