@@ -638,7 +638,9 @@ expect(/--disable-fast-disk/.test(bat) && /compareVersions\(v,'0\.34\.0'\)/.test
     // (правка 1357) вкладка переименована в «Кинотеку»
     expect(/t\('Кинотека'\)/.test(sb) && /ProjectorIcon/.test(sb),
       'sidebar: пункт «Кинотека» с иконкой проектора')
-    expect(/library: '#/.test(read('src/lib/mode-colors.ts')),
+    // (правка 1412) цвет режима — либо хекс, либо тема-зависимая константа
+    // MODE_ACCENT (var(--mode-accent)): важно, что ключ library вообще имеет цвет
+    expect(/library: ('#|MODE_ACCENT)/.test(read('src/lib/mode-colors.ts')),
       'mode-colors: у «Киноблиотеки» свой цвет')
     expect(/library: LibraryView/.test(read('src/app/page.tsx')),
       'page: вкладка library ведёт в LibraryView')
