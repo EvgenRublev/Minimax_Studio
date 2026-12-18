@@ -15,7 +15,7 @@ export function PrefsSync() {
 
   useEffect(() => {
     // один раз на загрузку страницы; setTheme стабилен у next-themes
-    void pullPrefs((t) => setTheme(t))
+    void pullPrefs((t) => setTheme(t === 'light' ? 'light' : 'dark'))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

@@ -9,6 +9,7 @@ import { clearAllMirrors } from '@/lib/settings-mirror' // (правка 804)
 import { purgeRefModLibrary } from '@/lib/refmod-config' // (правка 1230)
 import { stopLlm } from '@/lib/llm-runner'
 import { stopStt } from '@/lib/stt-runner'
+import { clearMcpExternalJobs } from '@/lib/mcp/jobs'
 import { st } from '@/lib/i18n/server'
 
 export const dynamic = 'force-dynamic'
@@ -33,6 +34,7 @@ export const dynamic = 'force-dynamic'
  *                            обнуляются — см. purgeComfyUserDir)
  *   • start_error.log        — лог запуска (может содержать текст промптов)
  *   • data/loras.json        — настройки LoRA → заводские
+ *   • data/mcp.json          — (правка 1410) настройки MCP: сервер выключен, токен отозван
  *   • ComfyUI/extra_model_paths.yaml — внешние папки моделей → пусто
  *   • config/config.ini      — настройки → заводские
  *
@@ -241,6 +243,8 @@ export async function POST(req: Request) {
     path.join(cwd, 'data', 'assistant-chats.json'),
     path.join(cwd, 'data', 'assistant-chats.json.tmp'),
     path.join(cwd, 'data', 'inflight-generate.json'),
+    path.join(cwd, 'data', 'mcp.json'),
+    path.join(cwd, 'data', 'mcp.json.tmp'),
     path.join(cwd, 'start_error.log'),
   ]
   for (const f of files) {
@@ -248,6 +252,7 @@ export async function POST(req: Request) {
   }
   // Журнал inflight мог быть пересоздан параллельным запросом — чистим ещё раз.
   clearInflight()
+  clearMcpExternalJobs()
 
   // 4) LoRA и внешние папки моделей → заводские (до сброса config.ini,
   //    чтобы пути брались из фактического backend).

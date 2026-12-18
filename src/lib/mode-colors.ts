@@ -11,25 +11,24 @@
  * Ключи совпадают с `TabType` сайдбара (кроме music/sound — это типы задач
  * очереди, у них своих вкладок нет).
  */
+// (правка 1412) Смена темы обновляет также цвета в inline-стилях вкладок.
+export const MODE_ACCENT = 'var(--mode-accent, #8B9CF7)'
 export const MODE_COLOR = {
-  // (редизайн MINIMAL, правка UI-M4) Все режимы — один спокойный
-  // сине-сиреневый акцент: интерфейс остаётся почти монохромным, но
-  // активные элементы читаются и не сливаются с фоном.
-  generate: '#8B9CF7',
-  extend: '#8B9CF7',
-  refine: '#8B9CF7',
-  controlnet: '#8B9CF7',
-  'tile-upscale': '#8B9CF7',
-  fps: '#8B9CF7',
-  'face-refine': '#8B9CF7',
-  upscale: '#8B9CF7',
-  assets: '#8B9CF7',
-  library: '#8B9CF7',
-  photo: '#8B9CF7',
-  gallery: '#8B9CF7',
-  montage: '#8B9CF7',
-  board: '#8B9CF7',
-  learn: '#8B9CF7',
+  generate: MODE_ACCENT,
+  extend: MODE_ACCENT,
+  refine: MODE_ACCENT,
+  controlnet: MODE_ACCENT,
+  'tile-upscale': MODE_ACCENT,
+  fps: MODE_ACCENT,
+  'face-refine': MODE_ACCENT,
+  upscale: MODE_ACCENT,
+  assets: MODE_ACCENT,
+  library: MODE_ACCENT,
+  photo: MODE_ACCENT,
+  gallery: MODE_ACCENT,
+  montage: MODE_ACCENT,
+  board: MODE_ACCENT,
+  learn: MODE_ACCENT,
 } as const
 
 export type ModeColorKey = keyof typeof MODE_COLOR

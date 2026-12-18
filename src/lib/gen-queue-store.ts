@@ -61,14 +61,18 @@ export interface QueueItem {
    *  СВОЕГО прогона: без снимка она начинала менять геометрию, если
    *  соотношение сторон меняли уже во время генерации. */
   previewAspect?: number
+  /** (правка 1413) Задача запущена внешним MCP-агентом и добавлена UI-синком. */
+  origin?: 'mcp'
+  /** (правка 1413) id собираемого ассета — для MCP-задачи типа refmod. */
+  assetId?: string
 }
 
 /* ──────────────────── Accent colors ──────────────────── */
 
 export const TYPE_ACCENT: Record<QueueItemType, string> = {
   // (редизайн MINIMAL, правка UI-M4) тот же спокойный акцент, что у режимов
-  music: '#8B9CF7',
-  sound: '#8B9CF7',
+  music: MODE_COLOR.generate,
+  sound: MODE_COLOR.generate,
   // (правка 1069) Дальше — ровно цвета вкладок из MODE_COLOR. До правки
   // очередь жила своей копией палитры и разъехалась с сайдбаром.
   video: MODE_COLOR.generate,
@@ -156,6 +160,18 @@ interface GenQueueState {
    *  постановки в очередь; нужна живой карточке превью. */
   enqueue: (type: QueueItemType, label: string, previewAspect?: number) => string
 
+  /** (правка 1413) Добавить в общую очередь задачу, запущенную MCP-агентом.
+   *  Возвращает id созданного элемента; null — такой promptId уже в очереди. */
+  adoptExternalJob: (job: {
+    promptId: string
+    type: QueueItemType
+    label: string
+    createdAt?: number
+    previewAspect?: number
+    origin?: 'mcp'
+    assetId?: string
+  }) => string | null
+
   /** Set the ComfyUI prompt_id for a queue item. */
   setPromptId: (id: string, promptId: string) => void
 
@@ -180,7 +196,7 @@ interface GenQueueState {
 
 export const useGenQueue = create<GenQueueState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       items: [],
 
       enqueue: (type, label, previewAspect) => {
@@ -202,6 +218,33 @@ export const useGenQueue = create<GenQueueState>()(
           // (правка 1202) пропорция фиксируется здесь, а не в момент отрисовки
           ...(previewAspect && Number.isFinite(previewAspect) && previewAspect > 0
             ? { previewAspect }
+            : {}),
+        }
+        set((s) => ({ items: [...s.items, item] }))
+        return id
+      },
+
+      adoptExternalJob: (job) => {
+        if (get().items.some((item) => item.promptId === job.promptId)) return null
+        const id = genId()
+        const item: QueueItem = {
+          id,
+          type: job.type,
+          label: job.label.length > 80 ? job.label.slice(0, 77) + '…' : job.label,
+          promptId: job.promptId,
+          status: 'queued',
+          progressValue: 0,
+          progressMax: 0,
+          error: null,
+          message: null,
+          createdAt: job.createdAt ?? Date.now(),
+          startedAt: null,
+          completedAt: null,
+          clientToken: null,
+          origin: job.origin ?? 'mcp',
+          ...(job.assetId ? { assetId: job.assetId } : {}),
+          ...(job.previewAspect && Number.isFinite(job.previewAspect) && job.previewAspect > 0
+            ? { previewAspect: job.previewAspect }
             : {}),
         }
         set((s) => ({ items: [...s.items, item] }))

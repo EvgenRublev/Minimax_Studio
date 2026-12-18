@@ -34,7 +34,7 @@
  *
  * (правка 874) body.layers = клипы видео-слоёв (at, track, fit): картинка
  * накладывается на базу цепочкой overlay с enable=between(t,at,end), звук
- * слоя не участвует; body.audios = аудиоклипы из .montage-audio (at, vol,
+ * слоя и body.audios = аудиоклипы из .montage-audio (at, vol,
  * фейды), смешиваются с базовым звуком через amix=normalize=0 + adelay.
  * Без слоёв/аудио граф идентичен прежнему.
  *
@@ -238,8 +238,8 @@ interface TransitionSpec {
 /**
  * (правка 874, 877) клип видео-слоя поверх базовой дорожки (V2+). Позиция —
  * абсолютная на шкале сборки (at, сек); порядок слоёв = track по возрастанию
- * (меньший номер ниже, больший перекрывает). Клипы за концом базовой
- * дорожки обрезаются длиной базы. Звук слоя (правка 877) микшируется с базой
+ * (меньший номер ниже, больший перекрывает). За концом V1 фон чёрный.
+ * Звук слоя (правка 877) микшируется с базой
  * по тем же правилам, что у шота: громкость/фейды + adelay по at.
  */
 interface MontageLayerInput {
@@ -628,7 +628,7 @@ interface ProbeInfo {
  * Probe через `ffmpeg -i` (парсинг stderr) — тот же прием, что в
  * /api/comfy/concat (правка 359: разрешение только из строки видеопотока).
  */
-async function probeVideo(ffmpeg: string, filePath: string): Promise<ProbeInfo | null> {
+async function probeMedia(ffmpeg: string, filePath: string, audioOnly: boolean): Promise<ProbeInfo | null> {
   let stderr = ''
   try {
     const r = await execFileAsync(ffmpeg, ['-hide_banner', '-i', filePath], { timeout: 15_000 })
@@ -648,7 +648,8 @@ async function probeVideo(ffmpeg: string, filePath: string): Promise<ProbeInfo |
   const height = resM ? parseInt(resM[2], 10) : 0
   const hasAudio = /Stream #.*Audio:/.test(stderr)
 
-  if (duration <= 0 || width <= 0 || height <= 0) return null
+  // (правка 1411) Для аудио достаточно того же запуска ffmpeg -i.
+  if (duration <= 0 || (audioOnly ? !hasAudio : width <= 0 || height <= 0)) return null
   return { duration, width, height, hasAudio }
 }
 
@@ -666,30 +667,16 @@ async function probeCached(ffmpeg: string, filePath: string, audioOnly: boolean)
     st = await fs.stat(filePath)
   } catch { /* файл исчезнет — вернём null ниже по probe */ }
   if (st) {
-    const hit = probeCache.get(filePath)
+    const hit = probeCache.get(audioOnly ? `audio:${filePath}` : filePath)
     if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) return hit.info
   }
-  let info = await probeVideo(ffmpeg, filePath)
-  if (!info && audioOnly) {
-    // аудиофайл без видеокадра: probeVideo требует разрешение — для него
-    // берём только длительность и признак звука из stderr-разбора
-    let stderr = ''
-    try {
-      const r = await execFileAsync(ffmpeg, ['-hide_banner', '-i', filePath], { timeout: 15_000 })
-      stderr = r.stderr ?? ''
-    } catch (e) {
-      stderr = (e as { stderr?: string }).stderr ?? ''
-    }
-    const dm = /Duration:\s*(\d+):(\d{2}):(\d{2}\.\d{2})/.exec(stderr)
-    const dur = dm ? Number(dm[1]) * 3600 + Number(dm[2]) * 60 + Number(dm[3]) : 0
-    info = dur > 0 ? { duration: dur, width: 0, height: 0, hasAudio: true } : null
-  }
+  const info = await probeMedia(ffmpeg, filePath, audioOnly)
   if (info && st) {
     if (probeCache.size > 800) {
       const first = probeCache.keys().next()
       if (!first.done) probeCache.delete(first.value)
     }
-    probeCache.set(filePath, { mtimeMs: st.mtimeMs, size: st.size, info })
+    probeCache.set(audioOnly ? `audio:${filePath}` : filePath, { mtimeMs: st.mtimeMs, size: st.size, info })
   }
   return info
 }
@@ -737,9 +724,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: stT("Некорректное тело запроса") }, { status: 400 })
     }
     const inputs = Array.isArray(body.inputs) ? body.inputs : []
-    // (правка 864) сборка из одного шота — тоже сборка (перекодировка,
-    // эффекты, скорость, канва секвенции); ругаемся только на пустой таймлайн
-    if (!inputs.length) {
+    const rawLayers = Array.isArray(body.layers) ? body.layers : []
+    // (правка 1411) При пустой V1 размер канвы задаёт первый слой.
+    if (!inputs.length && !rawLayers.length) {
       return NextResponse.json({ error: stT("Добавьте на таймлайн хотя бы один шот") }, { status: 400 })
     }
     if (inputs.length > 60) {
@@ -836,7 +823,6 @@ export async function POST(req: Request) {
     }
 
     // ---- (правка 874) разбор клипов видео-слоёв (V2+) ----
-    const rawLayers = Array.isArray(body.layers) ? body.layers : []
     if (rawLayers.length > 40) {
       return NextResponse.json({ error: stT("Слишком много клипов слоёв (максимум 40)") }, { status: 400 })
     }
@@ -1203,20 +1189,23 @@ export async function POST(req: Request) {
         curTr.push(t)
       }
     }
-    runs.push({ idx: curIdx, tr: curTr })
+    if (items.length) runs.push({ idx: curIdx, tr: curTr })
 
     const runV: string[] = []
     const runA: string[] = []
+    const appendBlank = (duration: number, id: string) => {
+      parts.push(`color=c=black:s=${evW}x${evH}:r=${FPS}:d=${duration.toFixed(4)},setsar=1,format=yuv420p[vg${id}]`)
+      parts.push(`anullsrc=r=44100:cl=stereo,atrim=duration=${duration.toFixed(4)}[ag${id}]`)
+      runV.push(`vg${id}`)
+      runA.push(`ag${id}`)
+    }
     for (let r = 0; r < runs.length; r++) {
       const { idx, tr } = runs[r]
       // (правка 860) если перед первым шотом рана есть пустой промежуток (gap > 0),
       // вставляем перед ним сегмент чёрного кадра и тишины той же длительности
       const g0 = items[idx[0]].gap
       if (g0 >= 0.02) {
-        parts.push(`color=c=black:s=${evW}x${evH}:r=${FPS}:d=${g0.toFixed(4)},setsar=1,format=yuv420p[vg${idx[0]}]`)
-        parts.push(`anullsrc=r=44100:cl=stereo,atrim=duration=${g0.toFixed(4)}[ag${idx[0]}]`)
-        runV.push(`vg${idx[0]}`)
-        runA.push(`ag${idx[0]}`)
+        appendBlank(g0, String(idx[0]))
         totalOut += g0
       }
       if (idx.length === 1) {
@@ -1239,17 +1228,18 @@ export async function POST(req: Request) {
         totalOut -= t.dur
         vprev = vn
         aprev = an
-        cum += durs[idx[k]]
+        cum += durs[idx[k]] - t.dur
       }
       runV.push(vprev)
       runA.push(aprev)
     }
-    const pairs = runV.map((v, r) => `[${v}][${runA[r]}]`).join('')
-    parts.push(`${pairs}concat=n=${runV.length}:v=1:a=1[vout][aout]`)
+    // (правка 1411) Длину считаем по реально экспортируемым клипам после подрезки и скорости.
+    const baseEnd = totalOut
+    for (const layer of layerChains) totalOut = Math.max(totalOut, layer.end)
     let aOutTag = 'aout'
     // ---- (правка 874, 877) микс звуковых дорожек: базовый звук + аудиоклипы
     // + звук видео-слоёв (atrim+фейды+громкость, сдвиг adelay по at), amix=normalize=0
-    // чтобы громкость не делилась на количество входов; итог режем по длине базы. ----
+    // чтобы громкость не делилась на количество входов. ----
     const mixInputs = audioItems.length + layerAudioTags.length
     if (mixInputs > 0) {
       for (let k = 0; k < audioItems.length; k++) {
@@ -1265,6 +1255,7 @@ export async function POST(req: Request) {
         let e: number | null = ai.end != null ? Math.min(ai.end, info.duration) : null
         if (e != null && e - s < 0.05) e = s + 0.05
         const dur = (e ?? info.duration) - s
+        totalOut = Math.max(totalOut, ai.at + dur)
         const inIdx = items.length + layerItems.length + k
         // (правка 882) вход аудио уже обрезан -ss/-t — atrim не нужен
         if (s > 0.001 || e != null) {
@@ -1281,6 +1272,13 @@ export async function POST(req: Request) {
         const dl = ms > 0 ? `,adelay=${ms}|${ms}` : ''
         parts.push(`[${inIdx}:a]${at}${af}${av}aresample=44100,aformat=channel_layouts=stereo${dl}[ac${k}]`)
       }
+    }
+    // За последним шотом (или на всей шкале при пустой V1) нужны и кадры
+    // для overlay, и тишина для amix. Не добавляем кадр из-за погрешности float.
+    if (totalOut - baseEnd >= 0.0001) appendBlank(totalOut - baseEnd, 'tail')
+    const pairs = runV.map((v, r) => `[${v}][${runA[r]}]`).join('')
+    parts.push(`${pairs}concat=n=${runV.length}:v=1:a=1[vout][aout]`)
+    if (mixInputs > 0) {
       const mixIn = [
         `[aout]`,
         ...audioItems.map((_, k) => `[ac${k}]`),

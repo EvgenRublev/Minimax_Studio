@@ -33,6 +33,8 @@ import {
   Loader2Icon,
   CpuIcon,
   MoonIcon,
+  SunIcon,
+  CheckIcon,
   SlidersHorizontalIcon,
   BotIcon,
   BoxIcon,
@@ -50,6 +52,7 @@ import {
   InfoIcon,
   PackageIcon,
   StarIcon, // (правка 1330) «Удалить всё кроме избранного»
+  PlugZapIcon, // (правка 1410) MCP-сервер: настройки внешнего управления студией
 } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { toast } from '@/lib/toast'
@@ -90,6 +93,7 @@ import {
 } from '@/lib/comfy/latent-upscaler'
 import { LanguageSwitcher } from './language-switcher' // (правка 955)
 import { UpdatePanel } from './update-panel' // (правка 790)
+import { McpSettingsPanel } from './mcp-settings-panel'
 // (правка 1067) Единый визуальный язык настроек: карточки групп, строки,
 // сегментированный выбор и общий тумблер — как в остальном приложении.
 import {
@@ -122,7 +126,7 @@ function AboutVersion() {
 import { useTranslation } from 'react-i18next' // (правка 955)
 /* ─── Types ─── */
 
-type TabId = 'general' | 'appearance' | 'llm' | 'voice' | 'optimization' | 'video' | 'links' | 'about' | 'reset'
+type TabId = 'general' | 'appearance' | 'llm' | 'voice' | 'mcp' | 'optimization' | 'video' | 'links' | 'about' | 'reset'
 
 /**
  * (правка 1067) Навигация настроек: те же 9 пунктов, но сгруппированы и
@@ -148,6 +152,8 @@ const NAV_GROUPS: Array<{
       { id: 'llm', label: 'LLM', icon: <BotIcon className="w-[18px] h-[18px]" /> },
       // (правка 65) Голосовой ввод (whisper STT, CPU)
       { id: 'voice', label: 'Голос', icon: <MicIcon className="w-[18px] h-[18px]" /> },
+      // (правка 1410) Встроенный MCP-сервер для внешних ИИ-агентов
+      { id: 'mcp', label: 'MCP-сервер', icon: <PlugZapIcon className="w-[18px] h-[18px]" /> },
     ],
   },
   {
@@ -1242,7 +1248,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             >
               <SettingsField
                 label={tt("Тема оформления")}
-                description={tt("Все темы тёмные — как в основном интерфейсе студии")}
+                description={tt("Тема меняется сразу и сохраняется при перезапуске.")}
               >
                 <ThemeSwitcher />
               </SettingsField>
@@ -2326,6 +2332,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
 
         {/* ─────────── Manual download links ─────────── */}
         {tab === 'links' && <ManualDownloadPanel />}
+        {tab === 'mcp' && <McpSettingsPanel />}
 
         {/* ─────────── О программе ─────────── */}
         {tab === 'about' && (
@@ -3018,34 +3025,40 @@ function ManualDownloadPanel() {
 
 /* ─── Theme Switcher ─── */
 
-/** (правка 111) `first` — первый блок вкладки «Внешний вид»: без верхней границы. */
+/** (правка 1412) Образцы обеих тем видны независимо от текущей палитры. */
 function ThemeSwitcher() {
-  const { t: tt } = useTranslation() // (правка 955)
-
-  const { setTheme } = useTheme()
+  const { t: tt } = useTranslation()
+  const { theme, setTheme } = useTheme()
   const [mounted, setMounted] = useState(false)
 
   useEffect(() => setMounted(true), [])
 
-  if (!mounted) return <div className="h-8" />
-
-  /* (редизайн MINIMAL) Оформление одно — тёмный монохромный «Минимал».
-     Старые значения тем в localStorage мигрируются в layout.tsx. */
+  const options = [
+    { id: 'dark', label: tt("Минимал"), Icon: MoonIcon },
+    { id: 'light', label: tt("Светлая"), Icon: SunIcon },
+  ]
   return (
-    /* (правка 1398) пока тема одна — одна колонка, без пустых мест под
-       будущие темы; когда вариантов станет больше, вернуть grid-cols-3. */
-    <div className="grid grid-cols-1 gap-1 rounded-lg border border-border bg-surface-2 p-1">
-      <button
-        type="button"
-        onClick={() => {
-          setTheme('dark')
-          pushPrefs() // (правка 804)
-        }}
-        className="inline-flex h-7 items-center justify-center gap-1.5 rounded-md bg-surface-4 px-2 text-[11.5px] font-medium text-foreground shadow-[inset_0_0_0_1px_rgba(255,255,255,0.07)] transition-colors"
-      >
-        <MoonIcon className="h-3 w-3" />
-        {tt("Минимал")}
-      </button>
+    <div role="group" aria-label={tt("Тема оформления")} className="theme-picker">
+      {options.map(({ id, label, Icon }) => {
+        const active = mounted && (theme === 'light' ? 'light' : 'dark') === id
+        return (
+          <button key={id} type="button" aria-pressed={active} onClick={() => {
+            if (active) return
+            setTheme(id)
+            pushPrefs()
+          }}>
+            <span className="theme-sample" data-palette={id} aria-hidden="true">
+              <span className="theme-sample-nav" />
+              <span className="theme-sample-stage" />
+              <span className="theme-sample-tools" />
+            </span>
+            <span className="flex items-center gap-1.5 px-1 py-0.5">
+              <Icon size={14} aria-hidden="true" />{label}
+              {active && <CheckIcon className="ml-auto" size={15} strokeWidth={2.5} aria-hidden="true" />}
+            </span>
+          </button>
+        )
+      })}
     </div>
   )
 }

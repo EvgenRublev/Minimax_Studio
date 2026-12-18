@@ -1054,6 +1054,21 @@ export function useVideoGen() {
     }
   }, [pollUntilDone])
 
+  // (правка 1413) MCP-задача может появиться в общей очереди уже после
+  // монтирования вкладки. Подхватываем её тем же поллером, что и обычную
+  // генерацию: карточка «Генерация» получает прогресс/этап, а по завершении
+  // срабатывают общий финал и обновление галереи.
+  useEffect(() => {
+    for (const it of queue.items) {
+      if (it.type !== 'video' || !it.promptId) continue
+      if (!['submitting', 'queued', 'running'].includes(it.status)) continue
+      if (timersRef.current.has(it.promptId)) continue
+      if (wasGenCancelRequested(it.promptId)) continue
+      abortFlagsRef.current.set(it.promptId, false)
+      pollUntilDone(it.promptId, it.id, it.createdAt)
+    }
+  }, [queue.items, pollUntilDone])
+
   /**
    * Submit a video generation job via ComfyUI.
    * Reference images must already be uploaded to ComfyUI input/

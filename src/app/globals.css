@@ -2208,3 +2208,184 @@ main span[class*="text-[10px]"][class*="text-muted-foreground"],
 main span[class*="text-[11px]"][class*="text-muted-foreground"] {
   display: none !important;
 }
+
+/* (правка 1412) Светлая студия. Холодная подложка, фарфоровые панели,
+   кобальт для действий. Видеокадры и плашки поверх них сохраняют свои цвета. */
+:root.light {
+  color-scheme: light;
+  --surface-0: #e8edf5;
+  --surface-1: #ffffff;
+  --surface-2: #f4f7fc;
+  --surface-3: #e7edf8;
+  --surface-4: #d7e3f9;
+  --background: var(--surface-0);
+  --foreground: #19253d;
+  --muted-foreground: #50607a;
+  --primary: #3156cc;
+  --primary-foreground: #fff;
+  --mode-accent: #2445b2;
+  --secondary: var(--surface-3);
+  --secondary-foreground: var(--foreground);
+  --muted: #edf1f8;
+  --accent: #dfebff;
+  --accent-foreground: #203f99;
+  --card: var(--surface-1);
+  --card-foreground: var(--foreground);
+  --popover: var(--surface-1);
+  --popover-foreground: var(--foreground);
+  --toast-surface: var(--popover);
+  --input: #b2bfd4;
+  --border: #ced8e7;
+  --ring: #4165db;
+  --sidebar: var(--surface-1);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --creative: var(--primary);
+  --creative-foreground: var(--primary-foreground);
+  --destructive: #b92745;
+  --success: #087253;
+  --warning: #8e5005;
+  --info: #115fa4;
+  --success-foreground: #fff;
+  --warning-foreground: #fff;
+  --info-foreground: #fff;
+  --kind-image: #6941b9;
+  --kind-video: #086b85;
+  --kind-audio: var(--success);
+  --kind-dialogue: var(--warning);
+  --kind-subject: #a33370;
+  --kind-scene: var(--info);
+  --mark-a: var(--primary);
+  --mark-b: var(--kind-image);
+  --assistant: var(--kind-image);
+  --feature-loop: var(--kind-video);
+  --chart-1: var(--primary);
+  --chart-2: var(--kind-image);
+  --chart-3: var(--success);
+  --chart-4: var(--warning);
+  --chart-5: var(--destructive);
+  --splash-a: var(--mode-accent);
+  --splash-b: var(--kind-image);
+  --splash-c: var(--kind-video);
+  --float-shadow: 0 2px 5px #182d5610, 0 12px 36px #182d561a;
+}
+
+.light ::selection { background: #c4d8ff; color: #152951; }
+.light ::-webkit-scrollbar-thumb { background: #a8b6cf; }
+.light ::-webkit-scrollbar-thumb:hover { background: #7689a9; }
+.light .ui-stack > * + *, .light .board-note { border-color: var(--border); }
+.light .ui-panel, .light .board-rail:not(.board-rail--collapsed) {
+  box-shadow: 0 2px 4px #253e6c09, 0 1px 1px #253e6c05;
+}
+.light .ui-btn--primary { background: var(--primary); color: var(--primary-foreground); }
+.light .ui-btn--primary:hover:not(:disabled) { background: var(--mode-accent); }
+.light .ui-seg__item[aria-pressed='true'],
+.light .ui-icon-seg__item[aria-pressed='true'],
+.light .board-tool[aria-pressed='true'] {
+  color: var(--accent-foreground);
+  background: var(--accent);
+  box-shadow: inset 0 0 0 1px #3156cc30;
+}
+.light .ui-meter { background: var(--border); }
+.light .ui-meter__fill { background: var(--primary); }
+.light input { color-scheme: light; accent-color: var(--primary); }
+.light input[type='range']::-webkit-slider-runnable-track { background: var(--input); }
+.light input[type='range']::-moz-range-track { background: var(--input); }
+.light input[type='range']::-webkit-slider-thumb { background: var(--primary); }
+.light input[type='range']::-moz-range-thumb { background: var(--primary); }
+.light :is(button, input, textarea, select, a):focus-visible { outline-color: var(--ring); }
+.light .bg-mode.text-black { color: var(--primary-foreground); }
+.light .board-canvas {
+  background-image: radial-gradient(circle, #7287ab56 1px, transparent 1.4px);
+}
+.light .board-item--selected .board-frame { border-color: var(--primary); }
+/* Подписи и органы управления поверх тёмного кадра. */
+.light :is(.montage-preview, .board-player__bar) {
+  --foreground: #fff;
+  --muted-foreground: #d9e1f1;
+  --surface-1: #202739;
+  --surface-3: #3b4861;
+  --border: #45536a;
+  --primary: #a9c2ff;
+  --mode: var(--primary);
+  --success: #8ceac5;
+}
+.light .board-player__bar { background: #101727d9; border-radius: 8px; }
+.light [data-slot='dialog-overlay'] { background: #14274c52 !important; }
+.light :is(.board-toolbar, .board-item-bar, [data-slot='select-content'],
+  [data-slot='dropdown-menu-content'], [data-slot='popover-content'],
+  [data-slot='command-dialog'], [data-slot='dialog-content'], [data-sonner-toast]) {
+  background: var(--popover) !important;
+  box-shadow: var(--float-shadow) !important;
+}
+.light [data-slot='tooltip-content'] {
+  background: var(--foreground) !important;
+  color: var(--surface-1) !important;
+}
+.light [data-slot='tooltip-content'] svg {
+  background: var(--foreground) !important;
+  fill: var(--foreground) !important;
+}
+
+/* Миниатюры: навигация, кадр, инструменты. Смена темы не меняет образцы. */
+.theme-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr));
+  gap: 10px;
+}
+.theme-picker button {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--foreground);
+  background: var(--surface-1);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.theme-picker button:hover { border-color: var(--muted-foreground); }
+.theme-picker button:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+.theme-picker button[aria-pressed='true'] {
+  color: var(--mode-accent, #aebaff);
+  background: color-mix(in srgb, currentColor 7%, var(--surface-1));
+  border-color: currentColor;
+  box-shadow: inset 0 0 0 1px currentColor;
+}
+.theme-sample {
+  --paper: #292933;
+  --line: #616174;
+  --ink: #8b9cf7;
+  display: grid;
+  grid-template-columns: 17% 1fr 26%;
+  gap: 4px;
+  height: 58px;
+  padding: 5px;
+  background: #131318;
+  border-radius: 6px;
+}
+.theme-sample[data-palette='light'] {
+  --paper: #fff;
+  --line: #c4cfe3;
+  --ink: #3156cc;
+  background: #e8edf5;
+}
+.theme-sample > span { border-radius: 3px; }
+.theme-sample-nav, .theme-sample-tools {
+  background: linear-gradient(var(--ink) 0 0) center 6px / 70% 5px no-repeat,
+    repeating-linear-gradient(var(--line) 0 3px, transparent 3px 8px) center 16px / 70% 26px no-repeat var(--paper);
+}
+.theme-sample-tools { transform: rotate(180deg); }
+.theme-sample-stage {
+  background: radial-gradient(circle at 70% 30%, #ffebc8 0 4px, transparent 4.5px),
+    linear-gradient(155deg, transparent 59%, #263e74 60%),
+    linear-gradient(28deg, #5269af 40%, transparent 41%),
+    linear-gradient(#8bb9f2, #ffdece);
+}

@@ -459,7 +459,7 @@ export function MockSettingsGeneral() {
 /**
  * (правка 114) «Внешний вид» — отдельная вкладка настроек (правка 111).
  * (правка 1310) сверено с settings-dialog: карточка «Оформление» — тема
- * (Серая / Чёрная / Студия, правка 441), масштаб интерфейса и ЯЗЫК интерфейса
+ * («Минимал» / «Светлая», правка 1412), масштаб интерфейса и ЯЗЫК интерфейса
  * (правка 955); дальше — звук завершения.
  */
 export function MockSettingsAppearance() {
@@ -471,9 +471,8 @@ export function MockSettingsAppearance() {
       <div className="py-1.5 border-b border-border/50">
         <p className="text-[10px] text-foreground/90 mb-1.5">{tt("Тема оформления")}</p>
         <div className="flex gap-1.5">
-          <span className="flex-1 px-2 py-1 rounded-md text-[10px] font-medium text-center border border-mode/50 bg-mode/15 text-mode">{tt("Серая")}</span>
-          <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Чёрная")}</span>
-          <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Студия")}</span>
+          <span className="flex-1 px-2 py-1 rounded-md text-[10px] font-medium text-center border border-mode/50 bg-mode/15 text-mode">{tt("Минимал")}</span>
+          <span className="flex-1 px-2 py-1 rounded-md text-[10px] text-center border border-border text-muted-foreground">{tt("Светлая")}</span>
         </div>
       </div>
       <SettingsRow label={tt("Масштаб интерфейса")} sub={tt("панели, кнопки, шрифт")} right={<MockButton>100%</MockButton>} />

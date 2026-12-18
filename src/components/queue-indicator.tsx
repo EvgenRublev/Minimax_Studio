@@ -28,6 +28,8 @@ import { useGenQueue, TYPE_ACCENT, TYPE_LABEL, type QueueItemType } from '@/lib/
 import { useGenProgress } from '@/lib/gen-progress-store' // (правка 931) чистый сброс карточки при отмене
 import { useAssistantPanel } from '@/lib/assistant-panel-store' // (правка 442) отступ от панели ассистента
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
+import { t as i18nT } from '@/lib/i18n'
+import { useRefModLibrary } from '@/lib/refmods-store'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -238,7 +240,10 @@ function useGlobalQueuePoller() {
                   item.type === 'controlnet' ||
                   item.type === 'fps' ||
                   item.type === 'tile-upscale' ||
-                  item.type === 'face-refine'
+                  item.type === 'face-refine' ||
+                  // (правка 1413) MCP-задачи не проходят через вкладку-источник:
+                  // галерею после них обновляем из глобального поллера.
+                  item.origin === 'mcp'
                 ) {
                   useGalleryRefresh.getState().bump()
                 }
@@ -339,6 +344,102 @@ async function cancelQueueItem(item: { id: string; promptId: string | null; type
   } catch { /* ignore */ }
 }
 
+/* ──────────────────── MCP jobs sync (правка 1413) ──────────────────── */
+
+const MCP_JOBS_POLL_MS = 2000
+
+interface McpUiJob {
+  promptId?: unknown
+  kind?: unknown
+  title?: unknown
+  createdAt?: unknown
+  previewAspect?: unknown
+  assetId?: unknown
+}
+
+function mcpQueueLabel(kind: 'video' | 'image' | 'asset', title: string): string {
+  const kindLabel = kind === 'video' ? i18nT('Видео') : kind === 'image' ? i18nT('Изображение') : i18nT('Ассет')
+  const clean = title.replace(/\s+/g, ' ').trim()
+  return clean ? `MCP · ${kindLabel}: ${clean.slice(0, 64)}` : `MCP · ${kindLabel}`
+}
+
+/** Вкладка «Ассеты» опрашивает задания из своего стора; для MCP-сборки
+ *  добавляем туда лёгкую запись, чтобы карточка «собирается» сама обновилась. */
+function ensureMcpAssetJob(queueId: string): void {
+  const item = useGenQueue.getState().items.find((it) => it.id === queueId)
+  if (!item || item.origin !== 'mcp' || item.type !== 'refmod' || !item.promptId) return
+  if (!['submitting', 'queued', 'running'].includes(item.status)) return
+  useRefModLibrary.getState().adoptExternalJob({
+    queueId,
+    promptId: item.promptId,
+    title: item.label,
+    assetId: item.assetId ?? null,
+  })
+}
+
+/**
+ * MCP-инструменты стартуют задачи в обход клиентской очереди. Сервер держит
+ * для UI короткий список объявлений «появилась MCP-задача»; этот глобальный
+ * синк (верхняя панель смонтирована на всех вкладках) переносит их в
+ * useGenQueue, после чего работают штатные поллеры прогресса/статуса.
+ */
+function useExternalMcpJobsSync(): void {
+  useEffect(() => {
+    let stopped = false
+    let inFlight = false
+
+    const tick = async () => {
+      if (stopped || inFlight) return
+      inFlight = true
+      try {
+        const res = await fetch('/api/mcp/jobs', { cache: 'no-store' })
+        if (res.ok) {
+          const data = (await res.json().catch(() => null)) as { jobs?: McpUiJob[] } | null
+          const jobs = Array.isArray(data?.jobs) ? data.jobs : []
+          const ackIds: string[] = []
+          for (const job of jobs) {
+            if (!job || typeof job.promptId !== 'string' || !job.promptId) continue
+            const promptId = job.promptId
+            ackIds.push(promptId)
+            const kind = job.kind === 'asset' ? 'asset' : job.kind === 'image' ? 'image' : job.kind === 'video' ? 'video' : null
+            if (!kind) continue
+            const qs = useGenQueue.getState()
+            const existing = qs.items.find((it) => it.promptId === promptId)
+            const type: QueueItemType = kind === 'asset' ? 'refmod' : 'video'
+            const queueId = existing?.id ?? qs.adoptExternalJob({
+              promptId,
+              type,
+              label: mcpQueueLabel(kind, typeof job.title === 'string' ? job.title : ''),
+              createdAt: typeof job.createdAt === 'number' ? job.createdAt : undefined,
+              previewAspect: typeof job.previewAspect === 'number' ? job.previewAspect : undefined,
+              origin: 'mcp',
+              assetId: kind === 'asset' && typeof job.assetId === 'string' ? job.assetId : undefined,
+            })
+            if (kind === 'asset' && queueId) ensureMcpAssetJob(queueId)
+          }
+          if (ackIds.length) {
+            await fetch('/api/mcp/jobs', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ack: ackIds }),
+            }).catch(() => {})
+          }
+        }
+        // После F5 refmods.jobs (он не persist) теряется — восстановим опрос
+        // активных MCP-ассетов из сохранённой общей очереди.
+        for (const it of useGenQueue.getState().items) {
+          if (it.origin === 'mcp' && it.type === 'refmod') ensureMcpAssetJob(it.id)
+        }
+      } catch { /* сеть моргнула — повторим на следующем тике */ }
+      finally { inFlight = false }
+    }
+
+    void tick()
+    const timer = setInterval(() => { void tick() }, MCP_JOBS_POLL_MS)
+    return () => { stopped = true; clearInterval(timer) }
+  }, [])
+}
+
 /* ──────────────────── Component ──────────────────── */
 
 export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: string; embedded?: boolean } = {}) {
@@ -353,6 +454,8 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
 
   // Global poller: keeps queue alive even when source tab is unmounted
   useGlobalQueuePoller()
+  // (правка 1413) Подхватываем задачи, запущенные MCP-агентом
+  useExternalMcpJobsSync()
 
   // (правка 442) На вкладках с панелью ассистента справа («Генерация»,
   // «Продление») индикатор сдвигается левее панели, чтобы не перекрывать
@@ -380,7 +483,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
   if (!mounted) return null
   if (!embedded && items.length === 0) return null
 
-  const accent = currentRunning ? TYPE_ACCENT[currentRunning.type] : '#8B9CF7'
+  const accent = TYPE_ACCENT[currentRunning?.type ?? 'video']
   const progressPercent =
     currentRunning && currentRunning.progressMax > 0
       ? Math.round((currentRunning.progressValue / currentRunning.progressMax) * 100)
@@ -419,7 +522,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
             embedded && 'h-8 gap-2 rounded-lg border-border/70 bg-transparent px-2.5 py-0 text-[11px] text-muted-foreground shadow-none hover:bg-[var(--surface-2)] hover:text-foreground',
             activeCount > 0 && 'border-opacity-100'
           )}
-          style={activeCount > 0 ? { borderColor: `${accent}40` } : undefined}
+          style={activeCount > 0 ? { borderColor: `color-mix(in srgb, ${accent} 25%, transparent)` } : undefined}
         >
           {/* Spinning/pulsing dot — только у плавающего варианта */}
           {!embedded && (
@@ -574,7 +677,7 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
                     {/* Type icon */}
                     <div
                       className="w-7 h-7 rounded-md flex items-center justify-center shrink-0"
-                      style={{ backgroundColor: `${itemAccent}15` }}
+                      style={{ backgroundColor: `color-mix(in srgb, ${itemAccent} 8.24%, transparent)` }}
                     >
                       <Icon className="w-3.5 h-3.5" style={{ color: itemAccent }} />
                     </div>

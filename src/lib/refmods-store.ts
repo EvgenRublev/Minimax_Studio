@@ -187,6 +187,8 @@ interface RefModLibraryState {
     arg: { name?: string; folder?: string; from?: string; id?: string; withAssets?: boolean },
   ) => Promise<{ ok: boolean; error?: string; id?: string; folder?: string }>
   pollJobs: () => Promise<void>
+  /** (правка 1413) Внешняя (MCP) сборка ассета: добавить в опрос вкладки. */
+  adoptExternalJob: (job: { queueId: string; promptId: string; title: string; assetId?: string | null }) => void
 }
 
 let loadSeq = 0
@@ -363,6 +365,23 @@ export const useRefModLibrary = create<RefModLibraryState>()((set, get) => ({
       set({ error: msg })
       return { ok: false, error: msg }
     }
+  },
+
+  adoptExternalJob(job) {
+    if (get().jobs.some((j) => j.promptId === job.promptId)) return
+    set((s) => ({
+      jobs: [
+        ...s.jobs,
+        {
+          id: job.assetId || job.promptId,
+          title: job.title,
+          promptId: job.promptId,
+          progress: null,
+          state: 'queued',
+          queueId: job.queueId,
+        },
+      ],
+    }))
   },
 
   async pollJobs() {

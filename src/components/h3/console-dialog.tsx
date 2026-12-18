@@ -250,7 +250,7 @@ export function ConsoleDialog({ open, onOpenChange }: { open: boolean; onOpenCha
             }}
             className={cn(
               'select-text flex-1 min-h-0 min-w-0 max-w-full overflow-y-auto overflow-x-hidden px-4 py-3 m-0',
-              'text-[11px] leading-[1.45] font-mono text-foreground/85 bg-[#0d0d10]',
+              'text-[11px] leading-[1.45] font-mono text-foreground bg-surface-2 dark:text-foreground/85 dark:bg-[#0d0d10]',
               'whitespace-pre-wrap wrap-anywhere',
             )}
           >

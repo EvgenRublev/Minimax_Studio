@@ -37,7 +37,7 @@
  * учитывает скорость клипа.
  */
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@/lib/toast'
 import {
   ClapperboardIcon,
@@ -355,6 +355,15 @@ const showToast = (msg: string, kind: 'success' | 'error' = 'success') =>
 
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n))
 
+// (правка 1411) Фейды в секундах таймлайна. Два последовательных afade в FFmpeg
+// перемножают громкость в области перекрытия.
+function clipFadeGain(time: number, length: number, fadeIn = 0, fadeOut = 0) {
+  const maxFade = Math.max(0, Math.min(30, length - 0.01))
+  const fi = Math.min(fadeIn, maxFade)
+  const fo = Math.min(fadeOut, maxFade)
+  return (fi > 0.01 ? clamp01(time / fi) : 1) * (fo > 0.01 ? clamp01((length - time) / fo) : 1)
+}
+
 /**
  * (правка 720 v9) параметры вкладки переживают переключение вкладок и
  * перезапуск: состав таймлайна и настройки сохраняем в localStorage.
@@ -647,7 +656,8 @@ const radialDispMapCache = new Map<string, string>()
  *  (кривые + температура + радиальная дисперсия); учитывает байпас.
  *  diagPx — полудиагональ кадра в CSS px: от неё зависит сила смещения, чтобы
  *  превью не «гуляло» вместе с размером окна и совпадало с рендером. */
-function FxSvgFilter({
+// (правка 1411) Движение плейхеда не меняет таблицы RGB и карту дисперсии.
+const FxSvgFilter = memo(function FxSvgFilter({
   fx,
   id,
   dispMap,
@@ -714,7 +724,7 @@ function FxSvgFilter({
       )}
     </filter>
   )
-}
+})
 
 /**
  * (правка 861, 884, 898) Карта радиальной линзовой дисперсии для SVG-превью.
@@ -846,14 +856,15 @@ const stripKey = (url: string, r: { start: number; end: number }, w: number, h: 
  * кроп из v.videoWidth x v.videoHeight) — при любом растягивании высоты
  * таймлайна или зуме кадры никогда не сплющиваются и не растягиваются.
  */
-function makeStrip(url: string, r: { start: number; end: number }, w: number, h: number): Promise<string | null> {
+function makeStrip(url: string, r: { start: number; end: number }, w: number, h: number, signal: AbortSignal): Promise<string | null> {
   return new Promise((resolve) => {
     const s = r.start > 0 ? r.start : 0
-    const e = r.end > s + 0.05 ? r.end : s + 2
+    const e = r.end > s ? r.end : s + 2
     const d = e - s
     let n = 1
     let cellW = 80
-    const cw = Math.max(16, Math.round(w))
+    // В длинном клипе всё равно снимаем максимум 20 кадров. Ограничиваем память canvas.
+    const cw = Math.min(8192, Math.max(16, Math.round(w)))
     const ch = Math.max(24, Math.round(h))
     const v = document.createElement('video')
     v.muted = true
@@ -866,14 +877,18 @@ function makeStrip(url: string, r: { start: number; end: number }, w: number, h:
       if (done) return
       done = true
       clearTimeout(timer)
+      signal.removeEventListener('abort', abort)
       // (правка 842) полностью выгружаем декодер: одного «пустого src» мало
       v.onloadeddata = null
       v.onseeked = null
+      v.onerror = null
       v.removeAttribute('src')
       v.load()
       resolve(res)
     }
     const timer = setTimeout(() => finish(null), 12000)
+    const abort = () => finish(null)
+    signal.addEventListener('abort', abort, { once: true })
     const seek = () => {
       if (i >= n) {
         try { finish(canvas.toDataURL('image/jpeg', 0.65)) } catch { finish(null) }
@@ -1119,7 +1134,6 @@ export function MontageView() {
   const trackHRef = useRef(64)
   /** (правка 1063) высота панели таймлайна для обработчика ресайза */
   const tlHRef = useRef(240)
-  const stripBusy = useRef<Set<string>>(new Set())
   /** (правка 720 v11) зеркала переключателей транспорта для rAF-обработчика */
   const snapRef = useRef(true)
   const loopClipRef = useRef(false)
@@ -1146,7 +1160,14 @@ export function MontageView() {
   const shotsRef = useRef<MontageShot[]>([])
   /** (правка 842) после unmount колбэки длительности/кинополос не должны звать setState */
   const mountedRef = useRef(true)
-  useEffect(() => () => { mountedRef.current = false }, [])
+  useEffect(() => {
+    mountedRef.current = true
+    return () => {
+      mountedRef.current = false
+      cancelAnimationFrame(scrubRafRef.current)
+      scrubRafRef.current = 0
+    }
+  }, [])
   /** (правка 840) DOM-узел плейхеда: его двигаем каждый кадр без ре-рендера */
   const playheadRef = useRef<HTMLDivElement | null>(null)
   /** (правка 845) прогресс текущей сборки, %; null = нет данных */
@@ -1246,7 +1267,7 @@ export function MontageView() {
   // (правка 874) эффективная длина на таймлайне для слоёв/аудио, сек на выходе
   const layerLen = useCallback((l: LayerClip) => Math.max(0.05, (l.duration - l.trimStart - l.trimEnd) / (l.speed || 1)), [])
   const audioLen = useCallback((a: AudioClip) => Math.max(0.05, a.duration - a.trimStart - a.trimEnd), [])
-  /** полная длина шкалы таймлайна: база + хвосты слоёв/аудио (рендер всё равно режется по базе) */
+  /** Полная длина рабочей шкалы, включая скрытые клипы, доступные для правки. */
   const tlEnd = useMemo(() => {
     let e = totalSec
     for (const l of layers) e = Math.max(e, l.at + layerLen(l))
@@ -1364,7 +1385,6 @@ export function MontageView() {
   // мутации DOM, и раньше успевала записать старую сумму (зависший таймкод).
   tlEndRef.current = tlEnd
   useEffect(() => { ppsRef.current = pps }, [pps])
-  useEffect(() => { seqTRef.current = playT }, [playT])
   // (правка 1406) таймкод при изменениях состояния (стоп, очистка, загрузка
   // сохранённой монтажки) выставляется из ACTУЛЬНЫХ playT/tlEnd — внутренние
   // span вне React-владения текстом, поэтому записывать их можно свободно.
@@ -1443,11 +1463,7 @@ export function MontageView() {
         const want = Math.min(l.trimStart + (playT - l.at) * sp, Math.max(0, (l.duration || 0) - 0.01))
         // (правка 877) звук слоя: громкость клипа × фейды × общая громкость, mute слоя/превью
         const local = playT - l.at
-        let g = 1
-        const lfi = l.fadeIn || 0
-        const lfo = l.fadeOut || 0
-        if (lfi > 0.01) g = Math.min(g, clamp01(local / lfi))
-        if (lfo > 0.01) g = Math.min(g, clamp01((len - local) / lfo))
+        const g = clipFadeGain(local, len, l.fadeIn, l.fadeOut)
         const lvol = clamp01((l.vol ?? 1) * g * masterVol)
         const silent = muted || !!l.muted
         for (const v of layerVideosOf(host)) {
@@ -1471,14 +1487,16 @@ export function MontageView() {
       }
       for (const a of audios) {
         if (a.muted) continue
-        if (playT < a.at || playT >= a.at + audioLen(a)) continue
+        const len = audioLen(a)
+        if (playT < a.at || playT >= a.at + len) continue
         const el = audioElsRef.current.get(a.key)
         if (!el) continue
         live.add(a.key)
         const want = Math.min(a.trimStart + (playT - a.at), Math.max(0, (a.duration || 0) - 0.01))
         if (playing) {
           if (Math.abs(el.currentTime - want) > 0.35) { try { el.currentTime = Math.max(0, want) } catch { /* ignore */ } }
-          el.volume = muted ? 0 : Math.max(0, Math.min(1, ((a.vol ?? 100) / 100) * masterVol))
+          const gain = clipFadeGain(playT - a.at, len, a.fadeIn, a.fadeOut)
+          el.volume = muted ? 0 : clamp01(((a.vol ?? 100) / 100) * masterVol * gain)
           if (el.paused) void el.play().catch(() => {})
         } else {
           // (правка 879) пауза останавливает и звук, играющий в текущем окне
@@ -1866,6 +1884,10 @@ export function MontageView() {
   // буфера, который уже показывает клип под плейхедом (previewVolKeyRef)
   useEffect(() => {
     if (result) {
+      inGapRef.current = false
+      setInGap(false)
+      wantSeekRef.current[bufRef.current] = null
+      pendingSeekRef.current[bufRef.current] = null
       previewVolKeyRef.current = null
       bufShotKeyRef.current[bufRef.current] = null
       setPreviewSrc(result.url)
@@ -1954,14 +1976,8 @@ export function MontageView() {
   /** (правка 720 v11) коэффициент фейда звука клипа на localT (сек исходника,
    *  а длительности fadeIn/fadeOut заданы в секундах таймлайна с учётом скорости) */
   const fadeGain = useCallback((row: SeqRow, localT: number): number => {
-    const fi = row.shot.fadeIn || 0
-    const fo = row.shot.fadeOut || 0
-    if (fi <= 0.01 && fo <= 0.01) return 1
-    const sp = shotSpeed(row.shot)
-    let g = 1
-    if (fi > 0.01) g = Math.min(g, clamp01((localT - row.r.start) / sp / fi))
-    if (fo > 0.01) g = Math.min(g, clamp01((row.r.end - localT) / sp / fo))
-    return g
+    const time = (localT - row.r.start) / shotSpeed(row.shot)
+    return clipFadeGain(time, row.len, row.shot.fadeIn, row.shot.fadeOut)
   }, [])
 
   /** итоговая громкость клипа i: мастер × громкость клипа × фейды (если задан localT).
@@ -2192,7 +2208,7 @@ export function MontageView() {
    * (правка 860) если время попадает в пустой промежуток между клипами (gap) —
    * в превью показывается чёрный кадр.
    */
-  const seekTo = useCallback((t: number, fastScrub = false) => {
+  const seekTo = useCallback((t: number, fastScrub = false, allowSnap = true) => {
     const sq = seqRef.current
     // (правка 879) шкала принадлежит всей композиции, а не только V1
     const endT = tlEndRef.current
@@ -2200,7 +2216,7 @@ export function MontageView() {
     const baseEnd = sq.length ? sq[sq.length - 1].offset + sq[sq.length - 1].len : 0
     let ct = Math.max(0, Math.min(endT, t))
     // (правка 720 v11) магнит: рядом с границей клипа плейхед прилипает к ней
-    if (snapRef.current) {
+    if (allowSnap && snapRef.current) {
       const tol = Math.min(0.15, 7 / Math.max(8, ppsRef.current))
       for (const r of sq) {
         if (Math.abs(ct - r.offset) <= tol) { ct = r.offset; break }
@@ -2311,7 +2327,11 @@ export function MontageView() {
     }
   }, [showClip, resetStage, effVol, syncPlayheadDOM, seekBufferTo, stageClip, startGapPlay])
 
-  const scrubBy = useCallback((dt: number) => seekTo(seqTRef.current + dt), [seekTo])
+  // (правка 1411) Магнит применяется к мыши. Шаг в один кадр часто меньше его допуска.
+  const scrubBy = useCallback((dt: number) => {
+    setResult(null)
+    seekTo(seqTRef.current + dt, false, false)
+  }, [seekTo])
 
   /**
    * (правка 720 v11) снимок таймлайна перед изменением — для Ctrl+Z.
@@ -2948,8 +2968,7 @@ export function MontageView() {
     },
     [layerLen, pps, trackH],
   )
-  useEffect(() => {
-    if (playing) return
+  const stripJobs = useMemo(() => {
     type StripJob = { url: string; r: { start: number; end: number }; w: number; h: number; shotKey?: string; layerKey?: string }
     const jobs: StripJob[] = []
     for (const row of seq) {
@@ -2962,9 +2981,17 @@ export function MontageView() {
       const { w, h, r } = layerStripReq(l)
       jobs.push({ url: l.url, r, w, h, layerKey: l.key })
     }
-    // (правка 841) чистим полосы ушедших шотов/подрезок: без этого кэш dataURL
-    // растёт всю жизнь вкладки (единицы МБ на каждые 60 клипов с правками)
-    const live = new Set(jobs.map((j) => stripKey(j.url, j.r, j.w, j.h)))
+    return jobs.map((j) => ({ ...j, key: stripKey(j.url, j.r, j.w, j.h) }))
+  }, [seq, stripDims, layers, layerStripReq])
+  useEffect(() => {
+    // (правка 1411) Чистим и запасные полосы удалённых клипов.
+    const live = new Set(stripJobs.map((j) => j.key))
+    const shots = new Set(stripJobs.map((j) => j.shotKey))
+    const layers = new Set(stripJobs.map((j) => j.layerKey))
+    const oldShots = lastStripByShotRef.current
+    const oldLayers = lastStripByLayerRef.current
+    for (const k of Object.keys(oldShots)) if (!shots.has(k)) delete oldShots[k]
+    for (const k of Object.keys(oldLayers)) if (!layers.has(k)) delete oldLayers[k]
     setStrips((prev) => {
       const keys = Object.keys(prev)
       if (!keys.some((k) => !live.has(k))) return prev
@@ -2972,28 +2999,31 @@ export function MontageView() {
       for (const k of keys) if (live.has(k)) next[k] = prev[k]
       return next
     })
-    const need = jobs.filter((j) => {
-      const k = stripKey(j.url, j.r, j.w, j.h)
-      return !strips[k] && !stripBusy.current.has(k)
-    })
-    if (!need.length) return
-    const timer = setTimeout(() => {
-      if (playingRef.current || scrubbingRef.current || suppressDrag.current) return
-      const job = need[0]
-      const k = stripKey(job.url, job.r, job.w, job.h)
-      if (stripBusy.current.has(k)) return
-      stripBusy.current.add(k)
-      makeStrip(job.url, job.r, job.w, job.h).then((data) => {
-        stripBusy.current.delete(k)
-        // (правка 842) вкладка могла закрыться/шот удалиться, пока полоса строилась
-        if (!mountedRef.current || !live.has(k)) return
-        if (data && job.shotKey) lastStripByShotRef.current[job.shotKey] = data
-        if (data && job.layerKey) lastStripByLayerRef.current[job.layerKey] = data
-        setStrips((prev) => ({ ...prev, [k]: data ?? '' }))
-      })
-    }, 240)
-    return () => clearTimeout(timer)
-  }, [seq, strips, stripDims, layerStripReq, playing, layers])
+  }, [stripJobs])
+  useEffect(() => {
+    if (playing) return
+    // Пустая строка — уже обработанная ошибка, иначе битый файл блокирует всю очередь.
+    const job = stripJobs.find((j) => strips[j.key] === undefined)
+    if (!job) return
+    const controller = new AbortController()
+    const start = async () => {
+      if (playingRef.current) return
+      if (scrubbingRef.current || suppressDrag.current) {
+        timer = setTimeout(start, 240)
+        return
+      }
+      const data = await makeStrip(job.url, job.r, job.w, job.h, controller.signal).catch(() => null)
+      if (controller.signal.aborted) return
+      if (data && job.shotKey) lastStripByShotRef.current[job.shotKey] = data
+      if (data && job.layerKey) lastStripByLayerRef.current[job.layerKey] = data
+      setStrips((prev) => ({ ...prev, [job.key]: data ?? '' }))
+    }
+    let timer = setTimeout(start, 240)
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
+    }
+  }, [stripJobs, strips, playing])
 
   // скраб по линейке и за головку плейхеда
   const startScrub = useCallback((e: React.PointerEvent) => {
@@ -4262,7 +4292,7 @@ export function MontageView() {
         }
         return
       }
-      if (!seqRef.current.length) return
+      if (!seqRef.current.length && !layersRef.current.length && !audiosRef.current.length) return
       if (e.altKey && e.key === 'ArrowLeft') {
         e.preventDefault()
         moveShot(selectedKey, -1)
@@ -4275,11 +4305,11 @@ export function MontageView() {
       } else if (e.key === 'ArrowRight') {
         e.preventDefault()
         scrubBy(0.1)
-      } else if (e.key === ',' || e.key === '<' || e.key === 'Б') {
+      } else if ([',', '<', 'б', 'Б'].includes(e.key)) {
         e.preventDefault()
         // (правка 853) шаг кадром — по частоте секвенции (0 = 24, как в рендере)
         scrubBy(-1 / (seqSet.fps || 24))
-      } else if (e.key === '.' || e.key === '>' || e.key === 'Ю') {
+      } else if (['.', '>', 'ю', 'Ю'].includes(e.key)) {
         e.preventDefault()
         scrubBy(1 / (seqSet.fps || 24))
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
@@ -4366,10 +4396,10 @@ export function MontageView() {
     })
   }, [])
 
+  const visibleLayers = useMemo(() => layers.filter((l) => !l.hidden), [layers])
+  const renderClipCount = shots.length + visibleLayers.length
   const runRender = useCallback(async () => {
-    // (правка 864) собирать можно и один шот: пустой таймлайн — единственное
-    // условие отказа (раньше требовалось минимум два)
-    if (!shots.length || rendering) return
+    if (!renderClipCount || rendering) return
     // (правка 720 v11) правки в полях свойств не имеют своей точки снимка —
     // сохраняем перед ними историю на ходу (кнопка «Собрать» нажимается редко)
     // (правка 844) снимок кладём руками и при НЕудачной сборке снимаем его:
@@ -4419,8 +4449,7 @@ export function MontageView() {
           // НЕ отправляем: она влияет только на прослушивание в монтажке.
           // (правка 874) видео-слои: трек от 0 (первый над базой), подрезка конца —
           // АБСОЛЮТНАЯ секунда конца исходника (бэкенд делает trim=start:end)
-          layers: layers
-            .filter((l) => !l.hidden)
+          layers: visibleLayers
             .map((l) => ({
               name: l.filename,
               subfolder: l.subfolder || undefined,
@@ -4471,7 +4500,7 @@ export function MontageView() {
     } finally {
       setRendering(false)
     }
-  }, [shots, seqSet, rendering, bump, stopSeq])
+  }, [shots, visibleLayers, audios, renderClipCount, seqSet, rendering, bump, stopSeq])
 
   // (правка 845) пока идёт сборка, опрашиваем GET /api/montage/render: там
   // прогресс ffmpeg (-progress pipe:1) — без этого «Сборка…» висит без индикатора
@@ -5323,18 +5352,22 @@ export function MontageView() {
   // подписью. Шкала рисуется и на пустом таймлайне (по горизонтали ~10 с),
   // чтобы место будущих клипов было видно до первого файла.
   const rulerStep = pickStep(Math.max(tlEnd, 10), pps)
-  const rulerTicks: number[] = []
-  // (правка 720 v10) шаг через индекс: накопление "+0.1" в float уезжало
-  // (метки вида 0.30000000000000004, лишний последний штрих)
-  if (tlEnd > 0) for (let i = 0; i * rulerStep <= tlEnd + 0.001; i++) rulerTicks.push(+(i * rulerStep).toFixed(3))
-  else {
-    // пустой таймлайн: подписи только в пределах ширины контента (400 px)
-    for (let i = 0; i * rulerStep <= 10.001; i++) {
+  const secondsLabel = tt("с")
+  const rulerLabels = useMemo(() => {
+    const labels: React.ReactElement[] = []
+    const digits = rulerStep < 0.5 ? 2 : rulerStep < 1 ? 1 : 0
+    const end = tlEnd > 0 ? tlEnd : Math.min(10, 370 / pps)
+    for (let i = 0; i * rulerStep <= end + 0.001; i++) {
       const t = +(i * rulerStep).toFixed(3)
-      if (t * pps > 370) break
-      rulerTicks.push(t)
+      labels.push(
+        <span key={t} className="absolute top-0.5 font-mono text-[10px] leading-4 tabular-nums text-muted-foreground"
+          style={{ left: `${t * pps + 3}px` }}>
+          {t.toFixed(digits)}{secondsLabel}
+        </span>,
+      )
     }
-  }
+    return labels
+  }, [tlEnd, pps, rulerStep, secondsLabel])
 
   // (правка 720 v11) стеки истории живут в ref, а histTick заставляет
   // перерисовать состояние кнопок Отмены/Повтора
@@ -5545,7 +5578,7 @@ export function MontageView() {
             <Button
               size="sm"
               className="h-8 gap-1.5 rounded-lg bg-[var(--primary)] px-3.5 text-xs font-semibold text-primary-foreground shadow-sm hover:brightness-95 disabled:opacity-40"
-              disabled={!shots.length || rendering}
+              disabled={!renderClipCount || rendering}
               onClick={runRender}
             >
               {rendering ? (
@@ -5556,7 +5589,7 @@ export function MontageView() {
               ) : (
                 <>
                   <FilmIcon className="h-3.5 w-3.5" />
-                  <span>{tt("Собрать (")}{shots.length})</span>
+                  <span>{tt("Собрать (")}{renderClipCount})</span>
                 </>
               )}
             </Button>
@@ -5569,7 +5602,7 @@ export function MontageView() {
             не схлопнется в ноль, а видео на любой дорожке уменьшается в масштабе */}
         <div
           ref={previewBoxRef}
-          className={cn('relative min-h-[120px] flex-1 overflow-hidden bg-black', isFs && 'fixed inset-0 z-[9999]')}
+          className={cn('montage-preview relative min-h-[120px] flex-1 overflow-hidden bg-black', isFs && 'fixed inset-0 z-[9999]')}
         >
           {/* (правка 859, 861) живые SVG-фильтры для каждого буфера: 5-точечные кривые цвета RGB,
               температура и радиальная дисперсия (центр кадра чистый, к краям нарастает) */}
@@ -5675,7 +5708,7 @@ export function MontageView() {
                     wantSeekRef.current[b] = null
                   }
                   // гретый резерв остаётся на паузе, играем только активный буфер
-                  if (playingRef.current && bufRef.current === b) void v.play().catch(() => {})
+                  if (playingRef.current && !inGapRef.current && bufRef.current === b) void v.play().catch(() => {})
                 }}
                 onSeeked={(e) => {
                   // (правка 858) коалесинг seek при быстром скрабе: если за время декода
@@ -5690,7 +5723,7 @@ export function MontageView() {
                   }
                 }}
                 onEnded={(e) => {
-                  if (!playingRef.current || bufRef.current !== b) return
+                  if (!playingRef.current || inGapRef.current || bufRef.current !== b) return
                   const i = idxRef.current
                   const sq = seqRef.current
                   const row = i >= 0 ? sq[i] : undefined
@@ -6115,7 +6148,7 @@ export function MontageView() {
               <button
                 className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
                 onClick={fitZoom}
-                disabled={!shots.length}
+                disabled={tlEnd <= 0}
                 title={tt("Вписать весь таймлайн в окно")}
               >
                 <FrameIcon className="h-3.5 w-3.5" />
@@ -6191,15 +6224,7 @@ export function MontageView() {
                 backgroundRepeat: 'repeat-x, repeat-x, repeat-y',
               }}
             >
-              {rulerTicks.map((t) => (
-                <span
-                  key={t}
-                  className="absolute top-0.5 font-mono text-[10px] leading-4 tabular-nums text-muted-foreground"
-                  style={{ left: `${t * pps + 3}px` }}
-                >
-                  {t.toFixed(rulerStep < 0.5 ? 2 : rulerStep < 1 ? 1 : 0)}{tt("с")}
-                </span>
-              ))}
+              {rulerLabels}
             </div>
             {/* (правка 874) ряды видео-слоёв V2+ над базой: верхний ряд перекрывает нижние */}
             {layerRows.map((t) => {
