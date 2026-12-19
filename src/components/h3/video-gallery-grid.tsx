@@ -584,7 +584,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   /* ── Loading skeletons ── */
   if (loading) {
     return (
-      <div className={cn('grid gap-3', gridCols)}>
+      <div className={cn('grid gap-3 pt-4', gridCols)}>
         {Array.from({ length: 8 }).map((_, i) => (
           <div
             key={i}
@@ -597,8 +597,11 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
 
   return (
     <>
-      {/* Toolbar — закреплена сверху при прокрутке сетки */}
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 mb-3 bg-[var(--background)] py-2 -mt-2">
+      {/* Toolbar — закреплена сверху при прокрутке сетки.
+          (правка 1418) Верхний отступ — внутри самой панели, а не у
+          прокручиваемого контейнера: sticky top-0 учитывает padding
+          контейнера и оставлял над панелью щель с превью. */}
+      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 mb-3 bg-[var(--background)] pt-4 pb-2">
         <div className="flex items-center gap-2 min-w-0">
           <Badge variant="secondary" className="text-xs shrink-0">
             {shownFiles.length} {' '}

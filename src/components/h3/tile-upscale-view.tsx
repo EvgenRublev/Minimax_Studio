@@ -563,7 +563,7 @@ export function TileUpscaleView() {
 
       {/* ═══ Галерея ═══ */}
       <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
-        <div className="flex-1 min-h-0 overflow-y-auto p-3">
+        <div className="flex-1 min-h-0 overflow-y-auto px-3 pb-3">
           <VideoGalleryGrid
             folder={outputFolder}
             files={gallery.files}

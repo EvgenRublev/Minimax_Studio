@@ -2425,6 +2425,37 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // служебная длительность обязана давать РОВНО столько кадров и в TS, и в
     // ноде '46:19' (иначе молча вырастет до 39 или упадёт до 5).
     const frames = tpl.framesForDuration(tpl.PHOTO_DURATION_SECONDS)
+    // (правка 1414) Полная заготовка AV остаётся на сетке H3; длительности
+    // проходов задаются срезами видео и соответствующего участка аудио.
+    const photoGraph = (photoQuality, mode = 't2v', photoMode = true) => tpl.buildMiniMaxH3Workflow({
+      prompt: 'test', mode, photoMode, photoQuality, pipeline: 'full', seed: 7,
+      aspectRatio: '16:9', targetDimensions: { width: 1280, height: 720 },
+      refImages: mode === 'ref' ? ['test.png'] : [],
+    })
+    const lengths = [1, 5, 9, 13, 17, 18, 22]
+    function matchesPasses(g, first, second) {
+      const isCut = (input, src, port, dim, count) => {
+        const node = g[input[0]]
+        return node?.class_type === 'LatentCut' && node.inputs.samples[0] === src && node.inputs.samples[1] === port
+          && node.inputs.dim === dim && node.inputs.index === 0 && node.inputs.amount === count
+      }
+      const pair = (inputs, v, a, n) => isCut(inputs.video_latent, v, 0, 't', lengths.indexOf(n) + 1)
+        && isCut(inputs.audio_latent, a, 1, 'x', Math.round(n * 40 / 24))
+      const p1 = g['46:21'].inputs.latent_image[0]
+      const p2 = g[g['46:16'].inputs.latent_image[0]].inputs
+      return (first === 22 ? p1 === '46:11' : g.photo_split?.inputs.av_latent[0] === '46:11'
+        && pair(g[p1].inputs, 'photo_split', 'photo_split', first))
+        && (second === first ? p2.video_latent[0] === '46:26' && p2.audio_latent[0] === '46:35'
+          : pair(p2, '46:26', '46:35', second))
+    }
+    expect([undefined, 'custom:5-13', 'custom:0-0', 'custom:17-8'].every(q => matchesPasses(photoGraph(q), 1, 1)),
+      'photo: без настройки и при ошибке используется Турбо (1 → 1)')
+    expect([[1,1],[5,5],[9,9],[22,9],[22,22]].every(([a,b]) => matchesPasses(photoGraph(`${a}-${b}`), a, b)),
+      'photo: все пять пресетов управляют длинами проходов')
+    expect(lengths.every(a => lengths.filter(b => b <= a).every(b => ['ref', 't2v'].every(mode =>
+      matchesPasses(photoGraph(`custom:${a}-${b}`, mode), a, b)))), 'photo: 28 пар длин AV в режимах текста и референсов')
+    expect(!Object.values(photoGraph('1-1', 't2v', false)).some(n => n.class_type === 'LatentCut'),
+      'photo: настройка качества не обрезает видео')
     expect(tpl.PHOTO_FRAMES % 17 === 5 && frames === tpl.PHOTO_FRAMES,
       `photo: длительность ${tpl.PHOTO_DURATION_SECONDS.toFixed(3)} с даёт ${frames} кадров, константа PHOTO_FRAMES = ${tpl.PHOTO_FRAMES} (сетка 17n+5)`)
   }
@@ -3419,6 +3450,28 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const refineRoute = read('src/app/api/comfy/refine/route.ts')
     expect(/photoMode: true/.test(refineRoute) && /workflow: 'refine-photo'/.test(refineRoute),
       'refine/route: фото-задача перестала помечаться (photoMode / refine-photo) — сайдкар и очередь разъедутся')
+    // (правка 1417) Refine использует собственный режим независимо от генерации.
+    {
+      const [rt] = await loadTs('src/lib/comfy/refine-template.ts')
+      const base = { sourceVideo: 'src.mp4', sourceWidth: 1280, sourceHeight: 720, seed: 7, targetShortSide: 'same' }
+      const lengths = [1, 5, 9, 13, 17, 18, 22]
+      const modes = [[undefined, 1], ['22-9', 1], ['1', 1], ['5', 5], ['9', 9], ['13', 13], ['22', 22],
+        ...lengths.map(n => [`custom:${n}`, n])]
+      for (const targetShortSide of ['same', 'x2']) {
+        const src = targetShortSide === 'same' ? 'r_enc' : 'r_up'
+        expect(modes.every(([photoRefineQuality, n]) => {
+          const g = rt.buildRefineWorkflow({ ...base, targetShortSide, photoMode: true, sourceImage: 'src.png', photoQuality: '22-22', photoRefineQuality })
+          const { video_latent: [v], audio_latent: [a] } = g.r_cat.inputs
+          if (g.r_rst_pre.inputs.flow[0] !== 'r_cat' || g['45'].class_type !== 'SaveImage' || g.r_src.inputs.amount !== 22) return false
+          if (n === 22) return v === src && a === 'r_aenc'
+          const cut = (id, from, dim, count) => g[id].class_type === 'LatentCut' && g[id].inputs.samples[0] === from
+            && g[id].inputs.dim === dim && g[id].inputs.index === 0 && g[id].inputs.amount === count
+          return cut(v, src, 't', lengths.indexOf(n) + 1) && cut(a, 'r_aenc', 'x', Math.round(n * 40 / 24))
+        }), `photo-refine: независимая длина для всех режимов (${targetShortSide})`)
+      }
+      expect(JSON.stringify(rt.buildRefineWorkflow(base)) === JSON.stringify(rt.buildRefineWorkflow({ ...base, photoRefineQuality: '9' })),
+        'photo-refine: качество изображений не влияет на видео')
+    }
     const refineQueue = read('src/lib/refine-queue.ts')
     expect(/PHOTO_REFINE_LABEL/.test(refineQueue) && /\[.\]png\$\/i/.test(refineQueue),
       'refine-queue: фото-задача больше не ищет PNG результата или потеряла свою метку')

@@ -1328,7 +1328,7 @@ export function ControlNetView() {
             )}
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--background)] px-5 pt-4 pb-5">
+        <div className="flex-1 min-h-0 overflow-y-auto bg-[var(--background)] px-5 pb-5">
           <VideoGalleryGrid
             folder={outputFolder}
             files={gallery.files}

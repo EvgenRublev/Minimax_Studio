@@ -94,6 +94,7 @@ import {
 import { LanguageSwitcher } from './language-switcher' // (правка 955)
 import { UpdatePanel } from './update-panel' // (правка 790)
 import { McpSettingsPanel } from './mcp-settings-panel'
+import { DEFAULT_PHOTO_QUALITY, DEFAULT_REFINE_PHOTO_QUALITY } from '@/lib/comfy/photo-quality'
 // (правка 1067) Единый визуальный язык настроек: карточки групп, строки,
 // сегментированный выбор и общий тумблер — как в остальном приложении.
 import {
@@ -925,6 +926,8 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
             llm_sampling_override: false,
             sound_on: true,          // звук → вкл
             live_preview: true,      // (правка 1133) живое превью → вкл
+            photo_quality: DEFAULT_PHOTO_QUALITY,
+            photo_refine_quality: DEFAULT_REFINE_PHOTO_QUALITY,
             codec_refs: false,       // (правка 1318) ускорение референсов → заводское «выкл»
             llm_model: 'Qwen3.5-9B-Q4_K_M.gguf', // модель ассистента по умолчанию
             diffusion_model: '',     // базовая модель → дефолтная
@@ -953,6 +956,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         // (дефолт), а не в последнем выбранном режиме «Продление».
         useAssistantChats.getState().setAssistantMode('generate')
         setReserveVram(1) // (правка 803)
+        window.dispatchEvent(new Event('h3:photo-quality-changed'))
         setDynamicVram(true)
         setVramHeadroom(1) // (правка 490, 803)
         setFastDisk(false) // (правка 1029)

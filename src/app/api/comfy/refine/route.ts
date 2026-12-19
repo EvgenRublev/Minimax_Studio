@@ -11,6 +11,7 @@ import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry } from '@/lib/comfy/refine-template' // (правка 1095: геометрия окон для авторешения bounded)
 import { h3TransientGB, PHOTO_FRAMES, EXTEND_CLIP_MAX_FRAMES } from '@/lib/comfy/minimax-h3-template' // (правка 1095; 1278 — фото-кадр 22; 1283 — потолок длины «Целиком»)
+import { refinePhotoFrames } from '@/lib/comfy/photo-quality'
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
 import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop, resolveSourceLatent } from '@/lib/refine-meta'
 import { probeVideoFile } from '@/lib/video-probe'
@@ -636,18 +637,19 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         )
       }
+      const photoFrames = refinePhotoFrames(cfg.photoRefineQuality)
       const run = await runGeneration(() =>
         submitRefine({
           // sourceVideo — обязательное поле типа; в фото-ветке граф берёт sourceImage.
           sourceVideo: args.destName,
           sourceImage: args.destName,
           photoMode: true,
+          photoRefineQuality: cfg.photoRefineQuality,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
-          boundedAttention: boundedFor(args.dims, PHOTO_FRAMES),
-        vramFitsFull: tuneFor(args.dims, PHOTO_FRAMES).profile !== 'safe', // (правка 1312)
-        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
-          // 22 кадра картинки: апскейлер и тайловые/оконные режимы не нужны.
+          boundedAttention: boundedFor(args.dims, photoFrames),
+          vramFitsFull: tuneFor(args.dims, photoFrames).profile !== 'safe', // (правка 1312)
+          h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
           latentUpscaler3D: body.latentUpscaler3D !== false,
           latentUpscalerBackend: body.latentUpscalerBackend,
           latentUpscalerSharpness: body.latentUpscalerSharpness,
@@ -696,6 +698,8 @@ export async function POST(req: NextRequest) {
           // (картинка), а не mp4: фото-ветка уже умеет это для «Изображений».
           photo: true,
           photo_refine: true,
+          photo_refine_quality: cfg.photoRefineQuality,
+          photo_refine_frames: photoFrames,
           source_image: args.sourceFile,
           source_video: args.sourceFile,
           source: { width: args.probe.width, height: args.probe.height, frames: PHOTO_FRAMES },
@@ -719,6 +723,7 @@ export async function POST(req: NextRequest) {
         ...run.result,
         inputName: args.destName,
         photo: true,
+        photo_refine_frames: photoFrames,
         ...(args.viaInput && { inputSource: true }),
         source: { width: args.probe.width, height: args.probe.height, frames: PHOTO_FRAMES },
         targetDims: args.dims,

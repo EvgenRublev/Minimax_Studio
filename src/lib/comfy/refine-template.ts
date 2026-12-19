@@ -1,6 +1,7 @@
 import { vhsEncodeInputs, type VideoFormatSettings } from '../video-format' // (правка 386)
 import { DEFAULT_DIFFUSION_MODEL } from './model-defaults'
 import { chainLatentCut } from './latent-cut' // (правка 392)
+import { refinePhotoFrames, trimPhotoAV } from './photo-quality'
 // (правка 1262) форма узла латентного апскейлера (3D/2D) — общая с «Генерацией»
 import { latentUpscalerLabel, latentUpscalerNode, type LatentUpscalerBackend } from './latent-upscaler'
 import {
@@ -108,13 +109,14 @@ export interface RefineParams {
   sourceVideo: string
   /**
    * (правка 1278) Refine КАРТИНКИ: источник — PNG в ComfyUI input/ (имя файла),
-   * а не mp4. Кадр повторяется 22 раза (PHOTO_FRAMES) — картинка в студии и
-   * есть один кадр 22-кадрового клипа (правка 1186), поэтому дальше граф идёт
+   * а не mp4. Кадр повторяется 22 раза (PHOTO_FRAMES) для сетки VAE, дальше граф идёт
    * ТЕМ ЖЕ трактом, что видео-Refine: VAEEncode → латентный апскейлер →
    * сигма-лестница Pass 2 → декод. На выходе — SaveImage первого кадра, а не
    * VHS_VideoCombine (в сайдкар попадёт PNG, как у «Изображений»).
    */
   photoMode?: boolean
+  /** (правка 1417) Независимый режим качества Refine изображения. */
+  photoRefineQuality?: string
   /** (правка 1278) Имя картинки в input/ (photoMode; sourceVideo при этом не задают). */
   sourceImage?: string
   /** (правка 1076) Малая VRAM (<16 ГБ): живая подсказка строится tiny-VAE'ем до
@@ -410,6 +412,14 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // Апскейлер не нужен, когда ген уже равен кодируемому размеру ('same').
   const needsUpscale = final.genW !== encW || final.genH !== encH
 
+  // (правка 1415) Оставляем RepeatImageBatch и кодирование тишины на сетке
+  // 17k+5. Укорачиваем затравку после VAE и апскейлера, перед сэмплером.
+  const photoFrames = photoMode ? refinePhotoFrames(p.photoRefineQuality) : null
+  const photoNodes: Record<string, unknown> = {}
+  const photoAV = photoFrames !== null && photoFrames < PHOTO_FRAMES
+    ? trimPhotoAV(photoNodes, 'photo_refine', photoFrames, [needsUpscale ? 'r_up' : 'r_enc', 0], ['r_aenc', 0])
+    : null
+
   // (правка 1057) Тайловый режим: только для «Частями», не для цикла и legacy
   // кусков; lossless-латент в нём не используется (источник всегда mp4 —
   // стриминговый энкодер сам делает затравку окнами).
@@ -553,7 +563,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // в «Частями»/Tessera последовательность короче канвы, и крупный кусок просто
   // выключил бы узел (он отдаёт управление, когда S ≤ chunk).
   const chainVramGb = typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null
-  const transients = h3TransientGB(final.genW, final.genH, framesGrid)
+  const transients = h3TransientGB(final.genW, final.genH, photoFrames ?? framesGrid)
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
     : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
@@ -785,10 +795,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       // VAEEncodeAudio кодирует звук той же длительности, что и видео →
       // A/V sync сохраняется, trim_to_audio на выходе не нужен.
       // (режим «Частями») skipFrames/frameCap вырезают окно куска.
-      // (правка 1278) Фото-Refine: вместо mp4 — PNG из input/. Картинка в
-      // студии = кадр 22-кадрового клипа (PHOTO_FRAMES, правка 1186), поэтому
-      // RepeatImageBatch размножает её до той же длины, и весь дальнейший
-      // тракт (r_cnt/r_cap/r_img/r_res/r_enc → апскейлер → сэмплер) не меняется.
+      // (правка 1415) Фото: кодируем полную заготовку, а длину для
+      // сэмплера задаём на входе r_cat по настройке качества изображений.
       ...(photoMode ? {
         'r_imgsrc': {
           inputs: { image: p.sourceImage ?? '' },
@@ -1146,8 +1154,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           _meta: { title: 'Tessera Args (рефы/гайд/композит)' },
         },
       } : {
+      ...photoNodes,
       'r_cat': {
-        inputs: {
+        inputs: photoAV ?? {
           video_latent: [needsUpscale ? 'r_up' : 'r_enc', 0],
           // (правка 313) реальное аудио исходника, закодированное audio-VAE
           audio_latent: ['r_aenc', 0],

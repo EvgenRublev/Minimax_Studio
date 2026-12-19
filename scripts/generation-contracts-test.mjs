@@ -145,6 +145,48 @@ check(planRefs.overBudget && planRefs.overBudget === planNoRefs.overBudget,
 check(planRefs.peakGb > planNoRefs.peakGb,
   'VRAM-план: в аварийной ветке токены RefMod увеличивают прогноз пика')
 
+/* ── (правка 1419) Pass 1 без окон при окнах у Pass 2 ── */
+const pass1Ctx = {
+  prompt: 't', aspectRatio: '9:16 (Portrait Widescreen)', duration: 19, seed: 7,
+  mode: 't2v', pipeline: 'full', targetDimensions: { width: 720, height: 1280 },
+  finalResolution: 0.7, lowResMP: 0.5, refImages: [],
+  contextWindow: { length: 192, overlap: 56 },
+}
+const gWinOnly = h3.buildMiniMaxH3Workflow(pass1Ctx)
+const gPass1Free = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true })
+const gPass1FreeNoPrev = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true, previewEnabled: false })
+const gPass1FreeRefiner = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true, refinerLoraStrength: 1 })
+const gDraftNoWindowFlag = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true, pipeline: 'draft' })
+check(gWinOnly['12']?.inputs?.model?.[0] === '46:70' && gWinOnly['46:29']?.inputs?.model?.[0] === '12',
+  'Pass 1 (без флага): превью/гайдер идут через окна 46:70, как раньше')
+check(gPass1Free['12']?.inputs?.model?.[0] === '46:37' && gPass1Free['46:29']?.inputs?.model?.[0] === '12',
+  'Pass 1 без окон: превью и гайдер идут мимо 46:70')
+check(gPass1FreeNoPrev['46:29']?.inputs?.model?.[0] === '46:37',
+  'Pass 1 без окон (превью выкл.): гайдер напрямую мимо 46:70')
+check(gPass1Free['13']?.inputs?.model?.[0] === '46:70'
+  && gPass1FreeNoPrev['46:32']?.inputs?.model?.[0] === '46:70',
+  'Pass 2 остаётся на цепочке с окнами 46:70')
+check(gPass1FreeRefiner['46:39r']?.inputs?.model?.[0] === '46:70'
+  && gPass1FreeRefiner['13']?.inputs?.model?.[0] === '46:39r',
+  'Refiner-LoRA Pass 2 по-прежнему поверх окон 46:70')
+check(gPass1Free['46:70'] && gPass1Free['46:44'] === undefined && linksValid(gPass1Free),
+  'Pass 1 без окон: граф без висячих ссылок, лишних узлов нет')
+check(gDraftNoWindowFlag['12']?.inputs?.model?.[0] === '46:70'
+  && gDraftNoWindowFlag['46:39r'] === undefined && linksValid(gDraftNoWindowFlag),
+  'Draft: ветка не разделяется, окна 46:70 остаются у единственного прохода')
+check(vramPlan.h3FitsBudget(5.49, 7.91) && !vramPlan.h3FitsBudget(9.24, 7.91),
+  'h3FitsBudget: Pass 1 720p (5.49 ГБ) влезает в 7.91 ГБ, полный проход (9.24) — нет')
+const p1Budget = vramPlan.h3ActivationsBudgetGb({ vramGb: 11.91, reserveGb: 2, headroomGb: 1, loraPatches: 0 })
+const p1Peak = vramPlan.estimateH3Peak(h3.h3TransientGB(544, 960, h3.framesForDuration(19)).seq, true, 3072, 8)
+check(Math.abs(p1Budget - 7.91) < 0.01 && Math.abs(p1Peak.peakGb - 5.49) < 0.02
+  && vramPlan.h3FitsBudget(p1Peak.peakGb, p1Budget),
+  `Pass 1 720p 9:16 19 с (544×960): прогноз ${p1Peak.peakGb.toFixed(2)} ГБ из ${p1Budget.toFixed(2)} ГБ — влезает без окон`)
+const gUserProbe = h3.buildMiniMaxH3Workflow({
+  ...pass1Ctx, pass1NoWindow: true, vramTotalGb: 11.91, boundedAttention: true, vramFitsFull: false,
+})
+check(gUserProbe['46:45']?.inputs?.token_chunk === 3072 && gUserProbe['46:40']?.inputs?.chunks === 8
+  && gUserProbe['46:43']?.inputs?.head_chunks === 8,
+  'Pass 1 без окон 720p 19 с: чанки общей цепочки 3072/8/8 — совпадают с прогнозом')
 /* ── Контракты маршрутов/UI (статические) ── */
 const fpsRoute = read('src/app/api/comfy/fps/route.ts')
 const tileRoute = read('src/app/api/comfy/tile-upscale/route.ts')
@@ -152,6 +194,9 @@ const refineRoute = read('src/app/api/comfy/refine/route.ts')
 const faceRoute = read('src/app/api/comfy/face-refine/route.ts')
 const generateRoute = read('src/app/api/comfy/generate/route.ts')
 const controlnetRoute = read('src/app/api/comfy/controlnet/route.ts')
+check(generateRoute.includes('pass1NoWindow = pass1Fits') && generateRoute.includes('estimateH3Peak(')
+  && generateRoute.includes('computePass1Canvas('),
+  'generate/route: считает прогноз Pass 1 по низкой канве и ставит pass1NoWindow')
 check(!fpsRoute.includes("outputSubfolder: ''") && count(fpsRoute, 'outputSubfolder: outSub') >= 2,
   'FPS: обе ветки источника передают выбранную папку')
 check(!tileRoute.includes("outputSubfolder: ''") && count(tileRoute, 'outputSubfolder: outSub') >= 2,

@@ -2451,8 +2451,8 @@ export function GenerateView() {
           </div>
         </div>
 
-        {/* Results */}
-        <div className="flex-1 overflow-y-auto px-5 pt-4 pb-5 min-h-0 bg-[var(--background)]">
+        {/* Results (правка 1418: без pt — верхний отступ у закреплённой панели галереи) */}
+        <div className="flex-1 overflow-y-auto px-5 pb-5 min-h-0 bg-[var(--background)]">
           <VideoGalleryGrid
             folder={outputFolder}
             files={visibleFiles}

@@ -138,6 +138,14 @@ export function h3ActivationsBudgetGb(input: {
   )
 }
 
+/**
+ * (правка 1419) Общий критерий «прогноз влезает в бюджет» (с запасом FIT_RATIO):
+ * его используют и подбор окна в плане, и решение роута «Pass 1 без окон».
+ */
+export function h3FitsBudget(peakGb: number, budgetGb: number): boolean {
+  return peakGb <= budgetGb * FIT_RATIO
+}
+
 /** (правка 1312) Тот же прогноз пика, что использует план — для внешних решений. */
 export function estimateH3Peak(
   seq: number,
@@ -282,7 +290,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   let overBudget = false
   // «Влезает» — с запасом FIT_RATIO: оценка не измерение, на границе бюджета
   // лучше лишнее окно, чем OOM через пять минут.
-  const fits = (peak: number) => peak <= budgetGb * FIT_RATIO
+  const fits = (peak: number) => h3FitsBudget(peak, budgetGb)
   const safeBudgetGb = budgetGb * FIT_RATIO
   // (правка 1313) «не дробить ничего» отменяет и авто-временные окна: пользователь
   // хочет один проход без всяких ограничителей.

@@ -18,6 +18,7 @@ import { FREE_MAX_MP_4K, RESOLUTION_TO_ASPECT } from './resolution-tiers'
 // (правка 1262) форма узла латентного апскейлера (3D/2D) — одна на все графы
 import { latentUpscalerNode, latentUpscalerTitle, type LatentUpscalerBackend } from './latent-upscaler'
 import { resolveSeed } from './seed'
+import { photoPasses, trimPhotoAV } from './photo-quality'
 /**
  * MiniMax H3 Reference-to-Video — Two-Pass Latent Upscaler workflow.
  *
@@ -113,6 +114,7 @@ export const EXTEND_CLIP_MAX_FRAMES = 3592 // 17·211 + 5 ≤ 3600
  * comfy_extras/nodes_minimax_h3.py), поэтому «изображение» — это ОДИН КАДР
  * короткого клипа (какой именно — PHOTO_FRAME_INDEX).
  *
+ * (правка 1414) 22 — исходная длина до обрезки латента по настройке качества.
  * (правка 1186) Клип картинки — 22 кадра, а не 5: следующая легальная ступень
  * сетки 17n+5 (дальше 39, 56…; между 5 и 22 ничего нет). Кадров больше — больше
  * временного контекста и у DiT, и у причинного VAE, и первый кадр перестаёт
@@ -218,11 +220,11 @@ export interface MiniMaxH3Params {
   mode?: 'ref' | 't2v' | 'flf' | 'extend'
   /**
    * (правка 1181) «Изображения»: тот же граф, но вывод — PNG, а не mp4.
-   * Модель H3 не умеет один кадр (см. PHOTO_FRAMES), поэтому кадр берётся
-   * из короткого клипа (22 кадра — правка 1186). `mode` при этом
+   * (правка 1414) Заготовка на 22 кадра сокращается по photoQuality. `mode`
    * остаётся 'ref' или 't2v' — цепочки референсов/ассетов не меняются.
    */
   photoMode?: boolean
+  photoQuality?: string
   /** (правка 161) extend: клипы для продления. Каждый клип — промпт + длительность + seed. */
   extendClips?: Array<{ prompt: string; duration: number; seed: number }>
   /** (правка 161) extend: имена файлов-рефов для метаданных («Повторить»).
@@ -492,6 +494,11 @@ export interface MiniMaxH3Params {
    *  влезает в бюджет одним окном. Математика та же, пик зависит от окна,
    *  а не от всей длины. Несовместимо с loop (там своя обёртка латента). */
   contextWindow?: { length: number; overlap: number }
+  /** (правка 1419) Pass 1 идёт по отдельной ветке цепочки модели без
+   *  MiniMaxH3ContextWindows: сервер ставит true, когда прогноз пика Pass 1
+   *  (низкая канва, полная длина) укладывается в бюджет. Окна остаются только
+   *  у Pass 2; если Pass 1 сам не влезает — false, окна у обоих проходов. */
+  pass1NoWindow?: boolean
   /** (правка 1133) Живое превью шагов: false — узлы ModelPreviewOverrideKJ
    *  в граф не ставятся (настройка «Живое превью» в Оптимизации). */
   previewEnabled?: boolean
@@ -1638,6 +1645,22 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   const refModChain = insertRefMods(p.refMods, condSrc)
   condSrc = refModChain.condSrc
 
+  // (правка 1414) Нода H3 создаёт пустой AV на 22 кадра. Режем до генерации
+  // шума; в гибридном режиме сохраняем контекст первого прохода до апскейла.
+  const photoNodes: Record<string, unknown> = {}
+  const passes = photo ? photoPasses(p.photoQuality) : null
+  if (passes && passes.first < PHOTO_FRAMES) {
+    photoNodes.photo_split = { class_type: 'LTXVSeparateAVLatent', inputs: { av_latent: latentGuideSrc } }
+    photoNodes.photo_join = {
+      class_type: 'LTXVConcatAVLatent',
+      inputs: trimPhotoAV(photoNodes, 'photo_first', passes.first, ['photo_split', 0], ['photo_split', 1]),
+    }
+    latentGuideSrc = ['photo_join', 0]
+  }
+  const secondPassAV = passes && !draft && passes.second < passes.first
+    ? trimPhotoAV(photoNodes, 'photo_second', passes.second, ['46:26', 0], ['46:35', 1])
+    : null
+
   // ─── Model optimization chain (optional nodes) ───
   // UNET → [LowVRAM] → [ChunkFF] → (LoRA input). `modelSrc` walks down
   // the chain as nodes get enabled, so the LoRA always receives the
@@ -1735,12 +1758,20 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // (правка 1131) contextWindow объявлен выше, до расчёта транзиентов: размеры
   // кусков должны считаться по окну, а не по всей длине клипа.
   // (правка 829) хвост цепочки модели: sparse-нода, если включена, иначе backend
-  const modelChainTail: [string, number] = contextWindow
-    ? ['46:70', 0]
-    : (p.vedaAttention || p.sparseAttention === true) ? ['46:44', 0] : ['46:37', 0]
+  const preWindowTail: [string, number] = (p.vedaAttention || p.sparseAttention === true)
+    ? ['46:44', 0]
+    : ['46:37', 0]
+  const modelChainTail: [string, number] = contextWindow ? ['46:70', 0] : preWindowTail
   // «Зациклено»: патч цикла — ПОСЛЕДНИМ в цепочке, чтобы сэмплер, гайдер и
   // превью получили модель с уже навешенной обёрткой.
   const modelTail: [string, number] = loopOn ? ['46:60', 0] : modelChainTail
+  // (правка 1419) Pass 1 без временных окон: отдельная ветка цепочки модели —
+  // та же оптимизация/LoRA/SigmaShift/attention, но мимо узла 46:70. Окна
+  // (если они есть) остаются только у Pass 2; в draft Pass 2 нет, поэтому
+  // ветка не разделяется. Сэмплер/гайдер/превью Pass 1 берут pass1ModelTail.
+  const pass1ModelTail: [string, number] = contextWindow && !loopOn && !draft && p.pass1NoWindow === true
+    ? preWindowTail
+    : modelTail
   // (правка 1153) Refiner-LoRA Open-Regenerate 2K — ТОЛЬКО Pass 2 (догенерация):
   // pass 1 рисует затравку без неё, поэтому цепочка модели для pass 2 и его
   // превью/гайдера идёт через отдельный LoraLoaderModelOnly. В draft-режиме
@@ -1934,7 +1965,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     ...(contextWindow ? {
       '46:70': {
         inputs: {
-          model: (p.vedaAttention || p.sparseAttention === true) ? ['46:44', 0] : ['46:37', 0],
+          // (правка 1419) тот же хвост, что у preWindowTail: sparse-нода или backend
+          model: preWindowTail,
           context_length: contextWindow.length,
           context_overlap: contextWindow.overlap,
           fuse_method: 'pyramid',
@@ -1965,7 +1997,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     '12': {
       inputs: {
         // (правка 829) хвост цепочки: патч цикла, иначе sparse-нода/backend
-        model: modelTail,
+        // (правка 1419) Pass 1 без окон берёт свою ветку (pass1ModelTail)
+        model: pass1ModelTail,
         vae: ['46:3', 0],
         tiny_vae: 'taeh3.safetensors',
         max_resolution: 1024,
@@ -1993,6 +2026,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     ...flfNodes,
     // (правка 146) t2v/flf: цепочка аудио-гайдов
     ...audioGuideNodes,
+    ...photoNodes,
     // (правка 1175) узлы ассетов (RefMod) — только когда ассеты выбраны
     ...refModChain.nodes,
 
@@ -2041,7 +2075,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     // BasicGuider (pass 1 — Preview model или хвост цепочки, если превью выкл.)
     '46:29': {
       inputs: {
-        model: previewOn ? ['12', 0] : modelTail,
+        model: previewOn ? ['12', 0] : pass1ModelTail,
         conditioning: condSrc, // (правка 146) хвост цепочки аудио-гайдов в t2v/flf
       },
       class_type: 'BasicGuider',
@@ -2179,7 +2213,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       }),
       // Re-combine upscaled video + audio latent
       '46:10': {
-        inputs: {
+        inputs: secondPassAV ?? {
           video_latent: loopOn ? ['46:26:enc', 0] : ['46:26', 0],
           audio_latent: ['46:35', 1],
         },

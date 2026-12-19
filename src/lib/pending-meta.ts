@@ -447,11 +447,12 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     pipeline: draft ? 'draft' : 'full',
     seed: body.seed ?? -1,
     generation_mode: genMode,
-    // (правка 1181) «Изображения»: выход — PNG из 22-кадрового клипа. Флаг
+    // (правка 1181) «Изображения»: выход — PNG из первого кадра. Флаг
     // нужен галерее («Править»/«Повторить» возвращаются во вкладку «Изображения»)
     // и сайдкару (сайдкар пишется на каждом кадре, а не на первом mp4).
     ...(body.photoMode === true && {
       photo: true,
+      photo_quality: body.photoQuality,
     }),
     ...(genMode === 'ref' && body.audioGuide === true && { audio_guide: true }),
     ...(body.keepOriginalAudio === true && { keep_original_audio: true }),

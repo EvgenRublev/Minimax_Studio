@@ -1332,7 +1332,7 @@ export function ExtendView() {
 
         {/* (правка 302) Results gallery — flex-1 + overflow-y-auto.
             Галерея получает оставшееся место, скроллится вертикально. */}
-        <div style={{ flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }} className="bg-[var(--background)] px-5 pt-4 pb-5">
+        <div style={{ flex: '1 1 0%', minHeight: 0, overflowY: 'auto' }} className="bg-[var(--background)] px-5 pb-5">
           <VideoGalleryGrid
             folder={outputFolder}
             files={galleryFiles}

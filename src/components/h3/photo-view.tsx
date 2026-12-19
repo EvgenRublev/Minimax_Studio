@@ -9,10 +9,8 @@
  * промпта и сетка результатов с живой карточкой превью. Никакого отдельного
  * «самопального» набора контролов — те же подписи, те же переключатели.
  *
- * Чем картинка отличается от видео технически: модель H3 не умеет один кадр
- * (латентная сетка `length ≡ 5 (mod 17)`), поэтому граф строится на короткий
- * клип — 22 кадра (правка 1186; раньше было 5, и первый кадр выходил
- * «недогретым»), а результатом становится PNG с ноды `SaveImage` — ПЕРВЫЙ кадр
+ * (правка 1414) H3 создаёт заготовку на 22 кадра, сервер сокращает латент
+ * по настройке качества. Результат — PNG с ноды `SaveImage`, ПЕРВЫЙ кадр
  * клипа (правка 1186: последний на коротком клипе хуже). Папку вывода выбирает
  * человек (правка 1257) — ту же, что и в «Генерации»; в прежних версиях PNG
  * лежал только в служебной `output/photos/`.
@@ -58,6 +56,7 @@ import { newPhotoRefId, usePhotoCardActions } from './photo-card-actions'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MentionTextarea, type MentionItem } from './mention-textarea'
 import { SettingSlider } from './setting-slider'
+import { PhotoAdvancedSettings } from './photo-advanced-settings'
 import { PromptClearButton, PromptEditButton, PromptEditorDialog, PromptFieldTools, PromptFixButton, PromptFixDialog } from './prompt-editor-dialog'
 import { PromptQuality } from './prompt-quality'
 import { VoiceInputButton } from './voice-input-button' // (правка 1181) диктовка в промпт — как у «Генерации»/ControlNet
@@ -182,7 +181,6 @@ export function PhotoView() {
   const [onlyLiked, setOnlyLiked] = useState(false)
   // (правка 1181) «Исправить промпт» — задание уходит в photo-чат ассистента
   const [fixOpen, setFixOpen] = useState(false)
-  const [showAdvanced, setShowAdvanced] = useState(false)
   // (правка 1273) «Пресеты» — свой свёрнутый список, стоит ВЫШЕ
   // «Дополнительных параметров»; по умолчанию свёрнут и ничего не выбрано.
   const [showPresets, setShowPresets] = useState(false)
@@ -807,23 +805,7 @@ export function PhotoView() {
             )}
           </div>
 
-          {/* Дополнительные параметры — как в «Генерации»: seed и проходы */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setShowAdvanced((v) => !v)}
-              className="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-[var(--surface-2)] border border-border hover:border-mode/30 transition-all text-left"
-            >
-              <span className="text-xs font-medium text-muted-foreground">{tt('Дополнительные параметры')}</span>
-              <ChevronDownIcon className={cn('h-3.5 w-3.5 text-muted-foreground transition-transform', showAdvanced && 'rotate-180')} />
-            </button>
-
-            {showAdvanced && (
-              <motion.div
-                initial={{ opacity: 0, height: 0 }}
-                animate={{ opacity: 1, height: 'auto' }}
-                className="space-y-3 pl-1 overflow-hidden"
-              >
+          <PhotoAdvancedSettings mode="generate">
                 {/* Seed */}
                 <div className="space-y-2">
                   <Label className="text-xs text-muted-foreground flex items-center justify-between">
@@ -897,9 +879,7 @@ export function PhotoView() {
                     <p className="text-[10px] text-muted-foreground/70 leading-snug">
                       {tt('Первый проход')}: σ 1.0 → 0 ({pass1Steps} {tt('шагов')}) · {tt('Второй проход')}: σ {pass2SigmaStart} → 0 ({pass2Steps} {' '}{tt('шага')})
                     </p>
-              </motion.div>
-            )}
-          </div>
+          </PhotoAdvancedSettings>
         </div>
 
         {/* Pinned bottom: статус и запуск — как в «Генерации» */}

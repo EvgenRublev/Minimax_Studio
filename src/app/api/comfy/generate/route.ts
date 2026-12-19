@@ -29,12 +29,12 @@ import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists, resolveConfiguredDiffusionModel, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1282)
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MAX_FRAMES, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208, 1280)
+import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MAX_FRAMES, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX, resolveGenerationFinalDims, computePass1Canvas, clampLowResMP, pass1EnforcesFloor, boundedTokenChunk, autoChunkFFChunks } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208, 1280, 1419)
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
 import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
 import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
-import { planH3Vram, formatH3VramPlan } from '@/lib/comfy/h3-vram-plan' // (правка 1131)
+import { planH3Vram, formatH3VramPlan, estimateH3Peak, h3FitsBudget } from '@/lib/comfy/h3-vram-plan' // (правка 1131, 1419)
 import { st } from '@/lib/i18n/server'
 import { resolveSeed } from '@/lib/comfy/seed'
 
@@ -237,6 +237,7 @@ export async function POST(req: NextRequest) {
       }
     }
     const cfg = getAppConfig()
+    if (body.photoMode === true) body.photoQuality = cfg.photoQuality
 
     // (правка 91) Папка проекта — дальше уходит в filename_prefix VHS
     // («folder/Minimax_Studio») и в пути сайдкаров. Клиент шлёт '' (общая)
@@ -776,13 +777,76 @@ export async function POST(req: NextRequest) {
       // его токены живут в последовательности каждого блока DiT.
       refTokens: refModsSkipped ? 0 : resolvedMods.tokens,
     })
-    console.log(formatH3VramPlan(vramPlan))
+    // (правка 1419) Pass 1 без временных окон: окна (46:70) режут общую цепочку
+    // модели и вешаются на оба прохода. Но Pass 1 идёт по НИЗКОЙ канве
+    // (computePass1Canvas) и обычно сам влезает в бюджет — тогда он получает
+    // отдельную ветку цепочки мимо 46:70, а окна остаются только у Pass 2.
+    // Прогноз считаем теми же размерами кусков, что реально пойдут в общую
+    // цепочку графа (boundedTokenChunk/autoChunkFFChunks по финальной канве и
+    // длине окна), и по кадрам полной длины. Если Pass 1 сам не влезает
+    // (длинный клип/большая low-res канва) — окна у обоих проходов, как раньше.
+    // Для draft Pass 2 нет, ветка не разделяется (шаблон тоже смотрит !draft).
+    let pass1Vram: { width: number; height: number; peakGb: number; fits: boolean } | null = null
+    body.pass1NoWindow = false
     if (vramPlan.window) {
       body.contextWindow = {
         length: vramPlan.window.length,
         overlap: vramPlan.window.overlap,
       }
+      if (body.pipeline !== 'draft') {
+        const pass1Aspect = body.targetDimensions
+          ? `${body.targetDimensions.width}:${body.targetDimensions.height}`
+          : String(body.aspectRatio || '16:9 (Widescreen)')
+        const pass1FinalRes = body.finalResolution ?? 0.7
+        const pass1LowResMP = clampLowResMP(body.lowResMP ?? 0.2, pass1FinalRes)
+        // внутри ветки pipeline !== 'draft', поэтому singleCanvas только у flf
+        const pass1SingleCanvas = body.mode === 'flf'
+        const pass1FinalDims = resolveGenerationFinalDims({
+          targetDimensions: body.targetDimensions,
+          aspect: pass1Aspect,
+          finalResMP: pass1FinalRes,
+          singleCanvas: pass1SingleCanvas,
+        })
+        const pass1Canvas = computePass1Canvas(
+          pass1Aspect,
+          pass1FinalDims,
+          pass1LowResMP,
+          body.targetDimensions,
+          pass1SingleCanvas,
+          pass1EnforcesFloor(body),
+        )
+        const pass1Seq = h3TransientGB(pass1Canvas.w, pass1Canvas.h, framesForDuration(Math.max(1, genDurSec))).seq
+          + (refModsSkipped ? 0 : resolvedMods.tokens)
+        // (правка 1419) Общая цепочка модели у обоих проходов — размеры кусков
+        // те же, что выберет шаблон: финальная канва (ceil32) × длина окна.
+        const chainTransients = h3TransientGB(pass1FinalDims.genW, pass1FinalDims.genH, vramPlan.window.length)
+        const chainTokenChunk = boundedTokenChunk(vramGb, chainTransients.seq, body.boundedTokenChunk)
+        const chainFFBase = autoChunkFFChunks(
+          chainTransients.ffnGb,
+          body.chunkFFChunks,
+          vramGb,
+          body.vramFitsFull === true ? 1.4 : undefined,
+        )
+        const chainFFChunks = body.boundedAttention === true ? Math.max(8, chainFFBase) : chainFFBase
+        const pass1Peak = estimateH3Peak(
+          pass1Seq,
+          body.boundedAttention === true,
+          chainTokenChunk,
+          chainFFChunks,
+        )
+        const pass1Fits = !vramPlan.overBudget && h3FitsBudget(pass1Peak.peakGb, vramPlan.budgetGb)
+        body.pass1NoWindow = pass1Fits
+        pass1Vram = { width: pass1Canvas.w, height: pass1Canvas.h, peakGb: pass1Peak.peakGb, fits: pass1Fits }
+        vramPlan.notes.push(
+          pass1Fits
+            ? `Pass 1 без временных окон: канва ${pass1Canvas.w}×${pass1Canvas.h}, прогноз ` +
+              `${pass1Peak.peakGb.toFixed(1)} ГБ из ${vramPlan.budgetGb.toFixed(1)} ГБ — влезает, окна остаются только у Pass 2`
+            : `Pass 1 остаётся с временными окнами: канва ${pass1Canvas.w}×${pass1Canvas.h}, прогноз ` +
+              `${pass1Peak.peakGb.toFixed(1)} ГБ из ${vramPlan.budgetGb.toFixed(1)} ГБ — не влезает`,
+        )
+      }
     }
+    console.log(formatH3VramPlan(vramPlan))
 
     /* (правка 1318) 2D-апскейлер включается в настройках, но его чекпоинт
        опциональный (364 МБ, скачивается вручную). Без весов узел падал бы в
@@ -882,6 +946,16 @@ export async function POST(req: NextRequest) {
         loraPatchGb: Number(vramPlan.loraPatchGb.toFixed(2)),
         window: vramPlan.window,
         overBudget: vramPlan.overBudget,
+        // (правка 1419) Pass 1 мимо окон (если влезает сам) + его прогноз.
+        pass1NoWindow: body.pass1NoWindow === true,
+        ...(pass1Vram ? {
+          pass1: {
+            width: pass1Vram.width,
+            height: pass1Vram.height,
+            peakGb: Number(pass1Vram.peakGb.toFixed(2)),
+            noWindow: pass1Vram.fits,
+          },
+        } : {}),
         notes: vramPlan.notes,
       },
       // (правка 1161) Честный ответ «легла ли refiner-LoRA в Pass 2»: 0 — нет

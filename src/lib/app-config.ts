@@ -22,6 +22,7 @@ import { readFileSync, writeFileSync, renameSync, rmSync, existsSync, statSync, 
 import { dirname, join, resolve } from 'path'
 // (правка 1322) разбор ручек ускорения референсов; модуль без импортов — цикла нет
 import { normalizeCodecRefsTuning, type CodecRefsTuning } from './comfy/codec-refs'
+import { DEFAULT_PHOTO_QUALITY, DEFAULT_REFINE_PHOTO_QUALITY, isPhotoQuality, isRefinePhotoQuality } from './comfy/photo-quality'
 
 const CONFIG_PATH = join(process.cwd(), 'config', 'config.ini')
 
@@ -120,6 +121,8 @@ export interface AppConfig {
    *  VRAM и время tiny-VAE-декода на каждом шаге, но прогресс виден только
    *  полосой. Настройка общая: генерация, продление, Refine, Tile, Face. */
   livePreview: boolean
+  photoQuality: string
+  photoRefineQuality: string
   /** (правка 65) Голосовой ввод (whisper STT): включён ли диктат в UI. */
   sttEnabled: boolean
   /** (правка 72) Папка встроенного STT-рантайма (transcribe.dll + models/). Дефолт <проект>/stt. */
@@ -352,6 +355,8 @@ export function getAppConfig(): AppConfig {
     llmRepeatPenalty: Math.max(1.0, Math.min(2.0, parseFloat(ini['llm.repeat_penalty'] ?? '1.0') || 1.0)),
     soundOn: ini['ui.sound_on'] !== '0',
     livePreview: ini['ui.live_preview'] !== '0', // (правка 1133) 0 = выключить живое превью
+    photoQuality: isPhotoQuality(ini['ui.photo_quality']) ? ini['ui.photo_quality'] : DEFAULT_PHOTO_QUALITY,
+    photoRefineQuality: isRefinePhotoQuality(ini['ui.photo_refine_quality']) ? ini['ui.photo_refine_quality'] : DEFAULT_REFINE_PHOTO_QUALITY,
     // (правка 65) Голосовой ввод — whisper (transcribe.cpp), CPU-only.
     // По умолчанию ВКЛ: кнопка диктата видна, а при отсутствии модели
     // показывает понятную ошибку с подсказкой, где её скачать.
@@ -511,6 +516,8 @@ device=auto
 sound_on=1
 ; живое превью шагов: 0 = выключить во всех режимах
 live_preview=1
+photo_quality=${DEFAULT_PHOTO_QUALITY}
+photo_refine_quality=${DEFAULT_REFINE_PHOTO_QUALITY}
 
 [stt]
 dir=

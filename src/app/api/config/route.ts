@@ -4,6 +4,7 @@ import { join, resolve, basename } from 'path'
 import { getAppConfig, setConfigValue } from '@/lib/app-config'
 // (правка 1322) нормализация ручек ускорения референсов перед записью в config.ini
 import { normalizeCodecRefsTuning } from '@/lib/comfy/codec-refs'
+import { isPhotoQuality, isRefinePhotoQuality } from '@/lib/comfy/photo-quality'
 import { llmStatus, stopLlm } from '@/lib/llm-runner'
 import { sttStatus, stopStt } from '@/lib/stt-runner'
 import { writeExtraModelPathsYaml, EXTRA_CATEGORIES } from '@/lib/extra-model-paths'
@@ -162,6 +163,8 @@ export async function GET() {
       sound_on: config.soundOn,
       // (правка 1133) живое превью шагов во всех режимах
       live_preview: config.livePreview,
+      photo_quality: config.photoQuality,
+      photo_refine_quality: config.photoRefineQuality,
       // (правка 1318) ускорение видео-референсов CodecOPSD — по умолчанию выкл
       codec_refs: config.codecRefs,
       // (правка 1322) ручки ускорения: что сейчас реально применяется
@@ -198,6 +201,10 @@ export async function POST(request: Request) {
 
   try {
     const body = await request.json()
+    if ((body.photo_quality !== undefined && !isPhotoQuality(body.photo_quality)) ||
+        (body.photo_refine_quality !== undefined && !isRefinePhotoQuality(body.photo_refine_quality))) {
+      return NextResponse.json({ error: stT('Недопустимый режим качества изображений') }, { status: 400 })
+    }
 
     // (правка 716) ВАЛИДАЦИЯ ДО ЗАПИСЕЙ. Раньше проверки выполнялись по ходу
     // обработки, а записи в config.ini к тому моменту УЖЕ произошли. При
@@ -507,6 +514,8 @@ export async function POST(request: Request) {
     if (typeof body.live_preview === 'boolean') {
       setConfigValue('ui', 'live_preview', body.live_preview ? '1' : '0')
     }
+    if (body.photo_quality !== undefined) setConfigValue('ui', 'photo_quality', body.photo_quality)
+    if (body.photo_refine_quality !== undefined) setConfigValue('ui', 'photo_refine_quality', body.photo_refine_quality)
 
     /* (правка 1318) Ускорение видео-референсов CodecOPSD ([comfy] codec_refs).
        По умолчанию выключено. Запись одна: фактическую готовность (ноды в
@@ -612,6 +621,8 @@ export async function POST(request: Request) {
       sound_on: config.soundOn,
       // (правка 1133) живое превью шагов во всех режимах
       live_preview: config.livePreview,
+      photo_quality: config.photoQuality,
+      photo_refine_quality: config.photoRefineQuality,
       // (правка 1318) ускорение видео-референсов CodecOPSD
       codec_refs: config.codecRefs,
       // (правка 1322) ручки ускорения после сохранения

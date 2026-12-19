@@ -30,6 +30,7 @@ import { ImageIcon, Wand2Icon } from 'lucide-react'
 import { toast } from '@/lib/toast'
 
 import { RefineSettings } from './refine-settings'
+import { PhotoAdvancedSettings } from './photo-advanced-settings'
 import { RefPreviewThumb } from './ref-preview-thumb'
 import { RefModStrip } from './refmod-strip'
 import { normalizeMetaMods, refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
@@ -470,6 +471,7 @@ export function PhotoRefineView() {
             refsDragOver={refsDragOver}
             setRefsDragOver={setRefsDragOver}
           />
+          <PhotoAdvancedSettings mode="refine" />
         </div>
 
         {/* Статус и запуск — тот же GenerationStatus, что в видео-Refine */}
