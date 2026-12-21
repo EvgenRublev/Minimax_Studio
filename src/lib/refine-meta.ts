@@ -164,6 +164,26 @@ export function readMetaLoop(subfolder: string, filename: string): MetaLoopInfo 
 }
 
 /**
+ * (правка 1428) Был ли звук mp4 заменён ПОСЛЕ генерации (`audio_replaced_from`).
+ * В этом случае аудио-половина .latent описывает старую дорожку: для выхода
+ * Refine нельзя брать r_aorig, иначе вернётся старый звук другой громкости.
+ */
+export function readMetaAudioReplaced(subfolder: string, filename: string): boolean {
+  const OUTPUT_DIR = getAppConfig().outputDir
+  if (!OUTPUT_DIR || !filename) return false
+  const safeSub = subfolder ? sanitizeFolderPath(subfolder) : ''
+  const safeName = path.basename(filename)
+  const metaFile = path.resolve(path.join(OUTPUT_DIR, ...safeSub.split('/').filter(Boolean), safeName + '.meta.json'))
+  if (!isInsideOutput(metaFile, OUTPUT_DIR)) return false
+  try {
+    const meta = JSON.parse(fs.readFileSync(metaFile, 'utf-8')) as { audio_replaced_from?: unknown }
+    return typeof meta.audio_replaced_from === 'string' && meta.audio_replaced_from.trim().length > 0
+  } catch {
+    return false
+  }
+}
+
+/**
  * (правка 309) Прочитать картинки-референсы из .meta.json исходника.
  * (правка 311) Возвращает объекты { path, role } (role — imageIntent из
  * меты, может быть пустой): билдер refine пишет по роли осмысленную

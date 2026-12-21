@@ -140,7 +140,7 @@ export function McpSettingsPanel() {
           description={
             cfg.enabled
               ? tt("Включено: локальные агенты на этом компьютере могут подключаться по адресу ниже без токена и запускать генерации.")
-              : tt("Выключено: адрес MCP отвечает отказом. Включение откроет локальным агентам 10 инструментов без токена.")
+              : tt("Выключено: адрес MCP отвечает отказом. Включение откроет локальным агентам {{p1}} инструментов без токена.", { p1: cfg.tools.length })
           }
           right={
             <SettingsToggle
@@ -153,7 +153,7 @@ export function McpSettingsPanel() {
         />
         <SettingsRow
           label={tt("Доступно инструментов")}
-          description={tt("Генерация видео и изображений, галерея, ассеты, статус и отмена задач")}
+          description={tt("Генерация и продление видео, изображения (все настройки), Refine, галерея, ассеты, статус и отмена задач")}
           right={<Badge variant="secondary" className="text-[10px]">{cfg.tools.length}</Badge>}
         />
         <details className="group px-4 py-3">

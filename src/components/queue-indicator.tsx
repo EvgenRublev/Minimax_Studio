@@ -30,6 +30,8 @@ import { useAssistantPanel } from '@/lib/assistant-panel-store' // (правка
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { t as i18nT } from '@/lib/i18n'
 import { useRefModLibrary } from '@/lib/refmods-store'
+import { pushNotification } from '@/lib/notifications-store'
+import { isMcpActivityTab, type McpActivityTab } from '@/lib/mcp/jobs'
 import { cn } from '@/lib/utils'
 import { useTranslation } from 'react-i18next' // (правка 955)
 
@@ -221,16 +223,20 @@ function useGlobalQueuePoller() {
                 store.setStatus(item.id, 'error', s.detail || 'Ошибка')
               }
             } else if (s.status === 'done') {
-              // (правка 332) refine-элементы этот поллер НЕ финализирует:
+              // (правка 332) refine-элементы из UI-раннера этот поллер НЕ финализирует:
               // раньше он ставил done без legacy-stitch покусочных
               // refinepart_* и без bump галереи. Финализация refine — в
               // refine-queue (раннер в живой сессии, recoverOrphanRefineItem
               // после перезагрузки).
-              if (item.type === 'refine') return
+              // (правка 1420) MCP-Refine не проходит через refine-queue:
+              // его статус ведёт только этот глобальный поллер, поэтому
+              // доводим MCP-элемент до done здесь (файл уже сохранил сервер).
+              if (item.type === 'refine' && item.origin !== 'mcp') return
               // (фикс) Только если элемент ещё не имеет статус 'done'
               // (use-video-gen уже обработал 'done' и запустил таймер удаления)
               const fresh = useGenQueue.getState().items.find((it) => it.id === item.id)
               if (fresh && fresh.status !== 'done') {
+                if (item.type === 'refine') store.setProgress(item.id, 100, 100)
                 store.setStatus(item.id, 'done')
                 // Локальный поллер вкладки мог не успеть сделать bump: с
                 // единым FIFO следующая задача стартует сразу после done, а
@@ -355,11 +361,78 @@ interface McpUiJob {
   createdAt?: unknown
   previewAspect?: unknown
   assetId?: unknown
+  tool?: unknown
+  settings?: unknown
+  tab?: unknown
 }
 
-function mcpQueueLabel(kind: 'video' | 'image' | 'asset', title: string): string {
-  const kindLabel = kind === 'video' ? i18nT('Видео') : kind === 'image' ? i18nT('Изображение') : i18nT('Ассет')
+interface McpUiEvent {
+  id?: unknown
+  message?: unknown
+  description?: unknown
+  tab?: unknown
+}
+
+const MCP_TAB_EVENT: Record<McpActivityTab, string> = {
+  generate: 'h3:goto-generate',
+  photo: 'h3:goto-photo',
+  extend: 'h3:goto-extend',
+  refine: 'h3:goto-refine',
+  'photo-refine': 'h3:goto-photo-refine',
+  assets: 'h3:goto-assets',
+}
+
+function mcpTabAction(tab: unknown): { label: string; onClick: () => void } | undefined {
+  if (!isMcpActivityTab(tab)) return undefined
+  return { label: i18nT('Открыть'), onClick: () => window.dispatchEvent(new Event(MCP_TAB_EVENT[tab])) }
+}
+
+const MCP_ACTION_TEXT: Record<'video' | 'image' | 'extend' | 'refine' | 'refine_photo' | 'asset', string> = {
+  video: 'Агент запустил генерацию видео',
+  image: 'Агент запустил генерацию изображения',
+  extend: 'Агент запустил продление видео',
+  refine: 'Агент запустил Refine видео',
+  refine_photo: 'Агент запустил Refine изображения',
+  asset: 'Агент создаёт ассет',
+}
+
+function notifyMcpJob(
+  job: McpUiJob,
+  kind: 'video' | 'image' | 'extend' | 'refine' | 'refine_photo' | 'asset',
+  title: string,
+): void {
+  const cleanTitle = title.replace(/\s+/g, ' ').trim()
+  const settings = typeof job.settings === 'string' ? job.settings.trim() : ''
+  pushNotification('info', MCP_ACTION_TEXT[kind], {
+    description: [cleanTitle, settings].filter(Boolean).join('\n') || undefined,
+    action: mcpTabAction(job.tab),
+  })
+}
+
+function notifyMcpEvent(event: McpUiEvent): void {
+  const message = typeof event.message === 'string' ? event.message.trim() : ''
+  if (!message) return
+  const description = typeof event.description === 'string' ? event.description.trim() : ''
+  pushNotification('info', message, {
+    description: description || undefined,
+    action: mcpTabAction(event.tab),
+  })
+}
+
+function mcpQueueLabel(kind: 'video' | 'image' | 'extend' | 'asset' | 'refine' | 'refine_photo', title: string): string {
   const clean = title.replace(/\s+/g, ' ').trim()
+  // (правка 1420) фото-Refine узнаётся вкладкой по префиксу PHOTO_REFINE_LABEL,
+  // поэтому метка обязана начинаться с «Refine фото».
+  if (kind === 'refine_photo') {
+    return clean ? `Refine фото · MCP: ${clean.slice(0, 64)}` : 'Refine фото · MCP'
+  }
+  if (kind === 'refine') {
+    return clean ? `MCP · Refine: ${clean.slice(0, 64)}` : 'MCP · Refine'
+  }
+  if (kind === 'extend') {
+    return clean ? `MCP · Продление: ${clean.slice(0, 64)}` : 'MCP · Продление'
+  }
+  const kindLabel = kind === 'video' ? i18nT('Видео') : kind === 'image' ? i18nT('Изображение') : i18nT('Ассет')
   return clean ? `MCP · ${kindLabel}: ${clean.slice(0, 64)}` : `MCP · ${kindLabel}`
 }
 
@@ -384,6 +457,7 @@ function ensureMcpAssetJob(queueId: string): void {
  * useGenQueue, после чего работают штатные поллеры прогресса/статуса.
  */
 function useExternalMcpJobsSync(): void {
+  const seenEventIds = useRef<Set<string>>(new Set())
   useEffect(() => {
     let stopped = false
     let inFlight = false
@@ -394,34 +468,62 @@ function useExternalMcpJobsSync(): void {
       try {
         const res = await fetch('/api/mcp/jobs', { cache: 'no-store' })
         if (res.ok) {
-          const data = (await res.json().catch(() => null)) as { jobs?: McpUiJob[] } | null
+          const data = (await res.json().catch(() => null)) as { jobs?: McpUiJob[]; events?: McpUiEvent[] } | null
           const jobs = Array.isArray(data?.jobs) ? data.jobs : []
+          const events = Array.isArray(data?.events) ? data.events : []
           const ackIds: string[] = []
           for (const job of jobs) {
             if (!job || typeof job.promptId !== 'string' || !job.promptId) continue
             const promptId = job.promptId
             ackIds.push(promptId)
-            const kind = job.kind === 'asset' ? 'asset' : job.kind === 'image' ? 'image' : job.kind === 'video' ? 'video' : null
+            const kind = job.kind === 'asset' ? 'asset'
+              : job.kind === 'image' ? 'image'
+                : job.kind === 'video' ? 'video'
+                  : job.kind === 'extend' ? 'extend'
+                    : job.kind === 'refine' ? 'refine'
+                      : job.kind === 'refine_photo' ? 'refine_photo' : null
             if (!kind) continue
             const qs = useGenQueue.getState()
             const existing = qs.items.find((it) => it.promptId === promptId)
-            const type: QueueItemType = kind === 'asset' ? 'refmod' : 'video'
-            const queueId = existing?.id ?? qs.adoptExternalJob({
-              promptId,
-              type,
-              label: mcpQueueLabel(kind, typeof job.title === 'string' ? job.title : ''),
-              createdAt: typeof job.createdAt === 'number' ? job.createdAt : undefined,
-              previewAspect: typeof job.previewAspect === 'number' ? job.previewAspect : undefined,
-              origin: 'mcp',
-              assetId: kind === 'asset' && typeof job.assetId === 'string' ? job.assetId : undefined,
-            })
+            const type: QueueItemType = kind === 'asset' ? 'refmod'
+              : kind === 'refine' || kind === 'refine_photo' ? 'refine'
+                : 'video'
+            let queueId = existing?.id ?? null
+            if (!queueId) {
+              const title = typeof job.title === 'string' ? job.title : ''
+              queueId = qs.adoptExternalJob({
+                promptId,
+                type,
+                label: mcpQueueLabel(kind, title),
+                createdAt: typeof job.createdAt === 'number' ? job.createdAt : undefined,
+                previewAspect: typeof job.previewAspect === 'number' ? job.previewAspect : undefined,
+                origin: 'mcp',
+                assetId: kind === 'asset' && typeof job.assetId === 'string' ? job.assetId : undefined,
+                mcpSettings: typeof job.settings === 'string' ? job.settings : undefined,
+                mcpTool: typeof job.tool === 'string' ? job.tool : undefined,
+              })
+              // (правка 1422) Уведомление «что сделал агент» — с настройками и переходом на вкладку.
+              if (queueId) notifyMcpJob(job, kind, title)
+            }
             if (kind === 'asset' && queueId) ensureMcpAssetJob(queueId)
           }
-          if (ackIds.length) {
+          const eventAckIds: string[] = []
+          for (const event of events) {
+            if (!event || typeof event.id !== 'string' || !event.id) continue
+            eventAckIds.push(event.id)
+            if (!seenEventIds.current.has(event.id)) {
+              seenEventIds.current.add(event.id)
+              notifyMcpEvent(event)
+            }
+          }
+          if (ackIds.length || eventAckIds.length) {
             await fetch('/api/mcp/jobs', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ ack: ackIds }),
+              body: JSON.stringify({
+                ...(ackIds.length ? { ack: ackIds } : {}),
+                ...(eventAckIds.length ? { event_ack: eventAckIds } : {}),
+              }),
             }).catch(() => {})
           }
         }
@@ -700,6 +802,14 @@ export function QueueIndicator({ activeTab, embedded = false }: { activeTab?: st
                           </span>
                         )}
                       </div>
+                      {item.mcpSettings && (
+                        <p
+                          className="mt-0.5 whitespace-pre-line break-words text-[10px] leading-snug text-muted-foreground/80 line-clamp-4"
+                          title={item.mcpSettings}
+                        >
+                          {item.mcpSettings}
+                        </p>
+                      )}
                       {/* Real-time message (e.g. "Downloading model...") */}
                       {item.message && isActive && (
                         <p className={cn("text-[10px] mt-0.5 truncate", isDownloading(item.message) ? "text-mode" : "text-mode")}>

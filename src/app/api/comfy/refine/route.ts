@@ -11,9 +11,9 @@ import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry } from '@/lib/comfy/refine-template' // (правка 1095: геометрия окон для авторешения bounded)
 import { h3TransientGB, PHOTO_FRAMES, EXTEND_CLIP_MAX_FRAMES } from '@/lib/comfy/minimax-h3-template' // (правка 1095; 1278 — фото-кадр 22; 1283 — потолок длины «Целиком»)
-import { refinePhotoFrames } from '@/lib/comfy/photo-quality'
+import { isRefinePhotoQuality, refinePhotoFrames } from '@/lib/comfy/photo-quality'
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
-import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop, resolveSourceLatent } from '@/lib/refine-meta'
+import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop, readMetaAudioReplaced, resolveSourceLatent } from '@/lib/refine-meta'
 import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
@@ -313,6 +313,8 @@ export async function POST(req: NextRequest) {
        * PHOTO_FRAMES и на выход пишется PNG (SaveImage) вместо mp4.
        */
       photoMode?: boolean
+      /** (правка 1420) Качество Refine фото из API (MCP): число кадров одного прохода. */
+      photoRefineQuality?: string
     }
 
     if (!body?.sourceFilename && !body?.inputSource) {
@@ -637,14 +639,18 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         )
       }
-      const photoFrames = refinePhotoFrames(cfg.photoRefineQuality)
+      // (правка 1420) Явное качество из API (MCP) важнее настройки студии.
+      const photoRefineQuality = isRefinePhotoQuality(body.photoRefineQuality)
+        ? body.photoRefineQuality
+        : cfg.photoRefineQuality
+      const photoFrames = refinePhotoFrames(photoRefineQuality)
       const run = await runGeneration(() =>
         submitRefine({
           // sourceVideo — обязательное поле типа; в фото-ветке граф берёт sourceImage.
           sourceVideo: args.destName,
           sourceImage: args.destName,
           photoMode: true,
-          photoRefineQuality: cfg.photoRefineQuality,
+          photoRefineQuality,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
           boundedAttention: boundedFor(args.dims, photoFrames),
@@ -698,7 +704,7 @@ export async function POST(req: NextRequest) {
           // (картинка), а не mp4: фото-ветка уже умеет это для «Изображений».
           photo: true,
           photo_refine: true,
-          photo_refine_quality: cfg.photoRefineQuality,
+          photo_refine_quality: photoRefineQuality,
           photo_refine_frames: photoFrames,
           source_image: args.sourceFile,
           source_video: args.sourceFile,
@@ -1119,6 +1125,9 @@ export async function POST(req: NextRequest) {
     // иначе — обычный проход. «Частями» цикл не поддерживает: окна режутся
     // независимо, стык конец→начало так не собрать.
     const srcLoop = readMetaLoop(sub, safeName)
+    // (правка 1428) У mp4 мог быть заменён звук (audio_replaced_from): тогда
+    // аудио-половина .latent — старая дорожка, её нельзя отдавать на выход.
+    const srcAudioReplaced = readMetaAudioReplaced(sub, safeName)
     if (srcLoop.loop && body.mode === 'chunks') {
       console.warn(`[refine] ${safeName}: исходник зациклен, но режим «Частями» цикл не поддерживает — идём обычным проходом`)
     }
@@ -1232,6 +1241,7 @@ export async function POST(req: NextRequest) {
             // (правка 382) lossless-ветка «Частями»: окна режутся токенами
             // из сохранённого латента; размеры = канва латента
             ...(sourceLatent && { sourceLatent }),
+            ...(srcAudioReplaced && { sourceAudioReplaced: true }),
             sourceWidth: srcW,
             sourceHeight: srcH,
             sourceFrames: probe.frames,
@@ -1347,6 +1357,7 @@ export async function POST(req: NextRequest) {
         // (правка 376) lossless-ветка: первозданный латент генерации;
         // (правка 382) размеры = канва латента (геометрия всей ветки от неё)
         ...(sourceLatent && { sourceLatent, sourceFrames: probe.frames }),
+        ...(srcAudioReplaced && { sourceAudioReplaced: true }),
         // (правка 829) цикл — по мете исходника (обёртка + Loop Decode)
         ...loopParams,
         sourceWidth: srcW,

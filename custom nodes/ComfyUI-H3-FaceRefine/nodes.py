@@ -1254,7 +1254,15 @@ class H3FaceTrackCrop:
                                "confidence are too unless a fallback_detector or a "
                                "crop-based identity_model still needs them - they are then "
                                "unused - the report names the detector that actually "
-                               "produced the boxes."}),
+                    "produced the boxes."}),
+                # (правка 1425) Annotated preview is a full-resolution copy of the whole
+                # input batch and can be gigabytes for a 2520x1080 clip. Headless graphs
+                # (MiniMax Studio's Face Refine) do not consume it, so allow skipping it.
+                "return_preview": ("BOOLEAN", {"default": True,
+                    "tooltip": "Return the full-resolution frame sheet with the tracked box "
+                               "drawn on every frame. It is a full copy of the input video "
+                               "batch and can take gigabytes of RAM; turn it off for headless "
+                               "graphs that do not display the preview."}),
             },
         }
 
@@ -1277,7 +1285,8 @@ class H3FaceTrackCrop:
             identity_reference=None, identity_threshold=0.28, identity_track=True,
             select_index=0, identity_model="insightface",
             identity_clip_vision=None, cut_detection="none", cut_threshold=3.0,
-            absent_shots="off", X=0, Y=0, frame_index=0, face_pick=None):
+            absent_shots="off", X=0, Y=0, frame_index=0, face_pick=None,
+            return_preview=True):
         # Loaded on demand: with a face_pick the clip is never detected here, and the
         # insightface backend brings its own, so a run can finish without this file.
         _model_box = []
@@ -1837,7 +1846,13 @@ class H3FaceTrackCrop:
         aspect = canvas_width / float(canvas_height)
         boxes: list[tuple[int, int, int, int]] = []
         crops = torch.zeros((K, canvas_height, canvas_width, 3), dtype=images.dtype)
-        preview = images[..., :3].clone()
+        # (правка 1425) A full-resolution preview can be several GB (73 x 2520x1080
+        # float frames = ~2.3 GB) on top of the input batch. Only build it when
+        # asked; the studio graph leaves this output unconnected.
+        if return_preview:
+            preview = images[..., :3].clone()
+        else:
+            preview = images[:1, :1, :1, :3].clone()
 
         for k, i in enumerate(kept):
             bh = sz[i] * crop_factor
@@ -1858,6 +1873,9 @@ class H3FaceTrackCrop:
                 images[i : i + 1], box, canvas_width, canvas_height
             ).to(crops.dtype)
 
+            if not return_preview:
+                continue
+
             # preview: draw the crop rectangle (rounded for drawing only)
             xi, yi = int(round(x)), int(round(y))
             wi, hi = max(4, int(round(bw))), max(4, int(round(bh)))
@@ -1877,7 +1895,7 @@ class H3FaceTrackCrop:
                 preview[i, yy0:yy1, xx0:xx1, 1] = g
                 preview[i, yy0:yy1, xx0:xx1, 2] = 0.0
 
-        if select == "closest_to_xy" and not forced:
+        if return_preview and select == "closest_to_xy" and not forced:
             # The point sits still while the crop travels past it, so the two together
             # read as what was asked for against what it followed. This node cannot
             # preview before the graph runs - its frames arrive with the run - so the
@@ -2209,6 +2227,17 @@ class H3FaceStitch:
                 "feather_scales_with_crop": ("BOOLEAN", {"default": False,
                     "tooltip": "Old behaviour: treat feather as CANVAS pixels, so the blend "
                                "narrows as the crop shrinks. Leave off."}),
+                # (правка 1427) The output was always a full clone of the source batch
+                # (~2.4 GB for 73 frames at 2520x1080). That is exactly what fails to
+                # allocate on a 32-GB machine after H3 has already run. Reusing the
+                # base tensor in place is safe when nothing else needs the untouched
+                # source (the studio graph's case); external workflows keep the clone.
+                "in_place": ("BOOLEAN", {"default": False,
+                    "tooltip": "Write the stitched faces into base_images itself instead "
+                               "of cloning the whole frame batch first. Saves a full copy "
+                               "of the clip in RAM (~2.4 GB for 73 frames at 2520x1080). "
+                               "Only enable when base_images has no other consumer after "
+                               "this node: the input frames are modified in place."}),
                 "masks": ("MASK", {
                     "tooltip": "Optional per-frame paste masks in CANVAS space, e.g. from "
                                "H3 Face Mask (SAM). Overrides paste_region. This is the "
@@ -2227,7 +2256,7 @@ class H3FaceStitch:
 
     def run(self, base_images, refined_crops, transform, paste_region, mask_dilation, feather,
             colour_match, blend, undetected_frames="fade_out", masks=None,
-            feather_scales_with_crop=False):
+            feather_scales_with_crop=False, in_place=False):
         boxes = transform["boxes"]
         if undetected_frames == "composite_anyway":
             weights = None
@@ -2266,11 +2295,28 @@ class H3FaceStitch:
         except Exception:
             dev = base_images.device
         dt = base_images.dtype
-        out = base_images[..., :3].clone()
+        # (правка 1427) in_place: write into the existing batch storage instead of
+        # allocating an identical full-resolution CPU copy (which does not fit on
+        # the 32-GB test machine after the sampler). Default stays safe-clone.
+        out = base_images[..., :3] if in_place else base_images[..., :3].clone()
 
         # chunked so the warped batch does not blow VRAM: N x H x W x 3 at once
         per_frame_mb = (H * W * 3 * 4) / 2 ** 20
-        chunk = max(1, min(32, int(1024 / max(per_frame_mb, 1e-6))))
+        # (правка 1427) After the sampler the GPU is still mostly full (on the
+        # 12-GB test card ~10 GB used), so a fixed 32-frame batch (~1 GB for the
+        # warped patch alone, then grid/base/mask/blend temporaries on top) can
+        # OOM. Size the chunk from what is actually free, assuming ~8 equal-size
+        # temporaries live at the peak of one iteration. The old 24-GB machine
+        # still gets the full 32 frames; the small card gets 1-4 frames.
+        try:
+            free_vram_mb = float(mm.get_free_memory(dev)) / 2 ** 20
+        except Exception:
+            free_vram_mb = 0.0
+        if free_vram_mb > 0:
+            budget_mb = free_vram_mb * 0.40
+        else:
+            budget_mb = 1024.0  # same as the old fixed budget when the query is unavailable
+        chunk = max(1, min(32, int(budget_mb / max(per_frame_mb * 8.0, 1e-6))))
 
         for c0 in range(0, B, chunk):
             mm.throw_exception_if_processing_interrupted()

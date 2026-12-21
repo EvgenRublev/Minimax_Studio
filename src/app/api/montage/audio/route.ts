@@ -69,9 +69,43 @@ async function probeAudioDuration(file: string): Promise<number> {
       { timeout: 20_000 },
     )
     const d = parseFloat((JSON.parse(stdout)?.format?.duration ?? '').toString())
-    return Number.isFinite(d) && d > 0 ? Math.round(d * 1000) / 1000 : 0
+    return Number.isFinite(d) && d > 0 ? Math.round(d * 1e6) / 1e6 : 0
   } catch {
     return 0 // ffprobe недоступен — клиент сам возьмёт длительность из <audio>
+  }
+}
+
+/**
+ * (правка 1423) Длительности потоков исходника для «Отделить аудио».
+ * format.duration — то, что HTML-видео показывает как duration (длина шота на
+ * таймлайне). Раньше отдавали длину извлечённого m4a как есть, а у H3-роликов
+ * аудио короче видео (2.304 против 2.333 с): аудиоклип кончался раньше шота и
+ * на стыке двух клипов получался провал.
+ */
+async function probeAvDurations(file: string): Promise<{ format: number; video: number; audio: number }> {
+  try {
+    const ffprobe = await resolveFfprobe()
+    const { stdout } = await execFileAsync(
+      ffprobe,
+      ['-v', 'error', '-show_entries', 'stream=codec_type,duration:format=duration', '-of', 'json', file],
+      { timeout: 20_000 },
+    )
+    const j = JSON.parse(stdout) as {
+      streams?: Array<{ codec_type?: string; duration?: string }>
+      format?: { duration?: string }
+    }
+    const num = (v: unknown) => {
+      const n = Number.parseFloat(String(v ?? ''))
+      return Number.isFinite(n) && n > 0 ? n : 0
+    }
+    const streams = Array.isArray(j.streams) ? j.streams : []
+    return {
+      format: num(j.format?.duration),
+      video: num(streams.find((s) => s.codec_type === 'video')?.duration),
+      audio: num(streams.find((s) => s.codec_type === 'audio')?.duration),
+    }
+  } catch {
+    return { format: 0, video: 0, audio: 0 }
   }
 }
 
@@ -114,18 +148,27 @@ async function extractAudioFromVideo(req: NextRequest): Promise<NextResponse> {
     const unique = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}-${base}.m4a`
     destPath = path.join(AUDIO_DIR, unique)
 
-    await execFileAsync(
-      ffmpeg,
-      [
-        '-y', '-v', 'error',
-        '-i', src,
-        '-vn', '-sn', '-dn',
-        '-ac', '2', '-ar', '48000',
-        '-c:a', 'aac', '-b:a', '192k',
-        destPath,
-      ],
-      { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024 },
-    )
+    // (правка 1423) Аудиоклип обязан длиться ровно столько же, сколько видео.
+    //  • небольшой недобор (≤10%) — чуть замедляем atempo (тон сохраняется),
+    //    чтобы звук звучал до самого стыка, а не обрывался за 20–30 мс до него;
+    //  • большой недобор — добиваем тишиной до длины видео (apad);
+    //  • -t обрезает возможный хвост и задаёт точную длину;
+    //  • movie_timescale=48000 сохраняет длительность с точностью до сэмпла
+    //    (без него m4a округлял 2.333333 до 2.333000).
+    const av = await probeAvDurations(src)
+    const targetDur = av.format || av.video
+    const args = ['-y', '-v', 'error', '-i', src, '-vn', '-sn', '-dn']
+    if (targetDur > 0) {
+      const ratio = av.audio > 0 ? av.audio / targetDur : 1
+      const filters: string[] = []
+      if (av.audio > 0 && ratio < 0.9999 && ratio >= 0.9) filters.push(`atempo=${ratio.toFixed(6)}`)
+      filters.push(`apad=whole_dur=${targetDur.toFixed(6)}`)
+      args.push('-af', filters.join(','), '-t', targetDur.toFixed(6))
+    }
+    args.push('-ac', '2', '-ar', '48000', '-c:a', 'aac', '-b:a', '192k')
+    if (targetDur > 0) args.push('-movie_timescale', '48000')
+    args.push(destPath)
+    await execFileAsync(ffmpeg, args, { timeout: 10 * 60_000, maxBuffer: 8 * 1024 * 1024 })
     if (!existsSync(destPath)) {
       return NextResponse.json({ error: stT("Не удалось отделить звук от видео") }, { status: 500 })
     }

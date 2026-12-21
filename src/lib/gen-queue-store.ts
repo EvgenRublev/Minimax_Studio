@@ -65,6 +65,10 @@ export interface QueueItem {
   origin?: 'mcp'
   /** (правка 1413) id собираемого ассета — для MCP-задачи типа refmod. */
   assetId?: string
+  /** (правка 1422) Сводка настроек, с которыми агент запустил задачу. */
+  mcpSettings?: string
+  /** (правка 1422) Имя MCP-инструмента, создавшего задачу. */
+  mcpTool?: string
 }
 
 /* ──────────────────── Accent colors ──────────────────── */
@@ -170,6 +174,8 @@ interface GenQueueState {
     previewAspect?: number
     origin?: 'mcp'
     assetId?: string
+    mcpSettings?: string
+    mcpTool?: string
   }) => string | null
 
   /** Set the ComfyUI prompt_id for a queue item. */
@@ -243,6 +249,8 @@ export const useGenQueue = create<GenQueueState>()(
           clientToken: null,
           origin: job.origin ?? 'mcp',
           ...(job.assetId ? { assetId: job.assetId } : {}),
+          ...(job.mcpSettings ? { mcpSettings: job.mcpSettings } : {}),
+          ...(job.mcpTool ? { mcpTool: job.mcpTool } : {}),
           ...(job.previewAspect && Number.isFinite(job.previewAspect) && job.previewAspect > 0
             ? { previewAspect: job.previewAspect }
             : {}),

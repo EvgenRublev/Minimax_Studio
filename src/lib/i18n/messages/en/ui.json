@@ -423,6 +423,7 @@
   " · границы выровнены по сетке латента": " · boundaries aligned to the latent grid",
   "Обрезать и сохранить": "Trim and save",
   "Обрезка видео": "Video trimming",
+  "В файл попадёт:": "Will be saved:",
   "Обученный апскейлер латента между проходами. Если выключить — латент просто растягивается: быстрее и экономит VRAM, но качество хуже": "A trained latent upscaler between the passes. If you turn it off, the latent is simply stretched: faster and it saves VRAM, but quality is worse",
   "Общая": "Shared",
   "общая папка": "shared folder",

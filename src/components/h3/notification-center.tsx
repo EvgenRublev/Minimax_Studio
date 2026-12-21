@@ -56,7 +56,7 @@ function NotificationRow({ item }: { item: AppNotification }) {
       <div className="min-w-0 flex-1">
         <p className="break-words text-xs leading-snug text-foreground">{item.message}</p>
         {item.description && (
-          <p className="mt-0.5 break-words text-[11px] leading-snug text-muted-foreground">
+          <p className="mt-0.5 whitespace-pre-line break-words text-[11px] leading-snug text-muted-foreground">
             {item.description}
           </p>
         )}

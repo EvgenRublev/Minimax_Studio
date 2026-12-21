@@ -131,6 +131,10 @@ export interface RefineParams {
    *  без h264-декода + Resize + VAEEncode всего клипа (lossless-путь).
    *  mp4 остаётся источником только ПЕРВОГО КАДРА для conditioning. */
   sourceLatent?: string
+  /** (правка 1428) В mp4 исходника звук заменён после генерации
+   *  (`audio_replaced_from`): аудио-половина .latent устарела. Выходной звук
+   *  берём из mp4 через VHS_LoadAudio; видео остаётся из lossless-латента. */
+  sourceAudioReplaced?: boolean
   /** (правка 376) Кадры исходника (ffprobe, 24 fps). В latent-ветке длина
    *  conditioning/превью считается на сервере по этой величине — mp4
    *  целиком в граф не грузится. Обязателен при заданном sourceLatent. */
@@ -497,7 +501,9 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     ? ['r_aorig', 0]
     : loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0]
 
-  const outputAudioSrc: [string, number] = latentMode ? ['r_aorig', 0] : ['r_asafe', 0]
+  const outputAudioSrc: [string, number] = latentMode
+    ? (p.sourceAudioReplaced ? ['r_mp4audio', 0] : ['r_aorig', 0])
+    : ['r_asafe', 0]
   // (правка 829) картинка декода: при цикле — Loop Decode (ровно 17k кадров);
   // (правка 1057) в тайловом режиме — IMAGE-выход TesseraRefine (pixel_out).
   const decodedImage: [string, number] = tesseraOn
@@ -787,6 +793,16 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         class_type: 'VAEDecodeAudio',
         _meta: { title: 'Оригинальный звук (аудио-латент исходника)' },
       },
+      // (правка 1428) Звук в mp4 заменён ПОСЛЕ генерации (audio_replaced_from):
+      // аудио-половина .latent — старая дорожка. Видео по-прежнему из латента,
+      // но на выход (и только на выход) берём актуальный звук из mp4.
+      ...(p.sourceAudioReplaced ? {
+        'r_mp4audio': {
+          inputs: { audio_file: `input/${p.sourceVideo}` },
+          class_type: 'VHS_LoadAudio',
+          _meta: { title: 'Звук исходника (заменён в mp4)' },
+        },
+      } : {}),
     } : {
       // force_rate 24: таймбаза модели; исходники H3 и так 24 fps —
       // нормализация для импортных 25/30 fps (паттерн правки 211).
@@ -1625,6 +1641,8 @@ export interface ChunkedRefineParams {
    *  плана) округляется вниз на ≤17 кадров — срезы аудио и стыковочная
    *  арифметика считаются от тех же эффективных границ. */
   sourceLatent?: string
+  /** (правка 1428) см. RefineParams.sourceAudioReplaced. */
+  sourceAudioReplaced?: boolean
   sourceWidth: number
   sourceHeight: number
   /** Всего кадров исходника (ffprobe, 24 fps) — план окон; в latent-ветке
@@ -2217,6 +2235,15 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         class_type: 'VHS_LoadVideo',
         _meta: { title: 'Исходник: первый кадр (якорь conditioning)' },
       },
+      // (правка 1428) см. whole-ветку: заменённый в mp4 звук вместо старого
+      // аудио-латента; видео-окна по-прежнему режутся из lossless-латента.
+      ...(p.sourceAudioReplaced ? {
+        'r_mp4audio': {
+          inputs: { audio_file: `input/${p.sourceVideo}` },
+          class_type: 'VHS_LoadAudio',
+          _meta: { title: 'Звук исходника (заменён в mp4)' },
+        },
+      } : {}),
     } : {
       'r_src': {
         inputs: {
@@ -2905,7 +2932,9 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       // родного аудио-латента из .latent. Декод перегенерированного аудио
       // (бывший 'cadec') больше не нужен — узел убран.
       let outAudio: [string, number]
-      if (latentMode) {
+      if (latentMode && p.sourceAudioReplaced) {
+        outAudio = ['r_mp4audio', 0]
+      } else if (latentMode) {
         nodes['corigdec'] = {
           inputs: { samples: ['r_lsep', 1], vae: ['46:4', 0] },
           class_type: 'VAEDecodeAudio',

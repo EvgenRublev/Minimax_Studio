@@ -101,6 +101,15 @@ const rLoopLatent = refine.buildRefineWorkflow({
   ...refineBase, loop: true, sourceLatent: 'v.latent', sourceFrames: 241,
 })
 check(linksValid(rLoopLatent), 'Refine: loop+sourceLatent не оставляет висячих ссылок')
+const rAudioReplaced = refine.buildRefineWorkflow({
+  ...refineBase, sourceLatent: 'v.latent', sourceFrames: 241, sourceAudioReplaced: true,
+})
+const rAudioReplacedOut = Object.values(rAudioReplaced).find((n) => n.class_type === 'VHS_VideoCombine')
+check(rAudioReplaced.r_mp4audio?.class_type === 'VHS_LoadAudio'
+  && rAudioReplaced.r_mp4audio.inputs?.audio_file === 'input/v.mp4'
+  && rAudioReplacedOut?.inputs?.audio?.[0] === 'r_mp4audio'
+  && linksValid(rAudioReplaced),
+  'Refine + audio_replaced_from: выход берёт заменённый звук из mp4, видео — из латента')
 const rPhoto = refine.buildRefineWorkflow({
   ...refineBase, sourceVideo: 'p.png', photoMode: true, sourceImage: 'p.png', sourceFrames: 22,
 })
@@ -121,6 +130,16 @@ check(Number.isInteger(faceRandomSeed) && faceRandomSeed >= 0,
 const faceSeed0 = face.buildFaceRefineWorkflow({ ...faceBase, seed: 0 })
 check(faceSeed0.fr_noise.inputs.noise_seed === 0, 'Face Refine: seed=0 сохраняется')
 check(faceSeed0.fr_src.inputs.force_rate === 24, 'Face Refine: VHS_LoadVideo читает источник в 24 fps')
+check(faceNoSeed.fr_track.inputs.return_preview === false,
+  'Face Refine: тяжёлый full-resolution preview не строится (return_preview=false)')
+const faceNoLivePreview = face.buildFaceRefineWorkflow({ ...faceBase, seed: 0, previewEnabled: false })
+check(!faceNoLivePreview.fr_preview,
+  'Face Refine: live-preview ModelPreviewOverrideKJ отключается (access violation в tiny VAE)')
+check(faceNoSeed.fr_stitch.inputs.in_place === true,
+  'Face Refine: H3FaceStitch пишет в base_images без полного клона (in_place)')
+const faceNoLatent = face.buildFaceRefineWorkflow({ ...faceBase, seed: 0, saveLatent: false })
+check(!faceNoLatent.fr_ls_res,
+  'Face Refine: ветка .latent (ресайз + VAEEncode) отключается на 32-ГБ машине')
 
 /* ── Tile seed и FPS без потолка 240 ── */
 const tileBase = {

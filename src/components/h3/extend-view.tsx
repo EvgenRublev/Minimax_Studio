@@ -44,6 +44,7 @@ import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS } from '@/lib/comfy/mi
 import { useVideoGen } from '@/hooks/use-video-gen'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { uploadInputFile } from '@/lib/upload'
+import { lockExtendPrompt } from '@/lib/comfy/extend-prompt'
 import { SeedBlock } from './video-shared'
 import { GenerationStatus } from './generation-status'
 import { VideoGalleryGrid, H3_VIDEO_DND_MIME } from './video-gallery-grid'
@@ -564,19 +565,9 @@ export function ExtendView() {
     // оригинал перестаёт продолжаться (воспроизведено: лес → комната).
     // Директива явно связывает локацию/свет/персонажей с <Video 1> и проверена
     // прогоном: с ней оба клипа продолжают исходную сцену с теми же промптами.
-    const CAMERA_LOCK =
-      'You are continuing the reference video <Video 1>: keep the exact same scene, location, environment, lighting and time of day as shown in <Video 1>; the same characters with the same appearance and clothing. Continue exactly the same camera angle, framing and camera movement as the reference video; keep the same subject position and shot. Do not change the location, do not introduce a new setting or new characters, do not cut to a new shot.'
     const hasSourceVideo = !!v.extendSourceVideoPath
     const clips = v.extendClips.map((c) => {
-      let prompt = c.prompt.trim()
-      if (hasSourceVideo && prompt) {
-        if (!/<Video 1>/i.test(prompt)) {
-          prompt = `<Video 1> ${prompt}`
-        }
-        if (!/camera angle|ракурс|same scene|same location/i.test(prompt)) {
-          prompt = `${prompt} ${CAMERA_LOCK}`
-        }
-      }
+      const prompt = lockExtendPrompt(c.prompt, hasSourceVideo)
       // (правка 309, ослаблена правкой 434) Жёсткий кламп: клипы продления
       // минимум 3 с (было 5: при коротких клипах первый кадр клипа 0
       // «отъезжал» от хвоста исходника; на 3 с риск ниже, а гибкость нужна).

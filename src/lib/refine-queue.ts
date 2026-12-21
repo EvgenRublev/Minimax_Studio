@@ -574,6 +574,9 @@ export function sweepOrphanRefineItems(): void {
   const { items, setStatus } = useGenQueue.getState()
   for (const it of items) {
     if (it.type !== 'refine') continue
+    // (правка 1420) MCP-Refine ведёт глобальный поллер очереди: раннер
+    // refine-queue его не создавал, поэтому не считаем задачу сиротой.
+    if (it.origin === 'mcp') continue
     if (it.status !== 'submitting' && it.status !== 'queued' && it.status !== 'running') continue
     // (правка 716) Живая задача — та, что в очереди (tasks) или которую
     // раннер обрабатывает прямо сейчас (activeItemId). Раньше sweep

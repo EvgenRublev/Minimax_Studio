@@ -24,9 +24,12 @@ const handler = createMcpHandler(
     serverInfo: { name: 'minimax-h3-studio', version: getStudioVersion() },
     instructions:
       'Встроенный MCP-сервер MiniMax H3 Studio. Сначала вызовите studio_status и studio_get_options. ' +
-      'Запуск генерации или создание ассета возвращают job_id; опрашивайте studio_get_job до статуса done/error. ' +
+      'Правило: если пользователь явно не попросил изменить конкретную настройку — не передавай её и используй значения по умолчанию (настройки студии); меняй только то, что запрошено явно. ' +
+      'studio_generate_video, studio_generate_image, studio_extend_video и studio_refine принимают все настройки вкладок «Генерация», «Изображения», «Продление» и Refine ' +
+      '(ползунки, галочки, режимы внимания и памяти, апскейлеры, тайлы) и возвращают job_id; опрашивайте studio_get_job до статуса done/error. ' +
+      'Каждое действие агента с настройками видно пользователю в центре уведомлений (колокольчик) и в общей очереди; кнопка «Открыть» в уведомлении ведёт на нужную вкладку. ' +
       'Ссылки на референсы — item_id из studio_list_gallery или абсолютный путь к файлу. ' +
-      'Инструменты меняют состояние только при вызове generate/create/cancel.',
+      'Инструменты меняют состояние только при вызове generate/extend/refine/create/cancel.',
     telemetry: false,
   },
 )

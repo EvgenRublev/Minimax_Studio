@@ -50,6 +50,8 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
   const [saving, setSaving] = useState(false)
   const [dragging, setDragging] = useState<'start' | 'end' | null>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
+  /** (правка 1424) фактические границы/кадры после снапа латента */
+  const [trimPlan, setTrimPlan] = useState<{ start: number; end: number; frames: number } | null>(null)
 
   // Reset when file changes or dialog opens
   useEffect(() => {
@@ -58,6 +60,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
       setTrimEnd(0) // will be set on metadata load
       setCurrent(0)
       setPlaying(false)
+      setTrimPlan(null)
     }
   }, [open, file])
 
@@ -121,6 +124,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
     if (!dragging) return
     const el = timelineRef.current
     if (!el || duration === 0) return
+    setTrimPlan(null)
     const rect = el.getBoundingClientRect()
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
     const t = pct * duration
@@ -131,7 +135,9 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
     } else {
       const nt = Math.max(t, trimStart + 0.2)
       setTrimEnd(nt)
-      seekPreview(nt) // (правка 474)
+      // (правка 1424) граница end исключительная: кадр ровно на ней уже не
+      // попадёт в файл. На 1 мс левее — последний включённый кадр (как V1).
+      seekPreview(Math.max(trimStart, nt - 0.001))
     }
   }, [dragging, duration, trimStart, trimEnd, seekPreview])
 
@@ -147,6 +153,51 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
     }
   }, [dragging, handleTrimDrag])
 
+  // (правка 1424) После отпускания маркера спрашиваем сервер, какие границы
+  // реально будут в файле. При наличии .latent trim снапается на сетку
+  // 17k+5 — до 9 кадров в любую сторону. Раньше диалог показывал запрошенный
+  // конец, а в сохранённом файле кадров было больше/меньше. Теперь маркеры и
+  // превью переставляются на фактические границы, и рядом видно число кадров.
+  useEffect(() => {
+    if (!open || !file || dragging) return
+    if (!(duration > 0) || !(trimEnd - trimStart >= 0.2)) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        try {
+          const res = await fetch('/api/comfy/trim', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              filename: file.filename,
+              subfolder: file.subfolder,
+              start: trimStart,
+              end: trimEnd,
+              plan: true,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (cancelled || !res.ok || data?.plan !== true) return
+          const ps = Number(data.start)
+          const pe = Number(data.end)
+          const fr = Number(data.frames)
+          if (!Number.isFinite(ps) || !Number.isFinite(pe)) return
+          const frames = Number.isFinite(fr) && fr > 0 ? Math.round(fr) : null
+          if (Math.abs(ps - trimStart) > 0.0005 || Math.abs(pe - trimEnd) > 0.0005) {
+            setTrimStart(ps)
+            setTrimEnd(pe)
+            seekPreview(Math.max(ps, pe - 0.001))
+          }
+          setTrimPlan(frames ? { start: ps, end: pe, frames } : null)
+        } catch { /* сеть не критична: обрезка пойдёт как раньше */ }
+      })()
+    }, 160)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, file, dragging, trimStart, trimEnd, duration, seekPreview])
+
   const handleSave = useCallback(async () => {
     if (!file || saving) return
     if (trimStart >= trimEnd - 0.1) {
@@ -161,8 +212,10 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
         body: JSON.stringify({
           filename: file.filename,
           subfolder: file.subfolder,
-          start: Math.round(trimStart * 100) / 100,
-          end: Math.round(trimEnd * 100) / 100,
+          // (правка 1424) не округляем до сотых: иначе уже снапнутая граница
+          // могла сместиться и план пересчитался бы не туда.
+          start: Math.round(trimStart * 1000) / 1000,
+          end: Math.round(trimEnd * 1000) / 1000,
         }),
       })
       const data = await res.json()
@@ -197,7 +250,9 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-[520px] max-h-[90vh] overflow-y-auto">
+      {/* (правка 1424) окно обрезки было 520px — превью ~290px по высоте,
+          невозможно разглядеть кадр на границе. Даём видео до 1100px. */}
+      <DialogContent className="sm:max-w-[min(1100px,94vw)] max-h-[94vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-sm">
             <ScissorsIcon className="w-4 h-4 text-mode" />
@@ -264,6 +319,15 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             <span className="text-mode">{fmt(trimStart)} → {fmt(trimEnd)}</span>
             <span>{fmt(duration)}</span>
           </div>
+          {trimPlan && (
+            <div className="text-[10px] text-muted-foreground">
+              {tt("В файл попадёт:")}{' '}
+              <span className="font-mono text-foreground">
+                {trimPlan.start.toFixed(3)} → {trimPlan.end.toFixed(3)} {tt("с")}
+              </span>
+              {' · '}{trimPlan.frames} {tt("кадров")}
+            </div>
+          )}
         </div>
 
         {/* Controls */}

@@ -1695,6 +1695,51 @@ export function MontageView() {
     }
   }, [shots, layers])
 
+  // (правка 1423) Старые проекты: звук, отделённый до фикса, короче видео на
+  // 20–30 мс (m4a без паддинга) — на стыках клипов слышен провал. Тихо
+  // пере-извлекаем такой звук уже с подтяжкой до длительности видео;
+  // позиция, подрезки, громкость и фейды аудиоклипа сохраняются.
+  const audioRepairRef = useRef<Set<string>>(new Set())
+  useEffect(() => {
+    if (!hydrated.current) return
+    for (const a of audios) {
+      if (audioRepairRef.current.has(a.key)) continue
+      const ownerShot = a.fromShotKey ? shots.find((s) => s.key === a.fromShotKey) : undefined
+      const ownerLayer = a.fromLayerKey ? layers.find((l) => l.key === a.fromLayerKey) : undefined
+      const owner = ownerShot ?? ownerLayer
+      if (!owner) continue
+      const ownerDur = owner.duration || 0
+      if (!(ownerDur > 0) || !(a.duration > 0) || a.duration >= ownerDur - 0.0005) continue
+      // Только небольшой недобор и только дорожка, извлечённая из этого видео
+      // (у импортированной музыки name другой — её не трогаем).
+      if (a.duration / ownerDur < 0.9 || a.name !== owner.name) continue
+      if (ownerShot ? ownerShot.audioClipKey !== a.key : ownerLayer!.audioClipKey !== a.key) continue
+      audioRepairRef.current.add(a.key)
+      const filename = ownerShot ? ownerShot.filename : ownerLayer!.filename
+      const subfolder = ownerShot ? ownerShot.subfolder : ownerLayer!.subfolder
+      void (async () => {
+        try {
+          const res = await fetch('/api/montage/audio', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ fromVideo: { name: filename, subfolder: subfolder || undefined } }),
+          })
+          const data = await res.json().catch(() => ({}))
+          const newDur = Number(data?.duration)
+          if (!res.ok || typeof data?.file !== 'string' || !(newDur > a.duration + 0.0005)) return
+          if (!mountedRef.current) return
+          setAudios((prev) => prev.map((x) => x.key === a.key ? {
+            ...x,
+            file: data.file,
+            url: typeof data.url === 'string' ? data.url : `/api/montage/audio?f=${encodeURIComponent(data.file)}`,
+            name: typeof data.name === 'string' && data.name ? data.name : x.name,
+            duration: newDur,
+          } : x))
+        } catch { /* сеть/ffmpeg недоступны — попробуем при следующем открытии вкладки */ }
+      })()
+    }
+  }, [audios, shots, layers])
+
   // (правка 843) в сохранённом таймлайне могут остаться ссылки на УДАЛЁННЫЕ файлы
   // галереи (url больше не отдаётся, превью и рендер битые). Когда галерея
   // отрендерилась непустым списком — снимаем с таймлайна то, чего в ней нет.
@@ -5118,6 +5163,10 @@ export function MontageView() {
       }
       e.preventDefault()
       e.stopPropagation()
+      // (правка 1424) подрезка слоя/аудио тоже останавливает воспроизведение
+      // и убирает прошлый результат: иначе превью показывает не тот кадр.
+      stopSeq(false)
+      setResult(null)
       suppressDrag.current = true
       selectClip(kind, clip.key)
       const startX = e.clientX
@@ -5143,6 +5192,28 @@ export function MontageView() {
       let te = te0
       let nextAt = at0
       let raf = 0
+      /**
+       * (правка 1424) Показать в превью фактический кадр клипа слоя на его
+       * новой границе. У V1 startTrimDrag сразу переводит свой буфер, а у слоя
+       * отдельного буфера нет — кадр живёт в слоистом <video>, который виден
+       * только когда playT попадает в его окно, а currentTime считается из
+       * playT. Раньше подрезка слоя двигала только его trim/at, плейхед не
+       * ехал, и в превью оставался старый кадр. seekTo двигает и плейхед
+       * (чтобы слой смонтировался), и базовый кадр под ним.
+       */
+      const showLayerTrimFrame = (t: number) => {
+        if (kind !== 'layer') return
+        const tt0 = Math.max(0, t)
+        // tlEndRef ещё старый до рендера после commit(); если тянем конец
+        // слоя вправо, не даём seekTo обрезать цель по старой границе.
+        if (tt0 > tlEndRef.current) tlEndRef.current = tt0
+        seekTo(tt0, true, false)
+      }
+      if (kind === 'layer' && dur > 0) {
+        const outLen0 = Math.max(0, (dur - ts0 - te0) / sp)
+        const eps0 = Math.min(0.02 / sp, outLen0 * 0.25)
+        showLayerTrimFrame(side === 'start' ? at0 : at0 + outLen0 - eps0)
+      }
       const commit = () => {
         if (kind === 'layer') {
           setLayers((prev) =>
@@ -5174,6 +5245,12 @@ export function MontageView() {
             raf = 0
             commit()
             const outLen = dur > 0 ? (dur - ts - te) / sp : 0
+            // (правка 1424) живой кадр у края: начало — сам кадр начала,
+            // конец — последний включённый кадр (чуть левее exclusive-границы).
+            if (outLen > 0) {
+              const eps = Math.min(0.02 / sp, outLen * 0.25)
+              showLayerTrimFrame(side === 'start' ? nextAt : nextAt + outLen - eps)
+            }
             setTrimBadge({ x: bx, y: by, text: dur > 0 ? tt("{{p1}} с", { p1: outLen.toFixed(2) }) : '…' })
           })
         }
@@ -5189,7 +5266,7 @@ export function MontageView() {
       window.addEventListener('pointermove', onMove)
       window.addEventListener('pointerup', onUp)
     },
-    [pushHistory, layerLen, audioLen, selectClip],
+    [pushHistory, layerLen, audioLen, selectClip, stopSeq, seekTo],
   )
 
   /** (правка 720 v11) вписать всю сборку в видимую ширину таймлайна */

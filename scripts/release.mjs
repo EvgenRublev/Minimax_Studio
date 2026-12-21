@@ -211,6 +211,16 @@ if (!run('pack excludes test', process.execPath, ['scripts/pack-excludes-test.mj
 // loop+latent, FPS > 240 и VRAM-план с RefMod.
 if (!run('generation contracts test', process.execPath, ['scripts/generation-contracts-test.mjs'])) process.exit(1);
 
+// (правка 1420) MCP: полные схемы генерации/изображений и Refine — ползунки и
+// галочки должны доезжать до полей /api/comfy/generate и /api/comfy/refine.
+if (!run('MCP tools contracts test', process.execPath, ['scripts/mcp-tools-test.mjs'])) process.exit(1);
+
+// (правка 1423) Монтажка: звук, отделённый от видео, должен быть ровно длины
+// видео — иначе на стыке двух клипов встык слышен провал. Плюс базовый
+// регресс сборки V1/V2/переходов/скорости/подрезки.
+if (!run('montage audio test', process.execPath, ['scripts/montage-audio-test.mjs'])) process.exit(1);
+if (!run('montage render test', process.execPath, ['scripts/montage-render-test.mjs'])) process.exit(1);
+
 // (правка 1271) Аудит цепочек генерации: графы всех режимов (сайдкары реальных
 // прогонов + матрица режимов) сверяются со СХЕМАМИ нод, разобранными из python
 // исходников через ast. Ловит класс багов «нода переименовала/убрала вход»:

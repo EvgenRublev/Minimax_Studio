@@ -14,6 +14,7 @@ import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 // (правка 1273) пресеты-добавки вкладки «Изображения» — серверный резолвер
 import { resolvePresetFragments } from '@/lib/comfy/prompt-presets'
+import { isPhotoQuality } from '@/lib/comfy/photo-quality'
 import { readStaged, deleteStaged } from '@/lib/staging'
 import { recordPendingMeta } from '@/lib/pending-meta'
 import { recordInflight } from '@/lib/inflight-journal'
@@ -237,7 +238,11 @@ export async function POST(req: NextRequest) {
       }
     }
     const cfg = getAppConfig()
-    if (body.photoMode === true) body.photoQuality = cfg.photoQuality
+    if (body.photoMode === true) {
+      // (правка 1420) Явное качество из API (MCP) важнее настройки студии;
+      // неизвестное значение — как раньше, берём текущую настройку «Качество изображений».
+      body.photoQuality = isPhotoQuality(body.photoQuality) ? body.photoQuality : cfg.photoQuality
+    }
 
     // (правка 91) Папка проекта — дальше уходит в filename_prefix VHS
     // («folder/Minimax_Studio») и в пути сайдкаров. Клиент шлёт '' (общая)

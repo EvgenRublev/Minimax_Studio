@@ -38,6 +38,8 @@ export async function POST(req: NextRequest) {
       subfolder?: string
       start?: number
       end?: number
+      /** (правка 1424) только посчитать план резки (включая снап латента), не сохранять */
+      plan?: boolean
     }
 
     const { filename, subfolder = '', start = 0, end } = body
@@ -135,6 +137,23 @@ export async function POST(req: NextRequest) {
         }
       }
     } catch { /* проба/лата недоступны — обычный trim */ }
+
+    // (правка 1424) Пробный запрос из диалога обрезки: сообщаем, какие
+    // границы и сколько кадров реально получится после снапа латента.
+    // Раньше UI показывал запрошенный конец, а сервер молча сдвигал его до
+    // ±9 кадров — в сохранённом файле оказывалось больше/меньше кадров.
+    if (body.plan === true) {
+      const planStart = latentPlan ? latentPlan.startFrame / latentPlan.fps : start
+      const planEnd = latentPlan ? latentPlan.endFrame / latentPlan.fps : end
+      return NextResponse.json({
+        plan: true,
+        start: planStart,
+        end: planEnd,
+        frames: latentPlan ? latentPlan.frames : null,
+        snapped: !!latentPlan?.snapped,
+        latent: !!latentPlan,
+      })
+    }
 
     // Run ffmpeg trim (stream copy for speed — no re-encode)
     const bin = await resolveFfmpeg()

@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from 'next/server'
 import { promises as fs } from 'fs'
 import { existsSync } from 'fs'
 import path from 'path'
-import { submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
+import os from 'os'
+import { submitWorkflowJson, COMFY_URL } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
 import { resolveConfiguredDiffusionModel } from '@/lib/model-downloader'
@@ -34,6 +35,40 @@ import { resolveFfmpeg } from '@/lib/thumb'
 import { resolveSeed } from '@/lib/comfy/seed'
 
 const execFileAsync = promisify(execFile)
+
+/**
+ * (правка 1425) Face Refine на 32-ГБ машине падал на загрузке H3: после
+ * нескольких генераций ComfyUI держал в RAM старые модели и кэш выходов, а
+ * Face Track добавлял тяжёлый батч исходника (73×2520×1080 float ≈ 2.3 ГБ).
+ * Даже если сам ComfyUI не может выделить 30 МБ, следующие запуски падают
+ * на загрузке видео. Если свободной RAM меньше 45%, просим /free (сброс
+ * кэша выходов + выгрузка моделей), ждём фактического освобождения и только
+ * потом отправляем промпт. В остальное время модели не трогаем — обычные
+ * подряд идущие генерации не платят повторную загрузку.
+ */
+async function releaseMemoryBeforeFaceRefine(): Promise<void> {
+  const total = os.totalmem()
+  const before = os.freemem()
+  if (!(total > 0) || before >= total * 0.45) return
+  console.log(`[face-refine] RAM свободно ${Math.round(before / 1048576)} из ${Math.round(total / 1048576)} МБ — освобождаю кэш ComfyUI`)
+  try {
+    await fetch(`${COMFY_URL}/free`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ unload_models: true, free_memory: true }),
+      signal: AbortSignal.timeout(10_000),
+    })
+  } catch { return }
+  // /free асинхронен: ComfyUI обрабатывает флаг в основном цикле. Не шлём
+  // промпт, пока память реально не поднимется (иначе флаг применится уже
+  // после его выполнения и будет поздно).
+  const deadline = Date.now() + 15_000
+  while (Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 250))
+    if (os.freemem() >= before + 256 * 1024 * 1024) break
+  }
+  console.log(`[face-refine] RAM свободно после очистки: ${Math.round(os.freemem() / 1048576)} МБ`)
+}
 
 /** (правка 1382) Сетка H3 — 17k+5 кадров. */
 const h3GridUp = (n: number): number => {
@@ -382,6 +417,11 @@ export async function POST(req: NextRequest) {
 
     // (правка 1162) Face Refine идёт на базовой модели без LoRA: узел fr_lora
     // условный (p.lora не передаётся), поэтому в графе его нет.
+    // (правка 1427) На 32-ГБ машине после H3 уже занято ~18 ГБ: ветка .latent
+    // (ресайз всего итога 2520x1080 на ceil32-канву — ещё ~2.4 ГБ RAM) валит
+    // следующий шаг. На машинах < 48 ГБ RAM её не строим; mp4 и Face Refine
+    // работают, на 64-ГБ конфигурациях всё по-прежнему.
+    const saveLatent = !(os.totalmem() > 0 && os.totalmem() < 48 * 1024 ** 3)
     const workflow = buildFaceRefineWorkflow({
       // (правки 1382, 1383) подготовленный вход (сетка H3, 24 fps), если он нужен
       sourceVideo: workName,
@@ -391,7 +431,11 @@ export async function POST(req: NextRequest) {
       boundedTokenChunk: body.boundedTokenChunk,
       sourceFrames: workFrames, // (правки 1132, 1382) длительность превью по факту
       vramTotalGb: vramGb, // (правка 1133)
-      previewEnabled: cfg.livePreview, // (правка 1133)
+      // (правка 1426) В Face Refine live-preview ModelPreviewOverrideKJ
+      // (tiny-VAE `_tiny_vae_decode_to_pil`) на первом шаге сэмплинга даёт
+      // Windows access violation и роняет ComfyUI. На вкладках Generation/
+      // Refine он работает, поэтому отключаем превью только в этом графе.
+      previewEnabled: false,
       prompt,
       seed,
       canvas,
@@ -425,6 +469,7 @@ export async function POST(req: NextRequest) {
       // пойдёт по lossless-латентному пути.
       width: probe.width,
       height: probe.height,
+      saveLatent,
       frames: workFrames,
       // (правка 1125) сколько кадров оставить после stitch: вход мог быть
       // добит клоном хвоста до сетки H3, лишнее отрезаем в графе
@@ -433,8 +478,10 @@ export async function POST(req: NextRequest) {
       videoFormat: getVideoFormatSettings(),
     })
 
-    const run = await runGeneration(() =>
-      submitWorkflowJson(workflow, [['fr_sample']]))
+    const run = await runGeneration(async () => {
+      await releaseMemoryBeforeFaceRefine()
+      return submitWorkflowJson(workflow, [['fr_sample']])
+    })
     if (!run.ok) {
       return NextResponse.json({ error: run.error }, { status: run.status })
     }

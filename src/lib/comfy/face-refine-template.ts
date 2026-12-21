@@ -178,6 +178,13 @@ export interface FaceRefineParams {
   width?: number
   height?: number
   frames?: number
+  /**
+   * (правка 1427) Сохранять ли .latent итога (ресайз всего результата на
+   * ceil32-канву + VAEEncode). На 32-ГБ машине после H3 на это уже может не
+   * хватить RAM — роут выключает ветку при `totalmem < 48 ГБ`, сохраняя сам
+   * Face Refine и mp4. Не задано / true = прежнее поведение.
+   */
+  saveLatent?: boolean
   /** Подпапка вывода. */
   outputSubfolder?: string
   /** Формат/качество видео-выхода ([video] config.ini). */
@@ -399,6 +406,9 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
         cut_detection: 'none',
         cut_threshold: 3,
         absent_shots: 'off',
+        // (правка 1425) графу студии preview не нужен (не подключён): не клонируем
+        // весь батч кадров 2520×1080 — это экономит ~2.3 ГБ RAM на 73 кадрах.
+        return_preview: false,
       },
       class_type: 'H3FaceTrackCrop',
       _meta: { title: 'Face Track + Crop' },
@@ -553,6 +563,9 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
         colour_match: Math.max(0, Math.min(1, p.colourMatch ?? 1.0)),
         blend: Math.max(0, Math.min(1, p.blend ?? 1.0)),
         undetected_frames: undetectedFrames,
+        // (правка 1427) не клонировать весь базовый батч 2520×1080 (2.4 ГБ):
+        // fr_src после этого узла используется только тут как картинки.
+        in_place: true,
       },
       class_type: 'H3FaceStitch',
       _meta: { title: 'Stitch Back' },
@@ -606,7 +619,7 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
     // Финализация меты подхватит .latent из outputs и запишет latent_file
     // в сайдкар mp4 — следующий рефайн/апскейл этого видео пойдёт по
     // lossless-пути, минуя h264-декод и повторный VAEEncode.
-    ...(p.width && p.height
+    ...(p.width && p.height && p.saveLatent !== false
       ? {
           fr_ls_res: {
             inputs: {

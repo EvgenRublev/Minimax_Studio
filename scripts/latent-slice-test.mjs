@@ -52,6 +52,13 @@ const headCut = planLatentTrim({ srcFrames: SRC, latentTokens: TOK, audioSteps: 
 ok(headCut && headCut.startFrame === 17 && headCut.frames === 90 && headCut.endFrame === 107 && headCut.tokens === 27 && headCut.tokenStart === 5,
   'подрезка головы на такт: 17→107')
 
+// (правка 1424) живой случай из диалога обрезки 00085: запросили 7.1–10.1 с
+// (2.9 с ≈ 70 кадров), а снап латента даёт 170→243 = 73 кадра. UI обязан
+// показать именно эти фактические границы и число кадров, а не запрошенные.
+const uiTrim = planLatentTrim({ srcFrames: 243, latentTokens: 72, audioSteps: 405, fps: 24, startSec: 7.1, endSec: 10.1 })
+ok(uiTrim && uiTrim.startFrame === 170 && uiTrim.frames === 73 && uiTrim.endFrame === 243 && uiTrim.snapped,
+  '7.1–10.1 с на 243-кадровом ролике → 170..243 = 73 кадра (снап показать в UI)')
+
 ok(planLatentTrim({ srcFrames: 100, latentTokens: TOK, audioSteps: AST, fps: 24, startSec: 0, endSec: 4 }) === null,
   'mp4 не совпадает с латентом (100≠107) → отказ')
 ok(planLatentTrim({ srcFrames: SRC, latentTokens: 33, audioSteps: AST, fps: 24, startSec: 0, endSec: 4 }) === null,
