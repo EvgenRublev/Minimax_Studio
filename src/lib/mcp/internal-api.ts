@@ -26,7 +26,7 @@ export class StudioApiError extends Error {
 }
 
 export interface StudioApiOptions {
-  method?: 'GET' | 'POST'
+  method?: 'GET' | 'POST' | 'PUT'
   json?: unknown
   form?: FormData
   timeoutMs?: number
@@ -97,6 +97,15 @@ export function studioGet<T = unknown>(
 
 export function studioPost<T = unknown>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
   return studioApi<T>(path, { method: 'POST', json: body, timeoutMs })
+}
+
+export function studioPut<T = unknown>(path: string, body: unknown, timeoutMs?: number): Promise<T> {
+  return studioApi<T>(path, { method: 'PUT', json: body, timeoutMs })
+}
+
+/** Загрузка файла multipart'ом (импорт видео/звука монтажки, рейки, кинотеки). */
+export function studioUpload<T = unknown>(path: string, form: FormData, timeoutMs = 10 * 60_000): Promise<T> {
+  return studioApi<T>(path, { method: 'POST', form, timeoutMs })
 }
 
 export interface ComfyUploadResult {

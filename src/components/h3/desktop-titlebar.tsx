@@ -19,6 +19,7 @@ import { useEffect, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { MinusIcon, SquareIcon, XIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import '@/lib/i18n' // (правка 1432) шапка рендерится первой: инстанс i18n должен быть готов до useTranslation()
 
 const isElectron = () =>
   typeof navigator !== 'undefined' && /electron/i.test(navigator.userAgent)

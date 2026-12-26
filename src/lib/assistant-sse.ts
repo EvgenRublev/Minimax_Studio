@@ -1,6 +1,6 @@
 /**
  * (правка 824) Чистый потребитель SSE-потока ассистента (уровень B плана
- * отладки: docs/assistant-debug-plan.md).
+ * отладки: dev-docs/assistant-debug-plan.md).
  *
  * До правки 824 цикл чтения жил внутри runAssistantCompletion в
  * assistant-stream.ts и зависел от zustand/sonner/сторов — его нельзя было

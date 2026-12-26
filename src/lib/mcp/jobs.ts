@@ -14,7 +14,7 @@
 export type McpJobKind = 'video' | 'image' | 'extend' | 'refine' | 'refine_photo' | 'asset'
 
 /** Вкладка студии, на которую ведёт уведомление о действии агента. */
-export type McpActivityTab = 'generate' | 'photo' | 'extend' | 'refine' | 'photo-refine' | 'assets'
+export type McpActivityTab = 'generate' | 'photo' | 'extend' | 'refine' | 'photo-refine' | 'assets' | 'montage' | 'board' | 'films' | 'learn'
 
 export interface McpExternalJob {
   promptId: string
@@ -47,7 +47,7 @@ const GLOBAL_EVENTS_KEY = '__h3_mcp_external_events_v1'
 const JOB_TTL_MS = 6 * 60 * 60 * 1000
 const MAX_JOBS = 200
 const MAX_EVENTS = 100
-const ACTIVITY_TABS: readonly McpActivityTab[] = ['generate', 'photo', 'extend', 'refine', 'photo-refine', 'assets']
+const ACTIVITY_TABS: readonly McpActivityTab[] = ['generate', 'photo', 'extend', 'refine', 'photo-refine', 'assets', 'montage', 'board', 'films', 'learn']
 
 type JobGlobal = typeof globalThis & { [GLOBAL_KEY]?: Map<string, McpExternalJob> }
 type EventGlobal = typeof globalThis & { [GLOBAL_EVENTS_KEY]?: Map<string, McpActivityEvent> }

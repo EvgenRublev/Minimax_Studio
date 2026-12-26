@@ -10,14 +10,15 @@
  * Долгие задачи (видео, картинка, сборка ассета) не ждут завершения:
  * generate/create возвращают job_id, а состояние забирает studio_get_job.
  */
-import type { CallToolResult, McpServer, ToolAnnotations } from '@modelcontextprotocol/server'
+import type { CallToolResult, McpServer } from '@modelcontextprotocol/server'
 import { z } from 'zod'
 import { ASPECT_RATIO_LABELS, H3_RESOLUTION_PRESETS } from '../comfy/resolution-tiers'
 import { PROMPT_PRESETS, type PresetCategory } from '../comfy/prompt-presets'
 import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS, flfNominalDimensions, flfNominalFromMegapixels, resolveGenerationFinalDims } from '../comfy/minimax-h3-template'
 import { isPhotoQuality, isRefinePhotoQuality } from '../comfy/photo-quality'
 import { getStudioBaseUrl, getStudioVersion } from './config'
-import { fetchStudioBinary, studioGet, studioPost, StudioApiError } from './internal-api'
+import { fetchStudioBinary, studioGet, studioPost } from './internal-api'
+import { errorText, jsonResult, READ_ANNOTATIONS, runTool, WRITE_ANNOTATIONS, type Payload, type ToolImage } from './tool-utils'
 import { recordMcpActivity, recordMcpExternalJob } from './jobs'
 import {
   MCP_ASPECTS,
@@ -49,22 +50,6 @@ import {
   type ReferenceFile,
 } from './media'
 
-type Payload = Record<string, unknown>
-type ToolImage = { data: string; mimeType: string }
-
-const READ_ANNOTATIONS: ToolAnnotations = {
-  readOnlyHint: true,
-  destructiveHint: false,
-  idempotentHint: true,
-  openWorldHint: false,
-}
-const WRITE_ANNOTATIONS: ToolAnnotations = {
-  readOnlyHint: false,
-  destructiveHint: false,
-  idempotentHint: false,
-  openWorldHint: false,
-}
-
 type AspectKey = (typeof MCP_ASPECTS)[number]
 type ResolutionTier = (typeof MCP_RESOLUTIONS)[number]
 
@@ -80,37 +65,6 @@ const TOOL_DEFAULTS = {
   video_quality: 'full',
   seed: 'random',
 } as const
-
-function errorText(err: unknown): string {
-  return err instanceof Error ? err.message : String(err)
-}
-
-function jsonResult(data: Payload, images: ToolImage[] = []): CallToolResult {
-  const content: CallToolResult['content'] = [{ type: 'text', text: JSON.stringify(data) }]
-  for (const img of images) {
-    content.push({ type: 'image', data: img.data, mimeType: img.mimeType })
-  }
-  return { content, structuredContent: data }
-}
-
-function toolError(err: unknown): CallToolResult {
-  const message = errorText(err)
-  const data: Payload = { error: message }
-  if (err instanceof StudioApiError) data.http_status = err.status
-  return {
-    isError: true,
-    content: [{ type: 'text', text: message }],
-    structuredContent: data,
-  }
-}
-
-async function runTool(fn: () => Promise<CallToolResult>): Promise<CallToolResult> {
-  try {
-    return await fn()
-  } catch (err) {
-    return toolError(err)
-  }
-}
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: string }
 

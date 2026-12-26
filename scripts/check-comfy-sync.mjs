@@ -4996,6 +4996,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   const rq = read('src/lib/refine-queue.ts')
   expect(rq.includes('lowVramHeadChunks: task.lowVramHeadChunks') && rq.includes('boundedTokenChunk: task.boundedTokenChunk'),
     'refine-queue: размеры кусков прокидываются в очередь Refine')
+  // (правка 1431) «Частями» — mode:'whole' + windowed:true: длина части
+  // должна уходить в теле запроса и в этом сочетании, иначе сервер берёт 5 с.
+  expect(/task\.windowed === true\s*\?\s*\{\s*chunkSeconds: task\.chunkSeconds\s*\}/.test(rq),
+    'refine-queue: chunkSeconds не уходит при windowed — выбор «длина части» теряется')
+  // (правка 1432) desktop-titlebar рендерится в layout раньше I18nBridge, а
+  // инициализация i18n живёт в lib/i18n: без импорта шапка зовёт
+  // useTranslation() до initReactI18next (предупреждение NO_I18NEXT_INSTANCE).
+  const titlebar = read('src/components/h3/desktop-titlebar.tsx')
+  expect(/import '@\/lib\/i18n'/.test(titlebar),
+    'desktop-titlebar: импортирует @/lib/i18n (i18n готов до useTranslation)')
   const store = read('src/lib/gen-store.ts')
   expect(store.includes('lowVramHeadChunks: 0') && store.includes('boundedTokenChunk: 0') &&
     store.includes("boundedAttention: 'auto'") && store.includes('autoContextWindows: true'),

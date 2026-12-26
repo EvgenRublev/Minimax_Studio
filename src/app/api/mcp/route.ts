@@ -11,6 +11,9 @@
  */
 import { createMcpHandler } from 'mcp-handler'
 import { getStudioVersion, isMcpBearerValid, readMcpSettings } from '@/lib/mcp/config'
+import { registerBoardTools } from '@/lib/mcp/board-tools'
+import { registerFilmLearnTools } from '@/lib/mcp/film-learn-tools'
+import { registerMontageTools } from '@/lib/mcp/montage-tools'
 import { registerStudioTools } from '@/lib/mcp/tools'
 
 export const runtime = 'nodejs'
@@ -19,6 +22,9 @@ export const dynamic = 'force-dynamic'
 const handler = createMcpHandler(
   (server) => {
     registerStudioTools(server)
+    registerMontageTools(server)
+    registerBoardTools(server)
+    registerFilmLearnTools(server)
   },
   {
     serverInfo: { name: 'minimax-h3-studio', version: getStudioVersion() },
@@ -29,7 +35,10 @@ const handler = createMcpHandler(
       '(ползунки, галочки, режимы внимания и памяти, апскейлеры, тайлы) и возвращают job_id; опрашивайте studio_get_job до статуса done/error. ' +
       'Каждое действие агента с настройками видно пользователю в центре уведомлений (колокольчик) и в общей очереди; кнопка «Открыть» в уведомлении ведёт на нужную вкладку. ' +
       'Ссылки на референсы — item_id из studio_list_gallery или абсолютный путь к файлу. ' +
-      'Инструменты меняют состояние только при вызове generate/extend/refine/create/cancel.',
+      'Инструменты меняют состояние только при вызовах generate/extend/refine/create/cancel и правках монтажа/доски. ' +
+      'Монтаж: studio_get_montage → add/update shot/layer/audio → studio_render_montage (синхронная сборка, до ~15 мин). ' +
+      'Доска: studio_get_board → add/update/remove/move/order/select, вид и настройки; правки доезжают до вкладки «Доска» в реальном времени. ' +
+      'Кинотека: studio_list_films → studio_get_film (кадры с описанием и превью). Обучение: studio_get_learn → studio_read_learn.',
     telemetry: false,
   },
 )

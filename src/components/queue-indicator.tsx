@@ -380,6 +380,10 @@ const MCP_TAB_EVENT: Record<McpActivityTab, string> = {
   refine: 'h3:goto-refine',
   'photo-refine': 'h3:goto-photo-refine',
   assets: 'h3:goto-assets',
+  montage: 'h3:goto-montage',
+  board: 'h3:goto-board',
+  films: 'h3:goto-library',
+  learn: 'h3:goto-learn',
 }
 
 function mcpTabAction(tab: unknown): { label: string; onClick: () => void } | undefined {

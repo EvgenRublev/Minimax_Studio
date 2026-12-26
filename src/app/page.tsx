@@ -41,6 +41,7 @@ import { ModelsWarningBanner } from '@/components/h3/models-warning-banner'
 // если оно старее нужного (иначе пользователь узнаёт об этом только из консоли).
 import { CoreWarningBanner } from '@/components/h3/core-warning-banner'
 import { initAssistantChatsSync } from '@/lib/assistant-chats-sync'
+import { initBoardSync } from '@/lib/board-sync' // (правка 1430) доска ↔ сервер (MCP)
 // (правка 718) Сверка «идёт ли генерация» с живым ComfyUI при старте:
 // персистентный стор восстанавливает фазу «running» из localStorage, и без
 // сверки карточка «Генерация идёт» висела бы после каждого запуска.
@@ -152,6 +153,9 @@ export default function Home() {
     const gotoMontage = () => setActiveTab('montage') // (правка 720)
     // (правка 1239) «Показать» в тосте «Отправлено на „Доску“»
     const gotoBoard = () => setActiveTab('board')
+    // (правка 1430) переходы MCP-действий: кинотека живёт во вкладке «Библиотека»
+    const gotoLibrary = () => setActiveTab('library')
+    const gotoLearn = () => setActiveTab('learn')
     // (правка 442) «Открыть ассистента»: вкладки «Ассистент» больше нет —
     // переключаемся на вкладку нужного режима (generate/extend) и разворачиваем
     // правую панель. Стор модульный: панель примонтируется уже развёрнутой.
@@ -177,6 +181,8 @@ export default function Home() {
     window.addEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
     window.addEventListener('h3:goto-montage', gotoMontage) // (правка 720)
     window.addEventListener('h3:goto-board', gotoBoard) // (правка 1239)
+    window.addEventListener('h3:goto-library', gotoLibrary) // (правка 1430)
+    window.addEventListener('h3:goto-learn', gotoLearn) // (правка 1430)
     window.addEventListener('h3:open-assistant-panel', openAssistantPanel)
     return () => {
       window.removeEventListener('h3:goto-generate', gotoGenerate)
@@ -192,6 +198,8 @@ export default function Home() {
       window.removeEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
       window.removeEventListener('h3:goto-montage', gotoMontage) // (правка 720)
       window.removeEventListener('h3:goto-board', gotoBoard) // (правка 1239)
+      window.removeEventListener('h3:goto-library', gotoLibrary) // (правка 1430)
+      window.removeEventListener('h3:goto-learn', gotoLearn) // (правка 1430)
       window.removeEventListener('h3:open-assistant-panel', openAssistantPanel)
     }
   }, [])
@@ -201,6 +209,10 @@ export default function Home() {
   useEffect(() => {
     initAssistantChatsSync()
   }, [])
+
+  // (правка 1430) Синхронизация доски с сервером: живёт на уровне приложения,
+  // чтобы отправка на доску из галерей доезжала до MCP и без открытой вкладки.
+  useEffect(() => initBoardSync(), [])
 
   // (правка 718) Сверка активных генераций при старте приложения.
   // ComfyUI поднимается ~30-60 с, поэтому сверка сама ждёт его ответа

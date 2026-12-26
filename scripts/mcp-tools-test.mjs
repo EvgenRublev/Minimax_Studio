@@ -309,6 +309,124 @@ check(read('src/lib/gen-queue-store.ts').includes('mcpSettings') && read('src/li
   && read('src/app/api/mcp/jobs/route.ts').includes('listMcpActivityEvents'),
   'UI получает сводку настроек и события; описания уведомлений многострочные')
 
+/* ── (правка 1430) Монтаж, доска, кинотека, обучение ── */
+const newToolNames = [
+  'studio_get_montage',
+  'studio_add_montage_shot',
+  'studio_update_montage_shot',
+  'studio_add_montage_layer',
+  'studio_update_montage_layer',
+  'studio_add_montage_audio',
+  'studio_update_montage_audio',
+  'studio_remove_montage_clip',
+  'studio_set_montage_sequence',
+  'studio_render_montage',
+  'studio_get_board',
+  'studio_add_board_item',
+  'studio_update_board_item',
+  'studio_remove_board_items',
+  'studio_duplicate_board_items',
+  'studio_move_board_items',
+  'studio_order_board_items',
+  'studio_select_board_items',
+  'studio_set_board_view',
+  'studio_set_board_settings',
+  'studio_clear_board',
+  'studio_list_films',
+  'studio_get_film',
+  'studio_get_learn',
+  'studio_read_learn',
+]
+check(
+  newToolNames.every((n) => toolNames.STUDIO_MCP_TOOL_NAMES.includes(n)),
+  `все ${newToolNames.length} новых инструментов в общем списке имён MCP`,
+)
+check(toolNames.STUDIO_MCP_TOOL_NAMES.length === 12 + newToolNames.length,
+  `список имён MCP ровно ${12 + newToolNames.length} инструментов`)
+const montageSrc = read('src/lib/mcp/montage-tools.ts')
+const boardSrc = read('src/lib/mcp/board-tools.ts')
+const filmLearnSrc = read('src/lib/mcp/film-learn-tools.ts')
+check(
+  newToolNames.slice(0, 10).every((n) => montageSrc.includes(`'${n}'`)),
+  'montage-tools.ts регистрирует все 10 инструментов монтажа',
+)
+check(
+  newToolNames.slice(10, 21).every((n) => boardSrc.includes(`'${n}'`)),
+  'board-tools.ts регистрирует все 11 инструментов доски',
+)
+check(
+  newToolNames.slice(21).every((n) => filmLearnSrc.includes(`'${n}'`)),
+  'film-learn-tools.ts регистрирует кинотеку и обучение',
+)
+check(mcpRouteSrc.includes('registerMontageTools(server)') && mcpRouteSrc.includes('registerBoardTools(server)')
+  && mcpRouteSrc.includes('registerFilmLearnTools(server)'),
+  'MCP-маршрут подключает три новых модуля инструментов')
+check(mcpRouteSrc.includes('studio_get_montage') && mcpRouteSrc.includes('studio_get_board')
+  && mcpRouteSrc.includes('studio_read_learn'),
+  'server instructions рассказывают про монтаж, доску и обучение')
+check(mcpDocsSrc.includes('## Монтаж') && mcpDocsSrc.includes('## Доска') && mcpDocsSrc.includes('## Кинотека и обучение'),
+  'docs/mcp.md: разделы монтажа, доски и кинотеки/обучения')
+check(
+  newToolNames.every((n) => mcpDocsSrc.includes(`\`${n}\``)),
+  'docs/mcp.md: таблица содержит все новые инструменты',
+)
+// Фраза про дефолты осталась ровно в 4 описаниях генерации — новые описания её не дублируют.
+const allDescriptions = [toolsSrc, montageSrc, boardSrc, filmLearnSrc].join('\n')
+check(
+  allDescriptions.split('По умолчанию не передавай необязательные параметры: используй значения по умолчанию студии').length - 1 === 4,
+  'фраза про дефолты студии встречается ровно 4 раза (только в генерационных описаниях)',
+)
+
+/* ── Модели монтажа и доски: нормализация и чистые операции ── */
+const montageModel = loadTs(path.join(ROOT, 'src/lib/montage-model.ts')).exports
+const doc = montageModel.normalizeMontageDoc({
+  shots: [{ key: 'shot-1', filename: 'a.mp4', subfolder: 'proj', duration: 6, trimStart: '1', trimEnd: '4' }],
+  layers: [{ key: 'lay-1', filename: 'b.mp4', at: 2, track: 3, duration: 5 }],
+  audios: [{ key: 'aud-1', file: 'm.mp3', url: '/api/montage/audio?f=m.mp3', duration: 7, vol: 120 }],
+})
+check(
+  doc.shots.length === 1 && doc.layers.length === 1 && doc.audios.length === 1
+    && doc.shots[0].trimStart === '1' && doc.audios[0].vol === 120 && doc.layerTracks >= 3,
+  'normalizeMontageDoc: клипы и поля проходят нормализацию',
+)
+check(
+  Math.abs(montageModel.shotTimelineLen(doc.shots[0]) - 3) < 0.01,
+  'shotTimelineLen: (4−1)/1× = 3 секунды на шкале',
+)
+check(montageModel.buildMontageRenderBody(doc).inputs[0].trimStart === 1
+  && montageModel.buildMontageRenderBody(doc).layers[0].track === 2,
+  'buildMontageRenderBody: подрезка шота и дорожка слоя (track−1) доезжают до /api/montage/render')
+
+const boardDoc = loadTs(path.join(ROOT, 'src/lib/board-doc.ts')).exports
+const boardOps = loadTs(path.join(ROOT, 'src/lib/board-ops.ts')).exports
+const emptyBoard = boardDoc.normalizeBoardDoc(null)
+const added = boardOps.addBoardItem(emptyBoard, { type: 'note', x: 10, y: 20, width: 384, height: 253, text: 'идея', tone: 'a' })
+check(added.id && added.doc.items[added.id]?.type === 'note' && added.doc.selected.includes(added.id),
+  'addBoardItem: заметка добавляется и выделяется')
+const moved = boardOps.moveBoardItems(added.doc, [added.id], 30, -10)
+check(moved.items[added.id].x === 40 && moved.items[added.id].y === 10, 'moveBoardItems: сдвиг по dx/dy')
+const dup = boardOps.duplicateBoardItems(moved, [added.id], 24, 24)
+check(dup.created.length === 1 && dup.doc.items[dup.created[0]].x === 64, 'duplicateBoardItems: копия со сдвигом')
+const removedRes = boardOps.removeBoardItems(dup.doc, [added.id, dup.created[0]])
+check(removedRes.removed.length === 2 && Object.keys(removedRes.doc.items).length === 0,
+  'removeBoardItems: оба элемента удалены')
+const arrowAdded = boardOps.addBoardItem(emptyBoard, {
+  type: 'arrow', x1: 0, y1: 0, x2: 200, y2: 100, fromId: null, toId: null,
+  tone: 'accent', strokeWidth: 2, dashed: false, head: true,
+})
+check(arrowAdded.doc.items[arrowAdded.id]?.type === 'arrow', 'addBoardItem: стрелка создаётся')
+const viewDoc = boardOps.setBoardView(emptyBoard, { action: 'reset' }, { w: 1440, h: 900 })
+check(viewDoc.viewport.zoom === 1 && viewDoc.viewport.x === 0, 'setBoardView reset: 100% в начало')
+
+/* ── Контент обучения ── */
+const learnData = loadTs(path.join(ROOT, 'src/lib/learn-content-data.ts')).exports
+check(
+  Array.isArray(learnData.LEARN_CONTENT.quickstart.tabs) && learnData.LEARN_CONTENT.quickstart.tabs.length > 0
+    && learnData.LEARN_CONTENT.basics.length > 0 && learnData.LEARN_CONTENT.recipes.length > 0
+    && typeof learnData.LEARN_CONTENT.prompts.guide_md === 'string' && learnData.LEARN_CONTENT.prompts.guide_md.length > 0,
+  'LEARN_CONTENT: все разделы обучения непустые',
+)
+
 const jobsMod = loadTs(path.join(ROOT, 'src/lib/mcp/jobs.ts')).exports
 jobsMod.clearMcpExternalJobs()
 jobsMod.recordMcpExternalJob({

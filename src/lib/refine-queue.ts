@@ -315,9 +315,18 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
         sparseMinTokens: task.sparseMinTokens,
         sparseExtraTokens: task.sparseExtraTokens,
       }),
+      // (правка 1431) «Частями» — это mode:'whole' + windowed:true (один
+      // проход с окнами Context Windows), поэтому длину части надо слать и
+      // в этом сочетании: раньше chunkSeconds уходил только при
+      // mode==='chunks' (старый тракт), и выбор «2/3/5/8 с» из панели терялся —
+      // сервер брал дефолт 5 с.
       ...(task.photo === true
         ? {}
-        : task.mode === 'chunks' ? { mode: 'chunks', chunkSeconds: task.chunkSeconds } : {}),
+        : task.mode === 'chunks'
+          ? { mode: 'chunks', chunkSeconds: task.chunkSeconds }
+          : task.windowed === true
+            ? { chunkSeconds: task.chunkSeconds }
+            : {}),
       ...(task.photo !== true && task.windowed === true && { windowed: true }),
       // (правка 1057) «по тайлам» — только вместе с «Частями» (windowed)
       ...(task.windowed === true && task.tessera === true && { tessera: true }),

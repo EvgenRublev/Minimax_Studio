@@ -98,6 +98,9 @@ import { useFsFullscreen } from '@/lib/use-fs-fullscreen' // (правка 869)
 import { dispersionCoeffs, dispersionMaxShift } from '@/lib/montage-dispersion' // (правка 898)
 import { collectGrainOverlays, grainOverlayOpacity, grainOverlaySoftOpacity, timelineHasGrain } from '@/lib/montage-grain' // (правка 910, 1235, 1252)
 import { tempShifts } from '@/lib/montage-temp' // (правка 966)
+// (правка 1430) серверный документ монтажа: модель + синхронизация с MCP
+import { useMontageServerSync } from '@/lib/montage-sync'
+import type { MontageDoc } from '@/lib/montage-model'
 import { useVideoGallery } from './use-video-gallery'
 import { notifyGenerationDone } from '@/lib/sound' // (правка 1113)
 import type { VideoGalleryFile } from './video-gallery-grid'
@@ -1668,6 +1671,42 @@ export function MontageView() {
       save()
     }
   }, [shots, layers, audios, layerTracks, audioTracks, selectedKey, folderFilter, pps, loop, trackH, tlH, vScale, masterVol, muted, snap, loopClip, seqSet])
+
+  // (правка 1430) применение серверного документа монтажа: снимок мог изменить
+  // MCP-агент или другое окно студии. Все поля вкладки берутся из нормализованной
+  // модели, поэтому после применения следующий автосинк не шлёт эхо обратно.
+  const applyRemoteDoc = useCallback((d: MontageDoc) => {
+    setShots(d.shots)
+    setLayers(d.layers)
+    setAudios(d.audios)
+    setLayerTracks(d.layerTracks)
+    setAudioTracks(d.audioTracks)
+    setSeqSet(d.seq)
+    setSelectedKey(d.selectedKey)
+    setSelectedLayerKey(null)
+    setSelectedAudioKey(null)
+    setFolderFilter(d.folderFilter)
+    setPps(d.pps)
+    setLoop(d.loop)
+    setTrackH(d.trackH)
+    setTlH(d.tlH)
+    setVScale(d.vScale)
+    setMasterVol(d.masterVol)
+    setMuted(d.muted)
+    setSnap(d.snap)
+    snapRef.current = d.snap
+    setLoopClip(d.loopClip)
+    loopClipRef.current = d.loopClip
+  }, [])
+
+  // (правка 1430) синхронизация с data/state/montage.json (опрос ревизий, дебаунс-PUT)
+  const syncPayload = useMemo(
+    () => ({
+      shots, layers, audios, layerTracks, audioTracks, selectedKey, folderFilter, pps, loop, trackH, tlH, vScale, masterVol, muted, snap, loopClip, seq: seqSet,
+    }),
+    [shots, layers, audios, layerTracks, audioTracks, selectedKey, folderFilter, pps, loop, trackH, tlH, vScale, masterVol, muted, snap, loopClip, seqSet],
+  )
+  useMontageServerSync(syncPayload, applyRemoteDoc)
 
   // (правка 858) если в сохранённом таймлайне остались шоты с duration === 0
   // (вкладку закрыли до завершения измерения), домеряем их при монтировании
