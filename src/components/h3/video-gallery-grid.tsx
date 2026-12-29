@@ -5,9 +5,9 @@
  * Shows generated videos as a grid with thumbnails, click → VideoLightbox player.
  */
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef, type ComponentType } from 'react'
 import { createPortal } from 'react-dom' // (правка 692) портал меню в body — поверх всех элементов UI
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion } from 'framer-motion'
 import {
   DownloadIcon,
   VideoIcon,
@@ -17,6 +17,7 @@ import {
   SparklesIcon,
   Maximize2Icon,
   FilmIcon,
+  AudioLinesIcon,
   Wand2Icon,
   Grid3x3Icon,
   Loader2Icon,
@@ -65,7 +66,9 @@ import { useUpscaleTarget } from '@/lib/upscale-target-store'
 import { type PreviewSize, previewColumnClass, readPreviewSize, savePreviewSize } from '@/lib/preview-size'
 // (правка 1213) сам переключатель и «Обновить» — общий компонент с «Изображениями»
 import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
+import { GalleryWindow, useGalleryMenu, type GalleryCellState } from './gallery-window'
 import { useRefineTarget } from '@/lib/refine-target-store'
+import { AUDIO_REFINE_LABEL } from '@/lib/refine-queue'
 import { useTileUpscaleTarget } from '@/lib/tile-upscale-target-store'
 import { useControlNetTarget } from '@/lib/controlnet-target-store' // (правка 497)
 import { useFpsTarget } from '@/lib/fps-store'
@@ -92,6 +95,7 @@ export const GALLERY_BADGES: Record<string, {
   upscale: { label: 'Upscale', icon: Maximize2Icon, color: MODE_COLOR.upscale, title: "Результат апскейла (RTX Video SDK, вкладка «Upscale»)" },
   dlss5: { label: 'DLSS 5', icon: SparklesIcon, color: '#E879F9', title: "Результат апскейла (вкладка «Upscale»)" },
   refined: { label: 'Refined', icon: Wand2Icon, color: MODE_COLOR.refine, title: "Генеративный апскейл (вкладка «Refine», v2v)" },
+  audioRefine: { label: 'Audio Refine', icon: AudioLinesIcon, color: MODE_COLOR.refine, title: 'Новая звуковая дорожка без изменения видеоряда' },
   tileupscale: { label: 'Tile', icon: Grid3x3Icon, color: MODE_COLOR['tile-upscale'], title: "Tiled latent upscale (вкладка «Tile Upscale»)" },
   controlnet: { label: 'ControlNet', icon: WaypointsIcon, color: MODE_COLOR.controlnet, title: "Генерация по контрольному видео (вкладка «ControlNet»)" },
   fps: { label: 'FPS', icon: GaugeIcon, color: MODE_COLOR.fps, title: "Увеличение FPS (вкладка «FPS», вставка кадров)" },
@@ -183,7 +187,7 @@ interface VideoGalleryGridProps {
  * (правка 312) «FPS» — вывод вкладки «FPS» (вставка кадров):
  *   «Minimax_Studio_fps_<stamp>.ext» (filename_prefix в fps-template.ts).
  */
-export type VideoSourceBadge = 'dlss5' | 'upscale' | 'extended' | 'refined' | 'tileupscale' | 'fps' | 'edited' | 'controlnet' | 'facerefine' | 'montage' | 'draft'
+export type VideoSourceBadge = 'dlss5' | 'upscale' | 'extended' | 'refined' | 'audioRefine' | 'tileupscale' | 'fps' | 'edited' | 'controlnet' | 'facerefine' | 'montage' | 'draft'
 
 export function videoSourceBadge(file: Pick<VideoGalleryFile, 'filename'>): VideoSourceBadge | null {
   // (правка 306) "Edited" — самый приоритетный: обрезанный файл всегда обрезанный,
@@ -200,6 +204,7 @@ export function videoSourceBadge(file: Pick<VideoGalleryFile, 'filename'>): Vide
   if (/Minimax_Studio_controlnet/i.test(file.filename)) return 'controlnet'
   // (правка 722) «Face Refine» — вывод вкладки «Face Refine».
   if (/Minimax_Studio_facerefine/i.test(file.filename)) return 'facerefine'
+  if (/Minimax_Studio_refine_audio_/i.test(file.filename)) return 'audioRefine'
   if (/Minimax_Studio_refine/i.test(file.filename)) return 'refined'
   // (правка 312) «FPS» — вывод вкладки «FPS»: Minimax_Studio_fps_<stamp>.mp4.
   if (/Minimax_Studio_fps/i.test(file.filename)) return 'fps'
@@ -236,13 +241,57 @@ function thumbUrl(file: VideoGalleryFile): string {
   return `${file.url}${sep}width=${THUMB_WIDTH}`
 }
 
-/**
- * Poster URL — server-side extracted JPEG frame (ffmpeg, disk-cached).
- * Used as the <video poster> so the grid paints instantly without
- * downloading full videos.
- */
-function posterUrl(file: VideoGalleryFile): string {
-  return thumbUrl(file)
+// В покое нужен только кэшированный JPEG. Не открываем декодер для каждого
+// ролика, над которым пролетел курсор при прокрутке (правка 1456).
+function GalleryCard({ file, children, ...props }: ComponentPropsWithoutRef<'div'> & { file: VideoGalleryFile }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const [playing, setPlaying] = useState(false)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const stop = () => {
+    clearTimeout(timer.current)
+    setPlaying(false)
+  }
+  return (
+    <div {...props}
+      onPointerEnter={e => {
+        if (e.pointerType === 'touch' || isImageGalleryFile(file)) return
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => setPlaying(true), 110)
+      }}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onDragStart={stop}
+    >
+      {isImageGalleryFile(file) ? (
+        <img src={thumbUrl(file)} alt={file.filename} loading="lazy" decoding="async" draggable={false}
+          className="w-full h-full object-contain pointer-events-none rounded-xl" />
+      ) : (
+        <>
+          <img src={thumbUrl(file)} alt={file.filename} loading="lazy" decoding="async" draggable={false}
+            className="w-full h-full object-cover pointer-events-none rounded-xl" />
+          {playing && <HoverVideo file={file} />}
+        </>
+      )}
+      {children}
+    </div>
+  )
+}
+
+function HoverVideo({ file }: { file: VideoGalleryFile }) {
+  const ref = useRef<HTMLVideoElement>(null)
+  useEffect(() => {
+    const video = ref.current!
+    video.src = file.url
+    return () => {
+      video.pause()
+      video.removeAttribute('src')
+      video.load()
+    }
+  }, [file.url])
+  return (
+    <video ref={ref} poster={thumbUrl(file)} autoPlay muted loop playsInline
+      className="absolute inset-0 w-full h-full object-cover pointer-events-none rounded-xl" />
+  )
 }
 
 // (правка 989) Живая карточка генерации: появляется сразу после запуска,
@@ -267,7 +316,8 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
     items.find((i) => i.status === 'submitting') ??
     items.find((i) => i.status === 'queued')
   const active = !!current
-  const promptId = current?.promptId ?? null
+  const sound = current?.type === 'refine' && current.label.startsWith(AUDIO_REFINE_LABEL)
+  const promptId = sound ? null : current?.promptId ?? null
   const [preview, setPreview] = useState<{ url: string; mime: string; step: number; total: number } | null>(null)
 
   useEffect(() => {
@@ -351,7 +401,7 @@ export function LiveGenerationCard({ aspectRatio }: { aspectRatio?: number } = {
 
       <div className="pointer-events-none absolute left-1.5 top-1.5 inline-flex items-center gap-1 rounded-md border border-mode/40 bg-black/60 px-1.5 py-0.5 text-[10px] font-semibold text-mode backdrop-blur-sm">
         <Loader2Icon className="h-2.5 w-2.5 animate-spin" />
-        {' '}{tt("Генерация")}
+        {' '}{sound ? 'Audio Refine' : tt("Генерация")}
       </div>
 
       <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between gap-1 p-1.5">
@@ -415,8 +465,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   /** Удаление, ожидающее подтверждения (диалог «Удалить видео?»).
    *  (правка 1258) `image` — картинка это или ролик: заголовок диалога разный. */
   const [pendingDelete, setPendingDelete] = useState<{ filename: string; subfolder: string; image?: boolean } | null>(null)
-  // (правка 272) Индекс карточки, у которой открыто меню действий (MoreVertical)
-  const [actionsOpenIndex, setActionsOpenIndex] = useState<number | null>(null)
+  const { menu, setMenu } = useGalleryMenu(shownFiles)
   // (правка 305) Мини-видеоредактор: файл для обрезки
   const [trimFile, setTrimFile] = useState<VideoGalleryFile | null>(null)
   const [trimOpen, setTrimOpen] = useState(false)
@@ -468,26 +517,6 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [compare, pendingDelete, trimOpen, selectedKeys, openCompare])
-  // (правка 272) Клик вне меню → закрыть (глобальный listener на document)
-  useEffect(() => {
-    if (actionsOpenIndex === null) return
-    const onDocClick = (e: MouseEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t && (t.closest('[data-video-actions-menu]'))) return
-      setActionsOpenIndex(null)
-    }
-    document.addEventListener('mousedown', onDocClick)
-    return () => document.removeEventListener('mousedown', onDocClick)
-  }, [actionsOpenIndex])
-  const videoRefs = useRef<(HTMLVideoElement | null)[]>([])
-  // (правка 692) Ref к кнопке «⋮» каждой карточки — для позиционирования portaled-меню.
-  const actionBtnRefs = useRef<(HTMLButtonElement | null)[]>([])
-  // (правка 353) При смене списка обрезаем/сбрасываем ref-массив: stale-
-  // элементы удалённых карточек продолжали жить в videoRefs и на hover
-  // по старому индексу мог проигрываться чужой <video>.
-  useEffect(() => {
-    videoRefs.current.length = shownFiles.length
-  }, [shownFiles])
   const durations = useGenDurations((s) => s.entries)
 
   // Build a filename → entry map. Entries without a filename (very old
@@ -513,8 +542,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
   }, [])
 
   /* ── «В Refine»: генеративный v2v-апскейл — тот же паттерн. ── */
-  const sendToRefine = useCallback((file: VideoGalleryFile) => {
-    useRefineTarget.getState().setTarget({ filename: file.filename, subfolder: file.subfolder })
+  const sendToRefine = useCallback((file: VideoGalleryFile, panel: 'audio' | 'video' = 'video') => {
+    useRefineTarget.getState().setTarget({ filename: file.filename, subfolder: file.subfolder }, panel)
     window.dispatchEvent(new CustomEvent('h3:goto-refine'))
   }, [])
 
@@ -571,6 +600,12 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
     await handleDelete(filename, subfolder)
   }, [pendingDelete, handleDelete])
 
+  const renderCard = useCallback(renderVideo, [
+    durationMap, onDeleteFile, onToggleLike, sendToControlNet, sendToExtend, sendToFaceRefine,
+    sendToFps, sendToMontage, sendToRefine, sendToTileUpscale, sendToUpscale, setMenu,
+    shownFiles.length, toggleSelect, tt,
+  ])
+
   /* ── Empty state ── */
   if (!loading && shownFiles.length === 0 && !generationActive) {
     return (
@@ -601,8 +636,8 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
           (правка 1418) Верхний отступ — внутри самой панели, а не у
           прокручиваемого контейнера: sticky top-0 учитывает padding
           контейнера и оставлял над панелью щель с превью. */}
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 mb-3 bg-[var(--background)] pt-4 pb-2">
-        <div className="flex items-center gap-2 min-w-0">
+      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 mb-3 bg-[var(--background)] pt-4 pb-2">
+        <div className="flex flex-1 flex-wrap items-center gap-2 min-w-fit">
           <Badge variant="secondary" className="text-xs shrink-0">
             {shownFiles.length} {' '}
             {(kindFilter === 'image'
@@ -615,7 +650,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
               PNG режима «Изображения». Чипы есть только там, где родитель их
               обслуживает (вкладка «Галерея»). */}
           {onKindFilterChange && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex flex-wrap items-center gap-1">
               {([
                 ['all', tt("Все"), (videoCount ?? 0) + (imageCount ?? 0)],
                 ['video', tt("Видео"), videoCount ?? 0],
@@ -658,7 +693,7 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           {/* (правка 729) Кнопка «Сравнить» появляется, когда выбраны ровно два видео */}
           {selectedKeys.length === 2 && (
             <Button
@@ -706,443 +741,414 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
       </div>
 
       {/* Grid */}
-      <div className={cn('grid gap-3', gridCols)}>
-        <LiveGenerationCard />
-        <AnimatePresence mode="popLayout">
-          {shownFiles.map((file, index) => (
-            <motion.div
-              key={`${file.subfolder}/${file.filename}`}
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className={cn(
-                'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
-                // (правка 729) Подсветка выбранных для сравнения.
-                // (правка 1197) без цветного свечения: `shadow-[0_0_14px_…]`
-                // на тёмном фоне читался как неон, а цвет кольца теперь из темы.
-                selectedKeys.includes(`${file.subfolder}/${file.filename}`) &&
-                  'ring-2 ring-[var(--ring)] border-[var(--ring)]',
-                // (правка 1295) карточка-источник текущей вкладки (Refine) —
-                // кольцо цвета режима, тот же приём, что у источника в Refine
-                // картинок (правка 1279).
-                !!sourceKey && `${file.subfolder}/${file.filename}` === sourceKey &&
-                  'ring-2 ring-mode/75',
-              )}
-              onClick={(e) => {
-                // (правка 729) Ctrl/⌘+клик — выбор для сравнения, обычный клик — лайтбокс.
-                // (правка 1258) Сравнение — видеошный инструмент (два плеера
-                // рядом), поэтому у картинки Ctrl+клик открывает просмотр.
-                if ((e.ctrlKey || e.metaKey) && !isImageGalleryFile(file)) {
-                  e.preventDefault()
-                  toggleSelect(file)
-                  return
-                }
-                setLightboxIndex(index)
-              }}
-              // (правка 388) draggable потерялся при рефакторинге меню (272/379):
-              // без атрибута браузер вообще не стартует HTML5-DnD, и ломался
-              // drag&drop карточек ВО ВСЕ цели (Upscale/Refine/FPS/Tile/Продление/
-              // папки галереи). Обработчик ниже лишь заполняет dataTransfer.
-              draggable
-              onDragStartCapture={(e) => {
-                // Drag&drop в поле загрузки Upscale: отдаём имя файла из
-                // общей папки output (а не локальный File) — upscale-view
-                // импортирует его на сервере (/api/upscale/import).
-                // (правка 93) 'copyMove': цель в галерее папок объявляет
-                // dropEffect 'move' — при effectAllowed 'copy' браузер
-                // считает их несовместимыми и событие drop НЕ наступает.
-                e.dataTransfer.setData(
-                  H3_VIDEO_DND_MIME,
-                  JSON.stringify({ filename: file.filename, subfolder: file.subfolder }),
-                )
-                e.dataTransfer.setData('text/plain', file.filename)
-                e.dataTransfer.effectAllowed = 'copyMove'
-              }}
-              onPointerEnter={() => { videoRefs.current[index]?.play().catch(() => {}) }}
-              onPointerLeave={() => { const v = videoRefs.current[index]; if (v) { v.pause(); v.currentTime = 0; } }}
-            >
-              {/* Video thumbnail — poster JPEG (server-cached) + lazy video.
-                  preload="none" keeps the grid light: full video streams
-                  only on hover (pointer events below) or in the lightbox.
-                  (правка 1258) У картинки свой путь: PNG показывается напрямую
-                  (он и есть кадр), постер ffmpeg не нужен, и «проигрывание»
-                  на ховере отсутствует. */}
-              {isImageGalleryFile(file) ? (
-                <img
-                  /* (правка 1258) превью картинки отдаёт сервер той же
-                      миниатюрой (sharp + дисковый кэш), что и постеры видео:
-                      гонять в сетку полномерный PNG нельзя — пачка картинок
-                      2K съела бы трафик и память. */
-                  src={`${file.url}${file.url.includes('?') ? '&' : '?'}width=${THUMB_WIDTH}`}
-                  alt={file.filename}
-                  loading="lazy"
-                  draggable={false}
-                  /* (правка 1258) object-contain, а не cover: сетка держит ряд
-                     16:9, но обрезать портретную картинку «до головы» хуже, чем
-                     поля по краям — здесь кадр виден целиком. */
-                  className="w-full h-full object-contain pointer-events-none rounded-xl"
-                />
-              ) : (
-              <video
-                ref={(el) => { videoRefs.current[index] = el }}
-                src={file.url}
-                poster={posterUrl(file)}
-                muted
-                loop
-                preload="none"
-                playsInline
-                className="w-full h-full object-cover pointer-events-none rounded-xl"
-                onLoadedMetadata={(e) => { e.currentTarget.currentTime = 0; }}
-              />
-              )}
+      <GalleryWindow items={shownFiles} className={cn('grid gap-3', gridCols)}
+        compareKeys={selectedKeys} sourceKey={sourceKey} menu={menu}
+        live={generationActive && <LiveGenerationCard />}>
+        {renderCard}
+      </GalleryWindow>
 
-              {/* (правка 729) Метка выбранного для сравнения: A — «до», B — «после».
-                  Порядок выбора задаёт сторону (первый = A), поэтому метка
-                  подписана буквой, а не просто галочкой. */}
-              {selectedKeys.includes(`${file.subfolder}/${file.filename}`) && (() => {
-                const selIndex = selectedKeys.indexOf(`${file.subfolder}/${file.filename}`)
-                return (
-                  <div className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none">
-                    <span
-                      className={cn(
-                        'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
-                        selIndex === 0
-                          ? 'bg-mark-a/85 text-black border-white/55'
-                          : 'bg-mark-b/85 text-black border-white/55',
-                      )}
-                      title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
-                    >
-                      {selIndex === 0 ? 'A' : 'B'}
-                    </span>
-                  </div>
-                )
-              })()}
+      {renderDialogs()}
+    </>
+  )
 
-              {/* (правка 272) Одна кнопка в правом верхнем углу → меню действий.
-                  Hover-оверлей больше не перекрывает всё превью: превью видно
-                  полностью, а действия открываются по клику на «⋮».
-                  (правка 379) Открытое меню НЕ гасим вместе с hover-обёрткой:
-                  раньше уход курсора с карточки делал opacity-0 и самому меню. */}
-              <div
-                data-video-actions-menu
-                className={`absolute top-1.5 right-1.5 flex items-center gap-1 transition-opacity z-10 ${
-                  actionsOpenIndex === index || file.liked
-                    ? 'opacity-100'
-                    : 'opacity-0 group-hover:opacity-100'
-                }`}
-              >
-                {/* (правка 793) Звёздочка «избранное» — рядом с кнопкой «⋮».
-                    Отмеченное видео показывает её постоянно (обёртка выше
-                    снята с hover), неотмеченное — только на ховере. */}
-                {onToggleLike && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      void onToggleLike(file)
-                    }}
-                    className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
-                    title={file.liked ? tt("Убрать из избранного") : tt("В избранное")}
-                  >
-                    <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-[var(--warning)] text-warning' : '')} />
-                  </button>
+  function renderVideo(file: VideoGalleryFile, index: number, { selected, selIndex, button }: GalleryCellState) {
+    const key = `${file.subfolder}/${file.filename}`
+    return (
+      <GalleryCard file={file}
+        className={cn(
+          'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
+          // (правка 729) Подсветка выбранных для сравнения.
+          // (правка 1197) без цветного свечения: `shadow-[0_0_14px_…]`
+          // на тёмном фоне читался как неон, а цвет кольца теперь из темы.
+          selIndex >= 0 &&
+            'ring-2 ring-[var(--ring)] border-[var(--ring)]',
+          // (правка 1295) карточка-источник текущей вкладки (Refine) —
+          // кольцо цвета режима, тот же приём, что у источника в Refine
+          // картинок (правка 1279).
+          selected &&
+            'ring-2 ring-mode/75',
+        )}
+        onClick={(e) => {
+          // (правка 729) Ctrl/⌘+клик — выбор для сравнения, обычный клик — лайтбокс.
+          // (правка 1258) Сравнение — видеошный инструмент (два плеера
+          // рядом), поэтому у картинки Ctrl+клик открывает просмотр.
+          if ((e.ctrlKey || e.metaKey) && !isImageGalleryFile(file)) {
+            e.preventDefault()
+            toggleSelect(file)
+            return
+          }
+          setLightboxIndex(index)
+        }}
+        // (правка 388) draggable потерялся при рефакторинге меню (272/379):
+        // без атрибута браузер вообще не стартует HTML5-DnD, и ломался
+        // drag&drop карточек ВО ВСЕ цели (Upscale/Refine/FPS/Tile/Продление/
+        // папки галереи). Обработчик ниже лишь заполняет dataTransfer.
+        draggable
+        onDragStartCapture={(e) => {
+          // Drag&drop в поле загрузки Upscale: отдаём имя файла из
+          // общей папки output (а не локальный File) — upscale-view
+          // импортирует его на сервере (/api/upscale/import).
+          // (правка 93) 'copyMove': цель в галерее папок объявляет
+          // dropEffect 'move' — при effectAllowed 'copy' браузер
+          // считает их несовместимыми и событие drop НЕ наступает.
+          e.dataTransfer.setData(
+            H3_VIDEO_DND_MIME,
+            JSON.stringify({ filename: file.filename, subfolder: file.subfolder }),
+          )
+          e.dataTransfer.setData('text/plain', file.filename)
+          e.dataTransfer.effectAllowed = 'copyMove'
+        }}
+      >
+        {/* (правка 729) Метка выбранного для сравнения: A — «до», B — «после».
+            Порядок выбора задаёт сторону (первый = A), поэтому метка
+            подписана буквой, а не просто галочкой. */}
+        {selIndex >= 0 && (
+            <div className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none">
+              <span
+                className={cn(
+                  'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
+                  selIndex === 0
+                    ? 'bg-mark-a/85 text-black border-white/55'
+                    : 'bg-mark-b/85 text-black border-white/55',
                 )}
+                title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
+              >
+                {selIndex === 0 ? 'A' : 'B'}
+              </span>
+            </div>
+        )}
+
+        {/* (правка 272) Одна кнопка в правом верхнем углу → меню действий.
+            Hover-оверлей больше не перекрывает всё превью: превью видно
+            полностью, а действия открываются по клику на «⋮».
+            (правка 379) Открытое меню НЕ гасим вместе с hover-обёрткой:
+            раньше уход курсора с карточки делал opacity-0 и самому меню. */}
+        <div
+          data-video-actions-menu
+          className={`absolute top-1.5 right-1.5 flex items-center gap-1 transition-opacity z-10 ${
+            button || file.liked
+              ? 'opacity-100'
+              : 'opacity-0 group-hover:opacity-100'
+          }`}
+        >
+          {/* (правка 793) Звёздочка «избранное» — рядом с кнопкой «⋮».
+              Отмеченное видео показывает её постоянно (обёртка выше
+              снята с hover), неотмеченное — только на ховере. */}
+          {onToggleLike && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                void onToggleLike(file)
+              }}
+              className="p-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
+              title={file.liked ? tt("Убрать из избранного") : tt("В избранное")}
+            >
+              <StarIcon className={cn('w-4 h-4', file.liked ? 'fill-[var(--warning)] text-warning' : '')} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setMenu(button ? null : { key, button: e.currentTarget })
+            }}
+            className="p-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white transition-colors"
+            title={tt("Действия")}
+          >
+            <MoreVerticalIcon className="w-4 h-4" />
+          </button>
+          {button && (() => {
+            /* (правка 692, доп. правка 700) Меню действий через createPortal в
+               document.body. Portal + fixed + z-[300] — поверх UI по z-индексу.
+
+               (правка 700) РЕАЛЬНАЯ причина перекрытия: position:fixed-потомок
+               ОБРЕЗАЕТСЯ stacking-context предка — а AnimatePresence mode="popLayout"
+               ставит transform на обёртку грида (создаёт stacking context). Поэтому
+               левая панель (сосед по DOM) рисовалась ПОВЕРХ меню при любом z-index.
+               Решение независимо от z: открываем меню НАЛЕВО (якорь — правый край
+               кнопки). Кнопка «⋮» сидит в правом верхнем углу карточки, так что
+               меню целиком остаётся в правой зоне галереи и физически НЕ МОЖЕТ
+               залезть под левую панель при любом размере окна. top/left клампим
+               к вьюпорту, чтобы не вылезло за нижний/левый край. */
+            const _rect = button.getBoundingClientRect()
+            const _gap = 4
+            const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
+            const _spaceAbove = _rect.top - _gap * 2
+            const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
+            return createPortal(
+            <div
+              data-video-actions-menu
+              className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
+              style={{
+                ...(_openUp
+                  ? { bottom: window.innerHeight - _rect.top + _gap }
+                  : { top: _rect.bottom + _gap }),
+                right: Math.max(4, window.innerWidth - _rect.right),
+                width: '14rem',
+                maxWidth: 'calc(100vw - 8px)',
+                maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {/* (правка 371 сделала меню сеткой 5×2 из иконок — на практике
+                 оно схлопывалось в крошечный штраф (abspos shrink-to-fit
+                 зажимался шириной обёртки кнопки «⋮», колонки
+                 minmax(0,1fr) схлопываются в ноль) и значки не читались.
+                 (правка 380) ОТКАТ к версии с надписями: вертикальный
+                 список «иконка + подпись», явная ширина w-56 — не зависит
+                 от контекста позиционирования. Тултипы не нужны: подпись
+                 видна всегда.
+                 (правка 717) Комментарий стоял ГОЛЫМ блок-комментарием —
+                 в JSX это не комментарий, а текст: он печатался в меню
+                 поверх пунктов. В JSX комментарий оборачивается в
+                 фигурные скобки. */}
+              <a
+                href={file.url}
+                download={file.filename}
+                onClick={(e) => { e.stopPropagation(); setMenu(null) }}
+                title={tt("Скачать")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors"
+              >
+                <DownloadIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                {' '}{tt("Скачать")}
+              </a>
+              <button
+                onClick={() => { setMetaIndex(index); setMenu(null) }}
+                title={tt("Метаданные")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <InfoIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                {' '}{tt("Метаданные")}
+              </button>
+              {/* (правка 1239) «На Доску» — карточка доски ссылается на этот
+                  же файл; перейти к ней можно кнопкой «Показать» в тосте */}
+              <button
+                onClick={() => {
+                  addMediaToBoard({ filename: file.filename, subfolder: file.subfolder || '', source: 'output', mtime: file.mtime })
+                  setMenu(null)
+                }}
+                title={tt("Отправить на Доску — карточка ляжет в центр вида")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
+                {' '}{tt("На Доску")}
+              </button>
+              {/* (правка 1258) «Повторить генерацию» требует сайдкар
+                  .meta.json: у файлов без метаданных (загруженные извне
+                  картинки и ролики, экспорт монтажки) кнопка глухая —
+                  скрыли её здесь так же, как на Доске (правка 1256). */}
+              {file.hasMeta !== false && (<>
+              <button
+                onClick={() => {
+                  void restoreFromMeta(`${file.subfolder}/${file.filename}`)
+                  setMenu(null)
+                }}
+                title={tt("Повторить генерацию")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
+                {' '}{tt("Повторить генерацию")}
+              </button>
+              </>)}
+              {/* (правка 1258) Действия, которые имеют смысл только у
+                  роликов (апскейл/рефайн/тайл/лица/ControlNet/FPS/
+                  продление/монтаж/обрезка), у картинок скрыты: у PNG нет
+                  ни таймлайна, ни видеотракта. */}
+              {!isImageGalleryFile(file) && (<>
+              <button
+                onClick={() => {
+                  sendToUpscale(file)
+                  setMenu(null)
+                }}
+                title={tt("Отправить на апскейл (DLSS 5)")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <SparklesIcon className="w-4 h-4 shrink-0 text-mode" />
+                {' '}{tt("Апскейл (DLSS 5)")}
+              </button>
+              <button
+                onClick={() => {
+                  sendToRefine(file)
+                  setMenu(null)
+                }}
+                title={tt("В Refine (v2v-апскейл)")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <Wand2Icon className="w-4 h-4 shrink-0 text-success" />
+                {' '}{tt("Рефайн (v2v)")}
+              </button>
+              <button
+                onClick={() => { sendToRefine(file, 'audio'); setMenu(null) }}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <AudioLinesIcon className="w-4 h-4 shrink-0 text-mode" />
+                {tt('В Refine звука')}
+              </button>
+              <button
+                onClick={() => {
+                  sendToTileUpscale(file)
+                  setMenu(null)
+                }}
+                title={tt("В Tile Upscale")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <Grid3x3Icon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['tile-upscale'] }} />
+                Tile Upscale
+              </button>
+              <button
+                onClick={() => {
+                  sendToFaceRefine(file)
+                  setMenu(null)
+                }}
+                title={tt("Перерисовать лица (вкладка «Face Refine»)")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <ScanFaceIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['face-refine'] }} />
+                Face Refine
+              </button>
+              <button
+                onClick={() => {
+                  sendToControlNet(file)
+                  setMenu(null)
+                }}
+                title={tt("Использовать как контрольное видео (вкладка «ControlNet»)")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <WaypointsIcon className="w-4 h-4 shrink-0 text-warning" />
+                {' '}{tt("ControlNet (движение)")}
+              </button>
+              <button
+                onClick={() => {
+                  sendToFps(file)
+                  setMenu(null)
+                }}
+                title={tt("Увеличить FPS")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <GaugeIcon className="w-4 h-4 shrink-0 text-mode" />
+                {' '}{tt("Увеличить FPS")}
+              </button>
+              <button
+                onClick={() => {
+                  sendToExtend(file)
+                  setMenu(null)
+                }}
+                title={tt("Продлить")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <FilmIcon className="w-4 h-4 shrink-0 text-mode" />
+                {' '}{tt("Продлить")}
+              </button>
+              {/* (правка 855) «В Монтаж»: открыть монтаж и добавить следующим клипом */}
+              <button
+                onClick={() => {
+                  sendToMontage(file)
+                  setMenu(null)
+                }}
+                title={tt("В Монтаж")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <ClapperboardIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.montage }} />
+                {' '}{tt("В Монтаж")}
+              </button>
+              <button
+                onClick={() => {
+                  setTrimFile(file)
+                  setTrimOpen(true)
+                  setMenu(null)
+                }}
+                title={tt("Обрезать")}
+                className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
+              >
+                <ScissorsIcon className="w-4 h-4 shrink-0 text-warning" />
+                {' '}{tt("Обрезать")}
+              </button>
+              </>)}
+              {onDeleteFile && (
                 <button
-                  ref={(el) => { if (el) actionBtnRefs.current[index] = el }}
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setActionsOpenIndex((prev) => (prev === index ? null : index))
+                  onClick={() => {
+                    setPendingDelete({ filename: file.filename, subfolder: file.subfolder, image: isImageGalleryFile(file) })
+                    setMenu(null)
                   }}
-                  className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white transition-colors"
-                  title={tt("Действия")}
+                  title={tt("Удалить")}
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
                 >
-                  <MoreVerticalIcon className="w-4 h-4" />
+                  <Trash2Icon className="w-4 h-4 shrink-0" />
+                  {' '}{tt("Удалить")}
                 </button>
-                {(actionsOpenIndex === index && actionBtnRefs.current[index]) && (() => {
-                  /* (правка 692, доп. правка 700) Меню действий через createPortal в
-                     document.body. Portal + fixed + z-[300] — поверх UI по z-индексу.
+              )}
+            </div>, document.body)
+            })()}
+        </div>
 
-                     (правка 700) РЕАЛЬНАЯ причина перекрытия: position:fixed-потомок
-                     ОБРЕЗАЕТСЯ stacking-context предка — а AnimatePresence mode="popLayout"
-                     ставит transform на обёртку грида (создаёт stacking context). Поэтому
-                     левая панель (сосед по DOM) рисовалась ПОВЕРХ меню при любом z-index.
-                     Решение независимо от z: открываем меню НАЛЕВО (якорь — правый край
-                     кнопки). Кнопка «⋮» сидит в правом верхнем углу карточки, так что
-                     меню целиком остаётся в правой зоне галереи и физически НЕ МОЖЕТ
-                     залезть под левую панель при любом размере окна. top/left клампим
-                     к вьюпорту, чтобы не вылезло за нижний/левый край. */
-                  const _btn = actionBtnRefs.current[index]!
-                  const _rect = _btn.getBoundingClientRect()
-                  const _gap = 4
-                  const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
-                  const _spaceAbove = _rect.top - _gap * 2
-                  const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
-                  return createPortal(
-                  <div
-                    data-video-actions-menu
-                    className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
-                    style={{
-                      ...(_openUp
-                        ? { bottom: window.innerHeight - _rect.top + _gap }
-                        : { top: _rect.bottom + _gap }),
-                      right: Math.max(4, window.innerWidth - _rect.right),
-                      width: '14rem',
-                      maxWidth: 'calc(100vw - 8px)',
-                      maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
-                    }}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {/* (правка 371 сделала меню сеткой 5×2 из иконок — на практике
-                       оно схлопывалось в крошечный штраф (abspos shrink-to-fit
-                       зажимался шириной обёртки кнопки «⋮», колонки
-                       minmax(0,1fr) схлопываются в ноль) и значки не читались.
-                       (правка 380) ОТКАТ к версии с надписями: вертикальный
-                       список «иконка + подпись», явная ширина w-56 — не зависит
-                       от контекста позиционирования. Тултипы не нужны: подпись
-                       видна всегда.
-                       (правка 717) Комментарий стоял ГОЛЫМ блок-комментарием —
-                       в JSX это не комментарий, а текст: он печатался в меню
-                       поверх пунктов. В JSX комментарий оборачивается в
-                       фигурные скобки. */}
-                    <a
-                      href={file.url}
-                      download={file.filename}
-                      onClick={(e) => { e.stopPropagation(); setActionsOpenIndex(null) }}
-                      title={tt("Скачать")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors"
-                    >
-                      <DownloadIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                      {' '}{tt("Скачать")}
-                    </a>
-                    <button
-                      onClick={() => { setMetaIndex(index); setActionsOpenIndex(null) }}
-                      title={tt("Метаданные")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <InfoIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                      {' '}{tt("Метаданные")}
-                    </button>
-                    {/* (правка 1239) «На Доску» — карточка доски ссылается на этот
-                        же файл; перейти к ней можно кнопкой «Показать» в тосте */}
-                    <button
-                      onClick={() => {
-                        addMediaToBoard({ filename: file.filename, subfolder: file.subfolder || '', source: 'output', mtime: file.mtime })
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Отправить на Доску — карточка ляжет в центр вида")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
-                      {' '}{tt("На Доску")}
-                    </button>
-                    {/* (правка 1258) «Повторить генерацию» требует сайдкар
-                        .meta.json: у файлов без метаданных (загруженные извне
-                        картинки и ролики, экспорт монтажки) кнопка глухая —
-                        скрыли её здесь так же, как на Доске (правка 1256). */}
-                    {file.hasMeta !== false && (<>
-                    <button
-                      onClick={() => {
-                        void restoreFromMeta(`${file.subfolder}/${file.filename}`)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Повторить генерацию")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
-                      {' '}{tt("Повторить генерацию")}
-                    </button>
-                    </>)}
-                    {/* (правка 1258) Действия, которые имеют смысл только у
-                        роликов (апскейл/рефайн/тайл/лица/ControlNet/FPS/
-                        продление/монтаж/обрезка), у картинок скрыты: у PNG нет
-                        ни таймлайна, ни видеотракта. */}
-                    {!isImageGalleryFile(file) && (<>
-                    <button
-                      onClick={() => {
-                        sendToUpscale(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Отправить на апскейл (DLSS 5)")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <SparklesIcon className="w-4 h-4 shrink-0 text-mode" />
-                      {' '}{tt("Апскейл (DLSS 5)")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToRefine(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("В Refine (v2v-апскейл)")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <Wand2Icon className="w-4 h-4 shrink-0 text-success" />
-                      {' '}{tt("Рефайн (v2v)")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToTileUpscale(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("В Tile Upscale")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <Grid3x3Icon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['tile-upscale'] }} />
-                      Tile Upscale
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToFaceRefine(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Перерисовать лица (вкладка «Face Refine»)")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <ScanFaceIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR['face-refine'] }} />
-                      Face Refine
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToControlNet(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Использовать как контрольное видео (вкладка «ControlNet»)")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <WaypointsIcon className="w-4 h-4 shrink-0 text-warning" />
-                      {' '}{tt("ControlNet (движение)")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToFps(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Увеличить FPS")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <GaugeIcon className="w-4 h-4 shrink-0 text-mode" />
-                      {' '}{tt("Увеличить FPS")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        sendToExtend(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Продлить")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <FilmIcon className="w-4 h-4 shrink-0 text-mode" />
-                      {' '}{tt("Продлить")}
-                    </button>
-                    {/* (правка 855) «В Монтаж»: открыть монтаж и добавить следующим клипом */}
-                    <button
-                      onClick={() => {
-                        sendToMontage(file)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("В Монтаж")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <ClapperboardIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.montage }} />
-                      {' '}{tt("В Монтаж")}
-                    </button>
-                    <button
-                      onClick={() => {
-                        setTrimFile(file)
-                        setTrimOpen(true)
-                        setActionsOpenIndex(null)
-                      }}
-                      title={tt("Обрезать")}
-                      className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left"
-                    >
-                      <ScissorsIcon className="w-4 h-4 shrink-0 text-warning" />
-                      {' '}{tt("Обрезать")}
-                    </button>
-                    </>)}
-                    {onDeleteFile && (
-                      <button
-                        onClick={() => {
-                          setPendingDelete({ filename: file.filename, subfolder: file.subfolder, image: isImageGalleryFile(file) })
-                          setActionsOpenIndex(null)
-                        }}
-                        title={tt("Удалить")}
-                        className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
-                      >
-                        <Trash2Icon className="w-4 h-4 shrink-0" />
-                        {' '}{tt("Удалить")}
-                      </button>
-                    )}
-                  </div>, document.body)
-                  })()}
-              </div>
+        {/* (правки 78, 233) Пометка источника — результат DLSS 5 / апскейла
+            / продления. Всегда видна, не только при наведении.
+            (правка 722) Метка ОДНА: videoGalleryBadge отдаёт источник
+            с приоритетом, «Draft» — только если другого источника нет. */}
+        {/* (правки 78, 233, 722, 508, 1197) Пометка источника: апскейл, продление,
+            монтаж, обрезка. Всегда видна, не только при наведении; одна на карточку
+            (videoGalleryBadge отдаёт приоритет), «Draft» — если источника нет. */}
+        {(() => {
+          const badge = videoGalleryBadge(file)
+          const meta = badge ? GALLERY_BADGES[badge] : undefined
+          if (!meta) return null
+          const twoPass = badge === 'controlnet' && file.pipeline === 'full'
+          return (
+            <Pill
+              color={meta.color}
+              icon={meta.icon}
+              className="absolute top-1.5 left-1.5 ui-pill--on-media"
+              title={twoPass
+                ? tt("Генерация по контрольному видео, два прохода (вкладка «ControlNet»)")
+                : tt(meta.title)}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {twoPass ? 'ControlNet x2' : meta.label}
+            </Pill>
+          )
+        })()}
 
-              {/* (правки 78, 233) Пометка источника — результат DLSS 5 / апскейла
-                  / продления. Всегда видна, не только при наведении.
-                  (правка 722) Метка ОДНА: videoGalleryBadge отдаёт источник
-                  с приоритетом, «Draft» — только если другого источника нет. */}
-              {/* (правки 78, 233, 722, 508, 1197) Пометка источника: апскейл, продление,
-                  монтаж, обрезка. Всегда видна, не только при наведении; одна на карточку
-                  (videoGalleryBadge отдаёт приоритет), «Draft» — если источника нет. */}
-              {(() => {
-                const badge = videoGalleryBadge(file)
-                const meta = badge ? GALLERY_BADGES[badge] : undefined
-                if (!meta) return null
-                const twoPass = badge === 'controlnet' && file.pipeline === 'full'
-                return (
-                  <Pill
-                    color={meta.color}
-                    icon={meta.icon}
-                    className="absolute top-1.5 left-1.5 ui-pill--on-media"
-                    title={twoPass
-                      ? tt("Генерация по контрольному видео, два прохода (вкладка «ControlNet»)")
-                      : tt(meta.title)}
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    {twoPass ? 'ControlNet x2' : meta.label}
-                  </Pill>
-                )
-              })()}
+        {/* Filename + duration badge.
+            (правка 522) Убран градиент-затемнение снизу — пользователь
+            просил убрать во всех режимах. Текст остаётся на тонком
+            полупрозрачном фоне без градиента. */}
+        <div className="absolute bottom-0 left-0 right-0 rounded-b-lg p-1.5">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] text-white/70 truncate font-mono">
+              {String(shownFiles.length - index).padStart(3, '0')}
+            </p>
+            {(() => {
+              // Время генерации: приоритет — значение из метаданных
+              // (.meta.json → generation_time, то же, что в диалоге
+              // метаданных); фолбэк — клиентская оценка useGenDurations.
+              const metaSec = typeof file.generationTime === 'number' && file.generationTime > 0
+                ? file.generationTime
+                : null
+              const storeEntry = durationMap.get(file.filename)
+              const label = metaSec != null
+                ? formatSeconds(metaSec)
+                : storeEntry
+                  ? formatDuration(storeEntry.durationMs)
+                  : null
+              if (!label) return null
+              return (
+                <span
+                  className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5"
+                  title={tt("Время генерации (из метаданных)")}
+                >
+                  {label}
+                </span>
+              )
+            })()}
+          </div>
+        </div>
+      </GalleryCard>
+    )
+  }
 
-              {/* Filename + duration badge.
-                  (правка 522) Убран градиент-затемнение снизу — пользователь
-                  просил убрать во всех режимах. Текст остаётся на тонком
-                  полупрозрачном фоне без градиента. */}
-              <div className="absolute bottom-0 left-0 right-0 rounded-b-lg p-1.5">
-                <div className="flex items-center justify-between gap-1">
-                  <p className="text-[10px] text-white/70 truncate font-mono">
-                    {String(shownFiles.length - index).padStart(3, '0')}
-                  </p>
-                  {(() => {
-                    // Время генерации: приоритет — значение из метаданных
-                    // (.meta.json → generation_time, то же, что в диалоге
-                    // метаданных); фолбэк — клиентская оценка useGenDurations.
-                    const metaSec = typeof file.generationTime === 'number' && file.generationTime > 0
-                      ? file.generationTime
-                      : null
-                    const storeEntry = durationMap.get(file.filename)
-                    const label = metaSec != null
-                      ? formatSeconds(metaSec)
-                      : storeEntry
-                        ? formatDuration(storeEntry.durationMs)
-                        : null
-                    if (!label) return null
-                    return (
-                      <span
-                        className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5 backdrop-blur-sm"
-                        title={tt("Время генерации (из метаданных)")}
-                      >
-                        {label}
-                      </span>
-                    )
-                  })()}
-                </div>
-              </div>
-            </motion.div>
-          ))}
-        </AnimatePresence>
-      </div>
-
+  function renderDialogs() {
+    return <>
       {/* Lightbox: onDelete вызывает удаление напрямую — у лайтбокса есть
           собственное inline-подтверждение, второй диалог здесь не нужен
           (раньше было двойное подтверждение). */}
@@ -1235,5 +1241,5 @@ export const VideoGalleryGrid = memo(function VideoGalleryGrid({
         </DialogContent>
       </Dialog>
     </>
-  )
+  }
 })

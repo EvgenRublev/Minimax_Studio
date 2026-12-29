@@ -838,7 +838,7 @@ export async function finalizePendingMeta(
               // Фактический fps файла (probe из r_frame_rate): у режима FPS
               // итог 48/72 к/с — прежний хардкод 24 врал в сайдкаре.
               // Генерация/refine и так пишут 24 — значение не меняется.
-              fps: Math.round(pr.fps ?? 24),
+              fps: entry.params.refine_mode === 'audio' ? (pr.fps ?? params.fps) : Math.round(pr.fps ?? 24),
               resolution: `${pr.width}x${pr.height}`,
             }
           }

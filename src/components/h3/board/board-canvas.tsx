@@ -30,11 +30,12 @@
  * карточка получается меньше, чем задумано (правка 1223). В Electron масштаб
  * делает нативный zoom Chromium — там фактор равен 1, и всё остаётся как есть.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   BOARD_GRID_STEP,
   boardUiFx,
+  boardUiPx,
   clampZoom,
   edgePoint,
   intersects,
@@ -45,11 +46,12 @@ import {
   type BoardPoint,
   type BoardRect,
 } from '@/lib/board-geometry'
-import { itemBounds, sortedItemIds, useBoardStore, visibleOnBoard, type BoardMediaRef } from '@/lib/board-store'
+import { isLocked, itemBounds, useBoardStore, visibleOnBoard, type BoardItem, type BoardMediaRef } from '@/lib/board-store'
+import { createBoardLayout } from '@/lib/board-rules'
 import { cn } from '@/lib/utils'
 import { pickMediaFiles, readDragMedia } from './board-media'
 import { toneStyle } from './board-tone'
-import { BoardItemView } from './board-item'
+import { BoardItemView, BoardPreviewZoom } from './board-item'
 
 /**
  * (правка 1227) «Сейчас печатают в поле» — но НЕ если поле только для чтения.
@@ -150,6 +152,17 @@ function textBox(st: { container: { w: number }; viewport: { zoom: number } }) {
   return { width, fontSize }
 }
 
+// Пока в кадре те же id, сдвиг и зум меняют только трансформацию мира.
+// Один Set на выделение вместо selected.includes() во всех карточках на каждом set().
+const VisibleItems = memo(function VisibleItems({ ids, items }: { ids: string[]; items: Record<string, BoardItem> }) {
+  const selected = useBoardStore((s) => s.selected)
+  const selection = useMemo(() => new Set(selected), [selected])
+  return ids.map((id) => (
+    <BoardItemView key={id} item={items[id]} locked={isLocked(items[id], items)}
+      selected={selection.has(id)} showBar={selected.length === 1 && selected[0] === id} />
+  ))
+}, (a, b) => a.items === b.items && a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]))
+
 export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
   const { t: tt } = useTranslation()
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -157,7 +170,6 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
   const spaceRef = useRef(false)
 
   const viewport = useBoardStore((s) => s.viewport)
-  const targetViewport = useBoardStore((s) => s.targetViewport)
   const items = useBoardStore((s) => s.items)
   const drawTool = useBoardStore((s) => s.drawTool)
   const arrowFromId = useBoardStore((s) => s.arrowFromId)
@@ -204,28 +216,46 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
     return () => ro.disconnect()
   }, [])
 
-  /* rAF-петля плавного зума: крутится, пока viewport не долетел до цели */
+  // (1455) Одна петля на весь жест. Перезапуск эффекта по targetViewport
+  // отменял следующий кадр до его исполнения при быстром вращении колеса.
+  const [preview, setPreview] = useState(() => ({ zoom: useBoardStore.getState().targetViewport.zoom }))
   useEffect(() => {
-    let raf = 0
+    let raf: number | undefined
+    let timer: number | undefined
     const tick = () => {
-      if (!useBoardStore.getState().stepView()) raf = requestAnimationFrame(tick)
+      raf = useBoardStore.getState().stepView() ? undefined : requestAnimationFrame(tick)
     }
-    raf = requestAnimationFrame(tick)
-    return () => {
-      if (raf) cancelAnimationFrame(raf)
+    const start = () => {
+      const { viewport, targetViewport } = useBoardStore.getState()
+      if (raf === undefined && viewport !== targetViewport) raf = requestAnimationFrame(tick)
     }
-  }, [targetViewport])
-
-  /* culling: монтируем только попавшие в вид элементы */
-  const visibleIds = useMemo(() => {
-    const ids = sortedItemIds(items).filter(id=>visibleOnBoard(items[id],items))
-    if (!(box.w > 0) || !(box.h > 0)) return ids
-    const view = visibleWorldRect(box, viewport)
-    return ids.filter((id) => {
-      const it = items[id]
-      return it ? intersects(itemBounds(it), view) : false
+    const off = useBoardStore.subscribe(({ targetViewport }, prev) => {
+      if (targetViewport === prev.targetViewport) return
+      start()
+      if (targetViewport.zoom === prev.targetViewport.zoom) return
+      // Один таймер на все превью. Сервер получает целевой размер после
+      // паузы колеса, без промежуточных кадров плавного приближения.
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => setPreview({ zoom: targetViewport.zoom }), 110)
     })
-  }, [items, viewport, box])
+    start()
+    return () => {
+      off()
+      window.clearTimeout(timer)
+      if (raf !== undefined) cancelAnimationFrame(raf)
+    }
+  }, [])
+
+  const layoutFor = useMemo(createBoardLayout, [])
+  const layout = useMemo(() => layoutFor(items), [items, layoutFor])
+  const visibleIds = useMemo(() => {
+    // До первого замера не монтируем всю доску, особенно видеоплееры.
+    if (!(box.w > 0) || !(box.h > 0)) return []
+    const view = visibleWorldRect(box, viewport)
+    const ids: string[] = []
+    for (const { id, bounds } of layout) if (intersects(bounds, view)) ids.push(id)
+    return ids
+  }, [layout, viewport, box])
 
   /* точечная сетка: world-шаг × zoom, с укрупнением на сильном отдалении.
      (правка 1229) её можно выключить — точки мешают, когда на доске лежит
@@ -605,7 +635,9 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
     if (files.length) onDropFiles(files, at)
   }
 
-  const empty = Object.keys(items).length === 0
+  const empty = layout.length === 0
+  const zoom = viewport.zoom
+  const uiFx = boardUiFx(zoom, uiScale)
   const arrowFrom = arrowFromId ? items[arrowFromId] : null
 
   return (
@@ -625,10 +657,14 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      <div className="board-world" style={{ transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.zoom})` }}>
-        {visibleIds.map((id) => (
-          <BoardItemView key={id} id={id} zoom={viewport.zoom} />
-        ))}
+      <div className="board-world" style={{
+        transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${zoom})`,
+        ['--fx' as string]: String(uiFx),
+        ['--frame-w' as string]: `${boardUiPx(2, zoom, uiScale || 1)}px`,
+      }}>
+        <BoardPreviewZoom.Provider value={preview}>
+          <VisibleItems ids={visibleIds} items={items} />
+        </BoardPreviewZoom.Provider>
         {shapeRect ? (
           /* (правка 1229) превью фигуры ПОКАЗЫВАЕТСЯ ВО ВРЕМЯ ПРОТЯЖКИ. Раньше
              здесь висел класс `.board-shape`, а его рамка и подложка берут

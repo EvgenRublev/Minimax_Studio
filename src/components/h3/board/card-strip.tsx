@@ -12,11 +12,11 @@ export function boardCommand(id:string,action:BoardCommand['action'],x?:number,y
   window.dispatchEvent(new CustomEvent('h3:board-command',{detail:{id,action,x,y}}))
 }
 export const ActiveFrame=createContext<string|undefined>(undefined)
-export function CardStrip({item,scale,locked}:{item:BoardMediaItem;scale:number;locked:boolean}){
+export function CardStrip({item,locked}:{item:BoardMediaItem;locked:boolean}){
   const {t}=useTranslation(), all=takesOf(item),n=takeIndex(item)
   const active=useContext(ActiveFrame)===item.id
   const step=(d:number)=>chooseTake(item.id,(n+all.length+d)%all.length)
-  return <div data-nogesture data-current={active} onDoubleClick={e=>e.stopPropagation()} className="bw-card-tools" style={{width:item.width/scale,transform:`scale(${scale})`}}>
+  return <div data-nogesture data-current={active} onDoubleClick={e=>e.stopPropagation()} className="bw-card-tools" style={{width:'calc(100% / var(--fx, 1))',transform:'scale(var(--fx, 1))'}}>
     {locked && <span className="bw-pin"><Lock/></span>}
     <div className="bw-hover">
       {item.tag && <i style={{background:toneValue(item.tag)}}/>}

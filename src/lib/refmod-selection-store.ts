@@ -72,7 +72,7 @@ interface RefModSelectionState {
    * генерации при следующей чистке неизвестных id. Значение '' — ассет
    * удалён (папка ушла с содержимым): строка снимается с выбора.
    */
-  renameIds: (map: Record<string, string>) => void
+  renameIds: (map: Record<string, string | { to: string; kind: 'file' | 'folder' }>) => void
     /** Сброс выбора — только для тестов. */
   reset: () => void
 }
@@ -136,9 +136,12 @@ export const useRefModSelection = create<RefModSelectionState>()(
         const entries = Object.entries(map || {}).filter(([from, to]) => !!from && from !== to)
         if (!entries.length) return s
         const swap = (id: string): string | null => {
-          for (const [from, to] of entries) {
-            if (id === from) return to || null // '' = ассет удалён — строка уходит из выбора
-            if (id.startsWith(`${from}/`)) return to ? to + id.slice(from.length) : null
+          for (const [from, target] of entries) {
+            // (правка 1452) Рядом могут лежать Портрет.safetensors и папка Портрет/.
+            const kind = typeof target === 'string' ? undefined : target.kind
+            const to = typeof target === 'string' ? target : target.to
+            if (kind !== 'folder' && id === from) return to || null
+            if (kind !== 'file' && id.startsWith(`${from}/`)) return to ? to + id.slice(from.length) : null
           }
           return id
         }

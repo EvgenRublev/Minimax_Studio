@@ -34,9 +34,12 @@ progress = []
 audio_spec = importlib.util.spec_from_file_location('comfy.audio', ROOT / 'install/comfy-patches-0.33/comfy/audio.py')
 audio_helpers = importlib.util.module_from_spec(audio_spec)
 audio_spec.loader.exec_module(audio_helpers)
+nested_spec = importlib.util.spec_from_file_location('comfy.nested_tensor', ROOT / 'ComfyUI/comfy/nested_tensor.py')
+nested = importlib.util.module_from_spec(nested_spec)
+nested_spec.loader.exec_module(nested)
 node_helpers = SimpleNamespace(conditioning_set_values=lambda pos, values: [[c, {**d, **values}] for c, d in pos])
 sys.modules.update(folder_paths=folder_paths, nodes=nodes, node_helpers=node_helpers,
-                   **{'comfy.audio': audio_helpers,
+                   **{'comfy.audio': audio_helpers, 'comfy.nested_tensor': nested,
                       'comfy.model_management': SimpleNamespace(throw_exception_if_processing_interrupted=lambda: None),
                       'comfy.utils': SimpleNamespace(ProgressBar=lambda n: SimpleNamespace(
                           update_absolute=lambda value, total=None: progress.append((value, total or n))))})
@@ -229,7 +232,195 @@ def check_vhs(tmp, latent, audio):
     print('PASS  installed VHS muxed 240 frames, 24 fps, cropped 28x30, audio within one frame')
 
 
+def core_methods(relative, names, cls=None, **extra):
+    path = ROOT / 'ComfyUI/comfy' / relative
+    module = ast.parse(path.read_text(encoding='utf-8-sig'))
+    body = next(node.body for node in module.body if getattr(node, 'name', '') == cls) if cls else module.body
+    module.body = [node for node in body if isinstance(node, ast.FunctionDef) and node.name in names]
+    env = {'torch': torch, 'math': math, **extra}
+    exec(compile(module, str(path), 'exec'), env)
+    return {key: env[key] for key in names}
+
+
+def check_audio_refine(tmp):
+    folder_paths.get_output_directory = lambda: str(tmp)
+    folder_paths.get_save_image_path = lambda prefix, dst: (dst, prefix, 1, '', prefix)
+    def packets(file):
+        with av.open(str(file)) as media:
+            return [(p.pts, p.duration, bytes(p)) for p in media.demux(video=0) if p.size]
+    for fps, fix in [(30, True), (60, False)]:
+        name = f'video {fps}.mp4'
+        src = tmp / name
+        before = packets(src)
+        latent, grid, guide, version = refine.MiniMaxStudioAudioSource().encode(name, fix, VAE(), 32, 32, 240, fix)
+        assert bool(guide) == fix and grid == 243
+        v = latent['samples'].expand(-1, 24, -1, 2, 2)
+        a = {'samples': torch.ones(1, 32, 2, 405)} if fix else None
+        av_seed, = refine.MiniMaxStudioAudioRefineMask().mask({'samples': v}, grid, a)
+        video, audio = av_seed['samples'].unbind()
+        vm, am = av_seed['noise_mask'].unbind()
+        assert video is v and torch.all(audio == int(fix))
+        assert vm.shape == v[:, :1].shape and am.shape == audio[:, :1].shape
+        assert not vm.any() and am.all()
+        utils = SimpleNamespace(**core_methods('utils.py', ['pack_latents', 'unpack_latents', 'reshape_mask', 'repeat_to_batch_size']))
+        methods = core_methods('model_base.py', ['_pool_masks_to_token_grid', '_token_grid_masks', '_denoise_mask_values'],
+                               'MiniMaxH3', utils=utils)
+        h3 = type('H3', (), methods)()
+        h3.diffusion_model = SimpleNamespace(patch_size=(1, 2, 2))
+        packed, shapes = utils.pack_latents([utils.reshape_mask(vm, v.shape), utils.reshape_mask(am, audio.shape)])
+        masks = h3._denoise_mask_values(packed, shapes)
+        assert set(masks) == {'denoise_mask'} and not masks['denoise_mask'].any()
+        track = {'waveform': torch.full((1, 2, 32000 * (11 if fix else 9)), 0.03), 'sample_rate': 32000}
+        save = refine.MiniMaxStudioAudioSave().save
+        out = save(name, fix, version, track, 10.0, 'Minimax_Studio_refine_audio')['ui']['gifs'][0]
+        dest = tmp / out['filename']
+        assert dest != src and packets(dest) == before == packets(src)
+        with av.open(str(dest)) as media:
+            assert len(media.streams.audio) == 1 and media.streams.video[0].average_rate == fps
+            stream = media.streams.audio[0]
+            assert stream.codec_context.name == 'aac' and stream.channels == 2
+            assert abs(float(stream.duration * stream.time_base) - 10) < 0.01
+        try:
+            save(name, fix, 'changed', track, 10.0, 'Minimax_Studio_refine_audio')
+            raise AssertionError('accepted changed video')
+        except ValueError:
+            pass
+        assert not list(tmp.glob('*.part'))
+        print(f'PASS  audio mask + {len(before)} identical video packets, {fps} fps, stereo AAC 10 s, fix={fix}')
+
+    fractional = tmp / 'fractional.mp4'
+    subprocess.run([ffmpeg_path, '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=s=32x32:r=30000/1001:d=2',
+                    '-c:v', 'libx264', '-threads', '1', str(fractional)], check=True)
+    for src in (tmp / 'offset-True.mp4', tmp / 'offset-False.mp4', fractional):
+        version = refine.MiniMaxStudioAudioSource.IS_CHANGED(src.name, True)
+        with av.open(str(src)) as media:
+            v = media.streams.video[0]
+            duration, rate = float(v.duration * v.time_base), v.average_rate
+        out = save(src.name, True, version, track, duration, 'Minimax_Studio_refine_audio')['ui']['gifs'][0]
+        dest = tmp / out['filename']
+        with av.open(str(dest)) as media:
+            v, a = media.streams.video[0], media.streams.audio[0]
+            shift = float(v.start_time * v.time_base - a.start_time * a.time_base)
+            assert abs(shift) < 0.01, (src.name, shift)
+            assert v.average_rate == rate
+        assert [p[2] for p in packets(src)] == [p[2] for p in packets(dest)]
+    print('PASS  audio mux: early/late original soundtrack and 30000/1001 fps, unchanged video payload')
+
+
+def check_audio_cache():
+    # Exercise real INT4 packing and wrappers on tiny CPU blocks. No H3 weights or CUDA.
+    from unittest.mock import patch
+    cli = SimpleNamespace(disable_comfy_compiler=False)
+    mm = SimpleNamespace(in_training=False, get_free_memory=lambda _: 20 << 30,
+                         throw_exception_if_processing_interrupted=lambda: None, cast_to=lambda x, device: x)
+    calls = []
+
+    def attention(q, k, v, heads, **kwargs):
+        calls.append((q.shape[2], k.shape[2], heads))
+        return torch.nn.functional.scaled_dot_product_attention(q, k, v).transpose(1, 2).flatten(2)
+
+    modules = {'comfy': SimpleNamespace(model_management=mm, quant_ops=SimpleNamespace(
+                   ck=SimpleNamespace(rms_rope_split_half_=lambda *args, **kwargs: None))),
+               'comfy.cli_args': SimpleNamespace(args=cli),
+               'comfy.ldm.modules.attention': SimpleNamespace(AttentionTensorContainer=lambda t: t, optimized_attention=attention),
+               'comfy.patcher_extension': SimpleNamespace(WrappersMP=SimpleNamespace(DIFFUSION_MODEL='forward', OUTER_SAMPLE='sample'))}
+    cache_spec = importlib.util.spec_from_file_location('refine.frozen_cache', ROOT / 'custom nodes/minimax_studio_refine/frozen_cache.py')
+    cache = importlib.util.module_from_spec(cache_spec)
+    with patch.dict(sys.modules, modules):
+        cache_spec.loader.exec_module(cache)
+    assert cache._host_available() > 0
+    cache._host_available = lambda: 16 << 30
+    assert cache._fits(2 << 30, 'cpu', 2 << 30)
+    assert not cache._fits(10 << 30, 'cpu', 2 << 30)
+    assert not cache._fits(0, 'cpu', 19 << 30)
+    with patch.object(logging, 'warning') as warning:
+        assert refine.MiniMaxStudioAudioCache().patch(None) == (None,)
+        warning.assert_called_once()
+    norm = SimpleNamespace(weight=torch.ones(64), eps=1e-6)
+
+    class Attn:
+        heads, head_dim, q_norm, k_norm, comfy_attention = 2, 64, norm, norm, object()
+        qkv_proj = staticmethod(lambda h: h.repeat(1, 3))
+        out_proj = staticmethod(lambda h: h)
+
+        def __call__(self, h, **kwargs):
+            return h + 1
+
+    h3 = 'ldm/minimax/model.py'
+    ops = core_methods(h3, ['_mod_row', '_mod_gate', '_mod_scale_shift'])
+    block_forward = core_methods(h3, ['forward'], 'DiTBlock', **ops)['forward']
+    zero, one = torch.zeros(1, 128), torch.ones(1, 128)
+
+    class Block:
+        attn = Attn()
+        forward = block_forward
+        norm1 = norm2 = staticmethod(torch.clone)
+        mlp = staticmethod(torch.zeros_like)
+        adaln_proj = staticmethod(lambda t: (zero, zero, one, zero, zero, one))
+
+    class Model:
+        model_options = {}
+        blocks = [Block(), Block()]
+
+        def clone(self):
+            return Model()
+
+        def get_model_object(self, name):
+            return self
+
+        def set_model_patch_replace(self, fn, *args):
+            self.block = fn
+
+        def add_wrapper_with_key(self, name, key, fn):
+            setattr(self, name, fn)
+
+    model = cache.patch_model(Model())
+    state = model.block.__self__
+    layout = SimpleNamespace(signature=(1, 2), segments=[(0, 1, 'text'), (1, 3, 'audio'), (3, 8, 'video')])
+    x = [torch.ones(1), torch.ones(1)]
+    sizes = []
+
+    def network(x, timestep, context, opts, **kwargs):
+        h = torch.ones(8, 128)
+        for i, block in enumerate(model.blocks):
+            opts['block_index'] = i
+
+            def original(args):
+                sizes.append(len(args['img']))
+                return {'img': block.forward(args['img'], None, args['mod_segments'], torch.ones(1, 1, 1),
+                                             transformer_options=opts, attention=args.get('attention'))}
+
+            h = model.block({'img': h, 'layout': layout, 'transformer_options': opts,
+                             'mod_segments': [(0, 1, 0), (1, 3, 0), (3, 8, 0)]}, {'original_block': original})['img']
+        return h
+
+    def step():
+        assert cli.disable_comfy_compiler
+        return model.forward(network, x, None, torch.ones(1), {'minimax_head_chunks': 2},
+                             minimax_payload={'layout': layout}, denoise_mask=torch.zeros(1))
+
+    def sample():
+        assert torch.all(step() == 7) and len(state.cache) == 2
+        result = step()
+        assert torch.all(result[3:] == 1) and torch.isfinite(result).all()
+        assert sizes == [8, 8, 2, 2] and calls == [(2, 8, 1)] * 4
+        raise InterruptedError('cancel')
+
+    try:
+        model.sample(sample)
+        raise AssertionError('interruption swallowed')
+    except InterruptedError:
+        assert not state.cache and not state.active and not cli.disable_comfy_compiler
+    sizes.clear()
+    available = iter([16 << 30, 128 << 20])
+    cache._host_available = lambda: next(available)
+    model.sample(lambda: (step(), step()))
+    assert sizes == [8, 8, 8, 8] and not state.cache and not cli.disable_comfy_compiler
+    print('PASS  INT4 RAM cache: full build, audio rows, split heads, interrupt cleanup, RAM/commit and VRAM fallback')
+
+
 if __name__ == '__main__':
+    check_audio_cache()
     check_grid()
     check_seams()
     check_audio()
@@ -237,3 +428,4 @@ if __name__ == '__main__':
         tmp = Path(folder)
         check_vhs(tmp, *check_files(tmp))
         check_offsets(tmp)
+        check_audio_refine(tmp)

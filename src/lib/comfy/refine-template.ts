@@ -26,6 +26,7 @@ import { clampPreviewFrames } from './preview-limit'
 // модуле без импортов (его же использует клиентская вкладка Refine).
 import { resolveTesseraTiles, type TesseraTileParams, type TesseraTilesResolved } from './tessera-params'
 import { resolveSeed } from './seed'
+import { audioRefineNodes, type AudioRefineGraph } from './audio-refine'
 /**
  * Refine — генеративный v2v-апскейл готового видео (латентная схема Pass 2).
  *
@@ -83,7 +84,8 @@ function firstFrameCaption(slot: number): string {
 // (клиентская вкладка Refine импортирует их оттуда же).
 
 export interface RefineParams {
-  /** Имя файла исходника в ComfyUI input/ (уже скопирован роутом /api/comfy/refine). */
+  audio?: AudioRefineGraph
+  /** Имя в input/ или, для audio.fromOutput, относительный путь от output/. */
   sourceVideo: string
   /**
    * (правка 1278) Refine КАРТИНКИ: источник — PNG в ComfyUI input/ (имя файла),
@@ -559,7 +561,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     modelSrc = ['46:40', 0]
   }
 
-  return {
+  const loaders = {
     // ═══════════════════════════════════════════════
     //  MODEL LOADING + CHAIN (как вкладка «Генерация»)
     // ═══════════════════════════════════════════════
@@ -636,6 +638,19 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       class_type: 'ModelAttentionBackend',
       _meta: { title: 'Attention Backend' },
     },
+  }
+  if (p.audio) {
+    // Cached steps use short audio queries against the full sequence. Sparse attention
+    // expects matching lengths, and Bounded intentionally avoids full QKV allocation.
+    const cache = p.audio.cache === true && !boundedAttn && !p.vedaAttention && !p.sparseAttention
+    return {
+      ...loaders,
+      ...audioRefineNodes({ ...p.audio, cache }, p.sourceVideo, final.genW, final.genH, srcFrames,
+        basePrompt, p.steps ?? 6, seed, sub),
+    }
+  }
+  return {
+    ...loaders,
     // (правка 1040) Встроенные Context Windows ComfyUI для H3: окна
     // режутся на 17-кадровой сетке, аудио и видео синхронизированы,
     // слияние — pyramid + FreeNoise. Это официальный путь для видео

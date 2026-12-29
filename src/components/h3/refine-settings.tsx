@@ -92,6 +92,7 @@ export interface RefineSettingsProps {
   uploadLocalFile: (f: File) => void
   /** видеоспецифичные строки под источником (папка, цикл, монтажка, латент) */
   badges?: React.ReactNode
+  audioPanel?: React.ReactNode
   prompt: string
   setPrompt: (v: string) => void
   promptOpen: boolean
@@ -162,6 +163,7 @@ export function RefineSettings({
   fileInputRef,
   uploadLocalFile,
   badges,
+  audioPanel,
   prompt,
   setPrompt,
   promptOpen,
@@ -192,7 +194,7 @@ export function RefineSettings({
     ...(copyOverride ?? {}),
   }
 
-  return (
+  const sourcePanel = (
     <>
           {/* Источник */}
           <div className="space-y-2">
@@ -238,7 +240,7 @@ export function RefineSettings({
                     (правка 719) Клик — просмотр во весь экран. */}
           {preview}
                 <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-foreground truncate">
+                  <p className="text-xs font-medium text-foreground truncate" title={source.filename}>
                     {source.filename}
                   </p>
                   {uploadingSrc && (
@@ -248,7 +250,7 @@ export function RefineSettings({
                 {!busy && (
                   <button
                     onClick={() => { revokeSource(); setSource(null) }} // (правка 345)
-                    className="text-[10px] text-muted-foreground hover:text-foreground shrink-0"
+                    className="text-xs text-muted-foreground hover:text-foreground shrink-0 py-1"
                   >
                     {t("убрать")}
                   </button>
@@ -308,6 +310,12 @@ export function RefineSettings({
           </div>
 
           {badges}
+    </>
+  )
+  if (audioPanel) return <>{sourcePanel}{audioPanel}</>
+  return (
+    <>
+      {sourcePanel}
 
           {/* (правка 509) Промпт. У файла с диска метаданных нет — поле ввода
               сразу видно. У видео из галереи промпт берётся из сайдкара, но

@@ -73,6 +73,29 @@ export function sortedItemIds(items: BoardItems) {
   return Object.values(items).sort((a,b) => a.z - b.z || a.createdAt - b.createdAt).map(it => it.id)
 }
 
+/** (1455) Кэш конкретного холста. При переносе меняются координаты,
+ * но сохраняется порядок слоёв. Порядок ключей важен при одинаковых z/createdAt. */
+export function createBoardLayout() {
+  let previous: BoardItems = {}
+  let keys: string[] = []
+  let sorted: string[] = []
+  return (items: BoardItems) => {
+    const next = Object.keys(items)
+    if (keys.length !== next.length || next.some((id, i) => {
+      const a = previous[id], b = items[id]
+      return id !== keys[i] || a.z !== b.z || a.createdAt !== b.createdAt
+    })) sorted = sortedItemIds(items)
+    keys = next
+    previous = items
+    const layout: { id: string; bounds: BoardRect }[] = []
+    for (const id of sorted) {
+      const item = items[id]
+      if (visibleOnBoard(item, items)) layout.push({ id, bounds: itemBounds(item) })
+    }
+    return layout
+  }
+}
+
 export function reorderLayers(items: BoardItems, maxZ: number, ids: string[], action: 'raise' | 'lower') {
   const picked = new Set(ids.filter(id => items[id] && !items[id].area && !isLocked(items[id], items)))
   if (!picked.size) return null

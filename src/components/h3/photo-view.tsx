@@ -44,7 +44,7 @@ import { sendPhotoToRefine } from '@/lib/photo-refine-store' // (правка 12
 import { GenerationStatus } from './generation-status'
 // (правка 1279) галерея картинок — общий компонент: «Генерация» и «Refine»
 // рисуют один и тот же грид и одну и ту же карточку
-import { PhotoGallery, photoOutputUrl } from './photo-gallery'
+import { PhotoGallery, photoOutputUrl, type PhotoGalleryActions } from './photo-gallery'
 import { RefModStrip } from './refmod-strip'
 // (правка 1198) карточка референса и теги — общие, как у «Генерации»
 import { RefCard } from './ref-card'
@@ -315,6 +315,18 @@ export function PhotoView() {
     }
   }, [removePhoto, tt])
 
+  // Ввод промпта и прогресс задачи не меняют кнопки на каждой карточке.
+  const galleryActions = useMemo<PhotoGalleryActions>(() => ({
+    onMeta: setMetaPhoto,
+    onRepeat: (f) => void restoreFromMeta(photoPath(f)),
+    onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
+    onEdit: editPhoto,
+    onRefine: sendPhotoToRefine,
+    onAddRef: (f) => void editPhoto(f, true),
+    onDelete: deletePhoto,
+    onToggleLike: togglePhotoLike,
+  }), [editPhoto, deletePhoto, togglePhotoLike])
+
   // (правка 1206) «Только избранные»: счёт избранного и список, из которого
   // строятся колонки. Индекс карточки (= позиция в этом списке) задаёт листание
   // ←/→ в просмотрщике, поэтому viewer ходит по тому же списку, что и грид.
@@ -375,11 +387,9 @@ export function PhotoView() {
    * Хуки обязаны стоять ДО раннего return гидратации: иначе «Rendered fewer
    * hooks than expected» (React #310) и вкладка «Изображения» падает.
    * (правка 1228) карточки картинок — такие же, как у видеогалереи: одна и та же
-   * CSS-сетка по классу ступени (auto-fill) и карточка 16:9. Никаких измерений
-   * ширины, ResizeObserver и раскладки по пропорциям файлов (правки 1192, 1220,
-   * 1226): из-за пересчёта галерея подёргивалась, а карточки прыгали с места на
-   * место. Порядок задаёт порядок DOM: карточка i занимает ячейку i, то есть
-   * строки читаются слева направо, самые свежие первыми. */
+    * CSS-сетка по классу ступени (auto-fill) и карточка 16:9. Пропорции файлов
+    * на раскладку не влияют. GalleryWindow читает готовые колонки CSS и выводит
+    * видимые ряды в порядке списка, самые свежие первыми. */
   const [previewSize, setPreviewSize] = useState<PreviewSize>('medium')
   useEffect(() => {
     setPreviewSize(readPreviewSize())
@@ -1009,16 +1019,7 @@ export function PhotoView() {
           onRefresh={() => void loadPhotos()}
           loading={loadingPhotos}
           onOpen={openPhoto}
-          actions={{
-            onMeta: (f) => setMetaPhoto(f),
-            onRepeat: (f) => void restoreFromMeta(photoPath(f)),
-            onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
-            onEdit: (f) => void editPhoto(f),
-            onRefine: (f) => sendPhotoToRefine(f),
-            onAddRef: (f) => void editPhoto(f, true),
-            onDelete: (f) => void deletePhoto(f),
-            onToggleLike: (f) => void togglePhotoLike(f),
-          }}
+          actions={galleryActions}
           empty={
             outputFolder ? (
               /* (правка 1266) Папка выбрана — пустой список значит «в ЭТОЙ папке

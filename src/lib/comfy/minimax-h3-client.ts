@@ -123,8 +123,7 @@ export async function submitVideo(params: MiniMaxH3Params): Promise<SubmitResult
 
 /** Ноды объявляются одним пакетом. Старое запущенное ядро ещё не
  * получило его при синхронизации: не отправляем неизвестные class_type. */
-export async function refineStreamAvailable(): Promise<boolean> {
-  const cls = 'MiniMaxStudioRefineSave'
+export async function refineStreamAvailable(cls = 'MiniMaxStudioRefineSave'): Promise<boolean> {
   const response = await fetch(`${COMFY_URL}/object_info/${cls}`, {
     cache: 'no-store', signal: AbortSignal.timeout(8000),
   })

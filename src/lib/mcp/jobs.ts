@@ -40,6 +40,13 @@ export interface McpActivityEvent {
   description?: string
   tab?: McpActivityTab
   createdAt: number
+  files?: McpFileChanges
+}
+
+export interface McpFileChanges {
+  gallery?: boolean
+  assets?: boolean
+  assetIds?: Array<[from: string, to: string, kind: 'file' | 'folder']>
 }
 
 const GLOBAL_KEY = '__h3_mcp_external_jobs_v1'
@@ -139,6 +146,7 @@ export function recordMcpActivity(input: {
   description?: string
   tab?: McpActivityTab
   createdAt?: number
+  files?: McpFileChanges
 }): string {
   try {
     const message = String(input.message || '').trim().slice(0, 300)
@@ -150,6 +158,7 @@ export function recordMcpActivity(input: {
       createdAt: typeof input.createdAt === 'number' && Number.isFinite(input.createdAt) ? input.createdAt : Date.now(),
     }
     if (input.description) event.description = String(input.description).trim().slice(0, 2000)
+    if (input.files) event.files = input.files
     if (isMcpActivityTab(input.tab)) event.tab = input.tab
     pruneEvents().set(id, event)
     return id

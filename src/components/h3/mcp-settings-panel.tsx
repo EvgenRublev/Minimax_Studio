@@ -15,6 +15,7 @@ import {
   CopyIcon,
   EyeIcon,
   EyeOffIcon,
+  FolderOpenIcon,
   Loader2Icon,
   PlugZapIcon,
   RefreshCwIcon,
@@ -29,6 +30,7 @@ interface McpConfigView {
   token: string
   url: string
   tools: string[]
+  folders: { id: string; path: string }[]
   version: string
 }
 
@@ -60,13 +62,13 @@ export function McpSettingsPanel() {
     void load()
   }, [load])
 
-  const change = useCallback(async (action: 'enable' | 'disable' | 'rotate') => {
+  const change = useCallback(async (action: 'enable' | 'disable' | 'rotate' | 'add-folder' | 'revoke-folder', id?: string) => {
     setBusy(action)
     try {
       const res = await fetch('/api/mcp/config', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action }),
+        body: JSON.stringify({ action, id }),
       })
       const data = await res.json().catch(() => null) as (McpConfigView & { error?: string }) | null
       if (!res.ok || !data) throw new Error(data?.error || `HTTP ${res.status}`)
@@ -74,7 +76,8 @@ export function McpSettingsPanel() {
       setConfirmRotate(false)
       if (action === 'enable') toast.success(tt("MCP-сервер включён"))
       else if (action === 'disable') toast.success(tt("MCP-сервер выключен"))
-      else toast.success(tt("Токен MCP обновлён. Старые подключения больше не работают."))
+      else if (action === 'rotate') toast.success(tt("Токен MCP обновлён. Старые подключения больше не работают."))
+      else if (action === 'revoke-folder') toast.success(tt("Доступ к папке отозван"))
     } catch (err) {
       toast.error(tt("Не удалось изменить настройки MCP: {{p1}}", { p1: errText(err) }))
     } finally {
@@ -139,8 +142,8 @@ export function McpSettingsPanel() {
           label={tt("Разрешить внешним агентам управлять студией")}
           description={
             cfg.enabled
-              ? tt("Включено: локальные агенты на этом компьютере могут подключаться по адресу ниже без токена и запускать генерации.")
-              : tt("Выключено: адрес MCP отвечает отказом. Включение откроет локальным агентам {{p1}} инструментов без токена.", { p1: cfg.tools.length })
+              ? tt("Локальные агенты подключаются без токена, запускают генерации и управляют файлами галереи и ассетов, включая удаление.")
+              : tt("Включение даст локальным агентам доступ без токена к генерации и управлению файлами галереи и ассетов, включая удаление.")
           }
           right={
             <SettingsToggle
@@ -153,7 +156,7 @@ export function McpSettingsPanel() {
         />
         <SettingsRow
           label={tt("Доступно инструментов")}
-          description={tt("Генерация и продление видео, изображения (все настройки), Refine, галерея, ассеты, статус и отмена задач")}
+          description={tt("Генерация, живое превью, файлы и папки, галерея, ассеты, монтаж и доска")}
           right={<Badge variant="secondary" className="text-[10px]">{cfg.tools.length}</Badge>}
         />
         <details className="group px-4 py-3">
@@ -172,6 +175,28 @@ export function McpSettingsPanel() {
           </div>
         </details>
       </SettingsCard>
+
+      {(cfg.enabled || cfg.folders?.length > 0) && (
+        <SettingsCard icon={<FolderOpenIcon className="h-4 w-4" />} title={tt("Внешние папки")}
+          description={tt("Все подключённые агенты смогут просматривать, копировать, переименовывать, перемещать и удалять файлы в этих папках и подпапках.")}>
+          {cfg.folders?.map(({ id, path }) => (
+            <SettingsRow key={id} label={<span className="break-all">{path}</span>}
+              right={<Button type="button" variant="outline" size="sm" className="h-7 text-[11px]"
+                disabled={busy !== null} onClick={() => void change('revoke-folder', id)}
+                aria-label={tt("Отозвать доступ: {{path}}", { path })}>{tt("Отозвать доступ")}</Button>} />
+          ))}
+          {cfg.enabled && (
+            <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+              <Button type="button" variant="outline" size="sm" className="h-8 text-[11px]" disabled={busy !== null}
+                onClick={() => void change('add-folder')}>
+                {busy === 'add-folder' ? <Loader2Icon className="h-3.5 w-3.5 animate-spin" /> : <FolderOpenIcon className="h-3.5 w-3.5" />}
+                {tt("Добавить папку")}
+              </Button>
+              {!cfg.folders?.length && <span className="text-[11px] text-muted-foreground">{tt("Внешних папок нет")}</span>}
+            </div>
+          )}
+        </SettingsCard>
+      )}
 
       {cfg.enabled && (
         <>
@@ -297,7 +322,7 @@ export function McpSettingsPanel() {
           </SettingsCard>
 
           <SettingsNote className="rounded-lg border border-border/60 bg-[var(--surface-1)] px-3.5 py-2.5">
-            {tt("Сервер работает, пока открыта студия. С этого компьютера подключение открыто, пока включён тумблер; токен нужен только для других устройств (BIND_HOST). Удаление и смена настроек студии агентам недоступны.")}
+            {tt("Сервер работает, пока открыта студия и включён тумблер. Для других устройств нужен токен. Агент не может менять разрешения. Удалённые через MCP файлы можно восстановить до очистки корзины.")}
           </SettingsNote>
         </>
       )}

@@ -29,7 +29,9 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { H3_VIDEO_DND_MIME } from './video-gallery-grid'
-import { Wand2Icon } from 'lucide-react'
+import { AudioLinesIcon, FilmIcon, Wand2Icon } from 'lucide-react'
+import { AudioRefineSettings } from './audio-refine-settings'
+import { AUDIO_DEFAULTS } from '@/lib/comfy/audio-refine'
 import { toast } from '@/lib/toast'
 import { cn } from '@/lib/utils'
 // (правка 1197) цветовой код вкладки на корне: от него зависят подсветки полей и пилюли
@@ -72,7 +74,7 @@ import {
   enqueueRefine,
   cancelActiveRefines,
   sweepOrphanRefineItems,
-  PHOTO_REFINE_LABEL, // (правка 1278) чтобы не принимать фото-задачи за свои
+  refineScope,
 } from '@/lib/refine-queue'
 import { useGenQueue, type QueueItem } from '@/lib/gen-queue-store'
 import { useGenStore } from '@/lib/gen-store' // (правка 407) veda-настройки
@@ -88,6 +90,13 @@ type Phase = 'idle' | 'submitting' | 'queued' | 'running' | 'done' | 'error'
 const TILE_SIZES = [512, 576, 640, 704, 768, 832, 896, 960, 1024] as const
 
 export function RefineView() {
+  const panel = useRefineTarget(s => s.panel)
+  const setPanel = useRefineTarget(s => s.setPanel)
+  const audio = useRefineTarget(s => s.audio)
+  const patchAudio = useRefineTarget(s => s.patchAudio)
+  const sound = panel === 'audio'
+  const [uploadingAudio, setUploadingAudio] = useState(false)
+  const missingPrompt = sound && audio.mode === 'voice-over' && !audio.prompt.trim()
   const { t } = useTranslation() // (правка 955)
   const outputFolder = useOutputFolderStore((s) => s.folders.refine )
   const setOutputFolder = useOutputFolderStore((s) => s.setFolder)
@@ -297,7 +306,7 @@ export function RefineView() {
 
   // (правка 1006) Ctrl+V на вкладке добавляет картинку в референсы.
   // (правка 1169) Работает и для галереи, и для файла с диска.
-  usePasteImageFiles(addRefFiles, Boolean(source))
+  usePasteImageFiles(addRefFiles, Boolean(source) && !sound)
 
   const removeRef = useCallback((id: string) => {
     useRefineTarget.getState().removeUserRef(id)
@@ -307,7 +316,7 @@ export function RefineView() {
   const queueItems = useGenQueue((s) => s.items)
   // (правка 1278) фото-Refine идёт в той же очереди типом 'refine', но своим
   // префиксом метки — иначе статус картинки показывался бы на вкладке видео.
-  const isMyItem = (i: QueueItem) => i.type === 'refine' && !i.label.startsWith(PHOTO_REFINE_LABEL)
+  const isMyItem = (i: QueueItem) => i.type === 'refine' && refineScope(i) === panel
   // (правка 335) При нескольких активных refine-задачах карточка показывает
   // предпочтительно ИСПОЛНЯЮЩУЮСЯ (running), а не первую попавшуюся queued.
   const myItem: QueueItem | undefined =
@@ -315,8 +324,14 @@ export function RefineView() {
     queueItems.find(
       (i) => isMyItem(i) && (i.status === 'submitting' || i.status === 'queued'),
     )
-  const [lastDone, setLastDone] = useState<QueueItem | null>(null)
-  const [lastError, setLastError] = useState<QueueItem | null>(null)
+  const [dismissedAt, setDismissedAt] = useState({ audio: 0, video: 0 })
+  const latest = queueItems.reduce<QueueItem | null>((prev, it) => {
+    if (!isMyItem(it) || (it.status !== 'done' && it.status !== 'error')) return prev
+    const at = it.completedAt ?? it.createdAt
+    return at > Math.max(dismissedAt[panel], prev?.completedAt ?? prev?.createdAt ?? 0) ? it : prev
+  }, null)
+  const lastDone = !myItem && latest?.status === 'done' ? latest : null
+  const lastError = !myItem && latest?.status === 'error' ? latest : null
 
   const phase: Phase = myItem
     ? (myItem.status === 'submitting' ? 'submitting' : myItem.status === 'queued' ? 'queued' : 'running')
@@ -340,19 +355,10 @@ export function RefineView() {
     sweepOrphanRefineItems()
   }, [])
 
-  // Следим за завершением/ошибкой refine-задач для отображения статуса
-  useEffect(() => {
-    for (const it of queueItems) {
-      if (!isMyItem(it)) continue
-      if (it.status === 'done' && it.completedAt && (!lastDone || it.completedAt > (lastDone.completedAt ?? 0))) {
-        setLastDone(it)
-      }
-      if (it.status === 'error' && (!lastError || (it.completedAt ?? 0) > (lastError.completedAt ?? 0))) {
-        setLastError(it)
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [queueItems])
+  const reset = useCallback(() => {
+    const at = Date.now()
+    setDismissedAt(prev => ({ ...prev, [panel]: at }))
+  }, [panel])
 
   const gallery = useVideoGallery()
 
@@ -416,10 +422,10 @@ export function RefineView() {
       toast.error(t("Видео ещё загружается — дождитесь завершения"))
       return
     }
+    if (sound && (uploadingAudio || missingPrompt)) return
     if (Date.now() - lastSubmitAtRef.current < 1000) return // (правка 333)
     lastSubmitAtRef.current = Date.now()
-    setLastDone(null)
-    setLastError(null)
+    reset()
 
     // (правка 1175) Ассеты (RefMod) для снимка задачи: выбор живёт в общем
     // сторе, в deps этот хук не нужен — задача снапшотится целиком.
@@ -487,19 +493,32 @@ export function RefineView() {
         sparseExtraTokens: useGenStore.getState().video.sparseExtraTokens,
       }),
     }
-    enqueueRefine(task)
+    if (sound) {
+      const { mode: audioMode, denoise, sampler, refs } = audio
+      enqueueRefine({
+        mode: 'whole', target: 'same', chunkSeconds: 0, seed: -1,
+        source: task.source, inputSource: src.inputSource, outputSubfolder: outputFolder,
+        audio: { mode: audioMode, sampler, cache: audio.cache, refs: refs.map(r => r.path), denoise: audioMode === 'fix' ? denoise : 1 },
+        steps: audio.steps, prompt: audio.prompt.trim(),
+        lowVramAttention: task.lowVramAttention, chunkFeedForward: task.chunkFeedForward,
+        chunkFFChunks: task.chunkFFChunks, chunkFFThreshold: task.chunkFFThreshold,
+        boundedAttentionMode: task.boundedAttentionMode, h3Splitting: task.h3Splitting,
+        lowVramHeadChunks: task.lowVramHeadChunks, boundedTokenChunk: task.boundedTokenChunk,
+        vedaAttention: task.vedaAttention, vedaGeneratedSparsity: task.vedaGeneratedSparsity,
+        vedaReferenceSparsity: task.vedaReferenceSparsity, vedaFullAttentionLayers: task.vedaFullAttentionLayers,
+        vedaFullAttentionSteps: task.vedaFullAttentionSteps, vedaVerbose: task.vedaVerbose,
+        sparseAttention: task.sparseAttention, sparseTau: task.sparseTau, sparseStartPercent: task.sparseStartPercent,
+        sparseEndPercent: task.sparseEndPercent, sparseMinTokens: task.sparseMinTokens, sparseExtraTokens: task.sparseExtraTokens,
+      })
+    } else enqueueRefine(task)
     toast.info(t("Refine поставлен в очередь: {{p1}}", { p1: src.filename }))
-  }, [mode, target, targetMp, steps, strength, detail, prompt, chunkSec, tessera, tesseraParams, uploadingSrc, refDetail, userRefs])
+  }, [mode, target, targetMp, steps, strength, detail, prompt, chunkSec, tessera, tesseraParams, uploadingSrc, refDetail, userRefs,
+    sound, audio, missingPrompt, uploadingAudio, reset, outputFolder, t])
 
   const cancel = useCallback(async () => {
-    await cancelActiveRefines('video')
+    await cancelActiveRefines(panel)
     toast.info(t("Refine отменён"))
-  }, [])
-
-  const reset = useCallback(() => {
-    setLastDone(null)
-    setLastError(null)
-  }, [])
+  }, [panel, t])
 
   /**
    * (правка 1287) null-safe: этот же блок рендерится и БЕЗ выбранного видео
@@ -515,7 +534,7 @@ export function RefineView() {
   return (
     <div className="flex h-full w-full min-w-0" style={colorVar(MODE_COLOR.refine)}>
       {/* ═══ Панель параметров ═══ */}
-      <aside className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
+      <aside className="w-[390px] max-w-[calc(100%-1.25rem)] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
         {/* (правка 1197) Шапка вкладки — общий примитив: метка в цветовом коде
             режима (Refine — зелёный), заголовок, без градиентной плашки и без
             цветной тени. Группы параметров разделяет hairline (`.ui-stack`),
@@ -529,14 +548,22 @@ export function RefineView() {
             <ResetPanelButton
               label={t("Сбросить настройки панели")}
               onClick={() => {
-                resetParams()
+                if (sound) patchAudio(AUDIO_DEFAULTS)
+                else resetParams()
                 toast.success(t("Настройки сброшены к значениям по умолчанию"))
               }}
             />
           }
         />
-        <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
+        <div className="shrink-0 px-6 pt-3">
+          <Segmented mode="refine" label="Refine" value={panel} onChange={setPanel} options={[
+            { value: 'video', label: <span className="inline-flex items-center gap-2"><FilmIcon className="size-4" />{t('Видео')}</span> },
+            { value: 'audio', label: <span className="inline-flex items-center gap-2"><AudioLinesIcon className="size-4" />{t('Звук')}</span> },
+          ]} />
+        </div>
+        <div key={panel} className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           <RefineSettings
+            audioPanel={sound ? <AudioRefineSettings uploading={uploadingAudio} setUploading={setUploadingAudio} /> : undefined}
             target={target}
             steps={steps}
             strength={strength}
@@ -603,7 +630,7 @@ export function RefineView() {
           {/* (правка 368, 1381) Куда сохранится результат: выбранная папка
               (правка 997), в том числе для файла с диска. */}
           {source && (
-            <p className="text-[10px] text-muted-foreground/60 -mt-2">
+            <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">
               {t("Папка результата:")}{' '} {outputFolder || t("общая")}
             </p>
           )}
@@ -611,7 +638,7 @@ export function RefineView() {
           {/* (правка 829) Источник — цикл: рефайн соберёт его заново по
               цикличной цепочке (Loop после сэмплера + Loop Decode), поэтому
               в mp4 снова попадёт ровно один цикл. */}
-          {source && !source.inputSource && srcLoop && (
+          {!sound && source && !source.inputSource && srcLoop && (
             <p
               className="text-[10px] -mt-1 flex items-center gap-1.5 text-mode/90"
               title={mode === 'whole'
@@ -627,7 +654,7 @@ export function RefineView() {
 
           {/* (правка 857) источник взят с таймлайна «Монтаж» — результат
               подменит тот клип (подрезки и настройки сохранятся) */}
-          {backToMontage && (
+          {!sound && backToMontage && (
             <p
               className="text-[10px] -mt-1 flex items-center gap-1.5"
               style={{ color: MODE_COLOR.montage }}
@@ -1009,12 +1036,13 @@ export function RefineView() {
             onGenerate={start}
             outputFolder={outputFolder}
             onOutputFolderChange={(f) => setOutputFolder('refine', f)}
-            generateLabel={t("Запустить Refine")}
-            generateDisabled={!source}
+            generateLabel={sound ? (audio.mode === 'fix' ? t('Улучшить звук') : t('Озвучить видео')) : t("Запустить Refine")}
+            generateDisabled={!source || uploadingSrc || (sound && uploadingAudio) || missingPrompt}
+            generateTitle={missingPrompt ? t('Опишите, что должно звучать в ролике.') : undefined}
             onReset={reset}
             startedAt={startedAt}
-            promptId={promptId}
-            stageKind={mode === 'chunks' ? 'chunks' : 'single'}
+            promptId={sound ? null : promptId}
+            stageKind={!sound && mode === 'chunks' ? 'chunks' : 'single'}
           />
         </div>
       </aside>

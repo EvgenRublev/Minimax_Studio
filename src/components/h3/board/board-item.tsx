@@ -3,8 +3,8 @@
 /**
  * (правка 1221) Один элемент «Доски».
  *
- * Подписан на СВОЙ id, а не на весь стор, и обёрнут в `memo`: иначе драг одной
- * карточки перерисовывает всю доску (в демо именно так и было).
+ * VisibleItems передаёт ссылку на сам объект и флаги. memo пропускает
+ * соседние карточки при переносе и не подписывает каждую на все изменения стора.
  *
  * Координаты — world-px: элемент лежит внутри слоя `.board-world` с одной
  * трансформацией `translate(...) scale(zoom)`, поэтому здесь нет ни матрицы, ни
@@ -22,7 +22,7 @@
  *    только сам штрих: рамка bounding box иначе лежала бы поверх соседних
  *    элементов и не давала бы их выделить.
  */
-import { memo, useCallback, useEffect, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LockIcon } from 'lucide-react'
 import { focusItems } from '@/lib/board-workspace'
@@ -166,33 +166,21 @@ function useOutputSidecar(media: BoardMediaRef | null): boolean {
   return has
 }
 
-export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: string; zoom: number }) {
-  const { t: tt } = useTranslation()
-  const item = useBoardStore((s) => s.items[id])
-  const locked = useBoardStore(s=>!!s.items[id] && isLocked(s.items[id],s.items))
-  const selected = useBoardStore((s) => s.selected.includes(id))
-  const selectedCount = useBoardStore((s) => s.selected.length)
-  // (правка 1227) фактор, которым рисуется интерфейс: в веб-превью это CSS
-  // `zoom` (0.8), в Electron — 1. Нужен, чтобы системная графика элемента
-  // (рамка, ручки, панель) оставалась своего размера и в превью тоже
-  const uiScale = useBoardStore((s) => s.uiScale)
+export const BoardPreviewZoom = createContext({ zoom: 1 })
 
-  const moveBy = useBoardStore((s) => s.moveBy)
-  // (правка 1249) направляющие привязки переноса
-  const setSnapGuides = useBoardStore((s) => s.setSnapGuides)
-  const patchItem = useBoardStore((s) => s.patchItem)
-  const setSize = useBoardStore((s) => s.setSize)
-  const setSelection = useBoardStore((s) => s.setSelection)
-  const completeArrow = useBoardStore((s) => s.completeArrow)
-  const beginArrow = useBoardStore((s) => s.beginArrow)
-  const raise = useBoardStore((s) => s.raise)
-  const lower = useBoardStore((s) => s.lower)
-  const duplicate = useBoardStore((s) => s.duplicate)
-  const removeItems = useBoardStore((s) => s.removeItems)
-  // (правка 1229) правка выбранной фигуры задаёт тон и толщину СЛЕДУЮЩЕЙ
-  const setShapeTone = useBoardStore((s) => s.setShapeTone)
-  const setLineWidth = useBoardStore((s) => s.setLineWidth)
-  const lineWidth = useBoardStore((s) => s.lineWidth)
+interface ItemProps {
+  item: BoardItem
+  locked: boolean
+  selected: boolean
+  showBar: boolean
+}
+
+export const BoardItemView = memo(function BoardItemView({ item, locked, selected, showBar }: ItemProps) {
+  const { t: tt } = useTranslation()
+  const { id } = item
+  // Методы стора стабильны, подписка для каждого метода на каждой карточке избыточна.
+  const { moveBy, setSnapGuides, patchItem, setSize, setSelection, completeArrow, beginArrow,
+    raise, lower, duplicate, removeItems, setShapeTone, setLineWidth } = useBoardStore.getState()
 
   const dragRef = useRef<DragState | null>(null)
   const textRef = useRef<HTMLTextAreaElement | null>(null)
@@ -278,22 +266,19 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item, id, setSize])
 
-  /* (правка 1256) ХУК ВЫЗЫВАЕТСЯ ДО раннего return — иначе React ругается на
-     меняющееся число хуков. Проверяет сайдкар только у ВЫДЕЛЕННОЙ карточки:
+  /* (правка 1256) Хук всегда вызывается в одном порядке. Проверяет сайдкар
+     только у единственной выделенной карточки:
      иначе доска из 60 работ обстреливала бы /api/comfy/meta при каждом рендере. */
-  const regenProbe = selected && selectedCount===1 && item && (item.type === 'image' || item.type === 'video')
+  const regenProbe = showBar && (item.type === 'image' || item.type === 'video')
     && item.media.source === 'output' && !item.regen
     ? item.media
     : null
   const hasSidecar = useOutputSidecar(regenProbe)
 
-  if (!item) return null
-
   const bounds = itemBounds(item)
   const isMedia = item.type === 'image' || item.type === 'video'
   const isArrow = item.type === 'arrow'
   const tone: BoardTone = 'tone' in item ? item.tone : 'accent'
-  const showBar = selected && selectedCount === 1
   /* (правка 1236) «Перегенерация» есть только у карточек, ссылающихся на работы
      студии (source 'output' — рядом с файлом лежит сайдкар .meta.json). Пока
      прогон идёт, кнопку не показываем: карточка уже рисует прогресс, а отмена —
@@ -303,10 +288,6 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
      повторить нельзя в принципе, и прежний «отказ» тостом только мешал. */
   const mediaItem = item.type === 'image' || item.type === 'video' ? item : null
   const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen && hasSidecar
-  // (правка 1227) обратный множитель для системной графики элемента: без uiScale
-  // (правка 1225) в веб-превью рамка при отдалении всё равно оставалась ~0.5
-  // экранного пикселя — Chromium снапает толщину к кванту CSS-zoom (1/0.8 px)
-  const uiFx = boardUiFx(zoom, uiScale)
   /* (правка 1227) двойной клик ловит корень: из-за `setPointerCapture` событие
      приходит на захвативший элемент, а не на заметку/поле (см. useState выше) */
   const onDoubleClick = (e: React.MouseEvent) => {
@@ -429,7 +410,9 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
 
   const onPointerMove = (e: React.PointerEvent) => {
     const drag = dragRef.current
-    if (!drag || !(zoom > 0)) return
+    if (!drag) return
+    const zoom = useBoardStore.getState().viewport.zoom
+    if (!(zoom > 0)) return
     // экранные px указателя → CSS-px мира: в веб-превью интерфейс рисуется с
     // CSS `zoom` 0.8, и без поправки элемент отставал бы от курсора (правка 1223)
     const ux = useBoardStore.getState().uiScale || 1
@@ -520,19 +503,6 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
         height: item.area && item.collapsed ? 42 : bounds.h,
         zIndex: item.area ? 0 : item.z,
         ...toneStyle(tone),
-        // (правки 1225, 1227) инверсия зума для системной графики элемента: рамка
-        // выделения и ручки — это интерфейс, а не содержимое, поэтому они не
-        // должны тончать при отдалении (--fx умножает px в CSS). Множитель
-        // считается и от зума мира, и от uiScale: в веб-превью интерфейс рисуется
-        // с CSS `zoom`, а Chromium ещё и снапает толщину рамки к целому пикселю,
-        // поэтому одного 1/zoom не хватало — при отдалении рамка становилась
-        // волосной (~0.5 экранного px). В Electron uiScale = 1, поведение прежнее.
-        ['--fx' as string]: String(uiFx),
-        /* (правка 1255) толщина рамки выделения — не волосяная 1 px, а ~2
-           ЭКРАННЫХ пикселя при любом зуме: считает boardUiPx(2, …), которая
-           так же квантует толщину до целого числа квантов Chromium. Одна рамка
-           вместо прежних border + outline. */
-        ['--frame-w' as string]: `${boardUiPx(2, zoom, uiScale || 1)}px`,
       } as React.CSSProperties}
       data-type={item.type}
       data-board-id={id}
@@ -550,27 +520,25 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       ) : item.type === 'text' ? (
         <TextBody item={item} textRef={textRef} editing={editing} setEditing={setEditing} />
       ) : item.type === 'shape' ? (
-        <ShapeBody item={item} uiFx={uiFx} zoom={zoom} uiScale={uiScale || 1} />
+        <ShapeBody item={item} />
       ) : item.type === 'arrow' ? (
         <ArrowBody
           item={item}
           width={Math.max(1, bounds.w)}
           height={Math.max(1, bounds.h)}
           selected={selected}
-          zoom={zoom}
-          uiScale={uiScale || 1}
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={endDrag}
           onPointerCancel={endDrag}
         />
       ) : (
-        <MediaBody key={mediaSizeKey(item.media)} item={item} selected={selected} onNatural={applyNatural} zoom={zoom} />
+        <MediaBody key={mediaSizeKey(item.media)} item={item} selected={selected} onNatural={applyNatural} />
       )}
 
       {item.area && <div className="bw-area"><button data-nogesture title={item.collapsed?tt('Развернуть'):tt('Свернуть')} aria-expanded={!item.collapsed} onClick={()=>useBoardStore.getState().patchItem(id,{collapsed:!item.collapsed})}>{item.collapsed?'▸':'▾'}</button>{item.label}</div>}
-      {(item.type==='image'||item.type==='video') && <CardStrip item={item} scale={uiFx} locked={locked}/>}
-      {locked&&!isMedia && <span className="bw-pin" style={{transform:`scale(${uiFx})`}}><LockIcon/></span>}
+      {(item.type==='image'||item.type==='video') && <CardStrip item={item} locked={locked}/>}
+      {locked&&!isMedia && <span className="bw-pin" style={{transform:'scale(var(--fx, 1))'}}><LockIcon/></span>}
       {!isArrow ? <span className="board-frame" aria-hidden="true" /> : null}
 
       {showBar ? (
@@ -579,7 +547,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
           /* (правка 1231) смещение задаёт CSS: панель прикреплена нижней кромкой
              к верхней границе объекта, поэтому не налазит на неё ни при каком
              зуме; здесь только контр-масштаб */
-          style={{ transform: `scale(${uiFx})` }}
+          style={{ transform: 'scale(var(--fx, 1))' }}
         >
           {/* ручка перемещения: у заметки и текстового блока всё тело — поле
               ввода, поэтому их можно сдвинуть только за grip (или за полосу
@@ -619,7 +587,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
               // (правка 1229) значение читаем ИЗ СТОРА, а не из замыкания:
               // два быстрых клика «+» подряд иначе дают +1, а не +2
               const cur = useBoardStore.getState().items[id] as { strokeWidth?: number } | undefined
-              const v = clampLineWidth((cur?.strokeWidth ?? lineWidth) + delta)
+              const v = clampLineWidth((cur?.strokeWidth ?? useBoardStore.getState().lineWidth) + delta)
               patchItem(id, { strokeWidth: v } as Partial<BoardItem>)
               setLineWidth(v)
             }}
@@ -660,16 +628,14 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
 
 /* ─────────────────────────── тела элементов ─────────────────────────── */
 
-function MediaBody({
+const MediaBody = memo(function MediaBody({
   item,
   selected,
   onNatural,
-  zoom,
 }: {
   item: Extract<BoardItem, { type: 'image' | 'video' }>
   selected: boolean
   onNatural: (w: number, h: number) => void
-  zoom: number
 }) {
   const { t: tt } = useTranslation()
   const [broken, setBroken] = useState(false)
@@ -684,6 +650,11 @@ function MediaBody({
      раздувает кадр апскейлом, браузер его сжимает, и кадр выглядит «сжатым». */
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1
   const uiScale = useBoardStore((s) => s.uiScale) || 1
+  const preview = useContext(BoardPreviewZoom)
+  // Если карточка впервые появилась во время отдаления, сразу просим
+  // целевой размер, иначе весь новый ряд запросит крупные оригиналы.
+  const [first] = useState(() => ({ preview, zoom: useBoardStore.getState().targetViewport.zoom }))
+  const zoom = preview === first.preview ? first.zoom : preview.zoom
   const sizeKey = mediaSizeKey(item.media)
   const [natural, setNatural] = useState<MediaNaturalSize | null>(() => getMediaSize(sizeKey))
   const pick = pickBoardMediaSource({
@@ -799,7 +770,9 @@ function MediaBody({
           строке состояния и в подсказке рейки, а в карточке — сам кадр */}
     </div>
   )
-}
+}, (a, b) => a.selected === b.selected && a.onNatural === b.onNatural &&
+  a.item.type === b.item.type && a.item.width === b.item.width && a.item.media === b.item.media &&
+  a.item.label === b.item.label && a.item.regen === b.item.regen)
 
 function NoteBody({
   item,
@@ -895,24 +868,15 @@ function TextBody({
   )
 }
 
-function ShapeBody({
-  item,
-  uiFx,
-  zoom,
-  uiScale,
-}: {
-  item: Extract<BoardItem, { type: 'shape' }>
-  uiFx: number
-  zoom: number
-  uiScale: number
-}) {
+function ShapeBody({ item }: { item: Extract<BoardItem, { type: 'shape' }> }) {
   // (правка 1231) ширина полосы попадания: сам штрих, но не меньше ~11 экран px
   // (uiFx уже переворачивает и зум мира, и CSS-zoom интерфейса)
+  const uiFx = useBoardStore(s => boardUiFx(s.viewport.zoom, s.uiScale))
   const hit = Math.max(11 * uiFx, item.strokeWidth * 2)
   /* (правка 1299) толщина рамки фигуры — в ЭКРАННЫХ пикселях при любом зуме
      (тот же boardUiPx, что у рамки выделения, правка 1255): раньше borderWidth
      был в world-px, и при отдалении рамка становилась волосяной и исчезала. */
-  const strokeW = Math.max(1, boardUiPx(item.strokeWidth, zoom, uiScale))
+  const strokeW = useBoardStore(s => Math.max(1, boardUiPx(item.strokeWidth, s.viewport.zoom, s.uiScale)))
   return (
     <>
       <div
@@ -959,8 +923,6 @@ function ArrowBody({
   width,
   height,
   selected,
-  zoom,
-  uiScale,
   onPointerDown,
   onPointerMove,
   onPointerUp,
@@ -970,8 +932,6 @@ function ArrowBody({
   width: number
   height: number
   selected: boolean
-  zoom: number
-  uiScale: number
   onPointerDown: (e: React.PointerEvent) => void
   onPointerMove: (e: React.PointerEvent) => void
   onPointerUp: (e: React.PointerEvent) => void
@@ -983,8 +943,8 @@ function ArrowBody({
   const y2 = item.y2 - Math.min(item.y1, item.y2)
   /* (правка 1299) штрих стрелки — в экранных пикселях при любом зуме
      (boardUiPx, как у рамки выделения и рамки фигуры). */
-  const lineW = boardUiPx(Math.max(1, item.strokeWidth + (selected ? 1.5 : 0)), zoom, uiScale)
-  const hitW = boardUiPx(Math.max(14, item.strokeWidth * 6), zoom, uiScale)
+  const lineW = useBoardStore(s => boardUiPx(Math.max(1, item.strokeWidth + (selected ? 1.5 : 0)), s.viewport.zoom, s.uiScale))
+  const hitW = useBoardStore(s => boardUiPx(Math.max(14, item.strokeWidth * 6), s.viewport.zoom, s.uiScale))
   const mx=(x1+x2)/2,my=(y1+y2)/2
   const bend=item.curved ? Math.min(130,Math.hypot(x2-x1,y2-y1)*.28) : 0
   const path=`M ${x1} ${y1} Q ${mx} ${my-bend} ${x2} ${y2}`

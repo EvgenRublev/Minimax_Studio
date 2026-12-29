@@ -18,6 +18,7 @@ import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS, flfNominalDimensions,
 import { isPhotoQuality, isRefinePhotoQuality } from '../comfy/photo-quality'
 import { getStudioBaseUrl, getStudioVersion } from './config'
 import { fetchStudioBinary, studioGet, studioPost } from './internal-api'
+import { galleryVideoFrames, getJobPreview } from './preview'
 import { errorText, jsonResult, READ_ANNOTATIONS, runTool, WRITE_ANNOTATIONS, type Payload, type ToolImage } from './tool-utils'
 import { recordMcpActivity, recordMcpExternalJob } from './jobs'
 import {
@@ -486,7 +487,7 @@ async function listGallerySnapshot(input: {
   })
 }
 
-async function getGalleryItemSnapshot(itemId: string): Promise<CallToolResult> {
+async function getGalleryItemSnapshot(itemId: string, previewFrames = 1): Promise<CallToolResult> {
   const info = resolveGalleryFile(itemId)
   let metadata: unknown = null
   let metadataError: string | null = null
@@ -522,6 +523,11 @@ async function getGalleryItemSnapshot(itemId: string): Promise<CallToolResult> {
     })
     const previewPath = `/api/comfy/file?${params.toString()}`
     data.preview_url = `${getStudioBaseUrl()}${previewPath}`
+    if (info.kind === 'video' && previewFrames > 1) {
+      const sequence = await galleryVideoFrames(info.absPath, previewFrames).catch(() => [])
+      if (sequence.length) return jsonResult({ ...data, preview_frames: sequence.length }, sequence)
+      data.preview_warning = 'Не удалось извлечь последовательность кадров. Запрошена обложка.'
+    }
     const preview = await fetchStudioBinary(previewPath)
     if (preview) {
       images.push({ data: Buffer.from(preview.bytes).toString('base64'), mimeType: preview.type })
@@ -1255,15 +1261,32 @@ async function createAsset(input: {
   })
 }
 
-async function getJob(input: { job_id: string; wait_seconds?: number }): Promise<CallToolResult> {
+async function getJob(input: {
+  job_id: string; wait_seconds?: number; include_preview?: boolean; preview_after?: number; preview_frames?: number
+}): Promise<CallToolResult> {
   let snapshot = await buildJobSnapshot(input.job_id)
   const waitMs = Math.min(60, Math.max(0, input.wait_seconds ?? 0)) * 1000
   const deadline = Date.now() + waitMs
-  while (!snapshot.terminal && Date.now() < deadline) {
+  const withPreview = input.include_preview ?? (input.preview_after !== undefined || input.preview_frames !== undefined)
+  for (;;) {
+    const { data, terminal } = snapshot
+    if (withPreview) {
+      data.preview = null
+      data.preview_status = terminal ? 'terminal' : 'queued'
+      if (data.status === 'running') {
+        const frame = await getJobPreview(input.job_id, input.preview_after, input.preview_frames)
+        data.preview_status = frame.status
+        if (frame.status === 'ready') {
+          data.preview = frame.preview
+          return jsonResult(data, frame.images)
+        }
+        if (frame.status === 'disabled' || frame.status === 'unavailable') return jsonResult(data)
+      }
+    }
+    if (terminal || Date.now() >= deadline) return jsonResult(data)
     await delay(Math.min(1500, Math.max(100, deadline - Date.now())))
     snapshot = await buildJobSnapshot(input.job_id)
   }
-  return jsonResult(snapshot.data)
 }
 
 export function registerStudioTools(server: McpServer): void {
@@ -1313,13 +1336,14 @@ export function registerStudioTools(server: McpServer): void {
     'studio_get_gallery_item',
     {
       title: 'Карточка работы',
-      description: 'Полные сведения о работе из галереи: файл, путь, размер, метаданные (промпт, seed, настройки) и превью-картинка для визуального просмотра.',
+      description: 'Карточка работы: файл, путь, размер, метаданные (промпт, seed, настройки) и превью. Для просмотра движения в готовом видео передайте preview_frames=4: кадры придут отдельными JPEG от начала до конца ролика.',
       inputSchema: z.object({
         item_id: z.string().min(1).describe('item_id из studio_list_gallery или studio_get_job'),
+        preview_frames: z.number().int().min(1).max(8).optional().describe('Максимум картинок для видео: 1 — обложка (по умолчанию), 2–8 — последовательность кадров'),
       }),
       annotations: READ_ANNOTATIONS,
     },
-    async (args) => runTool(() => getGalleryItemSnapshot(args.item_id)),
+    async (args) => runTool(() => getGalleryItemSnapshot(args.item_id, args.preview_frames)),
   )
 
   server.registerTool(
@@ -1402,10 +1426,13 @@ export function registerStudioTools(server: McpServer): void {
     'studio_get_job',
     {
       title: 'Статус задачи',
-      description: 'Состояние задачи по job_id: queued/running/done/error/unknown, прогресс в процентах, этап, готовые item_id галереи и ошибка. Можно передать wait_seconds (0–60), чтобы подождать завершения.',
+      description: 'Статус задачи (queued/running/done/error/unknown), прогресс, этап, готовые item_id и ошибка. Для просмотра генерации укажите include_preview=true: фото придёт картинкой, видео — последовательностью JPEG в порядке preview.frame_numbers. Для следующего обновления передайте preview.timestamp в preview_after и задайте wait_seconds.',
       inputSchema: z.object({
-        job_id: z.string().min(1).describe('prompt_id из generate/create/refine'),
-        wait_seconds: z.number().int().min(0).max(60).optional().describe('Сколько ждать изменений, секунд (учитывайте таймаут MCP-клиента)'),
+        job_id: z.string().min(1).describe('prompt_id из генерации или studio_status → active_jobs.job_ids, включая задачи из интерфейса'),
+        include_preview: z.boolean().optional().describe('Приложить живое превью этой задачи блоками MCP image. По умолчанию только статус'),
+        preview_frames: z.number().int().min(1).max(8).optional().describe('Сколько кадров выбрать равномерно по видеопревью (1–8, по умолчанию 4; при 1 — середина). Включает запрос превью'),
+        preview_after: z.number().int().nonnegative().optional().describe('Только кадр новее preview.timestamp предыдущего ответа (мс Unix). Подразумевает include_preview=true'),
+        wait_seconds: z.number().int().min(0).max(60).optional().describe('Сколько секунд ждать завершения или, при запросе превью, появления кадра. По умолчанию 0'),
       }),
       annotations: READ_ANNOTATIONS,
     },

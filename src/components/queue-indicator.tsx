@@ -30,6 +30,8 @@ import { useAssistantPanel } from '@/lib/assistant-panel-store' // (правка
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { t as i18nT } from '@/lib/i18n'
 import { useRefModLibrary } from '@/lib/refmods-store'
+import { useRefModSelection } from '@/lib/refmod-selection-store'
+import type { McpFileChanges } from '@/lib/mcp/jobs'
 import { pushNotification } from '@/lib/notifications-store'
 import { isMcpActivityTab, type McpActivityTab } from '@/lib/mcp/jobs'
 import { cn } from '@/lib/utils'
@@ -371,6 +373,7 @@ interface McpUiEvent {
   message?: unknown
   description?: unknown
   tab?: unknown
+  files?: McpFileChanges
 }
 
 const MCP_TAB_EVENT: Record<McpActivityTab, string> = {
@@ -512,14 +515,22 @@ function useExternalMcpJobsSync(): void {
             if (kind === 'asset' && queueId) ensureMcpAssetJob(queueId)
           }
           const eventAckIds: string[] = []
+          let refreshGallery = false, refreshAssets = false
           for (const event of events) {
             if (!event || typeof event.id !== 'string' || !event.id) continue
             eventAckIds.push(event.id)
             if (!seenEventIds.current.has(event.id)) {
               seenEventIds.current.add(event.id)
+              if (event.files?.gallery) refreshGallery = true
+              if (event.files?.assets) refreshAssets = true
+              for (const [from, to, kind] of event.files?.assetIds ?? []) {
+                useRefModSelection.getState().renameIds({ [from]: { to, kind } })
+              }
               notifyMcpEvent(event)
             }
           }
+          if (refreshGallery) useGalleryRefresh.getState().bump()
+          if (refreshAssets) void useRefModLibrary.getState().load(true)
           if (ackIds.length || eventAckIds.length) {
             await fetch('/api/mcp/jobs', {
               method: 'POST',

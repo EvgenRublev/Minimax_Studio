@@ -11,13 +11,18 @@
  * настроек).
  */
 import { createHash, randomBytes, timingSafeEqual } from 'crypto'
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'fs'
-import { dirname, join } from 'path'
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'fs'
+import { dirname, isAbsolute, join, parse, relative, sep } from 'path'
+import { homedir } from 'os'
+import { getAppConfig } from '../app-config'
+
+export interface McpFolder { id: string; path: string }
 
 export interface McpSettings {
   enabled: boolean
   token: string
   updatedAt: number
+  folders?: McpFolder[]
 }
 
 const MCP_SETTINGS_FILE = join(process.cwd(), 'data', 'mcp.json')
@@ -35,6 +40,8 @@ function sanitize(raw: unknown): McpSettings | null {
   return {
     enabled: r.enabled === true && token.length > 0,
     token,
+    folders: Array.isArray(r.folders) ? r.folders.filter((f) => f && typeof f.path === 'string' && isAbsolute(f.path)
+      && typeof f.id === 'string' && /^folder_[a-f0-9]{16}$/.test(f.id)) : [],
     updatedAt: typeof r.updatedAt === 'number' && Number.isFinite(r.updatedAt) ? r.updatedAt : 0,
   }
 }
@@ -70,13 +77,50 @@ function writeMcpSettings(next: McpSettings): McpSettings {
 export function setMcpEnabled(enabled: boolean): McpSettings {
   const cur = readMcpSettings()
   const token = cur.token || newToken()
-  return writeMcpSettings({ enabled, token, updatedAt: Date.now() })
+  return writeMcpSettings({ ...cur, enabled, token, updatedAt: Date.now() })
 }
 
 /** Выпустить новый токен. Старый немедленно перестаёт работать. */
 export function rotateMcpToken(): McpSettings {
   const cur = readMcpSettings()
-  return writeMcpSettings({ enabled: cur.enabled, token: newToken(), updatedAt: Date.now() })
+  return writeMcpSettings({ ...cur, token: newToken(), updatedAt: Date.now() })
+}
+
+/** (правка 1452) Только каталоги, выбранные владельцем через системное окно. */
+function inside(parent: string, child: string) {
+  const rel = relative(parent, child)
+  return !isAbsolute(rel) && rel !== '..' && !rel.startsWith('..' + sep)
+}
+
+export function checkedExternalFolder(dir: string): string {
+  if (!isAbsolute(dir) || !statSync(dir).isDirectory()) throw new Error('Выберите папку проекта')
+  const root = realpathSync.native(dir)
+  const home = homedir()
+  const cfg = getAppConfig()
+  const protectedDirs = [process.cwd(), cfg.comfyRoot, cfg.comfyCore, cfg.outputDir,
+    process.env.SystemRoot, process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.ProgramData,
+    process.env.APPDATA, process.env.LOCALAPPDATA, join(home, '.ssh'), join(home, '.config')]
+  if (root === parse(root).root || inside(root, home) || protectedDirs.some((d) => {
+    if (!d) return false
+    const p = existsSync(d) ? realpathSync.native(d) : d
+    return inside(root, p) || inside(p, root)
+  })) throw new Error('Выберите отдельную папку проекта вне системных каталогов, студии и ComfyUI')
+  return root
+}
+
+export function addMcpFolder(dir: string): void {
+  const path = checkedExternalFolder(dir)
+  const cur = readMcpSettings()
+  const folders = cur.folders ?? []
+  if (!cur.enabled) throw new Error('MCP-сервер выключен')
+  if (folders.some((f) => inside(f.path, path) || inside(path, f.path))) throw new Error('Папка уже доступна или содержит доступную папку')
+  const id = `folder_${randomBytes(8).toString('hex')}`
+  writeMcpSettings({ ...cur, folders: [...folders, { id, path }], updatedAt: Date.now() })
+}
+
+export function revokeMcpFolder(id: string): void {
+  const cur = readMcpSettings()
+  writeMcpSettings({ ...cur, folders: (cur.folders ?? []).filter((f) => f.id !== id), updatedAt: Date.now() })
 }
 
 /** Удалить настройки MCP (полный сброс студии). */

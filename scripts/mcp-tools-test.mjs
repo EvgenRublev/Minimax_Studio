@@ -336,6 +336,10 @@ const newToolNames = [
   'studio_update_montage_layer',
   'studio_add_montage_audio',
   'studio_update_montage_audio',
+  'studio_split_montage_clip',
+  'studio_move_montage_clip',
+  'studio_duplicate_montage_clip',
+  'studio_preview_montage',
   'studio_remove_montage_clip',
   'studio_set_montage_sequence',
   'studio_render_montage',
@@ -359,21 +363,21 @@ check(
   newToolNames.every((n) => toolNames.STUDIO_MCP_TOOL_NAMES.includes(n)),
   `все ${newToolNames.length} новых инструментов в общем списке имён MCP`,
 )
-check(toolNames.STUDIO_MCP_TOOL_NAMES.length === 12 + newToolNames.length,
-  `список имён MCP ровно ${12 + newToolNames.length} инструментов`)
+check(toolNames.STUDIO_MCP_TOOL_NAMES.length === 12 + newToolNames.length + 7,
+  `список имён MCP ровно ${12 + newToolNames.length + 7} инструментов`)
 const montageSrc = read('src/lib/mcp/montage-tools.ts')
 const boardSrc = read('src/lib/mcp/board-tools.ts')
 const filmLearnSrc = read('src/lib/mcp/film-learn-tools.ts')
 check(
-  newToolNames.slice(0, 10).every((n) => montageSrc.includes(`'${n}'`)),
-  'montage-tools.ts регистрирует все 10 инструментов монтажа',
+  newToolNames.slice(0, 14).every((n) => montageSrc.includes(`'${n}'`)),
+  'montage-tools.ts регистрирует все 14 инструментов монтажа',
 )
 check(
-  newToolNames.slice(10, 21).every((n) => boardSrc.includes(`'${n}'`)),
+  newToolNames.slice(14, 25).every((n) => boardSrc.includes(`'${n}'`)),
   'board-tools.ts регистрирует все 11 инструментов доски',
 )
 check(
-  newToolNames.slice(21).every((n) => filmLearnSrc.includes(`'${n}'`)),
+  newToolNames.slice(25).every((n) => filmLearnSrc.includes(`'${n}'`)),
   'film-learn-tools.ts регистрирует кинотеку и обучение',
 )
 check(mcpRouteSrc.includes('registerMontageTools(server)') && mcpRouteSrc.includes('registerBoardTools(server)')
@@ -495,6 +499,16 @@ check(jobsMod.ackMcpExternalJobs(['mcp-test-visibility', 'mcp-test-bad-tab']) ==
   && jobsMod.listMcpExternalJobs().length === 0 && jobsMod.listMcpActivityEvents().length === 0,
   'ack задач и событий: после подтверждения UI объявления больше не отдаются')
 jobsMod.clearMcpExternalJobs()
+
+/* ── (правка 1451) Реальный клиент → MCP → /api/comfy/preview, без запуска студии. ── */
+const { testMcpPreview } = await import('./mcp-preview-test.mjs')
+await testMcpPreview({ ROOT, cache, loadTs, check })
+
+const { testMcpFiles } = await import('./mcp-files-test.mjs')
+await testMcpFiles({ ROOT, cache, loadTs, check, names: toolNames.STUDIO_MCP_TOOL_NAMES })
+
+const { testMcpMontage } = await import('./mcp-montage-test.mjs')
+await testMcpMontage({ ROOT, cache, loadTs, check })
 
 console.log('')
 console.log(`[mcp-tools] PASS=${pass} FAIL=${fail}`)

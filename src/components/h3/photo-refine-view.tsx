@@ -44,7 +44,7 @@ import { colorVar } from '@/components/h3/kit/mode'
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { uploadInputFile } from '@/lib/upload'
 import { comfyInputUrl } from '@/lib/crop'
-import { PhotoGallery, photoOutputUrl } from './photo-gallery'
+import { PhotoGallery, photoOutputUrl, type PhotoGalleryActions } from './photo-gallery'
 import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MetaDialog } from './meta-dialog'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
@@ -272,6 +272,20 @@ export function PhotoRefineView() {
       toast.error(e instanceof Error ? e.message : tt('Не удалось удалить'))
     }
   }, [removePhoto, tt])
+
+  const galleryActions = useMemo<PhotoGalleryActions>(() => ({
+    onMeta: setMetaPhoto,
+    onRepeat: (f) => void restoreFromMeta(photoPath(f)),
+    onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
+    onEdit: editPhoto,
+    onAddRef: (f) => void editPhoto(f, true),
+    onDelete: deletePhoto,
+    onToggleLike: togglePhotoLike,
+  }), [editPhoto, deletePhoto, togglePhotoLike])
+  const galleryPick = useMemo(() => ({
+    selectedKey: source ? `${source.subfolder}/${source.filename}` : null,
+    onPick: pickPhoto,
+  }), [source, pickPhoto])
 
   /* (правка 1289) Просмотр карточки — тот же RefViewerDialog, что в
    * «Генерации картинок»: клик по кадру открывает, ←/→ листают по видимому
@@ -533,19 +547,8 @@ export function PhotoRefineView() {
              не гейтит */
           onOpen={openPhoto}
           /* источник — карточка в контуре; назначается палочкой на карточке */
-          pick={{
-            selectedKey: source ? `${source.subfolder}/${source.filename}` : null,
-            onPick: pickPhoto,
-          }}
-          actions={{
-            onMeta: (f) => setMetaPhoto(f),
-            onRepeat: (f) => void restoreFromMeta(photoPath(f)),
-            onBoard: (f) => addMediaToBoard({ filename: f.filename, subfolder: f.subfolder || '', source: 'output', mtime: f.mtime }),
-            onEdit: (f) => void editPhoto(f),
-            onAddRef: (f) => void editPhoto(f, true),
-            onDelete: (f) => void deletePhoto(f),
-            onToggleLike: (f) => void togglePhotoLike(f),
-          }}
+          pick={galleryPick}
+          actions={galleryActions}
           empty={
             <>
               <div>{tt('Картинок пока нет — сгенерируйте их на подвкладке «Генерация».')}</div>

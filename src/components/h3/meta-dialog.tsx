@@ -16,6 +16,7 @@ import { cn } from '@/lib/utils'
 import { useGenStore } from '@/lib/gen-store'
 // (правка 1206) «В редактор» для картинки несёт промпт в стор «Изображений»
 import { usePhotoStore } from '@/lib/photo-store'
+import { useRefineTarget } from '@/lib/refine-target-store'
 import { restoreFromMeta } from '@/lib/restore-from-meta'
 // (правка 1239) «На Доску» из окна метаданных
 import { addMediaToBoard } from '@/lib/board-send'
@@ -232,7 +233,10 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
   // но результат — один PNG. Диалог обязан сказать это в строке «Режим» и не
   // врать про длительность/кадры.
   const isPhoto = params?.photo === true || params?.photo === 'true'
-  const baseModeLabel = MODE_LABELS[generationMode] ?? (generationMode ? generationMode : null)
+  const isAudioRefine = params?.refine_mode === 'audio'
+  const baseModeLabel = isAudioRefine
+    ? `Refine · ${params.audio_mode === 'voice-over' ? t('Новая озвучка') : t('Улучшить звук')}`
+    : MODE_LABELS[generationMode] ?? (generationMode ? generationMode : null)
   const modeLabel = isPhoto && baseModeLabel
     ? `${t("Изображение")} · ${baseModeLabel}`
     : isPhoto ? t("Изображение") : baseModeLabel
@@ -495,6 +499,15 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                       <button
                         type="button"
                         onClick={() => {
+                          if (isAudioRefine) {
+                            const refine = useRefineTarget.getState()
+                            refine.patchAudio({ prompt })
+                            refine.setPanel('audio')
+                            window.dispatchEvent(new CustomEvent('h3:goto-refine'))
+                            toast.success(t('Промпт загружен в редактор'))
+                            onClose()
+                            return
+                          }
                           // Quick: prompt + seed only
                           // (правка 1206) у картинки свой стор и своя вкладка:
                           // «В редактор» обязан нести промпт в «Изображения»,
@@ -524,7 +537,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                           onClose()
                         }}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-mode/30 bg-mode/10 text-mode hover:bg-mode/20 transition-colors"
-                        title={t("Загрузить промпт и seed в форму генерации")}
+                        title={isAudioRefine ? t('Перенести промпт в Refine звука') : t("Загрузить промпт и seed в форму генерации")}
                       >
                         <ArrowDownToLineIcon className="w-3 h-3" />
                         {' '}{t("В редактор")}
@@ -536,7 +549,7 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                           if (ok) onClose()
                         }}
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-success/30 bg-success/10 text-success hover:bg-success/20 transition-colors"
-                        title={t("Восстановить ВСЕ параметры генерации (промпт, seed, референсы, сэмплеры, разрешение…)")}
+                        title={isAudioRefine ? t('Восстановить исходное видео и настройки звука') : t("Восстановить ВСЕ параметры генерации (промпт, seed, референсы, сэмплеры, разрешение…)")}
                       >
                         <RotateCcwIcon className="w-3 h-3" />
                         {' '}{t("Повторить")}

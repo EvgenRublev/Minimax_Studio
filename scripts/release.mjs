@@ -154,6 +154,7 @@ if (!run('trim frames exact test', process.execPath, ['scripts/trim-frames-test.
 // заводские параметры, но сохраняют промпт/референсы/источник/папку; кнопка
 // есть в шапках всех 10 панелей. GPU/ComfyUI не нужны.
 if (!run('panel reset test', process.execPath, ['scripts/panel-reset-test.mjs'])) process.exit(1);
+if (!run('theme upgrade test', process.execPath, ['scripts/theme-upgrade-test.mjs'])) process.exit(1);
 
 // (правка 1309) Папки библиотеки «Ассеты»: id = путь, поэтому перенос обязан
 // везти за собой файл, запись data/refmods.json и не давать выйти за

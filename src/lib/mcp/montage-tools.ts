@@ -19,13 +19,12 @@ import {
   buildMontageRenderBody,
   clamp01,
   hasMontageContent,
-  hasMontageFx,
+  hasMontageFxSettings,
   layerTimelineLen,
   montageAudioUrl,
   montageDurationSec,
   montageFileUrl,
   newMontageKey,
-  normalizeMontageDoc,
   normalizeMontageFx,
   normalizeMontageSeq,
   shotEffRange,
@@ -43,6 +42,10 @@ import { fetchStudioBinary, studioPost, studioUpload } from './internal-api'
 import { recordMcpActivity } from './jobs'
 import { makeGalleryItemId, resolveGalleryFile, resolveReference } from './media'
 import { loadState, mutateState } from './state-access'
+import {
+  attachAudio, audioTrack, checkDetach, loadMontage, placeClip, requireFreeAudio, shotStart,
+  splitClip, syncMontage, unlinkAudio, updateLinkedSound, videoRange,
+} from './montage-ops'
 import {
   DESTRUCTIVE_ANNOTATIONS,
   READ_ANNOTATIONS,
@@ -171,19 +174,21 @@ async function extractAudioFromVideo(name: string, subfolder: string): Promise<I
   }
 }
 
-/** Позиция клипа на основной дорожке после `idx` шотов (как offset в seq UI). */
-function baseTimelineAt(doc: MontageDoc, idx: number): number {
-  let acc = 0
-  for (let i = 0; i < idx && i < doc.shots.length; i += 1) {
-    const s = doc.shots[i]
-    acc += (typeof s.gap === 'number' && Number.isFinite(s.gap) ? Math.max(0, s.gap) : 0) + shotTimelineLen(s)
-  }
-  return Math.round(acc * 1000) / 1000
+/** Любая операция может изменить положение всех следующих пар V1 + A. */
+function editMontage(edit: (doc: MontageDoc) => { data: MontageDoc; result: Payload }) {
+  return mutateState<MontageDoc, Payload>('montage', loadMontage, doc => {
+    const change = edit(doc)
+    return { ...change, data: syncMontage(change.data) }
+  })
 }
 
 /* ── Схемы общих полей клипов ── */
 
-const fxSchema = z.object({
+const unit = z.number().min(0).max(1)
+const curve = z.union([z.array(z.tuple([unit, unit])).max(32), z.array(unit).length(3)])
+const channel = curve.nullable().optional()
+const toggle = z.boolean().optional()
+const fxSchema = z.strictObject({
   flip_h: z.boolean().optional().describe('Отразить по горизонтали'),
   flip_v: z.boolean().optional().describe('Отразить по вертикали'),
   bright: z.number().min(-0.5).max(0.5).optional().describe('Яркость, −0.5…0.5'),
@@ -194,21 +199,20 @@ const fxSchema = z.object({
   dispersion: z.number().min(0).max(20).optional().describe('Дисперсия (хроматическое расхождение)'),
   dispersion_mask: z.number().min(0).max(90).optional().describe('Маска дисперсии, 0…90'),
   grain: z.number().min(0).max(100).optional().describe('Зерно, 0…100'),
-  curves: z
-    .union([
-      z.array(z.tuple([z.number().min(0).max(1), z.number().min(0).max(1)])),
-      z.array(z.number().min(0).max(1)).length(3),
-    ])
-    .optional()
-    .describe('Кривые: точки [x,y] либо тройка [r,g,b] для общей кривой'),
+  curves: z.union([curve, z.strictObject({ master: channel, r: channel, g: channel, b: channel })]).nullable().optional()
+    .describe('Точки [x,y] общей кривой или объект с каналами master/r/g/b. Три числа — выходы для 0.25/0.5/0.75. null сбрасывает канал или все кривые.'),
   bypass: z.boolean().optional().describe('Обойти все эффекты'),
+  bypassed: z.strictObject({ flip: toggle, curves: toggle, temp: toggle, hue: toggle, bright: toggle,
+    contrast: toggle, sat: toggle, dispersion: toggle, grain: toggle }).nullable().optional()
+    .describe('Отключить отдельные эффекты (true), вернуть (false); null — снять все индивидуальные отключения'),
 })
 
-/** snake_case-набор инструмента → внутренняя fx-модуль. clear — «снять эффекты». */
-function mapFx(raw: z.infer<typeof fxSchema> | null | undefined): { value?: MontageFx; clear?: boolean } {
-  if (raw === undefined) return {}
-  if (raw === null) return { clear: true }
-  const r: Record<string, unknown> = {}
+/** Нейтральное значение сбрасывает только один эффект. Каналы кривых и
+ * индивидуальные выключатели также обновляются по одному. */
+function mapFx(raw: z.infer<typeof fxSchema> | null | undefined, previous?: MontageFx): MontageFx | undefined {
+  if (raw === undefined) return previous
+  if (raw === null) return undefined
+  const r: Record<string, unknown> = { ...previous }
   if (raw.flip_h !== undefined) r.flipH = raw.flip_h
   if (raw.flip_v !== undefined) r.flipV = raw.flip_v
   if (raw.bright !== undefined) r.bright = raw.bright
@@ -219,9 +223,12 @@ function mapFx(raw: z.infer<typeof fxSchema> | null | undefined): { value?: Mont
   if (raw.dispersion !== undefined) r.dispersion = raw.dispersion
   if (raw.dispersion_mask !== undefined) r.dispersionMask = raw.dispersion_mask
   if (raw.grain !== undefined) r.grain = raw.grain
-  if (raw.curves !== undefined) r.curves = raw.curves
+  if (raw.curves !== undefined) r.curves = raw.curves === null ? undefined : {
+    ...previous?.curves, ...(Array.isArray(raw.curves) ? { master: raw.curves } : raw.curves),
+  }
+  if (raw.bypassed !== undefined) r.bypassed = raw.bypassed === null ? undefined : { ...previous?.bypassed, ...raw.bypassed }
   if (raw.bypass !== undefined) r.bypass = raw.bypass
-  return { value: normalizeMontageFx(r) }
+  return normalizeMontageFx(r)
 }
 
 const trimSchema = z
@@ -244,10 +251,14 @@ const FIT_VALUES = ['stretch', 'cover', 'contain', 'blur'] as const
 
 /* ── Сводка документа ── */
 
-function shotSummary(s: MontageShot): Payload {
+function shotSummary(s: MontageShot, doc: MontageDoc, position: number): Payload {
   const r = shotEffRange(s)
   const out: Payload = {
     key: s.key,
+    position,
+    at: shotStart(doc, position),
+    fade_in: s.fadeIn ?? 0,
+    fade_out: s.fadeOut ?? 0,
     name: s.name,
     filename: s.filename,
     subfolder: s.subfolder || null,
@@ -266,13 +277,18 @@ function shotSummary(s: MontageShot): Payload {
     audio_clip_key: s.audioClipKey ?? null,
     url: `${getStudioBaseUrl()}${s.url}`,
   }
-  if (hasMontageFx(s.fx)) out.fx = s.fx
+  if (hasMontageFxSettings(s.fx)) out.fx = s.fx
   return out
 }
 
 function layerSummary(l: MontageLayerClip): Payload {
   const out: Payload = {
     key: l.key,
+    fade_in: l.fadeIn ?? 0,
+    fade_out: l.fadeOut ?? 0,
+    has_audio: l.hasAudio ?? null,
+    eff_start: l.trimStart,
+    eff_end: sec3(l.duration - l.trimEnd),
     name: l.name,
     filename: l.filename,
     subfolder: l.subfolder || null,
@@ -291,7 +307,7 @@ function layerSummary(l: MontageLayerClip): Payload {
     audio_clip_key: l.audioClipKey ?? null,
     url: `${getStudioBaseUrl()}${l.url}`,
   }
-  if (hasMontageFx(l.fx)) out.fx = l.fx
+  if (hasMontageFxSettings(l.fx)) out.fx = l.fx
   return out
 }
 
@@ -306,6 +322,8 @@ function audioSummary(a: MontageAudioClip): Payload {
     timeline_len: sec3(audioTimelineLen(a)),
     trim_start: a.trimStart,
     trim_end: a.trimEnd,
+    eff_start: a.trimStart,
+    eff_end: sec3(a.duration - a.trimEnd),
     vol: a.vol,
     fade_in: a.fadeIn,
     fade_out: a.fadeOut,
@@ -314,6 +332,11 @@ function audioSummary(a: MontageAudioClip): Payload {
     from_layer_key: a.fromLayerKey ?? null,
     url: `${getStudioBaseUrl()}${a.url}`,
   }
+}
+
+/** Скрытые слои и выключенные аудиоклипы видны в редакторе, но не продлевают MP4. */
+function exportDuration(doc: MontageDoc) {
+  return montageDurationSec({ ...doc, layers: doc.layers.filter(l => !l.hidden), audios: doc.audios.filter(a => !a.muted) })
 }
 
 function montageSummary(doc: MontageDoc, revision: number, updatedAt: number | null): Payload {
@@ -328,21 +351,87 @@ function montageSummary(doc: MontageDoc, revision: number, updatedAt: number | n
       audio_tracks: doc.audioTracks,
     },
     duration_sec: montageDurationSec(doc),
+    export_duration_sec: exportDuration(doc),
     sequence: doc.seq,
     selected_key: doc.selectedKey,
     master_volume: doc.masterVol,
     muted: doc.muted,
     loop: doc.loop,
     limits: MONTAGE_LIMITS,
-    shots: doc.shots.map(shotSummary),
+    shots: doc.shots.map((s, i) => shotSummary(s, doc, i)),
     layers: doc.layers.map(layerSummary),
     audios: doc.audios.map(audioSummary),
   }
 }
 
+const clipKey = z.string().min(1).describe('Ключ из studio_get_montage')
+const placement = z.strictObject({
+  key: clipKey,
+  position: z.number().int().min(0).optional().describe('Только V1: индекс в итоговом порядке, с нуля'),
+  at: z.number().min(0).max(36_000).optional().describe('Слой или звук: начало на таймлайне в секундах'),
+  track: z.number().int().min(1).max(MONTAGE_LIMITS.tracks).optional().describe('Слой или звук: номер дорожки с 1'),
+})
+
+async function rearrange(args: z.infer<typeof placement>, duplicate: boolean) {
+  const outcome = await editMontage(doc => ({ data: doc, result: placeClip(doc, args.key, args, duplicate) }))
+  recordMcpActivity({ message: `Монтаж: ${duplicate ? 'копия' : 'перемещение'} клипа «${args.key}»`, tab: 'montage' })
+  return jsonResult({ ...outcome.result, revision: outcome.revision })
+}
+
+interface PreviewReply {
+  fps: number
+  frames: { at: number; width: number; height: number; jpeg: string }[]
+}
+
 /* ── Регистрация ── */
 
 export function registerMontageTools(server: McpServer): void {
+  server.registerTool('studio_split_montage_clip', {
+    title: 'Разрезать клип',
+    description: 'Разрезать шот, слой или аудиоклип по абсолютному таймкоду монтажа. Связанное видео и звук режутся вместе. Возвращает ключи обеих частей. Обычная склейка.',
+    inputSchema: z.strictObject({ key: clipKey, at: z.number().nonnegative().describe('Секунды от начала таймлайна, внутри клипа') }),
+    annotations: WRITE_ANNOTATIONS,
+  }, async args => runTool(async () => {
+    const outcome = await editMontage(doc => ({ data: doc, result: splitClip(doc, args.key, args.at) }))
+    recordMcpActivity({ message: `Монтаж: разрез клипа «${args.key}» на ${args.at} с`, tab: 'montage' })
+    return jsonResult({ ...outcome.result, revision: outcome.revision })
+  }))
+
+  server.registerTool('studio_move_montage_clip', {
+    title: 'Переместить клип',
+    description: 'Переставить шот V1 по position либо изменить at и/или track у слоя или аудио. Связанный звук следует за видео. Для независимого сдвига звука сначала используйте unlink.',
+    inputSchema: placement, annotations: WRITE_ANNOTATIONS,
+  }, async args => runTool(() => rearrange(args, false)))
+
+  server.registerTool('studio_duplicate_montage_clip', {
+    title: 'Дублировать клип',
+    description: 'Создать копию шота, слоя или звука с новым ключом. По умолчанию встык за исходником. Видео копируется со своим связанным звуком, отдельно скопированный звук независим.',
+    inputSchema: placement, annotations: WRITE_ANNOTATIONS,
+  }, async args => runTool(() => rearrange(args, true)))
+
+  server.registerTool('studio_preview_montage', {
+    title: 'Показать кадры монтажа',
+    description: 'Предпросмотр до экспорта: 1–8 JPEG таймлайна с эффектами и видимыми слоями. times — секунды от начала, порядок сохраняется. Без times — четыре точки по всей длине. Для проверки склейки запросите кадры до и после неё. Файлы не создаются.',
+    inputSchema: z.strictObject({ times: z.array(z.number().nonnegative()).min(1).max(8).optional() }),
+    annotations: READ_ANNOTATIONS,
+  }, async args => runTool(async () => {
+    const { data: doc, revision } = loadState('montage', loadMontage)
+    const body = buildMontageRenderBody(doc)
+    if (!body.inputs.length && !body.layers.length) throw new Error('Нет видимых видеоклипов на таймлайне')
+    const duration = exportDuration(doc)
+    const fps = Math.max(1, Math.round(doc.seq.fps || 24))
+    // Длительность в документе округлена до мс: 25/24 → 1.042. Не добавляем
+    // из-за округления лишний чёрный кадр в автоматическую последовательность.
+    const last = Math.max(0, Math.round(duration * fps) - 1)
+    const times = args.times ?? [...new Set([0, 1, 2, 3].map(i => Math.round(last * i / 3) / fps))]
+    if (times.some(t => t >= duration)) throw new Error(`Таймкод должен быть меньше длительности монтажа (${duration} с)`)
+    const result = await studioPost<PreviewReply>('/api/montage/render', { ...body, previewTimes: times }, 150_000)
+    if (result.frames?.length !== times.length) throw new Error('Не удалось получить все кадры монтажа')
+    const frames = result.frames.map(({ at, width, height }, i) => ({ requested: times[i], at, width, height }))
+    return jsonResult({ revision, duration_sec: duration, fps: result.fps, frames },
+      result.frames.map(f => ({ data: f.jpeg, mimeType: 'image/jpeg' })))
+  }))
+
   server.registerTool(
     'studio_get_montage',
     {
@@ -354,7 +443,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async () =>
       runTool(() => {
-        const loaded = loadState('montage', normalizeMontageDoc)
+        const loaded = loadState('montage', loadMontage)
         return jsonResult(montageSummary(loaded.data, loaded.revision, loaded.updated_at))
       }),
   )
@@ -371,7 +460,7 @@ export function registerMontageTools(server: McpServer): void {
         position: z.number().int().min(0).optional().describe('Индекс вставки; по умолчанию — в конец'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: z.number().min(0).optional().describe('Подрезка начала, сек'),
-        trim_end: z.number().min(0).optional().describe('Подрезка конца, сек'),
+        trim_end: z.number().min(0).optional().describe('V1: точка выхода от начала исходника, сек; 0 — до конца'),
         speed: numOpt(0.25, 4, 'Скорость 0.25…4'),
         gap: numOpt(0, 60, 'Пауза перед клипом, сек'),
         vol: numOpt(0, 1, 'Громкость клипа 0…1'),
@@ -379,22 +468,27 @@ export function registerMontageTools(server: McpServer): void {
         fade_out: numOpt(0, 30, 'Плавный выход, сек'),
         muted: z.boolean().optional().describe('Без звука'),
         fx: fxSchema.nullable().optional().describe('Эффекты клипа; null — снять'),
-        detach_audio: z.boolean().optional().describe('Отделить звук на отдельную аудиодорожку'),
+        detach_audio: z.boolean().optional().describe('Отделить звук на связанную аудиодорожку при скорости 1×'),
       }),
       annotations: WRITE_ANNOTATIONS,
     },
     async (args) =>
       runTool(async () => {
+        if (args.detach_audio) checkDetach({ speed: args.speed })
+        const current = loadState('montage', loadMontage).data
+        if (current.shots.length >= MONTAGE_LIMITS.shots) throw new Error('Достигнут лимит шотов')
+        if (args.detach_audio && current.audios.length >= MONTAGE_LIMITS.audios) throw new Error('Достигнут лимит аудиоклипов')
         const source = await resolveVideoSource(args)
         const duration = source.absPath ? sec3(await probeDurationSec(source.absPath)) : 0
         // Отделение звука — до записи документа: тот же /api/montage/audio, что у UI.
         let detached: ImportedAudio | null = null
-        if (args.detach_audio === true && source.hasAudio !== false) {
+        if (args.detach_audio === true) {
+          checkDetach({ speed: args.speed, hasAudio: source.hasAudio })
           detached = await extractAudioFromVideo(source.filename, source.subfolder)
         }
         const key = newMontageKey('shot')
         const audioKey = detached ? newMontageKey('aud') : null
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           if (doc.shots.length >= MONTAGE_LIMITS.shots) {
             throw new Error(`Максимум ${MONTAGE_LIMITS.shots} шотов на таймлайне`)
           }
@@ -415,8 +509,7 @@ export function registerMontageTools(server: McpServer): void {
           if (args.fade_out != null) shot.fadeOut = args.fade_out
           if (args.muted === true) shot.muted = true
           if (source.hasAudio !== null) shot.hasAudio = source.hasAudio
-          const fx = mapFx(args.fx)
-          if (fx.value) shot.fx = fx.value
+          shot.fx = mapFx(args.fx)
 
           const idx = args.position == null ? doc.shots.length : Math.max(0, Math.min(args.position, doc.shots.length))
           const shots = [...doc.shots]
@@ -424,25 +517,24 @@ export function registerMontageTools(server: McpServer): void {
 
           let audios = doc.audios
           if (detached && audioKey) {
+            if (doc.audios.length >= MONTAGE_LIMITS.audios) throw new Error('Достигнут лимит аудиоклипов')
+            const next = syncMontage({ ...doc, shots })
+            const range = videoRange(next, shot)
             const clip: MontageAudioClip = {
               key: audioKey,
               file: detached.file,
               name: detached.name,
               url: detached.url,
-              at: baseTimelineAt(doc, idx),
-              track: doc.audioTracks,
-              trimStart: 0,
-              trimEnd: 0,
-              vol: 100,
-              fadeIn: 0,
-              fadeOut: 0,
+              ...range,
+              track: audioTrack(next, range.at, shotTimelineLen(shot)),
+              vol: (shot.vol ?? 1) * 100,
+              muted: shot.muted,
+              fadeIn: shot.fadeIn ?? 0,
+              fadeOut: shot.fadeOut ?? 0,
               duration: detached.duration,
-              fromShotKey: key,
             }
+            attachAudio(next, shot, clip)
             audios = [...audios, clip]
-            shot.muted = true
-            shot.audioClipKey = audioKey
-            shot.hasAudio = true
           }
           return {
             data: { ...doc, shots, audios, selectedKey: key },
@@ -465,12 +557,12 @@ export function registerMontageTools(server: McpServer): void {
     {
       title: 'Изменить шот',
       description:
-        'Правка клипа основной дорожки по key (studio_get_montage): имя, подрезка, скорость, пауза, громкость, фейды, mute и эффекты. Переданные поля заменяются, остальные не трогаются; null у числового поля — снять значение.',
+        'Правка клипа V1 по key: имя, подрезка, скорость, пауза, громкость, фейды, mute и эффекты. Частичные правки fx сохраняют остальные эффекты. Для перестановки используйте studio_move_montage_clip. При связанном звуке скорость 1×.',
       inputSchema: z.object({
         key: z.string().min(1).describe('key шота из studio_get_montage'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: trimSchema,
-        trim_end: trimSchema,
+        trim_end: trimSchema.describe('V1: точка выхода от начала исходника, сек; null — до конца'),
         speed: numOpt(0.25, 4, 'Скорость 0.25…4; null — 1×'),
         gap: numOpt(0, 60, 'Пауза перед клипом, сек'),
         vol: numOpt(0, 1, 'Громкость клипа 0…1'),
@@ -483,7 +575,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           const idx = doc.shots.findIndex((s) => s.key === args.key)
           if (idx < 0) throw new Error(`Шот «${args.key}» не найден — сверьтесь со studio_get_montage`)
           const next: MontageShot = { ...doc.shots[idx] }
@@ -498,18 +590,15 @@ export function registerMontageTools(server: McpServer): void {
           if (args.fade_in !== undefined) { if (args.fade_in === null) delete next.fadeIn; else next.fadeIn = args.fade_in }
           if (args.fade_out !== undefined) { if (args.fade_out === null) delete next.fadeOut; else next.fadeOut = args.fade_out }
           if (args.muted !== undefined) { if (args.muted === null || args.muted === false) next.muted = false; else next.muted = true }
-          if (args.fx !== undefined) {
-            const fx = mapFx(args.fx)
-            if (fx.clear) delete next.fx
-            else if (fx.value) next.fx = fx.value
-          }
+          next.fx = mapFx(args.fx, next.fx)
+          updateLinkedSound(doc, next, args)
           const shots = [...doc.shots]
           shots[idx] = next
           return { data: { ...doc, shots }, result: { key: args.key } }
         })
         const updated = outcome.data.shots.find((s) => s.key === args.key)
         recordMcpActivity({ message: `Монтаж: шот «${updated?.name ?? args.key}» изменён`, tab: 'montage' })
-        return jsonResult({ key: args.key, revision: outcome.revision, shot: updated ? shotSummary(updated) : null })
+        return jsonResult({ key: args.key, revision: outcome.revision, shot: updated ? shotSummary(updated, outcome.data, outcome.data.shots.indexOf(updated)) : null })
       }),
   )
 
@@ -526,7 +615,7 @@ export function registerMontageTools(server: McpServer): void {
         track: z.number().int().min(1).max(MONTAGE_LIMITS.tracks).optional().describe('Номер дорожки V; по умолчанию — текущее число дорожек'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: z.number().min(0).optional().describe('Подрезка начала, сек'),
-        trim_end: z.number().min(0).optional().describe('Подрезка конца, сек'),
+        trim_end: z.number().min(0).optional().describe('Сколько секунд отрезать с конца слоя'),
         speed: numOpt(0.25, 4, 'Скорость 0.25…4'),
         fit: z.enum(FIT_VALUES).optional().describe('Вписывание кадра; по умолчанию contain'),
         hidden: z.boolean().optional().describe('Скрыть слой (в сборку не попадёт)'),
@@ -543,7 +632,7 @@ export function registerMontageTools(server: McpServer): void {
         const source = await resolveVideoSource(args)
         const duration = source.absPath ? sec3(await probeDurationSec(source.absPath)) : 0
         const key = newMontageKey('lay')
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           if (doc.layers.length >= MONTAGE_LIMITS.layers) {
             throw new Error(`Не более ${MONTAGE_LIMITS.layers} клипов видео-слоёв`)
           }
@@ -568,8 +657,7 @@ export function registerMontageTools(server: McpServer): void {
           if (args.fade_out != null) clip.fadeOut = args.fade_out
           if (args.muted === true) clip.muted = true
           if (source.hasAudio !== null) clip.hasAudio = source.hasAudio
-          const fx = mapFx(args.fx)
-          if (fx.value) clip.fx = fx.value
+          clip.fx = mapFx(args.fx)
           return {
             data: {
               ...doc,
@@ -600,7 +688,7 @@ export function registerMontageTools(server: McpServer): void {
         track: z.number().int().min(1).max(MONTAGE_LIMITS.tracks).optional().describe('Номер дорожки V'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: z.number().min(0).nullable().optional().describe('Подрезка начала, сек; null — 0'),
-        trim_end: z.number().min(0).nullable().optional().describe('Подрезка конца, сек; null — 0'),
+        trim_end: z.number().min(0).nullable().optional().describe('Сколько секунд отрезать с конца слоя; null — 0'),
         speed: numOpt(0.25, 4, 'Скорость 0.25…4; null — 1×'),
         fit: z.enum(FIT_VALUES).optional().describe('Вписывание кадра'),
         hidden: z.boolean().nullable().optional().describe('Скрыть/показать слой'),
@@ -614,7 +702,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           const idx = doc.layers.findIndex((l) => l.key === args.key)
           if (idx < 0) throw new Error(`Видео-слой «${args.key}» не найден — сверьтесь со studio_get_montage`)
           const next: MontageLayerClip = { ...doc.layers[idx] }
@@ -630,11 +718,8 @@ export function registerMontageTools(server: McpServer): void {
           if (args.fade_in !== undefined) { if (args.fade_in === null) delete next.fadeIn; else next.fadeIn = args.fade_in }
           if (args.fade_out !== undefined) { if (args.fade_out === null) delete next.fadeOut; else next.fadeOut = args.fade_out }
           if (args.muted !== undefined) { if (args.muted === null || args.muted === false) next.muted = false; else next.muted = true }
-          if (args.fx !== undefined) {
-            const fx = mapFx(args.fx)
-            if (fx.clear) delete next.fx
-            else if (fx.value) next.fx = fx.value
-          }
+          next.fx = mapFx(args.fx, next.fx)
+          updateLinkedSound(doc, next, args)
           const layers = [...doc.layers]
           layers[idx] = next
           return { data: { ...doc, layers }, result: { key: args.key } }
@@ -655,12 +740,12 @@ export function registerMontageTools(server: McpServer): void {
         file: z.string().optional().describe('Абсолютный путь (или file://…) к аудио на диске'),
         from_shot_key: z.string().optional().describe('key шота, из видео которого берётся звук'),
         from_layer_key: z.string().optional().describe('key видео-слоя, из видео которого берётся звук'),
-        keep_source_audio: z.boolean().optional().describe('Не глушить источник (звук останется у клипа)'),
+        keep_source_audio: z.boolean().optional().describe('Независимая копия звука без отключения источника. Для связанного звука позицию и подрезку задаёт видео на скорости 1×.'),
         at: numOpt(0, 36_000, 'Позиция начала на шкале, сек; по умолчанию — 0 либо позиция клипа-источника'),
         track: z.number().int().min(1).max(MONTAGE_LIMITS.tracks).optional().describe('Номер A-дорожки'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: z.number().min(0).optional().describe('Подрезка начала, сек'),
-        trim_end: z.number().min(0).optional().describe('Подрезка конца, сек'),
+        trim_end: z.number().min(0).optional().describe('Сколько секунд отрезать с конца аудио'),
         vol: numOpt(0, 200, 'Громкость в % (100 — как есть)'),
         fade_in: numOpt(0, 30, 'Плавный вход, сек'),
         fade_out: numOpt(0, 30, 'Плавный выход, сек'),
@@ -676,67 +761,54 @@ export function registerMontageTools(server: McpServer): void {
         }
         const key = newMontageKey('aud')
         let imported: ImportedAudio
-        let sourceInfo: { kind: 'shot' | 'layer'; key: string; filename: string; subfolder: string } | null = null
+        const loaded = loadState('montage', loadMontage)
+        if (loaded.data.audios.length >= MONTAGE_LIMITS.audios) throw new Error('Достигнут лимит аудиоклипов')
+        let sourceInfo: MontageShot | MontageLayerClip | undefined
+        const bind = !args.keep_source_audio
         if (args.from_shot_key || args.from_layer_key) {
-          const loaded = loadState('montage', normalizeMontageDoc)
           const shot = args.from_shot_key ? loaded.data.shots.find((s) => s.key === args.from_shot_key) : null
           const layer = args.from_layer_key ? loaded.data.layers.find((l) => l.key === args.from_layer_key) : null
           const src = shot ?? layer
           if (!src) throw new Error(`Клип-источник «${args.from_shot_key ?? args.from_layer_key}» не найден — сверьтесь со studio_get_montage`)
-          if (src.audioClipKey) throw new Error(`Звук клипа «${src.name}» уже на отдельной дорожке`)
-          if (src.hasAudio === false) throw new Error(`В видео «${src.name}» нет звуковой дорожки`)
-          sourceInfo = { kind: shot ? 'shot' : 'layer', key: src.key, filename: src.filename, subfolder: src.subfolder ?? '' }
+          if (bind) {
+            checkDetach(src)
+            if (args.at != null || args.trim_start != null || args.trim_end != null) throw new Error('Положение и подрезка связанного звука задаются видеоклипом. Для независимой копии используйте keep_source_audio=true.')
+          }
+          sourceInfo = src
           imported = await extractAudioFromVideo(src.filename, src.subfolder ?? '')
         } else {
           imported = await importAudioFile(String(args.file))
         }
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           if (doc.audios.length >= MONTAGE_LIMITS.audios) {
             throw new Error(`Не более ${MONTAGE_LIMITS.audios} аудиоклипов`)
           }
-          let at = 0
-          if (args.at != null) {
-            at = Math.max(0, args.at)
-          } else if (sourceInfo) {
-            const info = sourceInfo
-            if (info.kind === 'shot') {
-              const i = doc.shots.findIndex((s) => s.key === info.key)
-              at = i >= 0 ? baseTimelineAt(doc, i) : 0
-            } else {
-              at = Math.max(0, doc.layers.find((l) => l.key === info.key)?.at ?? 0)
-            }
+          const src = sourceInfo && [...doc.shots, ...doc.layers].find(c => c.key === sourceInfo?.key)
+          if (sourceInfo && (!src || src.filename !== sourceInfo.filename || src.subfolder !== sourceInfo.subfolder)) {
+            throw new Error('Клип изменился во время извлечения звука. Обновите таймлайн.')
           }
+          const range = src && videoRange(doc, src)
+          const at = args.at ?? range?.at ?? 0
+          const trimStart = args.trim_start ?? range?.trimStart ?? 0
+          const trimEnd = args.trim_end ?? range?.trimEnd ?? 0
           const clip: MontageAudioClip = {
             key,
             file: imported.file,
             name: args.name || imported.name,
             url: imported.url,
             at,
-            track: args.track ?? doc.audioTracks,
-            trimStart: args.trim_start ?? 0,
-            trimEnd: args.trim_end ?? 0,
-            vol: args.vol ?? 100,
-            fadeIn: args.fade_in ?? 0,
-            fadeOut: args.fade_out ?? 0,
+            track: args.track ?? audioTrack(doc, at, imported.duration - trimStart - trimEnd),
+            trimStart, trimEnd,
+            vol: args.vol ?? ((src?.vol ?? 1) * 100),
+            fadeIn: args.fade_in ?? src?.fadeIn ?? 0,
+            fadeOut: args.fade_out ?? src?.fadeOut ?? 0,
+            muted: args.muted ?? (bind && src?.muted === true),
             duration: imported.duration,
-            ...(sourceInfo ? (sourceInfo.kind === 'shot' ? { fromShotKey: sourceInfo.key } : { fromLayerKey: sourceInfo.key }) : {}),
           }
-          const audios = [...doc.audios, clip]
-          let shots = doc.shots
-          let layers = doc.layers
-          if (sourceInfo && args.keep_source_audio !== true) {
-            if (sourceInfo.kind === 'shot') {
-              shots = shots.map((s) =>
-                s.key === sourceInfo!.key ? { ...s, muted: true, audioClipKey: key, hasAudio: true } : s,
-              )
-            } else {
-              layers = layers.map((l) =>
-                l.key === sourceInfo!.key ? { ...l, muted: true, audioClipKey: key, hasAudio: true } : l,
-              )
-            }
-          }
+          if (src && bind) attachAudio(doc, src, clip)
+          doc.audios.push(clip)
           return {
-            data: { ...doc, shots, layers, audios },
+            data: doc,
             result: { key, at: sec3(clip.at), track: clip.track, duration_sec: sec3(clip.duration) },
           }
         })
@@ -756,11 +828,12 @@ export function registerMontageTools(server: McpServer): void {
         'Правка аудиоклипа по key (studio_get_montage): позиция, дорожка, подрезка, громкость (%), фейды, mute. Переданные поля заменяются, остальные не трогаются.',
       inputSchema: z.object({
         key: z.string().min(1).describe('key аудиоклипа из studio_get_montage'),
+        unlink: z.boolean().optional().describe('Отвязать от видео, оставив видеоклип без встроенного звука. Позволяет независимо менять at и подрезку.'),
         at: numOpt(0, 36_000, 'Позиция начала на шкале, сек'),
         track: z.number().int().min(1).max(MONTAGE_LIMITS.tracks).optional().describe('Номер A-дорожки'),
         name: z.string().max(200).optional().describe('Отображаемое имя клипа'),
         trim_start: z.number().min(0).nullable().optional().describe('Подрезка начала, сек; null — 0'),
-        trim_end: z.number().min(0).nullable().optional().describe('Подрезка конца, сек; null — 0'),
+        trim_end: z.number().min(0).nullable().optional().describe('Сколько секунд отрезать с конца аудио; null — 0'),
         vol: numOpt(0, 200, 'Громкость в %; null — 100'),
         fade_in: numOpt(0, 30, 'Плавный вход, сек'),
         fade_out: numOpt(0, 30, 'Плавный выход, сек'),
@@ -770,10 +843,12 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           const idx = doc.audios.findIndex((a) => a.key === args.key)
           if (idx < 0) throw new Error(`Аудиоклип «${args.key}» не найден — сверьтесь со studio_get_montage`)
           const next: MontageAudioClip = { ...doc.audios[idx] }
+          if (args.unlink) unlinkAudio(doc, next)
+          if (args.at != null || args.trim_start !== undefined || args.trim_end !== undefined) requireFreeAudio(doc, next.key)
           if (args.at !== undefined && args.at !== null) next.at = Math.max(0, args.at)
           if (args.track !== undefined) next.track = args.track
           if (args.name !== undefined) next.name = args.name
@@ -798,7 +873,7 @@ export function registerMontageTools(server: McpServer): void {
     {
       title: 'Удалить клип',
       description:
-        'Убрать шот, видео-слой или аудиоклип по key (ищется во всех трёх списках). Клеймо-связи чистятся: удаление шота/слоя забирает приклеенный звук, удаление звука возвращает клипу его собственный звук.',
+        'Убрать шот, видео-слой или аудиоклип по key. Вместе с видео удаляется связанный звук. При удалении связанного аудиоклипа включается встроенный звук видео.',
       inputSchema: z.object({
         key: z.string().min(1).describe('key клипа из studio_get_montage'),
       }),
@@ -806,7 +881,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           const shotIdx = doc.shots.findIndex((s) => s.key === args.key)
           const layerIdx = doc.layers.findIndex((l) => l.key === args.key)
           const audIdx = doc.audios.findIndex((a) => a.key === args.key)
@@ -868,15 +943,15 @@ export function registerMontageTools(server: McpServer): void {
     {
       title: 'Параметры сборки',
       description:
-        'Настройки выходной последовательности и общих флагов: разрешение (0 — авто из клипов), fps (0 — авто), fit, качество и кодек; master_volume, mute и loop предпросмотра. Только переданные поля меняются.',
+        'Настройки выходной последовательности: разрешение (0 — авто из клипов), fps (0 — 24 кадра/с), fit, качество и кодек; master_volume, muted и loop предпросмотра. Только переданные поля меняются.',
       inputSchema: z.object({
         width: z.number().min(0).max(7680).optional().describe('Ширина кадра; 0 — авто'),
         height: z.number().min(0).max(4320).optional().describe('Высота кадра; 0 — авто'),
-        fps: z.number().min(0).max(120).optional().describe('Кадров/сек; 0 — авто'),
+        fps: z.number().min(0).max(120).optional().describe('Кадров/сек; 0 — 24 кадра/с'),
         fit: z.enum(FIT_VALUES).optional().describe('Вписывание клипов разных размеров'),
         quality: z.enum(['high', 'standard', 'fast']).optional().describe('Качество кодирования'),
         codec: z.enum(['auto', 'cpu', 'gpu']).optional().describe('Кодек: авто / CPU (x264) / GPU (NVENC)'),
-        master_volume: z.number().min(0).max(1).optional().describe('Общая громкость 0…1'),
+        master_volume: z.number().min(0).max(1).optional().describe('Громкость прослушивания 0…1, на экспорт не влияет'),
         muted: z.boolean().optional().describe('Тишина предпросмотра'),
         loop: z.boolean().optional().describe('Зациклить предпросмотр'),
       }),
@@ -884,7 +959,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<MontageDoc, Payload>('montage', normalizeMontageDoc, (doc) => {
+        const outcome = await editMontage((doc) => {
           const seq: MontageSeq = normalizeMontageSeq({
             w: args.width ?? doc.seq.w,
             h: args.height ?? doc.seq.h,
@@ -917,7 +992,7 @@ export function registerMontageTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const loaded = loadState('montage', normalizeMontageDoc)
+        const loaded = loadState('montage', loadMontage)
         if (!hasMontageContent(loaded.data)) {
           throw new Error('Таймлайн пуст — добавьте шоты через studio_add_montage_shot')
         }

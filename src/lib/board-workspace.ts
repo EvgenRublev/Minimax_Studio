@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { fitViewport, unionBounds } from './board-geometry'
-import { isLocked, itemBounds, reattachArrows, useBoardStore as board, type BoardItem, type BoardMediaItem } from './board-store'
+import { flushBoardStorage, isLocked, itemBounds, reattachArrows, useBoardStore as board, type BoardItem, type BoardMediaItem } from './board-store'
 
 type State = ReturnType<typeof board.getState>
 type Snapshot = Pick<State, 'items' | 'selected' | 'maxZ'>
@@ -122,6 +122,7 @@ export function switchProject(target?:Project,copy=false){
     ...(!copy && {items:{},maxZ:1,viewport:{x:0,y:0,zoom:1}})}
   const saved=[current,...projects.filter(p=>p.projectId!==next.projectId)]
   // Keep the previous document intact if the browser storage is full.
+  flushBoardStorage()
   const old=localStorage.getItem('h3-board')
   if(old){
     const data=JSON.parse(old)

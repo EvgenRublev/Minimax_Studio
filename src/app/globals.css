@@ -957,14 +957,13 @@ input[type="checkbox"]:disabled {
 .board-canvas[data-tool='rounded'],
 .board-canvas[data-tool='ellipse'] { cursor: crosshair; }
 
-/* Слой мира: одна трансформация на все элементы. Элементы внутри живут в
-   world-px, поэтому масштабируются бесплатно и остаются резкими (DOM, не
-   canvas-растр). */
+/* (1455) Одна трансформация на все элементы. Не фиксируем растровый слой
+   через will-change: при зуме до 400% Chromium растягивал старый растр
+   вместе с SVG-кнопками, текстом и загруженными оригиналами. */
 .board-world {
   position: absolute;
   inset: 0;
   transform-origin: 0 0;
-  will-change: transform;
 }
 
 /* ── карточки элементов ── */

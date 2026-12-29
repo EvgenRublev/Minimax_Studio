@@ -18,7 +18,7 @@ const MIME: Record<string, string> = {
   '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg',
   '.webp': 'image/webp', '.gif': 'image/gif', '.bmp': 'image/bmp',
   '.avif': 'image/avif',
-  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg',
+  '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.opus': 'audio/ogg',
   '.flac': 'audio/flac', '.aac': 'audio/aac', '.m4a': 'audio/mp4',
   '.txt': 'text/plain; charset=utf-8', '.json': 'application/json',
 }

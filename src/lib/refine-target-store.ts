@@ -15,6 +15,7 @@
  * модуля и переживает размонтирования.
  */
 import { create } from 'zustand'
+import { AUDIO_DEFAULTS, type AudioMode, type AudioSampler } from './comfy/audio-refine'
 import type { CropRect } from '@/lib/crop' // (правка 908)
 import { REFINE_PASS2_SIGMA, REFINE_PASS2_STEPS } from '@/lib/comfy/refine-sigmas' // (правка 1111)
 import { REFINER_LORA_STRENGTH_DEFAULT } from '@/lib/comfy/refiner-lora' // (правка 1153)
@@ -94,9 +95,23 @@ const DEFAULT_PARAMS: RefineUiParams = {
   tesseraParams: DEFAULT_TESSERA_TILES,
 }
 
+export interface AudioRefineDraft {
+  cache: boolean
+  mode: AudioMode
+  denoise: number
+  sampler: AudioSampler
+  steps: number
+  prompt: string
+  refs: Array<{ name: string; path: string }>
+}
+
 interface RefineTargetState {
+  panel: 'video' | 'audio'
+  setPanel: (panel: 'video' | 'audio') => void
+  audio: AudioRefineDraft
+  patchAudio: (patch: Partial<AudioRefineDraft>) => void
   target: RefineTarget | null
-  setTarget: (t: RefineTarget) => void
+  setTarget: (t: RefineTarget, panel?: 'video' | 'audio') => void
   clear: () => void
   /** UI-состояние вкладки Refine. */
   source: RefineSource | null
@@ -138,8 +153,12 @@ export interface RefineUserRef {
 }
 
 export const useRefineTarget = create<RefineTargetState>((set, get) => ({
+  panel: 'video',
+  setPanel: (panel) => set({ panel }),
+  audio: { ...AUDIO_DEFAULTS, prompt: '', refs: [] },
+  patchAudio: (patch) => set(s => ({ audio: { ...s.audio, ...patch } })),
   target: null,
-  setTarget: (target) => set({ target }),
+  setTarget: (target, panel = 'video') => set({ target, panel }),
   clear: () => set({ target: null }),
   source: null,
   // (правка 716) blob:URL предыдущего файла с диска ревокаем — каждый

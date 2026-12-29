@@ -6,7 +6,8 @@ import path from 'path'
 import { refineStreamAvailable, submitRefine, submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
-import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1115)
+import { coreSupportsVeda, coreSupport, parseComfyVersion } from '@/lib/comfy/core-version'
+import { AUDIO_DEFAULTS, AUDIO_FIX_PROMPT, AUDIO_REF_FILE, AUDIO_SAMPLERS, type AudioRefineOptions } from '@/lib/comfy/audio-refine'
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry, refineFrameGrid, refineTileComposite, refineWindowFrames } from '@/lib/comfy/refine-template'
@@ -14,7 +15,8 @@ import { h3TransientGB, PHOTO_FRAMES, EXTEND_CLIP_MAX_FRAMES } from '@/lib/comfy
 import { isRefinePhotoQuality, refinePhotoFrames } from '@/lib/comfy/photo-quality'
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
 import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop } from '@/lib/refine-meta'
-import { probeVideoFile, refineVideoProbe } from '@/lib/video-probe'
+import { probeHasAudio, probeVideoFile, refineVideoProbe } from '@/lib/video-probe'
+import { stagedPath, deleteStaged } from '@/lib/staging'
 import { REFINE_CHUNKS_SIGMA, refineSigmaLadder } from '@/lib/comfy/refine-sigmas'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
@@ -198,6 +200,7 @@ export async function POST(req: NextRequest) {
   let submitted = false
   try {
     const body = await req.json() as {
+      audio?: AudioRefineOptions
       sourceFilename?: string
       sourceSubfolder?: string
       /** (правка 997) куда сохранить результат; пусто = как у источника */
@@ -301,7 +304,11 @@ export async function POST(req: NextRequest) {
     body.seed = resolveSeed(body.seed)
     const windowed = body.windowed === true && body.photoMode !== true && !body.chunkJob && body.mode !== 'chunks'
     const byParts = windowed || body.mode === 'chunks'
-    if (!body.photoMode) {
+    if (body.audio !== undefined && (!body.audio || !['fix', 'voice-over'].includes(body.audio.mode)
+      || body.photoMode || body.chunkJob || byParts || body.tessera || body.skipFrames || body.frameCap)) {
+      return NextResponse.json({ error: st('Выберите один режим обработки звука для всего видео.') }, { status: 400 })
+    }
+    if (!body.photoMode && !body.audio) {
       // Два шага используют BasicScheduler с denoise=0.2, без ManualSigmas.
       const sigma = body.sigmaStart ?? (byParts ? REFINE_CHUNKS_SIGMA : undefined)
       body.sigmaStart = body.steps === 2 ? undefined : parseFloat(refineSigmaLadder(body.steps ?? 3, sigma))
@@ -394,7 +401,7 @@ export async function POST(req: NextRequest) {
     // сверяются с models/refmods до отправки (нода-загрузчик на неизвестном
     // имени роняет весь промпт), а без нод пака в текущем ядре ассеты снимаются
     // и граф уходит ровно прежний.
-    const resolvedMods = resolveRefMods(body.refMods)
+    const resolvedMods = resolveRefMods(body.audio ? undefined : body.refMods)
     if (resolvedMods.unknown.length) {
       return NextResponse.json(
         { error: `${st('Ассетов нет в библиотеке')}: ${resolvedMods.unknown.join(', ')}` },
@@ -426,13 +433,13 @@ export async function POST(req: NextRequest) {
     // триггерные слова — суффиксом conditioning-промпта (promptSuffix).
     // В мету промпт пишется БЕЗ триггеров — «Повторить» добавит их заново
     // по актуальному списку, иначе бы они накапливались (правка 89).
-    const customLoraEntries = enabledCustomLoras()
+    const customLoraEntries = body.audio ? [] : enabledCustomLoras()
     // (правка 1153) Refiner-LoRA Open-Regenerate 2K — ползунок «Детализация».
     // Работает ТОЛЬКО в Refine (целиком, «Частями», тайлы): в других режимах
     // её не подключаем. Файл обязательный (реестр 1151); если его нет на
     // диске — молча пропускаем, чтобы не сломать прогон.
     const refinerStrength = clampRefinerStrength(body.refinerDetail)
-    const refinerOn = refinerStrength > 0 && modelExists('lora_open_regenerate_2k')
+    const refinerOn = !body.audio && refinerStrength > 0 && modelExists('lora_open_regenerate_2k')
     const loraList = [
       ...customLoraEntries.map((e) => ({ name: e.name, strength: e.strength })),
       ...(refinerOn ? [{ name: REFINER_LORA_NAME, strength: refinerStrength }] : []),
@@ -602,6 +609,99 @@ export async function POST(req: NextRequest) {
     )
     // (правка 1048) строковая проверка — см. fps/route.ts
     const safeName = path.basename(typeof body.sourceFilename === 'string' ? body.sourceFilename : '')
+
+    if (body.audio) {
+      const fail = (error: string, status = 400) => NextResponse.json({ error }, { status })
+      const { mode, sampler = AUDIO_DEFAULTS.sampler, refs = [] } = body.audio
+      const denoise = mode === 'fix' ? body.audio.denoise ?? AUDIO_DEFAULTS.denoise : 1
+      const steps = body.steps ?? AUDIO_DEFAULTS.steps
+      if (!Number.isInteger(steps) || steps < 2 || steps > 30 || !AUDIO_SAMPLERS.includes(sampler)
+        || !Number.isFinite(denoise) || denoise < 0.1 || (mode === 'fix' && denoise > 0.95)) {
+        return fail(st('Проверьте глубину перезаписи, сэмплер и число шагов.'))
+      }
+      const userPrompt = typeof body.prompt === 'string' ? body.prompt.trim() : ''
+      if (mode === 'voice-over' && !userPrompt) return fail(st('Опишите, что должно звучать в ролике.'))
+      const plainName = (name: unknown): name is string => typeof name === 'string' && !!name && !/[\\/:\0]/.test(name)
+        && name !== '.' && name !== '..'
+      const fromOutput = !body.inputSource
+      const name = fromOutput ? body.sourceFilename : body.inputSource
+      if (!plainName(name) || !/\.(mp4|m4v|mov|mkv|avi|webm|m2ts|mts|mxf|vob|wmv|flv|mpg|mpeg|ogv)$/i.test(name)) {
+        return fail(st('Выберите исходное видео.'))
+      }
+      if (!Array.isArray(refs) || refs.length > 3 || refs.some(r => !plainName(r) || !AUDIO_REF_FILE.test(r))) {
+        return fail(st('Выберите до трёх доступных аудиофайлов.'))
+      }
+      const version = parseComfyVersion(cfg.comfyCore)
+      if (version && coreSupport(version) !== 'current') {
+        return fail(st('Для обработки звука нужно актуальное ядро ComfyUI 0.44 или новее. Его можно выбрать в настройках.'), 409)
+      }
+      // Загрузки при выключенном ComfyUI уже имеют уникальные имена. Переносим
+      // с диска без буферизации ролика в Node и без перезаписи файлов пользователя.
+      for (const input of new Set(fromOutput ? refs : [name, ...refs])) {
+        const dest = path.join(cfg.inputDir, input)
+        const staged = await stagedPath(input)
+        if (staged) {
+          await fs.copyFile(staged, dest, fs.constants.COPYFILE_EXCL)
+          await deleteStaged(input)
+        } else if (!existsSync(dest)) return fail(st('Файл не найден: {{p1}}', { p1: input }), 404)
+      }
+      const video = fromOutput && sub ? `${sub}/${name}` : name
+      const file = path.join(fromOutput ? cfg.outputDir : cfg.inputDir, video)
+      if (!existsSync(file)) return fail(st('Файл не найден: {{p1}}', { p1: name }), 404)
+      let original
+      try {
+        original = await probeVideoFile(file)
+      } catch (err) {
+        return fail(st('Не удалось прочитать видео: {{p1}}', { p1: String(err) }))
+      }
+      const probe = refineVideoProbe(original)
+      if (probe.codec && !['h264', 'hevc', 'av1', 'vp9', 'mpeg4', 'mpeg2video', 'mjpeg'].includes(probe.codec)) {
+        return fail(st('Видеопоток нельзя скопировать в MP4. Выберите видео H.264 или H.265.'))
+      }
+      if (!Number.isFinite(probe.durationSec) || probe.durationSec < 0.001 || !probe.frames || probe.frames > MAX_WHOLE_REFINE_FRAMES) {
+        return fail(st('Выберите ролик длительностью до 149 секунд.'))
+      }
+      if (mode === 'fix' && await probeHasAudio(file) === false) {
+        return fail(st('Звуковая дорожка не найдена. Выберите «Новая озвучка».'))
+      }
+      if (!(await refineStreamAvailable('MiniMaxStudioAudioSave'))) {
+        return fail(st('Обработка звука станет доступна после перезапуска студии.'), 409)
+      }
+      // Ограничение относится только к контексту H3. Не меняем размер и FPS результата.
+      const scale = Math.min(1, (lowVram ? 768 : 1344) / Math.max(probe.width, probe.height))
+      const width = Math.max(32, Math.round(probe.width * scale))
+      const height = Math.max(32, Math.round(probe.height * scale))
+      const dims = refineDimensions(width, height, 'same')
+      const grid = refineFrameGrid(probe.frames)
+      const inherited = !userPrompt && fromOutput ? readPromptChain(sub, name)?.replace(/<Picture\s+\d+>/gi, '').trim() : ''
+      const prompt = userPrompt || inherited || AUDIO_FIX_PROMPT
+      const cache = body.audio.cache === true
+      const run = await runGeneration(() => submitRefine({
+        audio: { mode, denoise, refs, sampler, duration: probe.durationSec, fromOutput, cache },
+        sourceVideo: video, sourceWidth: width, sourceHeight: height, sourceFrames: probe.frames,
+        targetShortSide: 'same', outputSubfolder: outSub, prompt, steps, seed: body.seed,
+        previewEnabled: false, diffusionModel: resolveConfiguredDiffusionModel(),
+        vramTotalGb: vramGb, boundedAttention: boundedFor(dims, grid),
+        vramFitsFull: tuneFor(dims, grid).profile !== 'safe',
+        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', lowVramAttention: body.lowVramAttention !== false,
+        lowVramHeadChunks: body.lowVramHeadChunks, boundedTokenChunk: body.boundedTokenChunk,
+        chunkFeedForward: body.chunkFeedForward !== false, chunkFFChunks: body.chunkFFChunks,
+        chunkFFThreshold: body.chunkFFThreshold, ...veda, ...sparse,
+      }))
+      if (!run.ok) return fail(run.error, run.status)
+      const { prompt_id } = run.result
+      setActivePrompt(prompt_id)
+      recordPendingMetaRaw(prompt_id, {
+        generation_mode: 'refine', refine_mode: 'audio', workflow: 'refine-audio', model_type: 'minimax_h3_ref2va',
+        audio_mode: mode, audio_denoise: denoise, audio_cache_requested: cache, sampler, steps, seed: body.seed, prompt, cfg: 1,
+        source_video: { filename: name, subfolder: fromOutput ? sub : '', type: fromOutput ? 'output' : 'input' },
+        source: original, video_stream_copy: true, analysis_resolution: `${dims.genW}x${dims.genH}`,
+        resolution: `${original.width}x${original.height}`, video_length: original.frames, fps: original.fps,
+        duration_seconds: original.durationSec, loras: [],
+        references: refs.map(path => ({ type: 'audio', path })), ...vedaMeta, ...sparseMeta,
+      })
+      return NextResponse.json({ ...run.result, source: original, promptUsed: prompt, refine_mode: 'audio' })
+    }
 
     /**
      * (правка 1278) Refine КАРТИНКИ — общая отправка для обоих путей источника

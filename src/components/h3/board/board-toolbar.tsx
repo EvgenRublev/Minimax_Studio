@@ -47,12 +47,14 @@ const TOOLS: Array<{ tool: BoardTool; icon: typeof StickyNoteIcon; label: string
 
 export function BoardToolbar({
   onPickFiles,
-  itemCount,
 }: {
   onPickFiles: (kind: 'image' | 'video') => void
-  itemCount: number
 }) {
   const { t: tt } = useTranslation()
+  const hasItems = useBoardStore((s) => {
+    for (const id in s.items) if (Object.hasOwn(s.items, id)) return true
+    return false
+  })
   const drawTool = useBoardStore((s) => s.drawTool)
   const arrowFromId = useBoardStore((s) => s.arrowFromId)
   const zoom = useBoardStore((s) => s.targetViewport.zoom)
@@ -155,8 +157,8 @@ export function BoardToolbar({
       <button
         type="button"
         className={cn('board-tool board-tool--danger')}
-        title={itemCount ? tt('Очистить доску') : tt('Доска уже пуста')}
-        disabled={!itemCount}
+        title={hasItems ? tt('Очистить доску') : tt('Доска уже пуста')}
+        disabled={!hasItems}
         onClick={()=>{if(window.confirm(tt('Очистить доску')+'?'))clearBoard()}}
       >
         <Trash2Icon className="h-4 w-4" />

@@ -9,7 +9,7 @@ const NO_STORE = {
 } as const
 
 /**
- * GET /api/comfy/preview?prompt_id=X
+ * GET /api/comfy/preview?prompt_id=X[&after=timestamp_ms]
  * Returns the latest preview image (base64) from ComfyUI denoising,
  * plus STAGE info (which of the 2 passes is running and its step/total)
  * for the preview overlay label.
@@ -45,6 +45,12 @@ export async function GET(req: NextRequest) {
     })
   }
 
+  // (правка 1451) Не сериализуем повторно весь MP4, пока MCP ждёт новый шаг.
+  const after = Number(searchParams.get('after'))
+  if (after > 0 && preview.timestamp <= after) {
+    return NextResponse.json({ preview: null, unchanged: true, stage }, { headers: NO_STORE })
+  }
+
   return new NextResponse(JSON.stringify({
     preview: {
       image: `data:${preview.mime};base64,${preview.image}`,
@@ -53,6 +59,7 @@ export async function GET(req: NextRequest) {
       height: preview.height,
       step: preview.step,
       total: preview.total,
+      pass: preview.stage,
       timestamp: preview.timestamp,
     },
     stage,

@@ -20,6 +20,7 @@ export async function resolveFfprobe(): Promise<string> {
 }
 
 export interface VideoProbe {
+  codec?: string
   width: number
   height: number
   frames: number
@@ -65,7 +66,7 @@ export async function probeVideoFile(file: string): Promise<VideoProbe> {
     [
       '-v', 'error',
       '-select_streams', 'v:0',
-      '-show_entries', 'stream=width,height,nb_frames,r_frame_rate,duration:format=duration',
+      '-show_entries', 'stream=codec_name,width,height,nb_frames,r_frame_rate,duration:format=duration',
       '-of', 'json',
       file,
     ],
@@ -74,6 +75,7 @@ export async function probeVideoFile(file: string): Promise<VideoProbe> {
   const data = JSON.parse(stdout) as {
     format?: { duration?: string }
     streams?: Array<{
+      codec_name?: string
       width?: number
       height?: number
       nb_frames?: string
@@ -103,7 +105,7 @@ export async function probeVideoFile(file: string): Promise<VideoProbe> {
     frames = Number.isFinite(dur) ? Math.round(dur * fps) : 0
   }
   const durationSec = parseFloat(s.duration ?? '') || (s.nb_frames && frames / fps) || parseFloat(data.format?.duration ?? '') || frames / fps
-  return { width: s.width, height: s.height, frames, durationSec, fps: Math.max(1, Math.round(fps * 100) / 100) }
+  return { codec: s.codec_name, width: s.width, height: s.height, frames, durationSec, fps: Math.max(1, Math.round(fps * 100) / 100) }
 }
 
 /* Планировщик кусков для refine «Частями» живёт в

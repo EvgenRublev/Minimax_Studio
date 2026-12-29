@@ -33,9 +33,10 @@ export const PREVIEW_MIN_WIDTH_PX: Record<PreviewSize, number> = {
  * CSS → grid-cols нет → одна колонка на всю ширину.
  */
 export const PREVIEW_COLUMN_CLASS: Record<PreviewSize, string> = {
-  large: 'grid-cols-[repeat(auto-fill,minmax(450px,1fr))]',
-  medium: 'grid-cols-[repeat(auto-fill,minmax(330px,1fr))]',
-  small: 'grid-cols-[repeat(auto-fill,minmax(270px,1fr))]',
+  // В узкой панели единственная колонка должна помещаться целиком (правка 1456).
+  large: 'grid-cols-[repeat(auto-fill,minmax(min(100%,450px),1fr))]',
+  medium: 'grid-cols-[repeat(auto-fill,minmax(min(100%,330px),1fr))]',
+  small: 'grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))]',
 }
 
 export function previewColumnClass(size: PreviewSize): string {

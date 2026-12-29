@@ -55,15 +55,22 @@ function LayoutPreview({items}:{items:BoardItem[]}){
 }
 function Minimap({list}:{list:BoardItem[]}){
   const {t}=useTranslation(),viewport=board(s=>s.viewport),box=board(s=>s.container)
-  const rects=useMemo(()=>list.map(itemBounds),[list])
+  const {rects,content}=useMemo(()=>{
+    const rects=list.map(itemBounds)
+    return {rects,content:unionBounds(rects)}
+  },[list])
   const view={x:-viewport.x/viewport.zoom,y:-viewport.y/viewport.zoom,w:box.w/viewport.zoom,h:box.h/viewport.zoom}
-  const {x,y,w,h}=unionBounds([...rects,view])
+  const {x,y,w,h}=unionBounds([content,view])
   const k=Math.min(160/Math.max(w,1),98/Math.max(h,1)),dx=(170-w*k)/2-x*k,dy=(108-h*k)/2-y*k
+  // Панорамирование внутри габаритов доски меняет только рамку обзора.
+  const marks=useMemo(()=>rects.map((r,i)=><rect key={list[i].id}
+    x={r.x*k} y={r.y*k} width={Math.max(2,r.w*k)} height={Math.max(2,r.h*k)}
+    fill="currentColor" opacity={list[i].area?.1:.38}/>),[rects,list,k])
   return <svg className="bw-map" aria-label={t('Миникарта')} viewBox="0 0 170 108" onPointerDown={e=>{
     const b=e.currentTarget.getBoundingClientRect(),cx=((e.clientX-b.left)*170/b.width-dx)/k,cy=((e.clientY-b.top)*108/b.height-dy)/k
     board.setState({targetViewport:{zoom:viewport.zoom,x:box.w/2-cx*viewport.zoom,y:box.h/2-cy*viewport.zoom}})
   }}>
-    {rects.map((r,i)=><rect key={list[i].id} x={dx+r.x*k} y={dy+r.y*k} width={Math.max(2,r.w*k)} height={Math.max(2,r.h*k)} fill="currentColor" opacity={list[i].area?.1:.38}/>) }
+    <g transform={`translate(${dx} ${dy})`}>{marks}</g>
     <rect x={dx+view.x*k} y={dy+view.y*k} width={view.w*k} height={view.h*k} fill="var(--mode)" fillOpacity=".1" stroke="var(--mode)"/>
   </svg>
 }

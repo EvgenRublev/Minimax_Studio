@@ -90,6 +90,20 @@ export function BoardVideoPlayer({
     }
   }, [])
 
+  // У невидимой панели нет тика React. При выделении читаем текущее
+  // время из того же <video>, в том числе после ручной паузы.
+  useEffect(() => {
+    const video = videoRef.current
+    if (!selected || !video) {
+      scrubRef.current = false
+      return
+    }
+    const syncTime = () => setTime(video.currentTime)
+    syncTime()
+    video.addEventListener('timeupdate', syncTime)
+    return () => video.removeEventListener('timeupdate', syncTime)
+  }, [selected])
+
   const toggle = useCallback(() => {
     const v = videoRef.current
     if (!v) return
@@ -154,13 +168,12 @@ export function BoardVideoPlayer({
           if (v.videoWidth) onNatural(v.videoWidth, v.videoHeight)
           setDuration(v.duration || 0)
         }}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
         onPlay={() => setPlaying(true)}
         onPause={() => setPlaying(false)}
         onError={onBroken}
       />
 
-      <div className="board-player__bar" data-nogesture>
+      {selected && <div className="board-player__bar" data-nogesture>
         <button type="button" className="board-player__btn" onClick={toggle} title={playing ? tt('Пауза') : tt('Играть')}>
           {playing ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5" />}
         </button>
@@ -231,7 +244,7 @@ export function BoardVideoPlayer({
             }}
           />
         </div>
-      </div>
+      </div>}
     </div>
   )
 }

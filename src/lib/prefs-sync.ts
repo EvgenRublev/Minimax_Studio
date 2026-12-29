@@ -13,6 +13,7 @@
  * к DOM (компонент PrefsSync вызывает это вместе с setTheme).
  */
 import { pickNewer } from '@/lib/settings-storage'
+import { studioThemeKey, studioThemes } from '@/lib/studio-themes'
 import { applyUiScale, UI_SCALE_DEFAULT } from '@/lib/ui-scale'
 
 /** Ключ зеркала; сами prefs — обычные ключи localStorage (см. PREF_KEYS). */
@@ -20,7 +21,7 @@ export const PREFS_MIRROR_KEY = 'h3-simple-prefs'
 
 /** Всё, что пользователь может настроить «кликом» вне основных сторов. */
 const PREF_KEYS = [
-  'theme', // next-themes
+  studioThemeKey, // next-themes
   'h3-ui-scale', // масштаб UI (правка 445/451)
   'h3-ui-lang', // язык интерфейса (правка 955)
   'h3-selectable-text', // выделение текста (правка 739)
@@ -142,6 +143,12 @@ export async function pullPrefs(onTheme: (theme: string) => void): Promise<boole
   if (choice === 'server' && server) {
     for (const key of PREF_KEYS) {
       const v = server.data[key]
+      // (правка 1450) Старое зеркало не должно стирать тему при восстановлении
+      // языка/масштаба. setTheme сам записывает допустимое значение в localStorage.
+      if (key === studioThemeKey) {
+        if (studioThemes.includes(v)) onTheme(v)
+        continue
+      }
       try {
         if (typeof v === 'string') store.setItem(key, v)
         else store.removeItem(key)
@@ -155,7 +162,6 @@ export async function pullPrefs(onTheme: (theme: string) => void): Promise<boole
     if (!Number.isNaN(scale)) applyUiScale(scale)
     if (server.data['h3-selectable-text'] === '1') document.documentElement.setAttribute('data-select-text', '1')
     else document.documentElement.removeAttribute('data-select-text')
-    if (typeof server.data['theme'] === 'string') onTheme(server.data['theme'])
     return true
   }
   if (choice === 'none' || !hasLocal) return false

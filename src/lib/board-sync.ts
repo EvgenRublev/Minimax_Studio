@@ -162,9 +162,9 @@ export function initBoardSync(): () => void {
       const meta = await fetchStateMeta('board')
       if (disposed || !meta) return
       if (rev !== null && meta.rev === rev) return
-      if (busy) return
+      if (busy || timer) return
       const snap = await fetchStateSnapshot<unknown>('board')
-      if (disposed || !snap) return
+      if (disposed || busy || timer || !snap) return
       rev = snap.rev
       const sd = normalizeBoardDoc(snap.data)
       const sj = boardDocJson(sd)
@@ -215,8 +215,8 @@ export function initBoardSync(): () => void {
       state.selected !== prev.selected
     prev = state
     if (!changed || !inited) return
-    const cur = docFromStore()
-    if (boardDocJson(cur) === serverJson) return
+    // push() сравнит JSON после паузы. Нормализация здесь обходила все
+    // карточки, дубли и стрелки на каждом кадре зума и переноса.
     schedule(PUSH_DEBOUNCE_MS)
   })
 

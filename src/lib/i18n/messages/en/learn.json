@@ -1,4 +1,10 @@
 {
+  "Улучшить картинку или заново озвучить готовое видео с сохранением кадров.": "Improve the visuals or replace the soundtrack while preserving the original frames.",
+  "Refine — видео и звук": "Refine — video and audio",
+  "Выберите «Видео» для детализации или «Звук» для замены дорожки.": "Choose Video to enhance details or Audio to replace the soundtrack.",
+  "Звук без изменения кадров": "Replace audio while preserving the frames",
+  "Хруст снега под ногами, вдали лает собака.": "Snow crunches underfoot. A dog barks in the distance.",
+  "Откройте «Видео → Refine → Звук» или выберите «В Refine звука» в меню ролика. «Улучшить звук» перерабатывает исходную дорожку: начните с 40% и проверьте слова и голос. Для немого видео выберите «Новая озвучка» и опишите звуки или реплики. Можно добавить до трёх аудиореференсов. Результат сохранится в отдельном MP4. Нужны ядро ComfyUI 0.44 или новее и ролик до 149 секунд.": "Open Video → Refine → Audio or choose Send to Audio Refine from a clip’s menu. Refine audio reworks the original track: start at 40% and check the words and voice. For silent video, select New audio and describe the sounds or dialogue. You can add up to three audio references. The result is saved as a separate MP4. Requires ComfyUI 0.44 or later and a clip up to 149 seconds long.",
   "-1 (случайный)": "-1 (random)",
   "— появится список референсов": "— a list of references will appear",
   "! — ошибка (повторите)": "! — error (try again)",

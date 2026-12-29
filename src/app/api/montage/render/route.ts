@@ -54,6 +54,7 @@ import { resolveFfmpeg } from '@/lib/thumb'
 import { dispersionCoeffs } from '@/lib/montage-dispersion'
 import { tempShifts, tempLutExpr } from '@/lib/montage-temp' // (правка 966)
 import { renderGrainFilter, timelineHasGrain } from '@/lib/montage-grain' // (правка 1235)
+import { montageFrame, type FrameClip } from '@/lib/montage-frame'
 import { st as stT } from '@/lib/i18n/server'
 
 export const runtime = 'nodejs'
@@ -583,6 +584,8 @@ function atempoChain(speed: number): string {
 
 interface RenderBody {
   inputs: MontageInput[]
+  /** (правка 1453) Наличие поля всегда выключает запись видео. */
+  previewTimes?: number[]
   /** (правка 846) настройки секвенции; не заданы = прежнее поведение */
   seq?: MontageSeq | null
   /** (правка 874) клипы видео-слоёв поверх базовой дорожки */
@@ -601,12 +604,12 @@ function parseSec(v: number | string | null | undefined): number | null {
   return n
 }
 
-/** (правка 720 v8) значение громкости: 0..1, некорректное = 1 */
-function parseVol(v: number | string | null | undefined): number {
+/** (правка 1453) У отдельных аудиоклипов шкала до 200%, у видео до 100%. */
+function parseVol(v: number | string | null | undefined, max = 1): number {
   if (v == null || v === '') return 1
   const n = typeof v === 'number' ? v : parseFloat(v)
   if (!Number.isFinite(n)) return 1
-  return Math.max(0, Math.min(1, n))
+  return Math.max(0, Math.min(max, n))
 }
 
 /** (правка 720 v11) длительность аудиоперехода, сек; 0/пусто = выключен */
@@ -726,6 +729,11 @@ export async function POST(req: Request) {
     }
     const inputs = Array.isArray(body.inputs) ? body.inputs : []
     const rawLayers = Array.isArray(body.layers) ? body.layers : []
+    const times = body.previewTimes
+    if (times !== undefined && (!Array.isArray(times) || !times.length || times.length > 8
+      || times.some(t => !Number.isFinite(t) || t < 0))) {
+      return NextResponse.json({ error: 'Укажите 1–8 таймкодов в секундах' }, { status: 400 })
+    }
     // (правка 1411) При пустой V1 размер канвы задаёт первый слой.
     if (!inputs.length && !rawLayers.length) {
       return NextResponse.json({ error: stT("Добавьте на таймлайн хотя бы один шот") }, { status: 400 })
@@ -883,7 +891,7 @@ export async function POST(req: Request) {
     }
 
     // ---- (правка 874) разбор аудиоклипов (A1+): только .montage-audio ----
-    const rawAudios = Array.isArray(body.audios) ? body.audios : []
+    const rawAudios = !times && Array.isArray(body.audios) ? body.audios : []
     if (rawAudios.length > 60) {
       return NextResponse.json({ error: stT("Слишком много аудиоклипов (максимум 60)") }, { status: 400 })
     }
@@ -919,7 +927,7 @@ export async function POST(req: Request) {
         at: Number.isFinite(at) && at > 0 ? Math.min(36_000, at) : 0,
         start: s0,
         end: e0,
-        vol: parseVol(a.vol),
+        vol: parseVol(a.vol, 2),
         fi: parseFade(a.fadeIn),
         fo: parseFade(a.fadeOut),
         seekS: null,
@@ -947,7 +955,7 @@ export async function POST(req: Request) {
           probed[i] = await probeCached(ffmpeg, src, i >= items.length + layerItems.length)
         }
       }
-      await Promise.all(Array.from({ length: Math.min(4, probeCount) }, worker))
+      await Promise.all(Array.from({ length: times ? 1 : Math.min(4, probeCount) }, worker))
     }
     const broken = probed.findIndex((p) => !p)
     if (broken >= 0) {
@@ -976,6 +984,30 @@ export async function POST(req: Request) {
     const evH = rawH ? even(rawH, rawH - 1) : even(infos[0].height, infos[0].height + 1)
     const FPS = nInt(seqIn.fps, 1, 120) || 24
     const FIT = ['stretch', 'cover', 'contain', 'blur'].includes(String(seqIn.fit)) ? String(seqIn.fit) : 'stretch'
+    if (times) {
+      // Секвенция, валидаторы путей и фильтры те же, что у готового файла.
+      // Кадры идут в порядке запроса. Резервирование имени и кодирование MP4 ниже.
+      let offset = 0
+      const clips: FrameClip[] = []
+      for (const [i, it] of [...items, ...layerItems].entries()) {
+        const info = infos[i]
+        const start = it.start ?? 0
+        const at = 'gap' in it ? offset + it.gap : it.at
+        const end = at + (Math.min(it.end ?? info.duration, info.duration) - start) / it.speed
+        if ('gap' in it) offset = end
+        clips.push({ src: it.src, width: info.width, height: info.height, at, end, start, speed: it.speed,
+          layer: 'track' in it, fit: 'fit' in it ? it.fit : FIT, grain: it.fx.grain,
+          filters: fxChainParts(it.fx, info.width, info.height, `P${i}`) })
+      }
+      const sorted = [...clips.slice(0, items.length), ...layerItems.map((l, j) => ({ track: l.track, clip: clips[items.length + j] }))
+        .sort((a, b) => a.track - b.track).map(l => l.clip)]
+      const frames: Awaited<ReturnType<typeof montageFrame>>[] = []
+      for (const t of times) {
+        const at = Math.floor(t * FPS + 1e-6) / FPS
+        frames.push(await montageFrame(ffmpeg, sorted, at, evW, evH, FPS, req.signal))
+      }
+      return NextResponse.json({ frames, fps: FPS }, { headers: { 'Cache-Control': 'no-store' } })
+    }
     const QUAL_KEY = QUALITY[String(seqIn.quality)] ? String(seqIn.quality) : 'standard'
     // (правка 1235) есть ли зерно хоть на одном клипе — если да, видеокарте
     // добавляют cq и AQ (см. videoCodecArgs): NVENC оставляет σ зерна 30.2

@@ -1684,18 +1684,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // порядок сортировки — дата генерации, со стабильным вторичным ключом
     expect(/b\.mtime - a\.mtime/.test(pStore) && /localeCompare/.test(pStore),
       'photo-store: сортировка по дате генерации + стабильный вторичный ключ')
-    // порядок читается сеткой: карточки идут прямо по списку, ячейка i = карточка i
-    // (правка 1279) список в карусель не перегруппировывают и в общем
-    // photo-gallery: там проп называется `photos`, в вкладке — `visiblePhotos`
-    expect(/\{(visiblePhotos|photos)\.map\(\(f, i\) => [({]/.test(photoView)
+    // (правка 1456) выводим окно без перегруппировки; индекс в полном списке
+    // совпадает с индексом для просмотра и номера прогона.
+    const gallery = read('src/components/h3/gallery-window.tsx')
+    expect(photoView.includes('<GalleryWindow items={photos}') && gallery.includes('const file = items[i]')
+      && gallery.includes('file={file} index={i}') && gallery.includes('return render(file, index, state)')
       && !/photoRows|packPhotoRows|distributeIntoColumns|photo-masonry/.test(photoView),
       'photo: карточки раскладываются прямо по списку сортировки, без перегруппировки')
-    // живой кадр прогона — первой ячейкой: там же, где встанет его PNG (индекс 0)
-    const liveAt = photoView.indexOf('<LiveGenerationCard />')
-    const cardsAt = Math.min(...['{visiblePhotos.map((f, i) => (', '{photos.map((f, i) => {', '{photos.map((f, i) => (']
-      .map((s) => { const k = photoView.indexOf(s); return k < 0 ? Infinity : k }))
-    expect(liveAt >= 0 && cardsAt < Infinity && liveAt < cardsAt,
-      'photo: живая карточка — первая ячейка сетки, готовые карточки не сдвигает')
+    expect(photoView.includes('live={queueActive && <LiveGenerationCard />}')
+      && /\{range\?\.showLive && live\}\s*\{cells\}/.test(gallery),
+      'photo: живая карточка — первая ячейка сетки, в нумерацию файлов не входит')
     // карточка 16:9 без пересчётов: ряды одинаковой высоты (как видео);
     // (MINIMAL) оболочка — rounded-xl + border, вписывание — object-contain
     expect(/'group relative aspect-video overflow-hidden rounded-xl border border-border bg-\[var\(--surface-2\)\] cursor-pointer transition-shadow'/.test(photoView)
@@ -1775,16 +1773,16 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /<PreviewSizeSegment value=\{previewSize\} onChange=\{(changePreviewSize|onPreviewSizeChange)\} \/>/.test(pView),
       'photo: сетка картинок берёт класс колонок из общего модуля превью')
     const pvLib = await import('../src/lib/preview-size.ts')
-    expect(pvLib.PREVIEW_COLUMN_CLASS.large.includes('minmax(450px')
-      && pvLib.PREVIEW_COLUMN_CLASS.medium.includes('minmax(330px')
-      && pvLib.PREVIEW_COLUMN_CLASS.small.includes('minmax(270px')
+    expect(pvLib.PREVIEW_COLUMN_CLASS.large.includes('minmax(min(100%,450px)')
+      && pvLib.PREVIEW_COLUMN_CLASS.medium.includes('minmax(min(100%,330px)')
+      && pvLib.PREVIEW_COLUMN_CLASS.small.includes('minmax(min(100%,270px)')
       && pvLib.PREVIEW_COLUMN_CLASS.large !== pvLib.PREVIEW_COLUMN_CLASS.medium
       && pvLib.PREVIEW_COLUMN_CLASS.medium !== pvLib.PREVIEW_COLUMN_CLASS.small,
       'preview-size: ступени дают три разных класса сетки — колонки считает auto-fill')
     expect(/PHOTO_THUMB_WIDTH\[previewSize\]/.test(pView),
       'photo: ширина серверной миниатюры следует за режимом превью')
     const pv = await import('../src/lib/preview-size.ts')
-    expect(pv.previewColumnClass('small').includes('minmax(270px')
+    expect(pv.previewColumnClass('small').includes('minmax(min(100%,270px)')
       && pv.readPreviewSize() === 'medium'
       && pv.normalizePreviewSize('huge') === null,
       'preview-size: классы сетки, дефолт и кламп значений работают')
@@ -1793,11 +1791,40 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // так видеогалерея осталась без grid-cols (одна колонка на всю ширину).
     const psLib = read('src/lib/preview-size.ts')
     for (const px of [450, 330, 270]) {
-      expect(psLib.includes(`'grid-cols-[repeat(auto-fill,minmax(${px}px,1fr))]'`),
+      expect(psLib.includes(`'grid-cols-[repeat(auto-fill,minmax(min(100%,${px}px),1fr))]'`),
         `preview-size: класс grid-cols для ${px}px записан литералом (Tailwind его видит)`)
     }
     expect(!/minmax\(\$\{/.test(psLib),
       'preview-size: имя класса не собирается из переменной')
+  }
+  // (правка 1456) Не зависим от размера папки, не теряем последнюю строку
+  // при прыжке полосой прокрутки и не смещаем индексы из-за живого превью.
+  {
+    const {galleryLayout, galleryWindow, galleryAnchor, galleryScrollTop} = await import('../src/lib/gallery-window.ts')
+    const wide = galleryLayout('320px 320px 320px 320px', 12)
+    const narrow = galleryLayout('480.25px 480.25px 480.25px', 12)
+    expect(wide.columns === 4 && wide.step === 192 && narrow.columns === 3 && galleryLayout('none', 12) === null,
+      'галереи: колонки, зазор и пропорция 16:9 берутся из CSS-сетки')
+    const first = galleryWindow(wide, 10001, true, 0, 768)
+    const mid = galleryWindow(wide, 10001, true, 1920, 768)
+    const last = galleryWindow(wide, 10001, false, 1e7, 768)
+    expect(first.start === 0 && first.end === 23 && first.showLive && !mid.showLive
+      && mid.start === 31 && mid.end === 63 && mid.paddingTop === 8 * 192 && mid.height === first.height,
+      'галереи: окно из 4 рядов и запас по 2 с каждой стороны, место прогона учтено')
+    expect(last.end === 10001 && last.start % 4 === 0 && last.end - last.start <= 32 && last.height === 2501 * 192 - 12,
+      'галереи: последняя неполная строка из 10 001 файла достижима')
+    const filtered = galleryWindow(wide, 2, false, 1e7, 768)
+    const onlyLive = galleryWindow(wide, 0, true, 0, 768)
+    expect(filtered.start === 0 && filtered.end === 2 && filtered.paddingTop === 0 && filtered.height === 180
+      && onlyLive.showLive && onlyLive.end === 0 && onlyLive.height === 180 && galleryWindow(wide, 0, false, 0, 768).height === 0,
+      'галереи: фильтр в конце папки, пустая папка и одиночная карточка генерации')
+    const anchor = galleryAnchor(2016, wide)
+    expect(anchor.first === 40 && galleryScrollTop(anchor, narrow) === narrow.step * 13.5 && galleryScrollTop(anchor, wide) === 2016,
+      'галереи: смена размера сохраняет верхнюю карточку и смещение внутри ряда')
+    const grid = read('src/components/h3/video-gallery-grid.tsx')
+    expect(grid.includes('<GalleryWindow items={shownFiles}') && grid.includes('playing && <HoverVideo')
+      && grid.includes('src={thumbUrl(file)}') && !grid.includes('videoRefs') && !grid.includes('shownFiles.map((file, index)'),
+      'галереи: в покое видны JPEG-постеры, плеер только при наведении')
   }
   // (правка 1197) Каркас вкладок: токен-слой и примитивы. Разнобой программы
   // шёл от того, что компоненты зашивали палитру Tailwind (`text-cyan-400`,
@@ -3534,7 +3561,7 @@ expect(!/<GenerationInfo \/>/.test(headerBody),
     expect(/useGenQueue/.test(photoGrid) && /queueActive/.test(photoGrid)
       && /<LiveGenerationCard \/>/.test(photoGrid) && !/\{busy && <LiveGenerationCard/.test(photoGrid),
       'photo-gallery: живая карточка снова гейтится хостом — в другой подвкладке прогон не виден (правка 1296)')
-    expect(/pick=\{\{/.test(photoRefine) && /selectedKey: source/.test(photoRefine),
+    expect(/pick=\{galleryPick\}/.test(photoRefine) && /selectedKey: source/.test(photoRefine) && /onPick: pickPhoto/.test(photoRefine),
       'photo-refine-view: выбранная картинка-источник перестала помечаться в галерее')
     expect(!/disabled=\{pickMode/.test(photoGrid),
       'photo-gallery: карточка снова блокируется на время прогона — в «Генерации» так нельзя (правка 1289)')
@@ -3609,10 +3636,11 @@ expect(!/<GenerationInfo \/>/.test(headerBody),
       /* ── правка 1306: удаление карточки картинки — с окном подтверждения,
          как в видеогалерее (раньше onDelete летел в хост сразу) ── */
       expect(/const \[pendingDelete, setPendingDelete\]/.test(pg)
-        && /setPendingDelete\(f\); setActionsOpenIdx\(null\)/.test(pg)
+        && /setPendingDelete\(f\); setMenu\(null\)/.test(pg)
+        && /<Dialog open=\{!!pendingDelete\}/.test(pg)
         && /confirmPendingDelete\(\)/.test(pg)
         && /Удалить картинку\?/.test(pg)
-        && !/actions\.onDelete\?\.\(f\); setActionsOpenIdx/.test(pg),
+        && !/actions\.onDelete\?\.\(f\); setMenu/.test(pg),
         'photo-gallery: у удаления карточки картинки снова нет окна подтверждения (правка 1306)')
     }
 
@@ -3631,9 +3659,9 @@ expect(!/<GenerationInfo \/>/.test(headerBody),
          рамка становилась волосяной и пропадала (тот же класс, что у рамки
          выделения до правки 1255). */
 expect(/borderWidth: strokeW/.test(bItem1298)
-&& /const strokeW = Math\.max\(1, boardUiPx\(item\.strokeWidth, zoom, uiScale\)\)/.test(bItem1298)
+&& bItem1298.includes('const strokeW = useBoardStore(s => Math.max(1, boardUiPx(item.strokeWidth, s.viewport.zoom, s.uiScale)))')
 && /strokeWidth=\{lineW\}/.test(bItem1298)
-&& /const lineW = boardUiPx\(Math\.max\(1, item\.strokeWidth \+ \(selected \? 1\.5 : 0\)\), zoom, uiScale\)/.test(bItem1298),
+&& bItem1298.includes('const lineW = useBoardStore(s => boardUiPx(Math.max(1, item.strokeWidth + (selected ? 1.5 : 0)), s.viewport.zoom, s.uiScale))'),
 'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
 /* ── правка 1439: заливка и прозрачность фигуры доступны руками, не только MCP.
    В toolbar выделенной фигуры — кнопка заливки и ползунок прозрачности;
@@ -3700,7 +3728,8 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
     const bSize = read('src/lib/board-media-size.ts')
     expect(/pickBoardMediaSource\(/.test(bItem)
       && /zoom,/.test(bItem) && /dpr,/.test(bItem) && /uiScale,/.test(bItem)
-      && /zoom=\{zoom\}/.test(bItem),
+      && bItem.includes('useContext(BoardPreviewZoom)') && bItem.includes('preview.zoom')
+      && read('src/components/h3/board/board-canvas.tsx').includes('setPreview({ zoom: targetViewport.zoom })'),
       'board-item: картинка карточки снова берётся без учёта зума/DPR (правка 1292)')
     expect(/BOARD_ORIGINAL_MIN_PX = 480/.test(bSize)
       && /BOARD_THUMB_OVERSAMPLE = 2/.test(bSize)
@@ -3767,6 +3796,30 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
        2.33 с вместо 2.8 с. Стало: округление ВВЕРХ + доборка последними
        кадрами + обрезка выхода до фактической длины исходника. */
     const [refine1442] = await loadTs('src/lib/comfy/refine-template.ts')
+    const gallery1454 = read('src/components/h3/video-gallery-grid.tsx')
+    expect(gallery1454.includes("sendToRefine(file, 'audio')")
+      && gallery1454.indexOf("return 'audioRefine'") >= 0
+      && gallery1454.indexOf("return 'audioRefine'") < gallery1454.indexOf("return 'refined'")
+      && gallery1454.includes('const promptId = sound ? null : current?.promptId'),
+      'Refine звук: переход из галереи, отдельная метка и отключение запроса видеопревью (правка 1454)')
+    for (const mode of ['fix', 'voice-over']) {
+      const graph = refine1442.buildRefineWorkflow({ sourceVideo: 'clip.mp4', sourceWidth: 640,
+        sourceHeight: 352, sourceFrames: 60, targetShortSide: 'same', prompt: 'voices', steps: 6,
+        audio: { mode, sampler: 'euler', denoise: 0.4, refs: [], duration: 2.5, fromOutput: true } })
+      expect(graph.a_mask.class_type === 'MiniMaxStudioAudioRefineMask'
+        && graph.r_rst_pre.inputs.flow[0] === 'a_mask' && graph['46:21'].inputs.latent_image[0] === 'r_rst_pre'
+        && graph['46:29'].class_type === 'BasicGuider' && graph['45'].class_type === 'MiniMaxStudioAudioSave'
+        && graph['45'].inputs.audio[0] === '46:14' && graph['46:14'].class_type === 'VAEDecodeAudio'
+        && !Object.values(graph).some(n => /^(VAEDecode|VHS_VideoCombine|ModelPreviewOverrideKJ|MiniMaxH3ContextWindows|.*LoraLoader.*)$/.test(n.class_type))
+        && !JSON.stringify(graph).includes('allow_disk'), `Refine звук (${mode}): маска H3, CFG 1, только декод аудио и копия видео`)
+    }
+    for (const flag of ['vedaAttention', 'sparseAttention', 'boundedAttention', null]) {
+      const g = refine1442.buildRefineWorkflow({ sourceVideo: 'clip.mp4', sourceWidth: 640, sourceHeight: 352,
+        sourceFrames: 60, targetShortSide: 'same', prompt: 'voices', steps: 6, ...(flag && { [flag]: true }),
+        audio: { mode: 'fix', sampler: 'euler', denoise: 0.4, refs: [], duration: 2.5, fromOutput: true, cache: true } })
+      expect(Boolean(g.a_cache) === !flag && g['46:29'].inputs.model[0] === (flag ? '46:37' : 'a_cache'),
+        `Refine звук: кэш в ОЗУ и режим внимания ${flag || 'dense'} (правка 1454)`)
+    }
     const video1442 = { sourceVideo: 'a.mp4', sourceFrames: 240, sourceWidth: 640, sourceHeight: 352,
       targetShortSide: 'x2', windowed: true, loop: true, seed: 1 }
     const oldGraph = refine1442.buildRefineWorkflow({ ...video1442, streamVideo: false, tessera: true })
@@ -4127,6 +4180,10 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       'board: персистует содержимое и вид, а не выделение/режимы инструментов')
 
     const canvasSrc = strip(read('src/components/h3/board/board-canvas.tsx'))
+    const worldStyle = strip(read('src/app/globals.css')).match(/\.board-world\s*\{([^}]*)\}/)?.[1]
+    expect(worldStyle && !/will-change\s*:[^;]*transform/.test(worldStyle)
+      && !/willChange:\s*['"]transform/.test(canvasSrc),
+      'board: при 400% Chromium должен растеризовать карточки и SVG в текущем масштабе (1455)')
     expect(/addEventListener\('wheel', onWheel, \{ passive: false \}\)/.test(canvasSrc),
       'board: колесо перехвачено без passive — иначе браузер прокрутит страницу')
     expect(/visibleWorldRect\(/.test(canvasSrc) && /intersects\(/.test(canvasSrc),
@@ -4175,10 +4232,10 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       && /if \(editing\) e\.stopPropagation\(\)/.test(itemSrc),
       'board-item: двойной клик по незакреплённой надписи или заметке открывает редактор, одинарный — перенос')
     // рамка выделения и ручки контр-масштабируются
-    expect(/\['--fx' as string\]: String\(uiFx\)/.test(itemSrc)
-      && /const uiFx = boardUiFx\(zoom, uiScale\)/.test(itemSrc)
-      && /useBoardStore\(\(s\) => s\.uiScale\)/.test(itemSrc),
-      'board-item: элемент публикует --fx для системной графики (правка 1227 — с учётом uiScale)')
+    expect(/className="board-world"[\s\S]{0,250}\['--fx' as string\]: String\(uiFx\)/.test(canvasSrc)
+      && /const uiFx = boardUiFx\(zoom, uiScale\)/.test(canvasSrc)
+      && /useBoardStore\(\(s\) => s\.uiScale\)/.test(canvasSrc),
+      'board-canvas: слой мира публикует общий --fx для системной графики с учётом uiScale (1227, 1455)')
     /* (правка 1227) одного 1/zoom (правка 1225) оказалось мало: в веб-превью
        интерфейс рисуют CSS-`zoom` (0.8), а Chromium берёт толщину рамки квантом
        1/uiScale px, округляя вниз. Живой замер в превью при zoom 0.48 давал 0.48
@@ -4286,7 +4343,7 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       && /\.board-item-bar \{[\s\S]{0,900}transform-origin: 0 100%/.test(read('src/app/globals.css'))
       && !/\.board-item-bar \{[\s\S]{0,400}top: -34px/.test(read('src/app/globals.css'))
       && !/top: -34 \* uiFx/.test(itemSrc)
-      && /className="board-item-bar"[\s\S]{0,300}style=\{\{ transform: `scale\(\$\{uiFx\}\)` \}\}/.test(itemSrc)
+      && /className="board-item-bar"[\s\S]{0,300}style=\{\{ transform: 'scale\(var\(--fx, 1\)\)' \}\}/.test(itemSrc)
       /* (правка 1233) панель обязана быть шире узкого контейнера элемента, иначе
          flex сжимает метку «N px» и она переносится в две строки */
       && /\.board-item-bar \{[\s\S]{0,500}width: max-content;/.test(read('src/app/globals.css'))
@@ -4425,7 +4482,7 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       expect(/\.board-handle \{[^}]*z-index: 4/.test(g1293),
         'board: ручки ресайза не выше рамки — рамка режет квадратики ручек (правка 1293)')
     }
-    expect(/'--frame-w' as string\]: `\$\{boardUiPx\(2, zoom, uiScale \|\| 1\)\}px`/.test(itemSrc),
+    expect(/className="board-world"[\s\S]{0,300}'--frame-w' as string\]: `\$\{boardUiPx\(2, zoom, uiScale \|\| 1\)\}px`/.test(canvasSrc),
       'board-item: толщина рамки считается от экранных пикселей, а не от world-толщины')
     {
       const geo1255 = await import('../src/lib/board-geometry.ts')
@@ -4759,9 +4816,10 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       expect(/&& !mediaItem\.regen && hasSidecar/.test(itemSrc),
         'board-item: без метаданных генерации кнопки «Перегенерировать» вовсе нет')
       const hookAt = itemSrc.indexOf('const hasSidecar = useOutputSidecar(')
-      const guardAt = itemSrc.indexOf('if (!item) return null')
-      expect(hookAt > 0 && guardAt > 0 && hookAt < guardAt,
-        'board-item: хук проверки сайдкара стоит ДО раннего return (иначе React #310)')
+      const componentAt = itemSrc.indexOf('function BoardItemView(')
+      expect(componentAt > 0 && hookAt > componentAt && !/return\s+null/.test(itemSrc.slice(componentAt,hookAt))
+        && /const regenProbe = showBar &&/.test(itemSrc),
+        'board-item: без раннего return перед хуком, проверка сайдкара только у единственной выделенной карточки')
       const regenAt = itemSrc.indexOf('if (item.regen)')
       // (правка 1316) deps эффекта-проба расширились (noteNatural) — привязка
       // держится за начало списка, а не за точную строку прежних времён
@@ -4894,8 +4952,8 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       expect(/copyItems: \(ids,\s*exact\s*=\s*false\)/.test(store) && /cutItems: \(ids\)/.test(store)
         && /pasteItems: \(at\)/.test(store) && /clipboard: \[\]/.test(store),
         'board-store: экшены копирования/вырезания/вставки и буфер в сторе')
-      const partialize = (store.match(/partialize: \(s\) => \(\{[\s\S]*?\}\)/) || [''])[0]
-      expect(partialize && !/clipboard/.test(partialize),
+      const partialize = (store.match(/function boardSnapshot\(s: BoardState\) \{[\s\S]*?\n\}/) || [''])[0]
+      expect(store.includes('partialize: boardSnapshot') && partialize && !/clipboard/.test(partialize),
         'board-store: буфер НЕ сохраняется между сессиями (partialize без clipboard)')
       expect(/JSON\.parse\(JSON\.stringify\(picked\)\)/.test(store),
         'board-store: в буфер кладётся ГЛУБОКИЙ снимок — перенос оригинала не двигает копию')

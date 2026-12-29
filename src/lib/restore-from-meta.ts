@@ -11,6 +11,8 @@
  */
 import { toast } from '@/lib/toast'
 import { useGenStore, type VideoRefItem } from './gen-store'
+import { useRefineTarget, type AudioRefineDraft } from './refine-target-store'
+import { AUDIO_DEFAULTS, AUDIO_SAMPLERS, AUDIO_REF_FILE } from './comfy/audio-refine'
 // (правка 1206) «Повторить» для картинки — в стор вкладки «Изображения»
 import { usePhotoStore, PHOTO_SIGMA_VARIANTS, type PhotoSettings } from './photo-store'
 // (правка 1178) Возврат ассетов (RefMod) из сайдкара в выбор режимов.
@@ -41,6 +43,13 @@ interface MetaReference {
 }
 
 interface MetaJson {
+  refine_mode?: string
+  source_video?: { filename: string; subfolder?: string; type: 'input' | 'output' }
+  audio_mode?: string
+  audio_denoise?: number
+  audio_cache_requested?: boolean
+  sampler?: string
+  steps?: number
   prompt?: string
   seed?: number
   /** (правка 146) Режим генерации: 'ref' | 't2v' | 'flf'. */
@@ -150,8 +159,12 @@ function genId(): string {
  * не значит, что файла нет на диске, молча потерять референс хуже.
  */
 async function inputFileExists(filename: string): Promise<boolean> {
+  return mediaFileExists(`/api/comfy/file?type=input&filename=${encodeURIComponent(filename)}`)
+}
+
+async function mediaFileExists(url: string): Promise<boolean> {
   try {
-    const res = await fetch(`/api/comfy/file?type=input&filename=${encodeURIComponent(filename)}`, {
+    const res = await fetch(url, {
       method: 'HEAD',
       signal: AbortSignal.timeout(5000),
     })
@@ -159,6 +172,39 @@ async function inputFileExists(filename: string): Promise<boolean> {
   } catch {
     return true
   }
+}
+
+async function restoreAudioFromMeta(params: MetaJson): Promise<boolean> {
+  const src = params.source_video
+  if (!src?.filename || !['input', 'output'].includes(src.type)) throw new Error(t('Выберите исходное видео.'))
+  const { filename, type } = src
+  const subfolder = type === 'output' ? src.subfolder || '' : ''
+  const url = `/api/comfy/file?${new URLSearchParams({ type, filename, subfolder })}`
+  if (!await mediaFileExists(url)) throw new Error(t('Файл не найден: {{p1}}', { p1: filename }))
+  // Не смещаем номера <Audio N>, если один из исходных референсов исчез.
+  const refs: AudioRefineDraft['refs'] = []
+  for (const ref of params.references ?? []) {
+    if (ref.type !== 'audio') continue
+    if (!ref.path || !AUDIO_REF_FILE.test(ref.path) || refs.length >= 3) throw new Error(t('Выберите до трёх доступных аудиофайлов.'))
+    if (!await inputFileExists(ref.path)) throw new Error(t('Файл не найден: {{p1}}', { p1: ref.path }))
+    refs.push({ path: ref.path, name: ref.path })
+  }
+  const denoise = params.audio_denoise ?? AUDIO_DEFAULTS.denoise
+  const steps = params.steps ?? AUDIO_DEFAULTS.steps
+  const store = useRefineTarget.getState()
+  store.clear()
+  store.setSource({ filename, subfolder, url, ...(type === 'input' && { inputSource: filename }) })
+  store.patchAudio({
+    mode: params.audio_mode === 'voice-over' ? 'voice-over' : 'fix',
+    sampler: AUDIO_SAMPLERS.find(s => s === params.sampler) ?? AUDIO_DEFAULTS.sampler,
+    denoise: denoise >= 0.1 && denoise <= 0.95 ? denoise : AUDIO_DEFAULTS.denoise,
+    steps: Number.isInteger(steps) && steps >= 2 && steps <= 30 ? steps : AUDIO_DEFAULTS.steps,
+    cache: params.audio_cache_requested === true, prompt: typeof params.prompt === 'string' ? params.prompt : '', refs,
+  })
+  store.setPanel('audio')
+  window.dispatchEvent(new CustomEvent('h3:goto-refine'))
+  toast.success(t('Параметры звука восстановлены'))
+  return true
 }
 
 /** Map meta references → store VideoRefItem[]. */
@@ -297,6 +343,8 @@ export async function restoreFromMeta(filePath: string): Promise<boolean> {
     const params = (meta.params && typeof meta.params === 'object' && !Array.isArray(meta.params))
       ? { ...meta, ...(meta.params as object) }
       : meta
+
+    if (params.refine_mode === 'audio') return await restoreAudioFromMeta(params)
 
     // (правка 1206) Картинка из «Изображений»: сайдкар тот же самый, но у неё
     // свой набор параметров и свой стор. Проверка стоит ДО видео-ветки, иначе

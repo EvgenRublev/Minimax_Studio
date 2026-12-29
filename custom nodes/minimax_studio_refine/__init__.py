@@ -1,8 +1,10 @@
 """MiniMax H3 Studio: bounded RGB buffers around a continuous H3 latent (1442)."""
 
+import logging
 import os
 import subprocess
 import tempfile
+import uuid
 from contextlib import closing
 
 import av
@@ -12,15 +14,18 @@ import node_helpers
 import nodes
 import torch
 from comfy.audio import resample
+from comfy.nested_tensor import NestedTensor
 from comfy.model_management import throw_exception_if_processing_interrupted
 from comfy.utils import ProgressBar
 
 
-def _source(name):
-    root = os.path.realpath(folder_paths.get_input_directory())
+def _source(name, from_output=False):
+    root = os.path.realpath(folder_paths.get_output_directory() if from_output else folder_paths.get_input_directory())
     path = os.path.realpath(os.path.join(root, name))
-    if not name or os.path.basename(name) != name or os.path.commonpath([root, path]) != root or not os.path.isfile(path):
-        raise ValueError("Refine: видео отсутствует в input")
+    if (not name or (not from_output and os.path.basename(name) != name)
+            or os.path.isabs(name) or ':' in name or '..' in name.replace('\\', '/').split('/')
+            or os.path.commonpath([root, path]) != root or not os.path.isfile(path)):
+        raise ValueError('Refine: исходное видео не найдено')
     return path
 
 
@@ -67,11 +72,13 @@ def _frames(path, width, height, skip, cap, first_only=False):
         yield from _frames(path, width, height, 0, 1, first_only=True)
 
 
-def _audio(path, skip, frames, grid):
+def _audio(path, skip, frames, grid, require_track=False):
     with av.open(path, options={'protocol_whitelist': 'file,pipe'}) as media:
         video = media.streams.video[0]
         video_start = float((video.start_time or 0) * video.time_base)
         stream = next(iter(media.streams.audio), None)
+        if stream is None and require_track:
+            raise ValueError('Refine: звуковая дорожка не найдена. Выберите «Новая озвучка».')
         rate = stream.rate if stream else 32000
         channels = 1 if stream and stream.channels == 1 else 2
     count = round(frames * rate / 24)
@@ -172,6 +179,142 @@ class MiniMaxStudioRefineEncode:
             latent, first, count, grid, stats = _encode(frames, vae, width, height, measure, expected_frames)
         audio, guide_audio = _audio(path, skip, count, grid) if with_audio else (None, None)
         return latent, first, audio, count, grid, guide_audio, stats
+
+
+class MiniMaxStudioAudioSource:
+    """Encode only the conditioning video and, for partial denoise, the current soundtrack."""
+    CATEGORY = 'MiniMax Studio'
+    FUNCTION = 'encode'
+    RETURN_TYPES = ('LATENT', 'INT', 'AUDIO', 'STRING')
+    RETURN_NAMES = ('video', 'grid', 'audio', 'version')
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {
+            'video': ('STRING',), 'from_output': ('BOOLEAN',), 'vae': ('VAE',),
+            'width': ('INT', {'min': 32, 'max': 16384}), 'height': ('INT', {'min': 32, 'max': 16384}),
+            'expected_frames': ('INT', {'min': 1, 'max': 3592}), 'with_audio': ('BOOLEAN',),
+        }}
+
+    @classmethod
+    def IS_CHANGED(cls, video, from_output, **kwargs):
+        stat = os.stat(_source(video, from_output))
+        return f'{stat.st_size}:{stat.st_mtime_ns}'
+
+    def encode(self, video, from_output, vae, width, height, expected_frames, with_audio):
+        path = _source(video, from_output)
+        version = self.IS_CHANGED(video, from_output)
+        with closing(_frames(path, width, height, 0, 3593)) as frames:
+            latent, _, count, grid, _ = _encode(frames, vae, width, height, False, expected_frames)
+        if count > 3592 or abs(expected_frames - count) > 1:
+            raise ValueError('Refine: проверьте длительность исходного видео')
+        audio = _audio(path, 0, count, grid, require_track=True)[1] if with_audio else None
+        return latent, grid, audio, version
+
+
+class MiniMaxStudioAudioRefineMask:
+    CATEGORY = 'MiniMax Studio'
+    FUNCTION = 'mask'
+    RETURN_TYPES = ('LATENT',)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'video': ('LATENT',), 'grid': ('INT', {'min': 22})},
+                'optional': {'audio': ('LATENT',)}}
+
+    def mask(self, video, grid, audio=None):
+        v = video['samples']
+        tokens = round(grid * 40 / 24)
+        if v.ndim != 5 or v.shape[1] != 24 or (v.shape[2] - 2) * 17 != (grid - 5) * 5:
+            raise ValueError('Refine: нужен видеолатент H3 на сетке исходного ролика')
+        shape = (v.shape[0], 32, 2, tokens)
+        a = audio['samples'] if audio is not None else v.new_zeros(shape)
+        if a.shape != shape:
+            raise ValueError('Refine: длительность аудио не совпадает с видео')
+        return ({'samples': NestedTensor((v, a)),
+                 'noise_mask': NestedTensor((torch.zeros_like(v[:, :1]), torch.ones_like(a[:, :1])))},)
+
+
+class MiniMaxStudioAudioCache:
+    CATEGORY = 'MiniMax Studio'
+    FUNCTION = 'patch'
+    RETURN_TYPES = ('MODEL',)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'model': ('MODEL',)}}
+
+    def patch(self, model):
+        try:
+            # Lazy: the optional accelerator must not affect video/photo or rollback cores.
+            from .frozen_cache import patch_model
+            return (patch_model(model),)
+        except (ImportError, AttributeError, RuntimeError, TypeError, ValueError) as error:
+            logging.warning('Audio Refine: cache unavailable, using exact sampling: %s', error)
+            return (model,)
+
+
+class MiniMaxStudioAudioSave:
+    CATEGORY = 'MiniMax Studio'
+    FUNCTION = 'save'
+    RETURN_TYPES = ()
+    OUTPUT_NODE = True
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {
+            'video': ('STRING',), 'from_output': ('BOOLEAN',), 'version': ('STRING',),
+            'audio': ('AUDIO',), 'duration': ('FLOAT', {'min': 0.001, 'max': 150.0}),
+            'filename_prefix': ('STRING',),
+        }}
+
+    @classmethod
+    def IS_CHANGED(cls, **kwargs):
+        return float('nan')  # A repeated seed still saves a separate result.
+
+    def save(self, video, from_output, version, audio, duration, filename_prefix):
+        path = _source(video, from_output)
+        def check_version():
+            if MiniMaxStudioAudioSource.IS_CHANGED(video, from_output) != version:
+                raise ValueError('Refine: исходник изменился. Выберите видео заново.')
+        check_version()
+        root = os.path.realpath(folder_paths.get_output_directory())
+        prefix = os.path.realpath(os.path.join(root, filename_prefix))
+        if os.path.commonpath([root, prefix]) != root or os.path.basename(prefix) != 'Minimax_Studio_refine_audio':
+            raise ValueError('Refine: неверная папка результата')
+        directory, base, counter, subfolder, _ = folder_paths.get_save_image_path(filename_prefix, root)
+        filename = f'{base}_{counter:05}_{uuid.uuid4().hex[:8]}-audio.mp4'
+        output = os.path.join(directory, filename)
+        temp = output + '.part'
+        wave = audio['waveform'][0].detach().float().cpu()
+        rate = int(audio['sample_rate'])
+        if wave.ndim != 2 or wave.shape[0] not in (1, 2) or not wave.shape[1] or not torch.isfinite(wave).all():
+            raise ValueError('Refine: модель вернула некорректную звуковую дорожку')
+        # The encoder aligns audio to the first picture. The old audio may have
+        # started earlier, so the container start is not a reliable origin.
+        with av.open(path, options={'protocol_whitelist': 'file,pipe'}) as media:
+            stream = media.streams.video[0]
+            video_start = float((stream.start_time or 0) * stream.time_base)
+        # Only trim/pad the audio. -shortest can silently cut off the last video packets.
+        args = [imageio_ffmpeg.get_ffmpeg_exe(), '-nostdin', '-v', 'error', '-xerror', '-n',
+                '-copyts', '-itsoffset', f'{-video_start:.9f}',
+                '-protocol_whitelist', 'file,pipe', '-i', path, '-f', 'f32le', '-ar', str(rate),
+                '-ac', str(wave.shape[0]), '-i', 'pipe:0', '-map', '0:v:0', '-map', '1:a:0',
+                '-c:v', 'copy', '-af', f'apad,atrim=end_sample={round(duration * rate)}',
+                 '-c:a', 'aac', '-ac', '2', '-b:a', '192k', '-movflags', '+faststart', '-f', 'mp4', temp]
+        try:
+            throw_exception_if_processing_interrupted()
+            result = subprocess.run(args, input=wave.T.contiguous().numpy().tobytes(), capture_output=True,
+                                    creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            if result.returncode:
+                raise ValueError('Refine: не удалось сохранить видеопоток в MP4. ' + result.stderr[:350].decode('utf-8', 'replace'))
+            throw_exception_if_processing_interrupted()
+            check_version()
+            os.rename(temp, output)
+        finally:
+            if os.path.exists(temp):
+                os.remove(temp)
+        return {'ui': {'gifs': [{'filename': filename, 'subfolder': subfolder, 'type': 'output', 'format': 'video/mp4'}]}}
 
 
 class MiniMaxStudioRefineAudio:
@@ -313,6 +456,10 @@ class MiniMaxStudioRefineSave:
 
 
 NODE_CLASS_MAPPINGS = {
+    'MiniMaxStudioAudioSource': MiniMaxStudioAudioSource,
+    'MiniMaxStudioAudioCache': MiniMaxStudioAudioCache,
+    'MiniMaxStudioAudioRefineMask': MiniMaxStudioAudioRefineMask,
+    'MiniMaxStudioAudioSave': MiniMaxStudioAudioSave,
     'MiniMaxStudioRefineEncode': MiniMaxStudioRefineEncode,
     'MiniMaxStudioRefineAudio': MiniMaxStudioRefineAudio,
     'MiniMaxStudioRefineGuide': MiniMaxStudioRefineGuide,

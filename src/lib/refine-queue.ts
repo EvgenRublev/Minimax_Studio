@@ -18,6 +18,7 @@ import { useGenQueue, type QueueItem } from './gen-queue-store'
 import { notifyGenerationDone } from './sound' // (правка 1113)
 // (правка 1058) Тип ручек тайлового режима — модуль без импортов.
 import type { TesseraTileParams } from './comfy/tessera-params'
+import type { AudioRefineOptions } from './comfy/audio-refine'
 // (правка 1262) бэкенд латентного апскейлера ('3d'|'2d') — тип из общего модуля
 import type { LatentUpscalerBackend } from './comfy/latent-upscaler'
 import { acquireComfyTurn, isComfyTurnActive, stallLabel } from './comfy-turn'
@@ -34,6 +35,7 @@ export interface RefineTask {
    * mp4 — поэтому финал ищется по *.png, а сшивка/montage-возврат не нужны.
    */
   photo?: boolean
+  audio?: AudioRefineOptions
   /** Оригинал из галереи (output), из которого делается рефайн. */
   source: { filename: string; subfolder: string }
   /** (правка 997) Папка сохранения результата ('' = общая). */
@@ -129,12 +131,32 @@ let activeItemId: string | null = null
 
 /** (правка 1278) Префикс метки фото-рефайна в общей очереди. */
 export const PHOTO_REFINE_LABEL = 'Refine фото'
+export const AUDIO_REFINE_LABEL = 'Refine звук'
+export function refineScope(item: QueueItem) {
+  if (item.label.startsWith(PHOTO_REFINE_LABEL)) return 'photo'
+  if (item.label.startsWith(AUDIO_REFINE_LABEL)) return 'audio'
+  return 'video'
+}
+
+/** (правка 1454) Звук всегда возвращает свой MP4. Не сшиваем куски и не заменяем шот монтажа. */
+function finishAudio(id: string, outputs?: Array<{ type?: string; filename: string }>) {
+  const queue = useGenQueue.getState()
+  if (!outputs?.some(o => o.type === 'output' && /^Minimax_Studio_refine_audio_.*\.mp4$/i.test(o.filename))) {
+    queue.setStatus(id, 'error', 'ComfyUI не вернул видео с новой дорожкой')
+    return
+  }
+  queue.setStatus(id, 'done')
+  queue.setProgress(id, 100, 100)
+  notifyGenerationDone()
+  useGalleryRefresh.getState().bump()
+}
 
 /** Поставить рефайн в общую очередь. Возвращает id элемента очереди. */
 export function enqueueRefine(task: RefineTask): string {
   // (правка 1278) у фото-рефайна свой префикс метки: QueueIndicator и карточка
   // статуса отличают его от видео-рефайна по этому же префиксу.
-  const id = useGenQueue.getState().enqueue('refine', `${task.photo ? PHOTO_REFINE_LABEL : 'Refine'}: ${task.source.filename}`)
+  const label = task.photo ? PHOTO_REFINE_LABEL : task.audio ? AUDIO_REFINE_LABEL : 'Refine'
+  const id = useGenQueue.getState().enqueue('refine', `${label}: ${task.source.filename}`)
   tasks.set(id, task)
   turns.set(id, acquireComfyTurn(id))
   kick()
@@ -155,14 +177,9 @@ export function activeRefineItems(items: QueueItem[]): QueueItem[] {
  * `scope` — чтобы кнопка «Остановить» на вкладке фото-Refine не снимала
  * видеорефайн (и наоборот): тип очереди у них общий — 'refine'.
  */
-export async function cancelActiveRefines(scope?: 'photo' | 'video'): Promise<void> {
+export async function cancelActiveRefines(scope?: 'photo' | 'video' | 'audio'): Promise<void> {
   const { setStatus } = useGenQueue.getState()
-  const byScope = scope
-    ? (item: QueueItem) =>
-        scope === 'photo'
-          ? item.label.startsWith(PHOTO_REFINE_LABEL)
-          : !item.label.startsWith(PHOTO_REFINE_LABEL)
-    : () => true
+  const byScope = (item: QueueItem) => !scope || refineScope(item) === scope
   for (const item of activeRefineItems(useGenQueue.getState().items).filter(byScope)) {
     setStatus(item.id, 'cancelled')
     // (правка 334) Ожидающая очереди задача — из Map тоже: иначе запись-
@@ -233,7 +250,7 @@ async function runLoop(): Promise<void> {
       await runTask(item.id, task)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      useGenQueue.getState().setStatus(item.id, 'error', msg)
+      if (!isCancelled(item.id)) useGenQueue.getState().setStatus(item.id, 'error', msg)
     } finally {
       if (activeItemId === item.id) activeItemId = null
     }
@@ -285,6 +302,7 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
       sourceSubfolder: task.source.subfolder,
       // (правка 1278) фото-Refine — отдельная серверная ветка (PNG на выходе)
       ...(task.photo === true ? { photoMode: true } : {}),
+      ...(task.audio && { audio: task.audio }),
       ...(task.outputSubfolder != null ? { outputSubfolder: task.outputSubfolder } : {}),
       ...(task.inputSource ? { inputSource: task.inputSource } : {}),
       // (правка 494) free-режим: сервер конвертирует Мп в короткую сторону
@@ -458,6 +476,7 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
     if (s.status !== 'done') continue
 
     // ── done ──
+    if (task.audio) return finishAudio(id, s.outputs)
     // (правка 1278) Фото-Refine: результат — PNG из SaveImage. Ни сшивки, ни
     // mp4-поиска, ни возврата в монтажку (там ждут видео) здесь быть не должно.
     if (task.photo === true) {
@@ -662,6 +681,7 @@ async function recoverOrphanRefineItem(item: QueueItem): Promise<void> {
       const cur = q().items.find((i) => i.id === item.id)
       if (!cur || cur.status === 'cancelled') return
       await sleep(2000)
+      if (isCancelled(item.id)) return
       let s: {
         status?: string
         detail?: string
@@ -672,12 +692,14 @@ async function recoverOrphanRefineItem(item: QueueItem): Promise<void> {
         if (!r.ok) throw new Error(`status ${r.status}`)
         s = await r.json()
       } catch {
+        if (isCancelled(item.id)) return
         if (++unknownStreak >= 20) {
           q().setStatus(item.id, 'error', 'ComfyUI не отвечает после перезагрузки страницы')
           return
         }
         continue
       }
+      if (isCancelled(item.id)) return
       if (s.status === 'running' || s.status === 'queued') {
         unknownStreak = 0
         if (s.status === 'queued') lastAdvance = Date.now()
@@ -717,6 +739,7 @@ async function recoverOrphanRefineItem(item: QueueItem): Promise<void> {
       if (s.status !== 'done') continue
 
       // ── done ──
+      if (refineScope(item) === 'audio') return finishAudio(item.id, s.outputs)
       const parts = (s.outputs || [])
         .filter((o) => o.type === 'output' && /refinepart.*[.]mp4$/i.test(o.filename))
         .sort((a, b) => {

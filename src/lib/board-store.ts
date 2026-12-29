@@ -18,6 +18,7 @@
  */
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { createBoardStorage } from './board-storage'
 import {
   BOARD_ARROW_PAD,
   clampLineWidth,
@@ -340,6 +341,20 @@ const DEFAULT_VIEWPORT: BoardViewport = { x: 0, y: 0, zoom: 1 }
 /** (правка 1237) на сколько world-px уезжает каждая повторная вставка из буфера */
 const PASTE_CASCADE = 28
 
+// В локальной копии нет выделения, направляющих и промежуточной цели зума.
+function boardSnapshot(s: BoardState) {
+  return {
+    projects: s.projects, projectName: s.projectName, projectId: s.projectId, modified: s.modified,
+    items: s.items, maxZ: s.maxZ,
+    viewport: s.viewport, targetViewport: s.viewport,
+    showGrid: s.showGrid, shapeTone: s.shapeTone, lineWidth: s.lineWidth,
+    railOpen: s.railOpen, railWidth: s.railWidth, railSort: s.railSort, railFolder: s.railFolder,
+  }
+}
+
+const localBoard = createBoardStorage<ReturnType<typeof boardSnapshot>>()
+export const flushBoardStorage = localBoard.flush
+
 export const useBoardStore = create<BoardState>()(
   persist(
     (set, get) => ({
@@ -386,7 +401,10 @@ export const useBoardStore = create<BoardState>()(
       setRailFolder: (folder) => set((s) => (s.railFolder === folder ? s : { railFolder: folder })),
       /* (правка 1249) направляющие привязки: живут только пока идёт перенос */
       snapGuides: [],
-      setSnapGuides: (lines) => set((s) => (s.snapGuides === lines ? s : { snapGuides: lines })),
+      setSnapGuides: (lines) => {
+        const prev = get().snapGuides
+        if (prev !== lines && (prev.length || lines.length)) set({ snapGuides: lines })
+      },
       shapeTone: 'a',
       setShapeTone: (tone) => set((s) => (s.shapeTone === tone ? s : { shapeTone: tone })),
       lineWidth: 2,
@@ -696,24 +714,8 @@ export const useBoardStore = create<BoardState>()(
     {
       name: 'h3-board',
       version: 1,
-      // окно и содержимое — да; выделение и режимы инструментов — нет.
-      // (правка 1229) showGrid/shapeTone/lineWidth — настройки человека, их держим
-      // (правка 1240) railOpen — запоминать, свёрнута ли рейка «Источники»
-      // (правка 1259/1260) её ширина, порядок и выбранная папка — тоже
-      partialize: (s) => ({
-        projects:s.projects,projectName:s.projectName,projectId:s.projectId,modified:s.modified,
-        items: s.items,
-        maxZ: s.maxZ,
-        viewport: s.viewport,
-        targetViewport: s.viewport,
-        showGrid: s.showGrid,
-        shapeTone: s.shapeTone,
-        lineWidth: s.lineWidth,
-        railOpen: s.railOpen,
-        railWidth: s.railWidth,
-        railSort: s.railSort,
-        railFolder: s.railFolder,
-      }),
+      storage: localBoard.storage,
+      partialize: boardSnapshot,
     },
   ),
 )
@@ -725,8 +727,11 @@ export const useBoardStore = create<BoardState>()(
  * поставил пользователь. Без этого стрелки «отстают» при драге карточки.
  */
 export function reattachArrows(items: Record<string, BoardItem>, moved: Set<string>): Record<string, BoardItem> {
-  const out = { ...items }
-  for (const [id, it] of Object.entries(items)) {
+  // Движение уже создало новый словарь. Вторая копия нужна лишь при
+  // пересчёте связанных стрелок, например при перетаскивании их концов.
+  let out = items
+  for (const id in items) {
+    const it = items[id]
     if (it.type !== 'arrow') continue
     if ((!it.fromId || !moved.has(it.fromId)) && (!it.toId || !moved.has(it.toId))) continue
     const a = it.fromId ? items[it.fromId] : null
@@ -740,6 +745,7 @@ export function reattachArrows(items: Record<string, BoardItem>, moved: Set<stri
     const p2 = bb
       ? edgePoint(bb, p1.x, p1.y, BOARD_ARROW_PAD)
       : { x: it.x2, y: it.y2 }
+    if (out === items) out = { ...items }
     out[id] = { ...it, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }
   }
   return out

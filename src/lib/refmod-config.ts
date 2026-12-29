@@ -109,7 +109,7 @@ export interface RefModAsset {
 }
 
 /** Запись индекса (то, что храним мы, а не пак). */
-interface IndexEntry {
+export interface IndexEntry {
   id: string
   title?: string
   kind?: AssetKind
@@ -218,6 +218,26 @@ function writeIndex(entries: IndexEntry[]): void {
     fs.mkdirSync(path.dirname(indexFile()), { recursive: true })
     fs.writeFileSync(indexFile(), JSON.stringify(entries, null, 2), 'utf-8')
   } catch { /* не критично: индекс восстановится из файлов */ }
+}
+
+/** (правка 1452) При переносе файлов нельзя принять ошибку чтения за пустую
+ * библиотеку или проигнорировать сбой записи. Ошибка → откат переезда. */
+export function readAssetIndexStrict(): IndexEntry[] {
+  const file = indexFile()
+  if (!fs.existsSync(file)) return []
+  const entries = JSON.parse(fs.readFileSync(file, 'utf8'))
+  if (!Array.isArray(entries) || entries.some((e) => !e || typeof e.id !== 'string')) {
+    throw new Error('Не удалось прочитать индекс ассетов')
+  }
+  return entries
+}
+
+export function saveAssetIndexStrict(entries: IndexEntry[]): void {
+  const file = indexFile()
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmp, JSON.stringify(entries, null, 2), { flag: 'wx', encoding: 'utf8' })
+  try { fs.renameSync(tmp, file) } finally { fs.rmSync(tmp, { force: true }) }
 }
 
 export function getAssetIndexEntry(id: string): IndexEntry | undefined {

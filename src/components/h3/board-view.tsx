@@ -38,7 +38,6 @@ import { Workspace } from './board/workspace'
 export function BoardView() {
   const { t: tt } = useTranslation()
   const container = useBoardStore((s) => s.container)
-  const items = useBoardStore((s) => s.items)
 
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const videoInputRef = useRef<HTMLInputElement | null>(null)
@@ -106,9 +105,9 @@ export function BoardView() {
 
   return (
     <div className="flex-1 flex min-h-0 min-w-0" style={colorVar(MODE_COLOR.board)}>
-      <Workspace rail={<BoardRail onAdd={(media) => addMedia(media)} onPickFiles={pickFiles} />}>
-            <BoardCanvas onDropMedia={(media, at) => addMedia(media, at)} onDropFiles={(files, at) => void addFiles(files, at)} />
-            <BoardToolbar onPickFiles={pickFiles} itemCount={Object.keys(items).length} />
+      <Workspace rail={<BoardRail onAdd={addMedia} onPickFiles={pickFiles} />}>
+            <BoardCanvas onDropMedia={addMedia} onDropFiles={addFiles} />
+            <BoardToolbar onPickFiles={pickFiles} />
       </Workspace>
 
       <input

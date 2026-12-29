@@ -66,6 +66,7 @@ import {
 } from '@/lib/photo-store'
 import { type PreviewSize, previewColumnClass } from '@/lib/preview-size'
 import { GalleryRefreshButton, PreviewSizeSegment } from './preview-size-segment'
+import { GalleryWindow, useGalleryMenu, type GalleryCellState } from './gallery-window'
 import { LiveGenerationCard, videoGalleryBadge, GALLERY_BADGES } from './video-gallery-grid'
 import { PhotoCompareDialog, type ComparePhoto } from './photo-compare-dialog' // (правка 1305)
 import { useGenQueue } from '@/lib/gen-queue-store' // (правка 1296)
@@ -113,10 +114,6 @@ export interface PhotoGalleryProps {
   onPreviewSizeChange: (size: PreviewSize) => void
   onRefresh: () => void
   loading?: boolean
-  /** (правка 1296) Живая карточка предпросмотра не привязана к хосту:
-   *  `LiveGenerationCard` рисуется всегда и сам гасится, когда в общей очереди
-   *  нет активной задачи — карточка видна и в «Генерации картинок», и в
-   *  Refine, из любого режима запуска. Проп busy удалён. */
   /** Клик по кадру открывает просмотр (индекс в `photos`). (правка 1289)
    *  Есть в обеих подвкладках — поведение карточки одинаковое. */
   onOpen?: (index: number) => void
@@ -159,8 +156,7 @@ export function PhotoGallery({
   /* (правка 1297) меню действий «⋮» — как в видеогриде (правка 272/379/692/700):
      открыто ровно у одной карточки; само меню — portal в body (fixed), иначе
      его обрезал/перекрывал стек галереи. */
-  const [actionsOpenIdx, setActionsOpenIdx] = React.useState<number | null>(null)
-  const actionBtnRefs = React.useRef<Array<HTMLButtonElement | null>>([])
+  const { menu, setMenu } = useGalleryMenu(photos)
 
   /* ── правка 1305: сравнение A/B — тот же механизм, что в видеогалерее
      (правка 729/730): Ctrl+клик по двум карточкам, Enter/«Сравнить» открывает
@@ -229,16 +225,18 @@ export function PhotoGallery({
     return () => window.removeEventListener('keydown', onKey)
   }, [compare, pendingDelete, selectedKeys, openCompare])
 
+  const renderCard = React.useCallback(renderPhoto, [actions, onOpen, photos.length, pick, pickMode, previewSize, setMenu, toggleSelect, tt])
+
   return (
     <div className={cn('flex-1 overflow-y-auto px-5 pb-5 min-h-0', className)}>
-      <div className="sticky top-0 z-20 flex items-center justify-between gap-2 py-2 bg-[var(--background)]">
+      <div className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-2 py-2 bg-[var(--background)]">
         <div className="text-xs text-muted-foreground">
           {/* (правка 1266) счёт — по картинкам выбранной папки, как в видеогалерее:
               «5/12» = 5 избранных из 12 в этой папке. */}
           {tt('Картинки')}: {onlyLiked ? `${photos.length}/${totalCount}` : totalCount}
           {loading && <span className="ml-2 text-muted-foreground/60">…</span>}
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {/* (правка 1206) фильтр «только избранные» — тот же чип, что у
               видеогалереи (правка 793): счёт идёт по флагу liked в сайдкарах */}
           {likedCount > 0 && (
@@ -306,278 +304,11 @@ export function PhotoGallery({
           {empty}
         </div>
       ) : (
-        <div className={cn('grid gap-3', previewColumnClass(previewSize))}>
-          {/* (правка 1228) та же сетка, что у видеогалереи: auto-fill по классу
-              ступени превью и карточка 16:9; (правка 1296) живая карточка
-              прогона — первой ячейкой ВСЕГДА (сама гасится без активной задачи,
-              как в видеогриде), сетка не прыгает. */}
-          <LiveGenerationCard />
-          {photos.map((f, i) => {
-            const key = `${f.subfolder}/${f.filename}`
-            const selected = pick?.selectedKey === key
-            const cmpSelected = selectedKeys.includes(key)
-            return (
-              <div
-                key={key}
-                /* (правка 1297) оболочка — как у карточки видеогалереи:
-                   surface-2, скругление, без рамки; картинка НЕ зумится на
-                   ховере. Клик по кадру — просмотр (правка 1289); элемент не
-                   <button>, а div (как у видео) — поэтому и залипшего
-                   :focus-visible кольца после просмотрщика больше нет
-                   (правка 1291 решал то же для старой кнопки). */
-                className={cn(
-                  'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
-                  selected && 'ring-2 ring-mode/75',
-                  // (правка 1305) кольцо выбранной для сравнения пары — как у видео
-                  cmpSelected && 'ring-2 ring-[var(--ring)] border-[var(--ring)]',
-                )}
-                title={onOpen ? tt('Открыть; листать стрелками ← и →') : pickMode ? tt('Выбрать этой картинкой для Refine') : undefined}
-                onClick={(e) => {
-                  // (правка 1305) Ctrl/⌘+клик — выбор в пару для сравнения A/B
-                  // (тот же жест, что в видеогалерее, правка 729); обычный
-                  // клик — просмотр/выбор источника, как раньше.
-                  if (e.ctrlKey || e.metaKey) {
-                    e.preventDefault()
-                    toggleSelect(f)
-                    return
-                  }
-                  onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined
-                }}
-                // (правка 1198) картинку можно утащить в зону референсов, на Доску
-                // или в панель источника Refine
-                draggable
-                onDragStart={(ev) => {
-                  ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
-                  ev.dataTransfer.effectAllowed = 'copy'
-                }}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={photoOutputUrl(f, PHOTO_THUMB_WIDTH[previewSize])}
-                  alt={f.filename}
-                  loading="lazy"
-                  draggable={false}
-                  // (правка 1297) object-contain, как у картинки в видеогриде
-                  // (правка 1258): сетка держит ряд 16:9, но портретную
-                  // картинку резать «до головы» хуже, чем поля по краям.
-                  className="w-full h-full object-contain pointer-events-none rounded-xl"
-                />
-
-                {/* (правка 1305) метка выбранного для сравнения: A — «до» (слева),
-                    B — «после» (справа); порядок кликов задаёт сторону (как у
-                    видео, правка 729). */}
-                {cmpSelected && (() => {
-                  const selIndex = selectedKeys.indexOf(key)
-                  return (
-                    <div className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none">
-                      <span
-                        className={cn(
-                          'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
-                          selIndex === 0
-                            ? 'bg-mark-a/85 text-black border-white/55'
-                            : 'bg-mark-b/85 text-black border-white/55',
-                        )}
-                        title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
-                      >
-                        {selIndex === 0 ? 'A' : 'B'}
-                      </span>
-                    </div>
-                  )
-                })()}
-
-                {/* (правка 1297) метка источника — та же таблица, что у видео:
-                    результаты Refine/обрезки помечены и в галерее картинок. */}
-                {(() => {
-                  const badge = videoGalleryBadge({ filename: f.filename })
-                  const meta = badge ? GALLERY_BADGES[badge] : undefined
-                  if (!meta) return null
-                  return (
-                    <Pill
-                      color={meta.color}
-                      icon={meta.icon}
-                      className="absolute top-1.5 left-1.5 ui-pill--on-media"
-                      title={tt(meta.title)}
-                      // (правка 1297) Pill — кликабельный компонент; без stopPropagation
-                      // клик по метке открывал бы просмотр
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {meta.label}
-                    </Pill>
-                  )
-                })()}
-
-                {/* (правка 1297) звёздочка + «⋮» — как в видеогриде: неотмеченная
-                    звёздочка появляется на ховере, отмеченная и открытое меню —
-                    всегда (правка 379). */}
-                <div
-                  data-photo-actions-menu
-                  className={cn(
-                    'absolute top-1.5 right-1.5 flex items-center gap-1 transition-opacity z-10',
-                    actionsOpenIdx === i || f.liked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
-                  )}
-                >
-                  {actions.onToggleLike && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        actions.onToggleLike?.(f)
-                      }}
-                      title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
-                      aria-pressed={f.liked}
-                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
-                    >
-                      <StarIcon className={cn('w-4 h-4', f.liked && 'fill-[var(--warning)] text-warning')} />
-                    </button>
-                  )}
-                  <button
-                    ref={(el) => { actionBtnRefs.current[i] = el }}
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      setActionsOpenIdx((prev) => (prev === i ? null : i))
-                    }}
-                    className="p-1.5 rounded-lg bg-black/60 backdrop-blur-sm hover:bg-black/80 text-white transition-colors"
-                    title={tt('Действия')}
-                  >
-                    <MoreVerticalIcon className="w-4 h-4" />
-                  </button>
-                  {actionsOpenIdx === i && actionBtnRefs.current[i] && (() => {
-                    /* Тот же приём, что у видео (правка 692/700): portal + fixed;
-                       меню anchored ВЛЕВО от кнопки «⋮» и клампится к вьюпорту —
-                       так его не перекрывает левая панель настроек ни при каком
-                       размере окна. */
-                    const _btn = actionBtnRefs.current[i]!
-                    const _rect = _btn.getBoundingClientRect()
-                    const _gap = 4
-                    const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
-                    const _spaceAbove = _rect.top - _gap * 2
-                    const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
-                    const itemCls = 'flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left'
-                    return createPortal(
-                      <div
-                        data-photo-actions-menu
-                        className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
-                        style={{
-                          ...(_openUp
-                            ? { bottom: window.innerHeight - _rect.top + _gap }
-                            : { top: _rect.bottom + _gap }),
-                          right: Math.max(4, window.innerWidth - _rect.right),
-                          width: '14rem',
-                          maxWidth: 'calc(100vw - 8px)',
-                          maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
-                        }}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {/* (правка 1181) «Скачать» — файл из галереи должен быть доступен и здесь */}
-                        <a
-                          href={photoOutputUrl(f)}
-                          download={f.filename}
-                          title={tt('Скачать')}
-                          className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors"
-                        >
-                          <DownloadIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                          {' '}{tt('Скачать')}
-                        </a>
-                        {actions.onMeta && (
-                          <button
-                            onClick={() => { actions.onMeta?.(f); setActionsOpenIdx(null) }}
-                            title={tt('Метаданные')}
-                            className={itemCls}
-                          >
-                            <InfoIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                            {' '}{tt('Метаданные')}
-                          </button>
-                        )}
-                        {actions.onBoard && (
-                          <button
-                            onClick={() => { actions.onBoard?.(f); setActionsOpenIdx(null) }}
-                            title={tt('Отправить на Доску')}
-                            className={itemCls}
-                          >
-                            <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
-                            {' '}{tt('На Доску')}
-                          </button>
-                        )}
-                        {actions.onRepeat && (
-                          <button
-                            onClick={() => { actions.onRepeat?.(f); setActionsOpenIdx(null) }}
-                            title={tt('Повторить генерацию')}
-                            className={itemCls}
-                          >
-                            <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
-                            {' '}{tt('Повторить генерацию')}
-                          </button>
-                        )}
-                        {actions.onEdit && (
-                          <button
-                            onClick={() => { actions.onEdit?.(f); setActionsOpenIdx(null) }}
-                            title={tt('Править эту картинку')}
-                            className={itemCls}
-                          >
-                            <PencilIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
-                            {' '}{tt('Править эту картинку')}
-                          </button>
-                        )}
-                        {/* (правка 1278) «Улучшить (Refine)»; (правка 1289) на хосте
-                            Refine та же палочка назначает источник (pick.onPick). */}
-                        {(actions.onRefine || pick) && (
-                          <button
-                            onClick={() => { (actions.onRefine ?? pick?.onPick)?.(f); setActionsOpenIdx(null) }}
-                            title={pickMode ? tt('Сделать эту картинку источником Refine') : tt('Улучшить эту картинку (Refine)')}
-                            className={itemCls}
-                          >
-                            <Wand2Icon className="w-4 h-4 shrink-0 text-success" />
-                            {' '}{pickMode ? tt('Сделать эту картинку источником Refine') : tt('Улучшить эту картинку (Refine)')}
-                          </button>
-                        )}
-                        {actions.onAddRef && (
-                          <button
-                            onClick={() => { actions.onAddRef?.(f); setActionsOpenIdx(null) }}
-                            title={tt('Добавить референсом в «Генерацию»')}
-                            className={itemCls}
-                          >
-                            <SparklesIcon className="w-4 h-4 shrink-0 text-mode" />
-                            {' '}{tt('Добавить референсом в «Генерацию»')}
-                          </button>
-                        )}
-                        {actions.onDelete && (
-                          <button
-                            onClick={() => { setPendingDelete(f); setActionsOpenIdx(null) }}
-                            title={tt('Удалить')}
-                            className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
-                          >
-                            <Trash2Icon className="w-4 h-4 shrink-0" />
-                            {' '}{tt('Удалить')}
-                          </button>
-                        )}
-                      </div>, document.body)
-                  })()}
-                </div>
-
-                {/* (правка 1297) нижняя полоска как у видеокарточки (правка 522):
-                    без градиента; слева номер прогона (правка 1210: имя всегда
-                    `Minimax_Studio_NNNNN.png`, различает прогоны счётчик от конца
-                    списка), справа — время генерации из сайдкара. */}
-                <div className="absolute bottom-0 left-0 right-0 rounded-b-lg p-1.5 pointer-events-none">
-                  <div className="flex items-center justify-between gap-1">
-                    <p className="text-[10px] text-white/70 truncate font-mono" title={f.filename}>
-                      {String(photos.length - i).padStart(3, '0')}
-                    </p>
-                    {f.generationTime != null && (
-                      <span
-                        className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5 backdrop-blur-sm"
-                        title={tt('Время генерации (из метаданных)')}
-                      >
-                        {formatSeconds(f.generationTime)}
-                      </span>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )
-          })}
-        </div>
+        <GalleryWindow items={photos} className={cn('grid gap-3', previewColumnClass(previewSize))}
+          compareKeys={selectedKeys} sourceKey={pick?.selectedKey} menu={menu}
+          live={queueActive && <LiveGenerationCard />}>
+          {renderCard}
+        </GalleryWindow>
       )}
 
       {/* (правка 1305) полноэкранный диалог сравнения A/B (шторка) */}
@@ -625,4 +356,264 @@ export function PhotoGallery({
       </Dialog>
     </div>
   )
+
+  function renderPhoto(f: PhotoFile, i: number, { selected, selIndex, button }: GalleryCellState) {
+    const key = `${f.subfolder}/${f.filename}`
+    const cmpSelected = selIndex >= 0
+    return (
+      <div
+        /* (правка 1297) оболочка — как у карточки видеогалереи:
+           surface-2, скругление, без рамки; картинка НЕ зумится на
+           ховере. Клик по кадру — просмотр (правка 1289); элемент не
+           <button>, а div (как у видео) — поэтому и залипшего
+           :focus-visible кольца после просмотрщика больше нет
+           (правка 1291 решал то же для старой кнопки). */
+        className={cn(
+          'group relative aspect-video overflow-hidden rounded-xl border border-border bg-[var(--surface-2)] cursor-pointer transition-shadow',
+          selected && 'ring-2 ring-mode/75',
+          // (правка 1305) кольцо выбранной для сравнения пары — как у видео
+          cmpSelected && 'ring-2 ring-[var(--ring)] border-[var(--ring)]',
+        )}
+        title={onOpen ? tt('Открыть; листать стрелками ← и →') : pickMode ? tt('Выбрать этой картинкой для Refine') : undefined}
+        onClick={(e) => {
+          // (правка 1305) Ctrl/⌘+клик — выбор в пару для сравнения A/B
+          // (тот же жест, что в видеогалерее, правка 729); обычный
+          // клик — просмотр/выбор источника, как раньше.
+          if (e.ctrlKey || e.metaKey) {
+            e.preventDefault()
+            toggleSelect(f)
+            return
+          }
+          onOpen ? onOpen(i) : pickMode ? pick?.onPick(f) : undefined
+        }}
+        // (правка 1198) картинку можно утащить в зону референсов, на Доску
+        // или в панель источника Refine
+        draggable
+        onDragStart={(ev) => {
+          ev.dataTransfer.setData(PHOTO_DND_MIME, JSON.stringify({ filename: f.filename, subfolder: f.subfolder }))
+          ev.dataTransfer.effectAllowed = 'copy'
+        }}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={photoOutputUrl(f, PHOTO_THUMB_WIDTH[previewSize])}
+          alt={f.filename}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          // (правка 1297) object-contain, как у картинки в видеогриде
+          // (правка 1258): сетка держит ряд 16:9, но портретную
+          // картинку резать «до головы» хуже, чем поля по краям.
+          className="w-full h-full object-contain pointer-events-none rounded-xl"
+        />
+
+        {/* (правка 1305) метка выбранного для сравнения: A — «до» (слева),
+            B — «после» (справа); порядок кликов задаёт сторону (как у
+            видео, правка 729). */}
+        {cmpSelected && (
+            <div className="absolute inset-0 z-[5] flex items-center justify-center pointer-events-none">
+              <span
+                className={cn(
+                  'w-9 h-9 rounded-full flex items-center justify-center text-sm font-extrabold border-2 shadow-lg backdrop-blur-sm',
+                  selIndex === 0
+                    ? 'bg-mark-a/85 text-black border-white/55'
+                    : 'bg-mark-b/85 text-black border-white/55',
+                )}
+                title={selIndex === 0 ? tt('A — «до» (слева)') : tt('B — «после» (справа)')}
+              >
+                {selIndex === 0 ? 'A' : 'B'}
+              </span>
+            </div>
+        )}
+
+        {/* (правка 1297) метка источника — та же таблица, что у видео:
+            результаты Refine/обрезки помечены и в галерее картинок. */}
+        {(() => {
+          const badge = videoGalleryBadge({ filename: f.filename })
+          const meta = badge ? GALLERY_BADGES[badge] : undefined
+          if (!meta) return null
+          return (
+            <Pill
+              color={meta.color}
+              icon={meta.icon}
+              className="absolute top-1.5 left-1.5 ui-pill--on-media"
+              title={tt(meta.title)}
+              // (правка 1297) Pill — кликабельный компонент; без stopPropagation
+              // клик по метке открывал бы просмотр
+              onClick={(e) => e.stopPropagation()}
+            >
+              {meta.label}
+            </Pill>
+          )
+        })()}
+
+        {/* (правка 1297) звёздочка + «⋮» — как в видеогриде: неотмеченная
+            звёздочка появляется на ховере, отмеченная и открытое меню —
+            всегда (правка 379). */}
+        <div
+          data-photo-actions-menu
+          className={cn(
+            'absolute top-1.5 right-1.5 flex items-center gap-1 transition-opacity z-10',
+            button || f.liked ? 'opacity-100' : 'opacity-0 group-hover:opacity-100',
+          )}
+        >
+          {actions.onToggleLike && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                actions.onToggleLike?.(f)
+              }}
+              title={f.liked ? tt('Убрать из избранного') : tt('В избранное')}
+              aria-pressed={f.liked}
+              className="p-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white/70 hover:text-warning transition-colors"
+            >
+              <StarIcon className={cn('w-4 h-4', f.liked && 'fill-[var(--warning)] text-warning')} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation()
+              setMenu(button ? null : { key, button: e.currentTarget })
+            }}
+            className="p-1.5 rounded-lg bg-black/60 hover:bg-black/80 text-white transition-colors"
+            title={tt('Действия')}
+          >
+            <MoreVerticalIcon className="w-4 h-4" />
+          </button>
+          {button && (() => {
+            /* Тот же приём, что у видео (правка 692/700): portal + fixed;
+               меню anchored ВЛЕВО от кнопки «⋮» и клампится к вьюпорту —
+               так его не перекрывает левая панель настроек ни при каком
+               размере окна. */
+            const _rect = button.getBoundingClientRect()
+            const _gap = 4
+            const _spaceBelow = window.innerHeight - _rect.bottom - _gap * 2
+            const _spaceAbove = _rect.top - _gap * 2
+            const _openUp = _spaceBelow < 220 && _spaceAbove > _spaceBelow
+            const itemCls = 'flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors text-left'
+            return createPortal(
+              <div
+                data-photo-actions-menu
+                className="fixed z-[300] flex flex-col gap-0.5 p-1 rounded-lg border border-border bg-[var(--surface-1)] shadow-xl overflow-y-auto"
+                style={{
+                  ...(_openUp
+                    ? { bottom: window.innerHeight - _rect.top + _gap }
+                    : { top: _rect.bottom + _gap }),
+                  right: Math.max(4, window.innerWidth - _rect.right),
+                  width: '14rem',
+                  maxWidth: 'calc(100vw - 8px)',
+                  maxHeight: Math.max(120, _openUp ? _spaceAbove : _spaceBelow),
+                }}
+                onClick={(e) => e.stopPropagation()}
+              >
+                {/* (правка 1181) «Скачать» — файл из галереи должен быть доступен и здесь */}
+                <a
+                  href={photoOutputUrl(f)}
+                  download={f.filename}
+                  title={tt('Скачать')}
+                  className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-foreground hover:bg-[var(--surface-3)] transition-colors"
+                >
+                  <DownloadIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                  {' '}{tt('Скачать')}
+                </a>
+                {actions.onMeta && (
+                  <button
+                    onClick={() => { actions.onMeta?.(f); setMenu(null) }}
+                    title={tt('Метаданные')}
+                    className={itemCls}
+                  >
+                    <InfoIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    {' '}{tt('Метаданные')}
+                  </button>
+                )}
+                {actions.onBoard && (
+                  <button
+                    onClick={() => { actions.onBoard?.(f); setMenu(null) }}
+                    title={tt('Отправить на Доску')}
+                    className={itemCls}
+                  >
+                    <LayersIcon className="w-4 h-4 shrink-0" style={{ color: MODE_COLOR.board }} />
+                    {' '}{tt('На Доску')}
+                  </button>
+                )}
+                {actions.onRepeat && (
+                  <button
+                    onClick={() => { actions.onRepeat?.(f); setMenu(null) }}
+                    title={tt('Повторить генерацию')}
+                    className={itemCls}
+                  >
+                    <RotateCcwIcon className="w-4 h-4 shrink-0 text-mode" />
+                    {' '}{tt('Повторить генерацию')}
+                  </button>
+                )}
+                {actions.onEdit && (
+                  <button
+                    onClick={() => { actions.onEdit?.(f); setMenu(null) }}
+                    title={tt('Править эту картинку')}
+                    className={itemCls}
+                  >
+                    <PencilIcon className="w-4 h-4 shrink-0 text-muted-foreground" />
+                    {' '}{tt('Править эту картинку')}
+                  </button>
+                )}
+                {/* (правка 1278) «Улучшить (Refine)»; (правка 1289) на хосте
+                    Refine та же палочка назначает источник (pick.onPick). */}
+                {(actions.onRefine || pick) && (
+                  <button
+                    onClick={() => { (actions.onRefine ?? pick?.onPick)?.(f); setMenu(null) }}
+                    title={pickMode ? tt('Сделать эту картинку источником Refine') : tt('Улучшить эту картинку (Refine)')}
+                    className={itemCls}
+                  >
+                    <Wand2Icon className="w-4 h-4 shrink-0 text-success" />
+                    {' '}{pickMode ? tt('Сделать эту картинку источником Refine') : tt('Улучшить эту картинку (Refine)')}
+                  </button>
+                )}
+                {actions.onAddRef && (
+                  <button
+                    onClick={() => { actions.onAddRef?.(f); setMenu(null) }}
+                    title={tt('Добавить референсом в «Генерацию»')}
+                    className={itemCls}
+                  >
+                    <SparklesIcon className="w-4 h-4 shrink-0 text-mode" />
+                    {' '}{tt('Добавить референсом в «Генерацию»')}
+                  </button>
+                )}
+                {actions.onDelete && (
+                  <button
+                    onClick={() => { setPendingDelete(f); setMenu(null) }}
+                    title={tt('Удалить')}
+                    className="flex items-center gap-2.5 px-2.5 py-1.5 rounded-md text-xs text-destructive hover:bg-destructive/10 transition-colors text-left"
+                  >
+                    <Trash2Icon className="w-4 h-4 shrink-0" />
+                    {' '}{tt('Удалить')}
+                  </button>
+                )}
+              </div>, document.body)
+          })()}
+        </div>
+
+        {/* (правка 1297) нижняя полоска как у видеокарточки (правка 522):
+            без градиента; слева номер прогона (правка 1210: имя всегда
+            `Minimax_Studio_NNNNN.png`, различает прогоны счётчик от конца
+            списка), справа — время генерации из сайдкара. */}
+        <div className="absolute bottom-0 left-0 right-0 rounded-b-lg p-1.5 pointer-events-none">
+          <div className="flex items-center justify-between gap-1">
+            <p className="text-[10px] text-white/70 truncate font-mono" title={f.filename}>
+              {String(photos.length - i).padStart(3, '0')}
+            </p>
+            {f.generationTime != null && (
+              <span
+                className="text-[10px] text-mode/80 font-medium shrink-0 rounded-md bg-black/55 px-1.5 py-0.5"
+                title={tt('Время генерации (из метаданных)')}
+              >
+                {formatSeconds(f.generationTime)}
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+    )
+  }
 }
