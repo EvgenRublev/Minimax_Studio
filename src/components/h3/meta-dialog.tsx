@@ -9,7 +9,7 @@
 import { useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
-import { XIcon, InfoIcon, Loader2Icon, ImageIcon, FilmIcon, AudioLinesIcon, ArrowDownToLineIcon, RotateCcwIcon, LayersIcon } from 'lucide-react'
+import { XIcon, InfoIcon, Loader2Icon, ImageIcon, FilmIcon, AudioLinesIcon, ArrowDownToLineIcon, RotateCcwIcon, LayersIcon, CopyIcon } from 'lucide-react'
 import { toast } from '@/lib/toast'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
@@ -328,9 +328,6 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
     if (!data) return null
     const shallow = { ...data }
     delete shallow.params
-    // (правка 377) вычисляемое поле meta-роута (наличие .latent-файла) —
-    // в «Ещё» не дублируем; сам путь остаётся в latent_file
-    delete shallow.latent_available
     const p = params && params !== data ? { ...params } : null
     if (p) {
       delete p.prompt
@@ -558,6 +555,24 @@ export function MetaDialog({ filePath, filename, onClose }: MetaDialogProps) {
                       >
                         <LayersIcon className="w-3 h-3" />
                         {' '}{t("На Доску")}
+                      </button>
+                      {/* (правка 1436) Маленькая кнопка рядом с промптом — скопировать
+                          его целиком, не открывая редактор и не меняя форму. */}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(prompt)
+                            toast.success(t("Промпт скопирован в буфер обмена"))
+                          } catch {
+                            toast.error(t("Не удалось скопировать"))
+                          }
+                        }}
+                        className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-[var(--surface-2)] text-muted-foreground hover:border-mode/40 hover:text-foreground transition-colors"
+                        title={t("Скопировать промпт")}
+                        aria-label={t("Скопировать промпт")}
+                      >
+                        <CopyIcon className="w-3.5 h-3.5" aria-hidden="true" />
                       </button>
                     </div>
                   </div>

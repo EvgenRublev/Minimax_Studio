@@ -70,6 +70,8 @@ interface PhotoRefineState {
   setSource: (s: PhotoRefineSource | null) => void
   params: PhotoRefineParams
   patchParams: (p: Partial<PhotoRefineParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник/промпт не трогаем). */
+  resetParams: () => void
   prompt: string
   setPrompt: (p: string) => void
   /** Пользователь правил промпт — авто-подстановку из сайдкара больше не делаем. */
@@ -120,6 +122,7 @@ export const usePhotoRefine = create<PhotoRefineState>((set) => ({
   setSource: (source) => set({ source }),
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({ params: { ...DEFAULT_PARAMS } })),
   prompt: '',
   setPrompt: (prompt) => set({ prompt }),
   promptTouched: false,

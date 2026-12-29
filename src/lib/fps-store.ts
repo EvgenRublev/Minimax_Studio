@@ -72,6 +72,8 @@ interface FpsState {
   setSource: (s: FpsSource | null) => void
   params: FpsUiParams
   patchParams: (p: Partial<FpsUiParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник не трогаем). */
+  resetParams: () => void
 }
 
 export const useFpsTarget = create<FpsState>((set, get) => ({
@@ -90,4 +92,5 @@ export const useFpsTarget = create<FpsState>((set, get) => ({
   },
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({ params: { ...DEFAULT_PARAMS } })),
 }))

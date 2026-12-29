@@ -292,7 +292,8 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
         initial={false}
         animate={{ width: collapsed ? 60 : 224 }}
         transition={{ duration: 0.18, ease: 'easeInOut' }}
-        className="flex flex-col self-stretch my-3 rounded-xl border border-border bg-[var(--surface-1)] relative z-20"
+        data-collapsed={collapsed}
+        className="studio-sidebar flex flex-col self-stretch my-3 rounded-xl border border-border bg-[var(--surface-1)] relative z-20"
       >
         {/* (правка 987) Логотип и название переехали в общий верхний бар
             (AppTopBar) — сайдбар начинается сразу с навигации. */}
@@ -312,7 +313,7 @@ export function StudioSidebar({ activeTab, onTabChange, onOpenSettings }: Sideba
                   'w-full flex items-center gap-2.5 rounded-md transition-colors duration-150 group relative',
                   collapsed ? 'justify-center px-0 py-2' : 'px-2.5 py-2',
                   isActive
-                    ? 'bg-[var(--surface-3)] text-foreground'
+                    ? 'studio-nav-active bg-[var(--surface-3)] text-foreground'
                     : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]'
                 )}
               >

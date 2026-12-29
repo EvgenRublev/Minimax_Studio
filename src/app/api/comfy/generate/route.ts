@@ -3,14 +3,13 @@ import fs from 'fs'
 import path from 'path'
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { submitVideo, uploadImage, uploadExtenderRef, COMFY_URL } from '@/lib/comfy/minimax-h3-client'
+import { submitVideo, uploadImage, COMFY_URL } from '@/lib/comfy/minimax-h3-client'
 // (правка 1175) Ассеты (RefMod): разбор выбора + проверка нод пака.
 import { resolveRefMods } from '@/lib/refmod-select'
 import { appendRefModHint } from '@/lib/comfy/refmod-graph'
 import { refmodNodesAvailable } from '@/lib/comfy/refmod-nodes'
 // (правка 1318) Ускорение видео-референсов CodecOPSD: вердикт по живому бэкенду.
 import { codecRefsSageAvailable, codecRefsVerdict } from '@/lib/comfy/codec-refs-state'
-import type { ExtenderRefDescriptor } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 // (правка 1273) пресеты-добавки вкладки «Изображения» — серверный резолвер
 import { resolvePresetFragments } from '@/lib/comfy/prompt-presets'
@@ -22,7 +21,6 @@ import { loadLoras, listLoraFiles, filterBrokenLoras } from '@/lib/loras-config'
 import { getAppConfig } from '@/lib/app-config'
 import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1115)
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
-import { resolveSourceLatent } from '@/lib/refine-meta' // (правка 420)
 import { resolveFfmpeg } from '@/lib/thumb'
 import { probeVideoFile, probeHasAudio } from '@/lib/video-probe'
 import { compressRefVideo480 } from '@/lib/ref-video-compress' // (правка 493)
@@ -30,12 +28,12 @@ import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
 import type { MiniMaxH3Params } from '@/lib/comfy/minimax-h3-template'
 import { clampRefinerStrength } from '@/lib/comfy/refiner-lora'
 import { modelExists, resolveConfiguredDiffusionModel, vedaPredictorAvailable } from '@/lib/model-downloader' // (правка 1282)
-import { framesForDuration, finalDimsFromMegapixels, h3TransientGB, EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MAX_FRAMES, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX, resolveGenerationFinalDims, computePass1Canvas, clampLowResMP, pass1EnforcesFloor, boundedTokenChunk, autoChunkFFChunks } from '@/lib/comfy/minimax-h3-template' // (правка 1047, 1092, 1095, 1096, 1164, 1181, 1208, 1280, 1419)
+import { framesForDuration, EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MAX_FRAMES, PHOTO_DURATION_SECONDS, PHOTO_PROMPT_SUFFIX } from '@/lib/comfy/minimax-h3-template'
 // (правка 1164) Потолок «Свободного разрешения» по объёму VRAM.
 import { freeMaxMpForVram } from '@/lib/comfy/resolution-tiers'
-import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram' // (правка 1088, 1089)
-import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
-import { planH3Vram, formatH3VramPlan, estimateH3Peak, h3FitsBudget } from '@/lib/comfy/h3-vram-plan' // (правка 1131, 1419)
+import { gpuVramTotalGb, gpuSupportsBounded, resolveBoundedAttention, normalizeBoundedAttentionMode } from '@/lib/comfy/gpu-vram'
+import { planGeneration, suggestGeneration, type GenerationBudget } from '@/lib/comfy/h3-generation-plan'
+import { generationInputPath, probeH3References } from '@/lib/comfy/h3-reference-load'
 import { st } from '@/lib/i18n/server'
 import { resolveSeed } from '@/lib/comfy/seed'
 
@@ -68,6 +66,9 @@ export async function POST(req: NextRequest) {
     }
     // (правка 1047) Битый JSON — это 400, а не «неожиданный конец ввода» в 500.
     const body = (await req.json().catch(() => null)) as (MiniMaxH3Params & {
+      checkVramOnly?: boolean
+      acceptVramRisk?: boolean
+      confirmedPlan?: string
       /** (правка 1153) Сила refiner-LoRA (ползунок «Детализация», 0..2). */
       refinerDetail?: number
       refImagesBase64?: string[]
@@ -92,7 +93,7 @@ export async function POST(req: NextRequest) {
       vramFitsFull?: boolean
       /** (правка 1313) Настройка «не дробить ничего»: 'auto' | 'off'. */
       h3Splitting?: 'auto' | 'off'
-      /** (правка 1131) Авто-временные окна в «Генерации» (default true). */
+  /** (правка 1131) Авто-временные окна в «Генерации» (правка 1438: default false). */
       autoContextWindows?: boolean
       /**
        * (правка 1176) Дописывать ли в промпт подсказку из описаний ассетов
@@ -126,6 +127,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Prompt is required.' }, { status: 400 })
     }
 
+    // (правка 1444) Геометрию определяет только VRAM-план ниже. У повторного
+    // запроса могло остаться старое окно даже при выключенном переключателе.
+    body.contextWindow = undefined
     // (правка 1181) «Изображения» идут по тому же тракту, что и «Генерация»:
     // картинка = один кадр короткого клипа (модель H3 не умеет меньше 5, сетка
     // 17n+5; сейчас клип 22 кадра — правка 1186).
@@ -136,7 +140,6 @@ export async function POST(req: NextRequest) {
       body.duration = PHOTO_DURATION_SECONDS
       body.loop = false
       body.autoContextWindows = false
-      body.contextWindow = undefined
       // (правка 1181) живое превью НЕ глушим: узел '46:19c' берёт кадры клипа —
       // при 22 кадрах превью лезет целиком, карточка превью в сетке картинок
       // работает. Режим цепочки (текст/референсы) — обычный; кадры и продление
@@ -182,6 +185,14 @@ export async function POST(req: NextRequest) {
     }
     body.duration = durationSec
     if (body.seed != null && !Number.isFinite(body.seed)) body.seed = -1
+    // Продление использует LoadImage из input/ для каждого клипа. UI присылает
+    // один список дважды, MCP и старые клиенты — только extendRefs. Нормализуем
+    // до проверки: прогноз, staging, граф и метаданные должны видеть одни файлы.
+    if (body.mode === 'extend') {
+      if (!body.refImages?.length) body.refImages = body.extendRefs ?? []
+      if (!body.refImagesBase64?.length) body.refImagesBase64 = body.extendRefsBase64
+      delete body.extendRefsBase64
+    }
     // (правка 1385) В граф и сайдкар уходит фактический seed, а не -1:
     // иначе прямой вызов API/восстановление не воспроизведут прогон.
     body.seed = resolveSeed(body.seed)
@@ -259,12 +270,18 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: quickBlock }, { status: 409 })
     }
 
-    // (правка 587) Имена, залитые в input/ ComfyUI в ЭТОМ запросе: если
-    // генерация будет отбита ПОЗЖЕ (409/503 под mutex — быстрый чек выше не
-    // ловит окно между ним и runGeneration), удаляем их, не оставляя сирот.
-    const uploadedThisRequest: string[] = []
-
-    // Upload base64 images if provided
+    // (1446) Вся проверка, включая прямые API/MCP-запросы, до первого upload,
+    // сжатия, удаления staging, захвата VRAM и постановки задания в ComfyUI.
+    const { checkVramOnly, acceptVramRisk, confirmedPlan } = body
+    delete body.checkVramOnly
+    delete body.acceptVramRisk
+    delete body.confirmedPlan
+    if (body.refAudios != null && (!Array.isArray(body.refAudios) || body.refAudios.some(n => typeof n !== 'string'))) {
+      return NextResponse.json({ error: 'Invalid refAudios' }, { status: 400 })
+    }
+    if (body.refImagesBase64 != null && (!Array.isArray(body.refImagesBase64) || body.refImagesBase64.some(r => typeof r !== 'string'))) {
+      return NextResponse.json({ error: 'Invalid refImagesBase64' }, { status: 400 })
+    }
     if (body.refImagesBase64?.length) {
       // (правка 716) Потолок на число картинок: модель принимает до 9
       // изображений-референсов. Без ограничения клиент мог прислать
@@ -276,6 +293,171 @@ export async function POST(req: NextRequest) {
           { status: 400 },
         )
       }
+    }
+    // (правка 212) Extend: итоговое разрешение клипов = РАЗМЕР ИСХОДНИКА.
+    // Раньше оставался дефолт (16:9 + finalResolution) — клипы генерились
+    // в чужом разрешении, и на шве «оригинал → продолжение» был виден
+    // скачок масштаба. ffmpeg -i даёт точные W×H исходника.
+    if (body.mode === 'extend' && body.extendSourceVideo) {
+      const sourcePath = await generationInputPath(cfg.inputDir, body.extendSourceVideo)
+      try {
+        const srcPath = sourcePath
+        if (fs.existsSync(srcPath)) {
+          const ffmpegBin = await resolveFfmpeg()
+          if (ffmpegBin) {
+            const probe = await execFileAsync(ffmpegBin, ['-hide_banner', '-i', srcPath], { timeout: 15_000 })
+              .then(() => '')
+              .catch((e: unknown) => ((e as { stderr?: string }).stderr ?? ''))
+            // (правка 359) Разрешение ищем ТОЛЬКО в строке видеопотока —
+            // общий /\d+x\d+/ мог зацепить размер из метаданных/тегов.
+            const videoLine = probe.split('\n').find((l) => /Stream #.*Video:/.test(l)) ?? probe
+            const m = /(\d{2,5})x(\d{2,5})/.exec(videoLine)
+            if (m) {
+              let w = parseInt(m[1], 10)
+              let h = parseInt(m[2], 10)
+              // (правка 218) SAR≠1: генерируем в DISPLAY-аспекте — как файл
+              // выглядит при воспроизведении (конкат склейки тоже считает
+              // цель по DAR), иначе клип и исходник расходятся по пропорции.
+              const sarM = /SAR (\d+):(\d+) DAR (\d+):(\d+)/.exec(probe)
+              if (sarM) {
+                const sw = parseInt(sarM[1], 10)
+                const sh = parseInt(sarM[2], 10)
+                if (sw > 0 && sh > 0 && sw !== sh) {
+                  w = w * sw
+                  h = h * sh
+                }
+              }
+              // чётные стороны — yuv420p не умеет нечётные
+              body.targetDimensions = {
+                width: 2 * Math.round(w / 2),
+                height: 2 * Math.round(h / 2),
+              }
+            }
+          }
+        }
+      } catch {
+        // проба не удалась — остаётся путь по aspectRatio, как раньше
+      }
+
+      // (правка 254) Фактическая длина исходника в кадрах: план хвоста
+      // латент-маскирующей цепочки клампится к ней в билдере. Без этого
+      // короткий исходник давал сдвиг preserved-зоны маски → «чистый шум»
+      // в начале первого клипа.
+      try {
+        const srcPath2 = sourcePath
+        if (fs.existsSync(srcPath2)) {
+          const pr = await probeVideoFile(srcPath2)
+          if (Number.isFinite(pr.frames) && pr.frames > 0) {
+            body.extendSourceFrames = pr.frames
+          }
+          // (правка 1435) Сырые .latent больше не сохраняются и не
+          // переиспользуются: combined-латент продления удалён из билдера.
+        }
+      } catch {
+        // проба кадров не удалась — билдер останется на плане по длительности
+      }
+    }
+    // Custom LoRAs: inject enabled ones from config (правка 44).
+    // (правка 89) Сверка с файлами на диске: запись в loras.json, файл
+    // которой удалён вручную мимо приложения, — «призрак», ComfyUI упал бы
+    // на загрузке несуществующей лоры. Такие записи молча пропускаем.
+    // (правка 1046) Повреждённые файлы (пустая/недокачанная LoRA) отсекаем:
+    // ComfyUI падает на LoraLoaderModelOnly и обрывает промпт целиком.
+    //
+    // (правка 1162) Встроенных лор в студии нет: через customLoras идут
+    // только пользовательские лоры (рефайнер управляется ползунком
+    // «Детализация», а refiner-LoRA отсекает фильтр в loras-config).
+    const loraFiles = new Set(listLoraFiles())
+    const loraEntries = filterBrokenLoras(
+      loadLoras().filter((e) => e.enabled && loraFiles.has(e.name)),
+    )
+    body.customLoras = loraEntries.length > 0
+      ? loraEntries.map((e) => ({ name: e.name, strength: e.strength }))
+      : undefined
+    // (правка 1153) Refiner-LoRA Open-Regenerate 2K — ТОЛЬКО Pass 2
+    // двухпроходной генерации (pipeline 'full'); в draft её нет. Файл
+    // обязательный (реестр 1151); нет на диске — молча выключаем.
+    const refinerStrength = clampRefinerStrength(body.refinerDetail)
+    body.refinerLoraStrength =
+      body.mode !== 'extend' && body.pipeline !== 'draft' && refinerStrength > 0 && modelExists('lora_open_regenerate_2k')
+        ? refinerStrength
+        : 0
+    // (правка 1164) Объём VRAM нужен ДО расчёта канвы: потолок «Свободного
+    // разрешения» зависит от карты (4 Мп по умолчанию, 8.3 Мп = 4K на картах от
+    // 16 ГБ, см. resolution-tiers). Зажимаем body.finalResolution именно здесь,
+    // чтобы одно значение видели и оценка токенов ниже, и воркфлоу-шаблон (он
+    // читает p.finalResolution), и сайдкар.
+    const vramGb = await gpuVramTotalGb()
+    const freeCapMp = freeMaxMpForVram(vramGb)
+    if (body.targetDimensions === undefined && Number(body.finalResolution) > freeCapMp) {
+      console.warn(
+        `[generate] свободное разрешение ${body.finalResolution} Мп ограничено до ${freeCapMp} Мп: ` +
+        `на карте ${vramGb?.toFixed(1) ?? '?'} ГБ VRAM большая канва не помещается`,
+      )
+      body.finalResolution = freeCapMp
+    }
+    // (правка 1115) Veda Sparse Attention требует ядро >= 0.38: на откатном
+    // 0.33 узел импортируется, но в рантайме не работает. Настройку на старом
+    // ядре не показываем, а если она осталась включённой — тихо выключаем.
+    if (body.vedaAttention === true && !coreSupportsVeda(cfg.comfyCore)) {
+      console.warn('[generate] Veda Sparse Attention недоступна на ядре ' + (cfg.comfyCore || '?') + ' — выключена')
+      body.vedaAttention = false
+    }
+    // (правка 1282) Тот же класс отказа, что и с именем UNet из config.ini: узел
+    // VedaSparseAttention ссылается на предиктор по имени, и если файла
+    // models/veda/minimax_h3_t2va_veda_8nfe_600step_preview_fp8.safetensors на
+    // диске нет, ComfyUI отклоняет ВЕСЬ граф на валидации. Выключаем режим.
+    if (body.vedaAttention === true && !vedaPredictorAvailable()) {
+      console.warn('[generate] Veda: предиктор в models/veda не найден на диске — режим выключен')
+      body.vedaAttention = false
+    }
+    const codec = await codecRefsVerdict(!body.mode || body.mode === 'ref' ? body.refVideos?.length ?? 0 : 0)
+    body.codecRefs = codec.use
+    body.codecRefsTuning = { ...cfg.codecRefsTuning }
+    const mode = normalizeBoundedAttentionMode(body.boundedAttentionMode)
+    // Явное включение действует и при достаточном бюджете. В «Авто» сначала
+    // проверяем обычные профили; жёсткие ограничения совместимости — ниже.
+    const bounded = resolveBoundedAttention(mode, vramGb, { byBudget: true, fitsWithoutBounded: true }) ? 'on'
+      : resolveBoundedAttention(mode, vramGb, { byBudget: true }) ? 'auto' : 'off'
+    const budget: GenerationBudget = {
+      vramGb, reserveGb: cfg.reserveGb, headroomGb: cfg.vramHeadroom, bounded,
+      supported: bounded !== 'off' && body.h3Splitting !== 'off' && !body.vedaAttention && !codec.use && await gpuSupportsBounded(),
+      autoWindow: body.autoContextWindows === true,
+      assets: refModsSkipped ? 0 : resolvedMods.tokens,
+      refs: await probeH3References(body, cfg.inputDir),
+    }
+    const vramPlan = planGeneration(body, budget)
+    if (checkVramOnly === true || (vramPlan.overBudget && (acceptVramRisk !== true
+      || (confirmedPlan !== undefined && confirmedPlan !== JSON.stringify(vramPlan))))) {
+      const suggestions = suggestGeneration(body, budget, vramPlan)
+      if (checkVramOnly === true) return NextResponse.json({ vramPlan, suggestions })
+      const choices = suggestions.map(s => body.photoMode ? s.width + '×' + s.height
+        : s.width + '×' + s.height + ' / ' + s.seconds + ' s').join('; ')
+      const error = st('Возможна нехватка видеопамяти. Прогноз: {{p1}} ГиБ, безопасный бюджет: {{p2}} ГиБ. Задание не запущено.', {
+        p1: vramPlan.peakGb.toFixed(2), p2: vramPlan.safeGb.toFixed(2),
+      }) + (choices ? ' ' + st('Подходящие варианты:') + ' ' + choices : '')
+      return NextResponse.json({ code: 'VRAM_RISK', error, vramPlan, suggestions }, { status: 409 })
+    }
+    body.h3Splitting = body.h3Splitting === 'off' ? 'off' : 'auto'
+    body.vramTotalGb = vramGb
+    body.previewEnabled = cfg.livePreview
+    body.generationChunks = vramPlan.chunks
+    body.boundedAttention = vramPlan.bounded
+    body.pass1NoWindow = vramPlan.pass1NoWindow
+    body.vramFitsFull = !vramPlan.overBudget && !vramPlan.window && !vramPlan.bounded
+    if (vramPlan.window) {
+      const { length, overlap } = vramPlan.window
+      body.contextWindow = { length, overlap }
+    }
+    console.log('[vram-autotune] профиль ' + vramPlan.profile, vramPlan)
+
+    // (правка 587) Имена, залитые в input/ ComfyUI в ЭТОМ запросе: если
+    // генерация будет отбита ПОЗЖЕ (409/503 под mutex — быстрый чек выше не
+    // ловит окно между ним и runGeneration), удаляем их, не оставляя сирот.
+    const uploadedThisRequest: string[] = []
+
+    // Upload base64 images if provided
+    if (body.refImagesBase64?.length) {
       for (let i = 0; i < body.refImagesBase64.length; i++) {
         const b64 = body.refImagesBase64[i].replace(/^data:image\/\w+;base64,/, '')
         const buf = Buffer.from(b64, 'base64')
@@ -401,161 +583,8 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // (правка 212) Extend: итоговое разрешение клипов = РАЗМЕР ИСХОДНИКА.
-    // Раньше оставался дефолт (16:9 + finalResolution) — клипы генерились
-    // в чужом разрешении, и на шве «оригинал → продолжение» был виден
-    // скачок масштаба. ffmpeg -i даёт точные W×H исходника.
-    if (body.mode === 'extend' && body.extendSourceVideo) {
-      try {
-        const srcPath = path.join(cfg.inputDir, body.extendSourceVideo)
-        if (fs.existsSync(srcPath)) {
-          const ffmpegBin = await resolveFfmpeg()
-          if (ffmpegBin) {
-            const probe = await execFileAsync(ffmpegBin, ['-hide_banner', '-i', srcPath], { timeout: 15_000 })
-              .then(() => '')
-              .catch((e: unknown) => ((e as { stderr?: string }).stderr ?? ''))
-            // (правка 359) Разрешение ищем ТОЛЬКО в строке видеопотока —
-            // общий /\d+x\d+/ мог зацепить размер из метаданных/тегов.
-            const videoLine = probe.split('\n').find((l) => /Stream #.*Video:/.test(l)) ?? probe
-            const m = /(\d{2,5})x(\d{2,5})/.exec(videoLine)
-            if (m) {
-              let w = parseInt(m[1], 10)
-              let h = parseInt(m[2], 10)
-              // (правка 218) SAR≠1: генерируем в DISPLAY-аспекте — как файл
-              // выглядит при воспроизведении (конкат склейки тоже считает
-              // цель по DAR), иначе клип и исходник расходятся по пропорции.
-              const sarM = /SAR (\d+):(\d+) DAR (\d+):(\d+)/.exec(probe)
-              if (sarM) {
-                const sw = parseInt(sarM[1], 10)
-                const sh = parseInt(sarM[2], 10)
-                if (sw > 0 && sh > 0 && sw !== sh) {
-                  w = w * sw
-                  h = h * sh
-                }
-              }
-              // чётные стороны — yuv420p не умеет нечётные
-              body.targetDimensions = {
-                width: 2 * Math.round(w / 2),
-                height: 2 * Math.round(h / 2),
-              }
-            }
-          }
-        }
-      } catch {
-        // проба не удалась — остаётся путь по aspectRatio, как раньше
-      }
+    if (body.mode === 'extend') body.extendRefs = body.refImages
 
-      // (правка 254) Фактическая длина исходника в кадрах: план хвоста
-      // латент-маскирующей цепочки клампится к ней в билдере. Без этого
-      // короткий исходник давал сдвиг preserved-зоны маски → «чистый шум»
-      // в начале первого клипа.
-      try {
-        const srcPath2 = path.join(cfg.inputDir, body.extendSourceVideo)
-        if (fs.existsSync(srcPath2)) {
-          const pr = await probeVideoFile(srcPath2)
-          if (Number.isFinite(pr.frames) && pr.frames > 0) {
-            body.extendSourceFrames = pr.frames
-          }
-          // (правка 420) Резолв первозданного латента исходника — НЕ для
-          // генерации (сид остаётся пиксельным, правки 409/419), а для
-          // ПОСТ-СБОРКИ combined-латента итога: таймлайн склейки собирается
-          // из латентных кусков ПОСЛЕ сэмплеров и сохраняется файлом
-          // (lossless-рефайн/апскейл продлённого видео). Латента нет или он
-          // не бьётся с mp4 — билдер сам энкоднет исходник целиком (fallback).
-          const srcName = typeof body.extendSourceName === 'string' ? path.basename(body.extendSourceName) : ''
-          const srcSubRaw = typeof body.extendSourceSubfolder === 'string'
-            ? body.extendSourceSubfolder.split(/[\\/]/).filter(Boolean)
-            : []
-          if (srcName && srcSubRaw.length <= 1 && !srcSubRaw.some((x) => x === '.' || x === '..')) {
-            const resolved = resolveSourceLatent(srcSubRaw[0] ?? '', srcName, pr, (reason) =>
-              console.warn(`[generate/extend] первозданный латент не используется (${srcName}): ${reason}`),
-            )
-            if (resolved) {
-              body.extendSourceLatentFile = resolved.file
-              // (правка 1044) канва latent-файла может быть шире mp4 после
-              // финального crop; билдер центрированно обрежет её до цели.
-              body.extendSourceLatentWidth = resolved.width
-              body.extendSourceLatentHeight = resolved.height
-            }
-          }
-        }
-      } catch {
-        // проба кадров не удалась — билдер останется на плане по длительности
-      }
-    }
-
-    // (правка 161) extend-рефы: картинки загружаются в ВНУТРЕННИЙ кэш
-    // Extender-ноды через /h3_extender/ref/upload — нода ожидает
-    // content-addressed descriptor (id = 64 hex), а НЕ имя файла из
-    // input/ ComfyUI. Поэтому: (1) staged-файл читаем локально;
-    // (2) upload в кэш ноды;
-    // (3) в body.extendRefsDescriptor[] — descriptors (не имена файлов),
-    //     body.extendRefs — оставляем имена для метаданных («Повторить»).
-    // (правка 161) Клиент может прислать extendRefsBase64 — массив base64
-    // (data-URI), если картинки ещё не загружены в staged.
-    const extendRefDescriptors: ExtenderRefDescriptor[] = []
-    const extendRefsStaged: string[] = []
-    if (body.extendRefs?.length) {
-      for (const rawName of body.extendRefs) {
-        // (правка 421) basename(): имя приходит от клиента и дальше уходит в
-        // path.join(input/, ...) — единообразно с остальными роутами.
-        const name = path.basename(String(rawName))
-        const staged = await readStaged(name)
-        if (staged) {
-          const desc = await uploadExtenderRef(staged, name)
-          extendRefDescriptors.push(desc)
-          extendRefsStaged.push(name)
-          await deleteStaged(name)
-        } else {
-          // Файл уже в ComfyUI input/ — читаем с диска и upload в кэш ноды.
-          const filePath = path.join(cfg.inputDir, name)
-          if (!fs.existsSync(filePath)) {
-            return NextResponse.json(
-              { error: st("Реф продления «{{p1}}» не найден в input/ ComfyUI — удалите его из списка и загрузите заново.", { p1: name }) },
-              { status: 400 },
-            )
-          }
-          const buf = fs.readFileSync(filePath)
-          const desc = await uploadExtenderRef(buf, name)
-          extendRefDescriptors.push(desc)
-          extendRefsStaged.push(name)
-        }
-      }
-    }
-    if (body.extendRefsBase64?.length) {
-      for (let i = 0; i < body.extendRefsBase64.length; i++) {
-        const raw = body.extendRefsBase64[i]
-        const b64 = raw.replace(/^data:image\/\w+;base64,/, '')
-        const buf = Buffer.from(b64, 'base64')
-        const ext = raw.includes('/png') ? 'png' : 'jpg'
-        const name = `extref_${Date.now()}_${i}.${ext}`
-        const desc = await uploadExtenderRef(buf, name)
-        extendRefDescriptors.push(desc)
-        extendRefsStaged.push(name)
-      }
-    }
-    if (extendRefDescriptors.length > 0) {
-      body.extendRefDescriptors = extendRefDescriptors as unknown as Array<Record<string, unknown> & { id: string }>
-      if (extendRefsStaged.length > 0) {
-        // Обновляем имена (staged → comfy) для метаданных.
-        body.extendRefs = extendRefsStaged.map((n) => transfers[n] ?? n)
-      }
-    }
-
-    // Custom LoRAs: inject enabled ones from config (правка 44).
-    // (правка 89) Сверка с файлами на диске: запись в loras.json, файл
-    // которой удалён вручную мимо приложения, — «призрак», ComfyUI упал бы
-    // на загрузке несуществующей лоры. Такие записи молча пропускаем.
-    // (правка 1046) Повреждённые файлы (пустая/недокачанная LoRA) отсекаем:
-    // ComfyUI падает на LoraLoaderModelOnly и обрывает промпт целиком.
-    //
-    // (правка 1162) Встроенных лор в студии нет: через customLoras идут
-    // только пользовательские лоры (рефайнер управляется ползунком
-    // «Детализация», а refiner-LoRA отсекает фильтр в loras-config).
-    const loraFiles = new Set(listLoraFiles())
-    const loraEntries = filterBrokenLoras(
-      loadLoras().filter((e) => e.enabled && loraFiles.has(e.name)),
-    )
     // (правка 89) Исходный промпт БЕЗ триггеров — уйдёт в метаданные,
     // иначе «Повторить генерацию» допишет триггеры к уже дописанному
     // промпту и они начнут накапливаться с каждым повтором.
@@ -565,17 +594,6 @@ export async function POST(req: NextRequest) {
     // дописываем в КАЖДЫЙ клип. Оригиналы сохраняем — в мету уходят чистые,
     // иначе «Повторить» накапливал бы триггеры в клипах.
     const extendClipsForMeta = body.extendClips
-    body.customLoras = loraEntries.length > 0
-      ? loraEntries.map((e) => ({ name: e.name, strength: e.strength }))
-      : undefined
-    // (правка 1153) Refiner-LoRA Open-Regenerate 2K — ТОЛЬКО Pass 2
-    // двухпроходной генерации (pipeline 'full'); в draft её нет. Файл
-    // обязательный (реестр 1151); нет на диске — молча выключаем.
-    const refinerStrength = clampRefinerStrength(body.refinerDetail)
-    body.refinerLoraStrength =
-      body.pipeline !== 'draft' && refinerStrength > 0 && modelExists('lora_open_regenerate_2k')
-        ? refinerStrength
-        : 0
     if (loraEntries.length > 0) {
       // Append trigger words to the prompt (правка 46)
       const triggers = loraEntries
@@ -642,217 +660,6 @@ export async function POST(req: NextRequest) {
     // (файл меньше 64 МБ).
     body.diffusionModel = resolveConfiguredDiffusionModel()
 
-    // (правка 1088) Bounded attention для карт <12 ГБ: QKV-буфер pass 2 на
-    // 1080p (3–6 ГБ) не оставляет места под остальные активации. Узел режет
-    // Q/K/V и out_proj по токенам, математика не меняется.
-    // (правка 1089) Порог — по фактической VRAM; поверх — настройка
-    // «Bounded Attention» (auto/on/off) и MINIMAX_BOUNDED_ATTN=1/0 для замеров.
-    // (правка 1092) В auto узел ставится и на больших картах, если канва
-    // ≥ 1.5 Мп: токенов (а значит и QKV-буфера) там больше, чем на 1080p.
-    // (правка 1095) Плюс авто считает длину последовательности: на 480p/коротких
-    // кликах поблочный attention дороже, чем экономит (память закрывают
-    // head_chunks и чанки FFN), поэтому он не ставится.
-    // (правка 1164) Объём VRAM нужен ДО расчёта канвы: потолок «Свободного
-    // разрешения» зависит от карты (4 Мп по умолчанию, 8.3 Мп = 4K на картах от
-    // 16 ГБ, см. resolution-tiers). Зажимаем body.finalResolution именно здесь,
-    // чтобы одно значение видели и оценка токенов ниже, и воркфлоу-шаблон (он
-    // читает p.finalResolution), и сайдкар.
-    const vramGb = await gpuVramTotalGb()
-    const freeCapMp = freeMaxMpForVram(vramGb)
-    if (body.targetDimensions === undefined && Number(body.finalResolution) > freeCapMp) {
-      console.warn(
-        `[generate] свободное разрешение ${body.finalResolution} Мп ограничено до ${freeCapMp} Мп: ` +
-        `на карте ${vramGb?.toFixed(1) ?? '?'} ГБ VRAM большая канва не помещается`,
-      )
-      body.finalResolution = freeCapMp
-    }
-    const genCanvasMP = body.targetDimensions
-      ? (body.targetDimensions.width * body.targetDimensions.height) / 1e6
-      : Math.min(freeCapMp, Math.max(0, Number(body.finalResolution) || 0))
-    const genCanvas = body.targetDimensions
-      ? { w: Number(body.targetDimensions.width), h: Number(body.targetDimensions.height) }
-      : (() => {
-          const d = finalDimsFromMegapixels(String(body.aspectRatio ?? '16:9 (Widescreen)'), genCanvasMP)
-          return { w: d.genW, h: d.genH }
-        })()
-    // (правка 1096) В «Продлении» body.duration — не длина клипа: последовательность
-    // задаёт самый длинный клип цепочки (plus голова перекрытия). Для авто-правила
-    // bounded attention считаем её честно, иначе 150-секундный клип выглядел бы как
-    // 5-секундный и узел не поставился бы на том прогоне, где он нужен.
-    const genDurSec = (() => {
-      const d = Number(body.duration) || 5
-      if (body.mode !== 'extend') return d
-      const clips: Array<{ duration?: number }> = Array.isArray(body.extendClips) ? body.extendClips : []
-      const maxClip = clips.reduce((m, c) => Math.max(m, Number(c?.duration) || 0), 0)
-      return Math.max(d, maxClip)
-    })()
-    const genSeqTokens = h3TransientGB(genCanvas.w, genCanvas.h, framesForDuration(genDurSec)).seq
-    // (правка 1115) Veda Sparse Attention требует ядро >= 0.38: на откатном
-    // 0.33 узел импортируется, но в рантайме не работает. Настройку на старом
-    // ядре не показываем, а если она осталась включённой — тихо выключаем.
-    if (body.vedaAttention === true && !coreSupportsVeda(cfg.comfyCore)) {
-      console.warn('[generate] Veda Sparse Attention недоступна на ядре ' + (cfg.comfyCore || '?') + ' — выключена')
-      body.vedaAttention = false
-    }
-    // (правка 1282) Тот же класс отказа, что и с именем UNet из config.ini: узел
-    // VedaSparseAttention ссылается на предиктор по имени, и если файла
-    // models/veda/minimax_h3_t2va_veda_8nfe_600step_preview_fp8.safetensors на
-    // диске нет, ComfyUI отклоняет ВЕСЬ граф на валидации. Выключаем режим.
-    if (body.vedaAttention === true && !vedaPredictorAvailable()) {
-      console.warn('[generate] Veda: предиктор в models/veda не найден на диске — режим выключен')
-      body.vedaAttention = false
-    }
-    // (правка 1164) vramGb считаем выше, до расчёта канвы.
-    // (правка 1312) Профиль дробления DiT решается по бюджету задачи, а не по
-    // объёму карты: bounded attention + 16 групп голов + 8 чанков FFN стоят
-    // дорогих лишних прогонов, и на 480p/коротких клипах они не окупаются.
-    const autotuneSeq = genSeqTokens + (refModsSkipped ? 0 : resolvedMods.tokens)
-    const loraPatchCount = loraEntries.length + ((body.refinerLoraStrength ?? 0) > 0 ? 1 : 0)
-    // (правка 1313) явный отказ от дробления — тогда обвязка модели не ставится
-    // вообще, а окна не предлагаются; прогноз в логе остаётся честным
-    const noSplit = body.h3Splitting === 'off'
-    const autotune = autotuneH3Chunks({
-      seqTokens: autotuneSeq,
-      vramGb,
-      reserveGb: cfg.reserveGb,
-      headroomGb: cfg.vramHeadroom,
-      loraPatches: loraPatchCount,
-      headChunks: body.lowVramHeadChunks,
-      ffChunks: body.chunkFFChunks,
-      tokenChunk: body.boundedTokenChunk,
-      noSplitting: noSplit,
-    })
-    console.log(formatH3Autotune(autotune, autotuneSeq))
-    for (const note of autotune.notes) console.log(`[vram-autotune] ${note}`)
-    // явный выбор пользователя в настройках всегда главнее авто-профиля:
-    // вместо подмены полей передаём шаблону и плану один флаг «задача влезает»
-    body.vramFitsFull = autotune.profile !== 'safe'
-    body.h3Splitting = noSplit ? 'off' : 'auto'
-    body.boundedAttention = noSplit ? false : resolveBoundedAttention(
-      normalizeBoundedAttentionMode(body.boundedAttentionMode),
-      vramGb,
-      {
-        vedaAttention: body.vedaAttention === true,
-        genMP: genCanvasMP,
-        seqTokens: autotuneSeq,
-        fitsWithoutBounded: autotune.profile !== 'safe',
-      },
-    )
-    // (правка 1095) VRAM нужна и шаблону: по ней подбирается token_chunk
-    // bounded attention (на больших картах крупнее кусок = меньше прогонов
-    // qkv_proj = быстрее при той же математике).
-    body.vramTotalGb = vramGb
-    // (правка 1133) Живое превью — общая настройка из config.ini ([ui] live_preview).
-    // false: шаблон не ставит узлы превью, сэмплеры берут модель напрямую.
-    // (правка 1181) В «Изображениях» превью тоже работает: '46:19c' берёт
-    // min(кадры клипа, бюджет), то есть 5 кадров вместо 8 — узел не просит
-    // больше, чем есть.
-    body.previewEnabled = cfg.livePreview
-
-    // (правка 1131) VRAM-план: прогноз пика pass 2 и, если клип не влезает,
-    // авто-временные окна. Раньше длинный/крупный клип просто уходил в OOM
-    // через несколько минут; окна режут пик пропорционально длине окна.
-    // Не для «Продления» (там свои клипы и сэмплеры), не для «Зациклено»
-    // (своя обёртка латента) и не для «Кадров» (keyframe-условия привязаны к
-    // номерам кадров — окна их не проверяли).
-    const allowAutoWindow = body.mode !== 'extend' && body.mode !== 'flf'
-      && body.loop !== true && body.autoContextWindows !== false
-      && body.photoMode !== true // (правка 1186) клип картинки (22 кадра) окнами не режется
-      && !noSplit // (правка 1313) «не дробить ничего» отменяет и окна
-    // (правка 1171) Считаем, сколько LoRA реально сядет в граф: пользовательские
-    // (уже отфильтрованные «призраков»/битых) + refiner, если сила > 0. Патч
-    // поверх int8-весов стоит резидентной VRAM, и без этого план недооценён.
-    // (правка 1312) то же число считает авто-профиль выше — считаем один раз.
-    const vramPlan = planH3Vram({
-      width: genCanvas.w,
-      height: genCanvas.h,
-      seconds: genDurSec,
-      vramGb,
-      reserveGb: cfg.reserveGb,
-      headroomGb: cfg.vramHeadroom,
-      bounded: body.boundedAttention === true,
-      fitsFull: body.vramFitsFull === true,
-      noSplitting: noSplit, // (правка 1313)
-      headChunks: body.lowVramHeadChunks,
-      tokenChunk: body.boundedTokenChunk,
-      ffChunks: body.chunkFFChunks,
-      autoWindow: allowAutoWindow,
-      loraPatches: loraPatchCount,
-      // (правка 1175) Токены ассетов: RefMod едет по родной ref-цепочке, т.е.
-      // его токены живут в последовательности каждого блока DiT.
-      refTokens: refModsSkipped ? 0 : resolvedMods.tokens,
-    })
-    // (правка 1419) Pass 1 без временных окон: окна (46:70) режут общую цепочку
-    // модели и вешаются на оба прохода. Но Pass 1 идёт по НИЗКОЙ канве
-    // (computePass1Canvas) и обычно сам влезает в бюджет — тогда он получает
-    // отдельную ветку цепочки мимо 46:70, а окна остаются только у Pass 2.
-    // Прогноз считаем теми же размерами кусков, что реально пойдут в общую
-    // цепочку графа (boundedTokenChunk/autoChunkFFChunks по финальной канве и
-    // длине окна), и по кадрам полной длины. Если Pass 1 сам не влезает
-    // (длинный клип/большая low-res канва) — окна у обоих проходов, как раньше.
-    // Для draft Pass 2 нет, ветка не разделяется (шаблон тоже смотрит !draft).
-    let pass1Vram: { width: number; height: number; peakGb: number; fits: boolean } | null = null
-    body.pass1NoWindow = false
-    if (vramPlan.window) {
-      body.contextWindow = {
-        length: vramPlan.window.length,
-        overlap: vramPlan.window.overlap,
-      }
-      if (body.pipeline !== 'draft') {
-        const pass1Aspect = body.targetDimensions
-          ? `${body.targetDimensions.width}:${body.targetDimensions.height}`
-          : String(body.aspectRatio || '16:9 (Widescreen)')
-        const pass1FinalRes = body.finalResolution ?? 0.7
-        const pass1LowResMP = clampLowResMP(body.lowResMP ?? 0.2, pass1FinalRes)
-        // внутри ветки pipeline !== 'draft', поэтому singleCanvas только у flf
-        const pass1SingleCanvas = body.mode === 'flf'
-        const pass1FinalDims = resolveGenerationFinalDims({
-          targetDimensions: body.targetDimensions,
-          aspect: pass1Aspect,
-          finalResMP: pass1FinalRes,
-          singleCanvas: pass1SingleCanvas,
-        })
-        const pass1Canvas = computePass1Canvas(
-          pass1Aspect,
-          pass1FinalDims,
-          pass1LowResMP,
-          body.targetDimensions,
-          pass1SingleCanvas,
-          pass1EnforcesFloor(body),
-        )
-        const pass1Seq = h3TransientGB(pass1Canvas.w, pass1Canvas.h, framesForDuration(Math.max(1, genDurSec))).seq
-          + (refModsSkipped ? 0 : resolvedMods.tokens)
-        // (правка 1419) Общая цепочка модели у обоих проходов — размеры кусков
-        // те же, что выберет шаблон: финальная канва (ceil32) × длина окна.
-        const chainTransients = h3TransientGB(pass1FinalDims.genW, pass1FinalDims.genH, vramPlan.window.length)
-        const chainTokenChunk = boundedTokenChunk(vramGb, chainTransients.seq, body.boundedTokenChunk)
-        const chainFFBase = autoChunkFFChunks(
-          chainTransients.ffnGb,
-          body.chunkFFChunks,
-          vramGb,
-          body.vramFitsFull === true ? 1.4 : undefined,
-        )
-        const chainFFChunks = body.boundedAttention === true ? Math.max(8, chainFFBase) : chainFFBase
-        const pass1Peak = estimateH3Peak(
-          pass1Seq,
-          body.boundedAttention === true,
-          chainTokenChunk,
-          chainFFChunks,
-        )
-        const pass1Fits = !vramPlan.overBudget && h3FitsBudget(pass1Peak.peakGb, vramPlan.budgetGb)
-        body.pass1NoWindow = pass1Fits
-        pass1Vram = { width: pass1Canvas.w, height: pass1Canvas.h, peakGb: pass1Peak.peakGb, fits: pass1Fits }
-        vramPlan.notes.push(
-          pass1Fits
-            ? `Pass 1 без временных окон: канва ${pass1Canvas.w}×${pass1Canvas.h}, прогноз ` +
-              `${pass1Peak.peakGb.toFixed(1)} ГБ из ${vramPlan.budgetGb.toFixed(1)} ГБ — влезает, окна остаются только у Pass 2`
-            : `Pass 1 остаётся с временными окнами: канва ${pass1Canvas.w}×${pass1Canvas.h}, прогноз ` +
-              `${pass1Peak.peakGb.toFixed(1)} ГБ из ${vramPlan.budgetGb.toFixed(1)} ГБ — не влезает`,
-        )
-      }
-    }
-    console.log(formatH3VramPlan(vramPlan))
-
     /* (правка 1318) 2D-апскейлер включается в настройках, но его чекпоинт
        опциональный (364 МБ, скачивается вручную). Без весов узел падал бы в
        середине прогона ошибкой ComfyUI, поэтому если файла нет — возвращаемся
@@ -863,14 +670,6 @@ export async function POST(req: NextRequest) {
       body.latentUpscalerBackend = '3d'
     }
 
-    /* (правка 1318) Ускорение видео-референсов CodecOPSD. По умолчанию
-       ВЫКЛЮЧЕНО, и включённая настройка сама по себе граф не меняет: узлы
-       подменяются только если пакет нод зарегистрирован в запущенном ComfyUI,
-       файл LoRA на месте и у задачи есть видео-референс. Причина отказа
-       пишется в лог — иначе «галочка стоит, а ускорения нет» неотличимо от
-       штатного режима. */
-    const codec = await codecRefsVerdict(refVideosForSubmit?.length ?? 0)
-    body.codecRefs = codec.use
     /* (правка 1322) Ручки ускорения берутся из Настроек программы. SageAttention
        включается только если пакет реально есть в Python бэкенда: иначе нода
        автора упадёт в середине прогона, а пользователь не сможет это починить. */
@@ -883,12 +682,6 @@ export async function POST(req: NextRequest) {
     console.log(`[codec-refs] ${codec.use ? 'прореживание видео-референсов' : 'штатный граф'} — ${codec.why}`
       + (codec.use ? ` (режим ${tune.mode}, рефы ${tune.size}, VLM ${tune.vlmPrec}, LoRA ×${tune.strength}${tune.sage ? ', SageAttention' : ''})` : '')
       + (codec.warn ? ` — ${codec.warn}` : ''))
-    if (codec.use && (body.lowVramAttention === true || body.boundedAttention === true)) {
-      // Их LoRA меняет forward самих блоков DiT и зовёт attention напрямую,
-      // поэтому наши object_patches на attn.forward могут не сработать. Честно
-      // предупреждаем: план VRAM в этом случае недооценён.
-      console.warn('[codec-refs] включено ускорение референсов: узлы LowVRAM/bounded attention могут не применяться — пик VRAM выше расчётного')
-    }
 
     // VRAM arbitration: LLM должен ПОЛНОСТЬЮ покинуть VRAM до загрузки MiniMax.
     // Mutex держится и на submit — окно для гонки с чатом исключено.
@@ -942,27 +735,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       ...result,
       staged_transfers: transfers,
-      // (правка 1131) Короткая сводка плана — клиент пишет её в консоль, чтобы
-      // решение по окнам/пику было видно без чтения серверного лога.
-      vramPlan: {
-        frames: vramPlan.frames,
-        peakGb: Number(vramPlan.peakGb.toFixed(2)),
-        budgetGb: Number(vramPlan.budgetGb.toFixed(2)),
-        loraPatchGb: Number(vramPlan.loraPatchGb.toFixed(2)),
-        window: vramPlan.window,
-        overBudget: vramPlan.overBudget,
-        // (правка 1419) Pass 1 мимо окон (если влезает сам) + его прогноз.
-        pass1NoWindow: body.pass1NoWindow === true,
-        ...(pass1Vram ? {
-          pass1: {
-            width: pass1Vram.width,
-            height: pass1Vram.height,
-            peakGb: Number(pass1Vram.peakGb.toFixed(2)),
-            noWindow: pass1Vram.fits,
-          },
-        } : {}),
-        notes: vramPlan.notes,
-      },
+      vramPlan,
       // (правка 1161) Честный ответ «легла ли refiner-LoRA в Pass 2»: 0 — нет
       // (драфт, сила 0 или файла нет на диске). Клиент кладёт это значение в
       // genParamsMap, и оно уходит в сайдкар: метаданные показывают лору только

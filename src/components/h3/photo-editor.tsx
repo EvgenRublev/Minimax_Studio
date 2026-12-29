@@ -36,6 +36,18 @@ import {
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LockIcon, LockOpenIcon, PanelRightIcon, PanelLeftIcon, MoreHorizontalIcon, SendIcon } from 'lucide-react'
+import { Dial, EditorMenu, cropBounds, neutralTone, toneImage, paintHistogram } from './editor-controls'
+import { AssetCreateDialog } from './asset-create-dialog'
+import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
+import { addMediaToBoard } from '@/lib/board-send'
+import { sendPhotoToRefine } from '@/lib/photo-refine-store'
+import { useUpscaleTarget } from '@/lib/upscale-target-store'
+import { useGenStore } from '@/lib/gen-store'
+import { usePhotoStore, PHOTO_MAX_REFS } from '@/lib/photo-store'
+import { newPhotoRefId } from './photo-card-actions'
+import { beginReferenceUpload, beginSourceUpload } from '@/lib/assistant-ref-uploads'
+import './photo-editor.css'
 import {
   BrushIcon,
   ChevronDownIcon,
@@ -53,7 +65,6 @@ import {
   GalleryHorizontalIcon,
   Grid3x3Icon,
   ImagesIcon,
-  LayersIcon,
   MaximizeIcon,
   MinusIcon,
   MousePointer2Icon,
@@ -74,8 +85,6 @@ import {
   ZoomOutIcon,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import {
   Select,
   SelectContent,
@@ -84,10 +93,8 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { toast } from '@/lib/toast'
-import { cn } from '@/lib/utils'
 import { MODE_COLOR } from '@/lib/mode-colors' // (правка 1197) единая кодировка цветов
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store' // (правка 134)
-import { SettingSlider } from './setting-slider'
 import {
   ADJUSTMENT_LIMITS,
   ADJUSTMENT_NEUTRAL,
@@ -101,9 +108,11 @@ import {
   floodFill,
   HISTORY_SINGLE_SNAPSHOT_MAX_BYTES,
   historyDepthFor,
+  layerTransform,
   isAdjustmentNeutral,
   loadEditorView,
   loadStoredProject,
+  recentProjects, openRecent, updateRecent, type RecentProject,
   saveEditorView,
   saveStoredProject,
   serializeProject,
@@ -128,7 +137,7 @@ const TOOLS: { id: EditorTool; label: string; icon: typeof BrushIcon; key: strin
   { id: 'rect', label: 'Прямоугольник', icon: SquareIcon, key: 'R' },
   { id: 'ellipse', label: 'Эллипс', icon: CircleIcon, key: 'O' },
   { id: 'line', label: 'Линия', icon: MinusIcon, key: 'L' },
-  { id: 'crop', label: 'Кроп', icon: CropIcon, key: 'C' },
+  { id: 'crop', label: 'Кадрирование', icon: CropIcon, key: 'C' },
   { id: 'text', label: 'Текст', icon: TypeIcon, key: 'T' },
   { id: 'eyedropper', label: 'Пипетка', icon: PipetteIcon, key: 'I' },
 ]
@@ -277,31 +286,14 @@ function compositeLayers(
     if (!c) continue
     mainCtx.globalAlpha = meta.opacity / 100
     mainCtx.globalCompositeOperation = meta.blendMode
-    const dw = w * meta.scale
-    const dh = h * meta.scale
-    mainCtx.drawImage(c.canvas, meta.offsetX, meta.offsetY, dw, dh)
+    drawLayerAtDocument(mainCtx, c.canvas, meta, w, h)
   }
   mainCtx.globalAlpha = 1
   mainCtx.globalCompositeOperation = 'source-over'
 }
 
-/** Координаты холста → координаты внутри слоя (обратный ход compositeLayers). */
-function mainToLayerCoords(mainX: number, mainY: number, meta: LayerMeta): { x: number; y: number } {
-  const s = meta.scale || 1
-  return { x: (mainX - meta.offsetX) / s, y: (mainY - meta.offsetY) / s }
-}
-
 function getLayerBounds(meta: LayerMeta, w: number, h: number) {
-  const dw = w * (meta.scale || 1)
-  const dh = h * (meta.scale || 1)
-  return {
-    left: meta.offsetX,
-    top: meta.offsetY,
-    right: meta.offsetX + dw,
-    bottom: meta.offsetY + dh,
-    width: dw,
-    height: dh,
-  }
+  return layerTransform(meta,w,h).bounds
 }
 
 /** Хит-тест точек рамок и тела слоя: 'tl' | 'tr' | 'bl' | 'br' | 'body' | null. */
@@ -340,8 +332,7 @@ function drawLayerAtDocument(
   cx.save()
   cx.imageSmoothingEnabled = true
   cx.imageSmoothingQuality = 'high'
-  cx.translate(meta.offsetX, meta.offsetY)
-  cx.scale(meta.scale || 1, meta.scale || 1)
+  cx.transform(...layerTransform(meta,w,h).matrix)
   cx.drawImage(source, 0, 0, w, h)
   cx.restore()
 }
@@ -363,7 +354,6 @@ function renderPreviewLayers(
   targetH: number,
   opts: {
     activeLayerId?: string | null
-    activeFilter?: string | null
     activePixels?: HTMLCanvasElement | null
   } = {},
 ): void {
@@ -379,28 +369,13 @@ function renderPreviewLayers(
     if (!lc) continue
     ctx.globalAlpha = meta.opacity / 100
     ctx.globalCompositeOperation = meta.blendMode
-    if (meta.id === opts.activeLayerId) {
-      if (opts.activePixels) {
-        ctx.drawImage(opts.activePixels, 0, 0, targetW, targetH)
-      } else {
-        ctx.filter = opts.activeFilter || 'none'
-        ctx.drawImage(
-          lc.canvas,
-          meta.offsetX * sx,
-          meta.offsetY * sy,
-          docW * meta.scale * sx,
-          docH * meta.scale * sy,
-        )
-        ctx.filter = 'none'
-      }
+    if (meta.id === opts.activeLayerId && opts.activePixels) {
+      ctx.drawImage(opts.activePixels, 0, 0, targetW, targetH)
     } else {
-      ctx.drawImage(
-        lc.canvas,
-        meta.offsetX * sx,
-        meta.offsetY * sy,
-        docW * meta.scale * sx,
-        docH * meta.scale * sy,
-      )
+      ctx.save()
+      ctx.scale(sx,sy)
+      drawLayerAtDocument(ctx,lc.canvas,meta,docW,docH)
+      ctx.restore()
     }
   }
   ctx.globalAlpha = 1
@@ -489,6 +464,42 @@ function restoreLayerCanvas(png: string): Promise<{ canvas: HTMLCanvasElement; c
 
 export function PhotoEditorView() {
   const { t: tt } = useTranslation()
+  const [welcome, setWelcome] = useState(false)
+  const [recents, setRecents] = useState<RecentProject[]>([])
+  const [switching, setSwitching] = useState(false)
+  const autoFit = useRef(true)
+  useEffect(() => { void recentProjects().then(setRecents) }, [])
+  const [compact, setCompact] = useState(false)
+  const [focusMode, setFocusMode] = useState(false)
+  const [rightHidden, setRightHidden] = useState(false)
+  const editorRoot = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const root = editorRoot.current
+    if (!root) return
+    let narrow = false
+    const observer = new ResizeObserver(([entry]) => {
+      const next = entry.contentRect.width <= 740
+      if (next !== narrow) setRightHidden(next)
+      narrow = next
+    })
+    observer.observe(root)
+    return () => observer.disconnect()
+  }, [])
+  const [panelWidth, setPanelWidth] = useState(294)
+  const [renaming, setRenaming] = useState<string | null>(null)
+  const [layerMenu, setLayerMenu] = useState(false)
+  const [assetFile, setAssetFile] = useState<File | null>(null)
+  const [ratio, setRatio] = useState(0)
+  const [bold, setBold] = useState(false)
+  const [italic, setItalic] = useState(false)
+  const [underline, setUnderline] = useState(false)
+  const [align, setAlign] = useState<'left'|'center'|'right'>('left')
+  const [tone, setTone] = useState(neutralTone)
+  const [split, setSplit] = useState(0)
+  const [original, setOriginal] = useState(false)
+  const histogram = useRef<HTMLCanvasElement>(null)
+  const space = useRef(false)
+  const pointerReadout = useRef<HTMLSpanElement>(null)
 
   // Метаданные слоёв — в state; пиксели — в ref (ядро архитектуры).
   const [layers, setLayers] = useState<LayerMeta[]>([])
@@ -538,6 +549,8 @@ export function PhotoEditorView() {
   const [thumbnails, setThumbnails] = useState<Record<string, string>>({})
   const [cursor, setCursor] = useState('crosshair')
   const [saving, setSaving] = useState(false)
+  const editing = adjOpen || sharpOpen
+  const busy = switching || editing || !!assetFile || newDialogOpen || galleryPickerOpen || sizeDialogOpen
   // (правка 1390) если и IndexedDB, и localStorage не смогли записать проект
   const [persistFailed, setPersistFailed] = useState(false)
 
@@ -637,6 +650,7 @@ export function PhotoEditorView() {
     // его после загрузки проекта, если размер холста совпал.
     savedViewRef.current = editorViewCache ?? loadEditorView()
     const makeDefault = () => {
+      setWelcome(true)
       const bg = createLayer(layerCanvasesRef, DEFAULT_CANVAS.w, DEFAULT_CANVAS.h, tt('Фон'), '#ffffff')
       setLayers([bg])
       setActiveLayerId(bg.id)
@@ -679,6 +693,7 @@ export function PhotoEditorView() {
         setCanvasH(project.h)
         setLayers(metas)
         setActiveLayerId(metas[metas.length - 1].id) // активен верхний слой
+        if (metas.length===1 && !metas[0].locked && metas[0].visible && metas[0].name===tt('Фон') && layerIsBlank(layerCanvasesRef.current.get(metas[0].id)!.canvas)) setWelcome(true)
         setMounted(true)
       } catch {
         if (!cancelled) makeDefault()
@@ -1016,14 +1031,56 @@ export function PhotoEditorView() {
     const meta = layersRef.current[0]
     const lc = layerCanvasesRef.current.get(meta.id)
     if (!lc) return false
-    if (!meta.visible || meta.opacity !== 100 || meta.blendMode !== 'source-over') return false
-    if (meta.offsetX !== 0 || meta.offsetY !== 0 || meta.scale !== 1) return false
+    if (!meta.visible || meta.locked || meta.opacity !== 100 || meta.blendMode !== 'source-over') return false
+    if (meta.offsetX !== 0 || meta.offsetY !== 0 || meta.scale !== 1 || meta.turns) return false
     const { w, h } = canvasSizeRef.current
     if (lc.canvas.width !== w || lc.canvas.height !== h) return false
     return layerIsBlank(lc.canvas)
   }, [])
 
-  const handleNew = useCallback((w: number, h: number) => {
+  const archiveCurrent = async () => {
+    if (isCanvasEmpty()) return true
+    try {
+      const doc = serializeProject(canvasW,canvasH,layers,id => layerCanvasesRef.current.get(id)?.canvas.toDataURL() ?? null)
+      if (doc && mainCanvasRef.current) {
+        const time = Date.now()
+        const entry = {key:'recent:'+time, time, name:layers[layers.length-1].name,thumb:getThumbnail(mainCanvasRef.current,64)}
+        if (await updateRecent(entry,doc)) {
+          setRecents(await recentProjects())
+          return true
+        }
+      }
+    } catch { /* keep current document */ }
+    toast.error(tt('Не удалось сохранить копию проекта'))
+    return false
+  }
+  const restoreRecent = async (r: RecentProject) => {
+    setSwitching(true)
+    try {
+      const doc = await openRecent(r.key)
+      if (!doc) throw Error()
+      const map = new Map<string,LayerCanvas>()
+      for (const l of doc.layers) {
+        const lc = await restoreLayerCanvas(l.png)
+        if (!lc) throw Error()
+        map.set(l.meta.id,lc)
+      }
+      if (!aliveRef.current || !await archiveCurrent() || !aliveRef.current) return
+      layerCanvasesRef.current = map
+      const metas = doc.layers.map(l => l.meta)
+      setLayers(metas); setActiveLayerId(metas[metas.length-1].id)
+      setCanvasW(doc.w); setCanvasH(doc.h); setWelcome(false); setCropRect(null)
+      clearHistory(); autoFit.current = true
+      requestAnimationFrame(() => fitToView())
+    } catch { toast.error(tt('Не удалось открыть проект')) }
+    finally {setSwitching(false)}
+  }
+  const handleNew = async (w: number, h: number) => {
+    setSwitching(true)
+    const archived = await archiveCurrent()
+    setSwitching(false)
+    if (!archived || !aliveRef.current) return
+    setWelcome(false)
     layerCanvasesRef.current.clear()
     void clearStoredProject() // (правка 1390) оба хранилища — с чистого листа
     const bg = createLayer(layerCanvasesRef, w, h, tt('Фон'), '#ffffff')
@@ -1041,7 +1098,8 @@ export function PhotoEditorView() {
     setTextOverlay(null)
     setNewConfirmOpen(false)
     setZoom(1)
-  }, [clearHistory, tt])
+    requestAnimationFrame(() => fitToView())
+  }
 
   // ─── (правка 1346) Поворот / зеркало / кроп / коррекция / резкость ────────
 
@@ -1080,7 +1138,7 @@ export function PhotoEditorView() {
       }
       map.clear()
       for (const [id, lc] of next) map.set(id, lc)
-      setLayers((prev) => prev.map((l) => ({ ...l, offsetX: 0, offsetY: 0, scale: 1 })))
+      setLayers((prev) => prev.map((l) => ({ ...l, offsetX: 0, offsetY: 0, scale: 1, turns: 0 })))
       setCanvasW(nw)
       setCanvasH(nh)
       panOffsetRef.current = { x: 0, y: 0 }
@@ -1153,7 +1211,7 @@ export function PhotoEditorView() {
   const applyAdjustments = useCallback(() => {
     const lc = activeLayerId ? layerCanvasesRef.current.get(activeLayerId) : undefined
     if (!lc) return
-    if (isAdjustmentNeutral(adj)) {
+    if (isAdjustmentNeutral(adj) && !Object.values(tone).some(Boolean)) {
       setAdjOpen(false)
       return
     }
@@ -1167,18 +1225,19 @@ export function PhotoEditorView() {
     ctx.filter = adjFilter
     ctx.drawImage(tmp, 0, 0)
     ctx.filter = 'none'
+    toneImage(ctx, tone)
     doComposite()
     forceTick()
     setAdjOpen(false)
     toast.success(tt('Коррекция применена'))
-  }, [activeLayerId, adj, adjFilter, canvasW, canvasH, saveUndo, doComposite, forceTick, tt])
+  }, [activeLayerId, adj, tone, adjFilter, canvasW, canvasH, saveUndo, doComposite, forceTick, tt])
 
   // Живое превью коррекции: композит с фильтром, пока диалог открыт.
   useEffect(() => {
     if (!adjOpen) return
     const pv = adjPreviewRef.current
     if (!pv || canvasW < 1 || canvasH < 1) return
-    const pw = 320
+    const pw = Math.max(1, Math.round(canvasW * Math.min(1, 1440 / Math.max(canvasW, canvasH))))
     const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
     if (pv.width !== pw || pv.height !== ph) {
       pv.width = pw
@@ -1187,11 +1246,19 @@ export function PhotoEditorView() {
     const pctx = pv.getContext('2d')!
     // (правка 1393) Только активный слой получает CSS-фильтр — как и при
     // «Применить»; раньше превью фильтровало весь композит.
-    renderPreviewLayers(pctx, layers, layerCanvasesRef.current, canvasW, canvasH, pw, ph, {
-      activeLayerId,
-      activeFilter: isAdjustmentNeutral(adj) ? 'none' : adjFilter,
-    })
-  }, [adjOpen, adj, adjFilter, canvasW, canvasH, tick, layers, activeLayerId])
+    const temp = document.createElement('canvas')
+    temp.width = pw
+    temp.height = ph
+    const c = temp.getContext('2d')!
+    const src = activeLayerId && layerCanvasesRef.current.get(activeLayerId)
+    if (!src || !activeLayerMeta) return
+    c.filter = adjFilter
+    c.scale(pw/canvasW,ph/canvasH)
+    drawLayerAtDocument(c,src.canvas,activeLayerMeta,canvasW,canvasH)
+    toneImage(c, tone)
+    renderPreviewLayers(pctx, layers, layerCanvasesRef.current, canvasW, canvasH, pw, ph, { activeLayerId, activePixels: temp })
+    paintHistogram(pv, histogram.current)
+  }, [adjOpen, adjFilter, tone, canvasW, canvasH, tick, layers, activeLayerId, activeLayerMeta])
 
   // (правка 1349) Резкость (unsharp) с СИЛОЙ из ползунка диалога: активный
   // слой, undo — до. 100 % = amount 1.0; 60 % — прежняя фиксированная сила.
@@ -1217,7 +1284,7 @@ export function PhotoEditorView() {
     if (!sharpOpen) return
     const pv = sharpPreviewRef.current
     if (!pv || canvasW < 1 || canvasH < 1) return
-    const pw = 320
+    const pw = Math.max(1, Math.round(canvasW * Math.min(1, 1024 / Math.max(canvasW, canvasH))))
     const ph = Math.max(1, Math.round((pw * canvasH) / canvasW))
     if (pv.width !== pw || pv.height !== ph) {
       pv.width = pw
@@ -1238,13 +1305,8 @@ export function PhotoEditorView() {
       const sy = ph / canvasH
       tctx.imageSmoothingEnabled = true
       tctx.imageSmoothingQuality = 'medium'
-      tctx.drawImage(
-        activeLc.canvas,
-        activeMeta.offsetX * sx,
-        activeMeta.offsetY * sy,
-        canvasW * activeMeta.scale * sx,
-        canvasH * activeMeta.scale * sy,
-      )
+      tctx.scale(sx,sy)
+      drawLayerAtDocument(tctx,activeLc.canvas,activeMeta,canvasW,canvasH)
       const img = tctx.getImageData(0, 0, pw, ph)
       const out = unsharpPixels(img.data, pw, ph, sharpAmount / 100, SHARPEN_RADIUS)
       tctx.putImageData(new ImageData(new Uint8ClampedArray(out), pw, ph), 0, 0)
@@ -1254,6 +1316,7 @@ export function PhotoEditorView() {
       activeLayerId,
       activePixels,
     })
+    paintHistogram(pv, histogram.current)
   }, [sharpOpen, sharpAmount, canvasW, canvasH, tick, layers, activeLayerId])
 
   const addLayer = useCallback(() => {
@@ -1302,6 +1365,7 @@ export function PhotoEditorView() {
       offsetX: src.offsetX,
       offsetY: src.offsetY,
       scale: src.scale,
+      turns: src.turns,
     }
     const next = [...prev]
     next.splice(idx + 1, 0, copyMeta)
@@ -1343,6 +1407,7 @@ export function PhotoEditorView() {
   }, [pushMetaUndo, updateLayer])
 
   const clearLayer = useCallback(() => {
+    if (layersRef.current.find(l => l.id === activeLayerIdRef.current)?.locked) return
     const ctx = getActiveCtx()
     if (!ctx) return
     saveUndo()
@@ -1370,6 +1435,7 @@ export function PhotoEditorView() {
       // (правка 1389) Первая картинка в пустом холсте задаёт размер документа:
       // обычная — пиксель-в-пиксель, гигантская/крошечная — в пределах 16–8192.
       const empty = isCanvasEmpty()
+      setWelcome(false)
       const { w: oldW, h: oldH } = canvasSizeRef.current
       const target = empty ? canvasSizeForImage(imgW, imgH) : null
       const targetW = target?.w ?? oldW
@@ -1425,6 +1491,14 @@ export function PhotoEditorView() {
     img.src = src
   }, [isCanvasEmpty, saveDocumentUndo, tt])
 
+  useEffect(()=>{
+    if(!mounted || switching)return
+    const source=sessionStorage.getItem('h3-board-layer')
+    if(!source?.startsWith('/api/comfy/file?'))return
+    sessionStorage.removeItem('h3-board-layer')
+    addImageAsLayer(source,new URL(source,location.href).searchParams.get('filename') || tt('Доска'))
+  },[mounted,switching,addImageAsLayer,tt])
+
   const handleImport = useCallback((file: File) => {
     const reader = new FileReader()
     reader.onload = () => addImageAsLayer(reader.result as string, file.name.replace(/\.[^.]+$/, ''))
@@ -1469,6 +1543,7 @@ export function PhotoEditorView() {
     native.width = canvasW
     native.height = canvasH
     compositeLayers(native.getContext('2d')!, layers, layerCanvasesRef.current, canvasW, canvasH)
+    if (scale === 1) return {canvas:native,w:ew,h:eh}
     const out = document.createElement('canvas')
     out.width = ew
     out.height = eh
@@ -1506,13 +1581,24 @@ export function PhotoEditorView() {
 
   // «В галерею»: PNG-композит всех видимых слоёв → POST в output ComfyUI,
   // затем — сигнал обновления галерей студии (правление 134, bump()).
-  const handleSaveToGallery = useCallback(async () => {
+  usePasteImageFiles(files => { for (const file of files) handleImport(file) }, mounted && !busy && !textOverlay && !renaming)
+
+  const handleSaveToGallery = useCallback(async (dest = 'gallery') => {
     if (saving) return
     setSaving(true)
+    const frame = dest === 'video' ? beginSourceUpload('start') : undefined
+    const finishPhoto = dest === 'photo' ? beginReferenceUpload('photo') : undefined
+    let added = false
     try {
       // (правка 1392) Долгое кодирование PNG — внутри try и под saving, иначе
       // двойной клик успевал отправить два запроса до блокировки кнопки.
-      const { canvas: exportCanvas } = buildExportCanvas(exportScale)
+      const { canvas: exportCanvas } = buildExportCanvas(1)
+      if (dest === 'asset') {
+        const png = await new Promise<Blob | null>(resolve => exportCanvas.toBlob(resolve))
+        if (!png) throw new Error(tt('Ошибка экспорта'))
+        setAssetFile(new File([png], 'editor.png', {type:'image/png'}))
+        return
+      }
       const dataUrl = exportCanvas.toDataURL('image/png')
       const res = await fetch('/api/comfy/save-to-gallery', {
         method: 'POST',
@@ -1526,14 +1612,42 @@ export function PhotoEditorView() {
       const data = await res.json()
       useGalleryRefresh.getState().bump()
       setTimeout(() => useGalleryRefresh.getState().bump(), 3000) // как у job-сторов: вторая перезарядка по дороге
-      toast.success(`${tt('Сохранено в галерею')}: ${data.filename}`)
+      const file = { filename: data.filename as string, subfolder: data.subfolder || '' }
+      if (dest === 'gallery') toast.success(`${tt('Сохранено в галерею')}: ${data.filename}`)
+      else if (dest === 'board') {
+        if (addMediaToBoard({...file, source:'output', mtime:Date.now()})) window.dispatchEvent(new Event('h3:goto-board'))
+      } else if (dest === 'refine') sendPhotoToRefine(file)
+      else if (dest === 'upscale') {
+        useUpscaleTarget.getState().setTarget(file)
+        window.dispatchEvent(new Event('h3:goto-upscale'))
+      } else {
+        const path = file.subfolder ? `${file.subfolder}/${file.filename}` : file.filename
+        const r = await fetch('/api/comfy/photo-to-ref', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path})})
+        const {name, error} = await r.json()
+        if (!r.ok || !name) throw new Error(error || tt('Не удалось добавить картинку в референсы'))
+        if (dest === 'video') {
+          if (!frame?.current()) return
+          useGenStore.getState().patchVideo({mode:'flf', startFrame:{name,path:name,previewUrl:'',width:exportCanvas.width,height:exportCanvas.height}})
+          added = true
+          window.dispatchEvent(new Event('h3:goto-generate'))
+        } else {
+          const photo = usePhotoStore.getState()
+          if (photo.refs.length >= PHOTO_MAX_REFS) throw new Error(tt('Достигнут лимит референсов'))
+          photo.addRef({id:newPhotoRefId(), name,path:name})
+          photo.setMode('ref')
+          added = true
+          window.dispatchEvent(new Event('h3:goto-photo-generate'))
+        }
+      }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      toast.error(`${tt('Не удалось сохранить в галерею')}: ${msg}`)
+      toast.error(`${dest === 'gallery' ? tt('Не удалось сохранить в галерею') : tt('Не удалось отправить изображение')}: ${msg}`)
     } finally {
+      frame?.finish(added)
+      finishPhoto?.(added)
       setSaving(false)
     }
-  }, [buildExportCanvas, exportScale, saving, tt])
+  }, [buildExportCanvas, saving, tt])
 
   // ─── Вьюпорт: «уместить», зум к курсору, пан (правка 1349) ───────────────
   // Холст живёт трансформом translate(pan) scale(zoom) (начало 0,0), поэтому
@@ -1549,6 +1663,7 @@ export function PhotoEditorView() {
     const cur = zoomRef.current
     const next = Math.max(EDITOR_VIEW_ZOOM_MIN, Math.min(EDITOR_VIEW_ZOOM_MAX, nextZoomRaw))
     if (next === cur) return
+    autoFit.current = false
     const rect = vp?.getBoundingClientRect()
     const anchor = point ?? (rect ? { x: rect.width / 2, y: rect.height / 2 } : { x: 0, y: 0 })
     const res = zoomAroundPoint(panOffsetRef.current, cur, next, anchor)
@@ -1564,9 +1679,10 @@ export function PhotoEditorView() {
     if (!vp || w <= 0 || h <= 0) return
     const rect = vp.getBoundingClientRect()
     if (rect.width <= 0 || rect.height <= 0) return // вьюпорт ещё не показан
+    autoFit.current = true
     const z = Math.max(
       EDITOR_VIEW_ZOOM_MIN,
-      Math.min(EDITOR_VIEW_ZOOM_MAX, Math.min(rect.width / w, rect.height / h)),
+      Math.min(EDITOR_VIEW_ZOOM_MAX, Math.min((rect.width-40) / w, (rect.height-40) / h)),
     )
     const pan = { x: (rect.width - w * z) / 2, y: (rect.height - h * z) / 2 }
     zoomRef.current = z
@@ -1574,6 +1690,14 @@ export function PhotoEditorView() {
     setZoom(z)
     setPanOffset(pan)
   }, [])
+
+  useEffect(() => {
+    const vp = viewportRef.current
+    if (!vp) return
+    const observer = new ResizeObserver(() => { if (autoFit.current && viewReadyRef.current) fitToView() })
+    observer.observe(vp)
+    return () => observer.disconnect()
+  }, [fitToView])
 
   useEffect(() => {
     const container = viewportRef.current
@@ -1601,6 +1725,7 @@ export function PhotoEditorView() {
     if (!prev) {
       const saved = viewForCanvas(savedViewRef.current, dims.w, dims.h)
       if (saved) {
+        autoFit.current = false
         zoomRef.current = saved.zoom
         panOffsetRef.current = { x: saved.panX, y: saved.panY }
         setZoom(saved.zoom)
@@ -1695,10 +1820,7 @@ export function PhotoEditorView() {
   }, [tool])
 
   const onPointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.button === 1) {
-      e.preventDefault() // средняя кнопка — пан вьюпорта, не рисование
-      return
-    }
+    if (space.current || editing || e.button !== 0) return
     const ctx = getActiveCtx()
     if (!ctx) return
     const activeMeta = layers.find((l) => l.id === activeLayerId)
@@ -1729,7 +1851,8 @@ export function PhotoEditorView() {
       return
     }
 
-    const pt = mainToLayerCoords(mainPt.x, mainPt.y, activeMeta)
+    if (activeMeta.locked) { toast.warning(tt('Слой заблокирован')); return }
+    const pt = layerTransform(activeMeta,canvasW,canvasH).inverse(mainPt.x,mainPt.y)
 
     if (tool === 'fill') {
       if (!activeMeta.visible) {
@@ -1818,7 +1941,7 @@ export function PhotoEditorView() {
       ctx.globalCompositeOperation = 'source-over'
       doComposite()
     }
-  }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, saveUndo, doComposite, tt])
+  }, [editing, getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, saveUndo, doComposite, tt])
 
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const ctx = getActiveCtx()
@@ -1845,21 +1968,27 @@ export function PhotoEditorView() {
         // пропорции держит большая ось.
         const dx = Math.abs(mainPt.x - t.anchorX)
         const dy = Math.abs(mainPt.y - t.anchorY)
-        const startW = canvasW * t.startScale
-        const startH = canvasH * t.startScale
+        const swapped = (activeMeta.turns ?? 0) % 2
+        const startW = (swapped ? canvasH : canvasW) * t.startScale
+        const startH = (swapped ? canvasW : canvasH) * t.startScale
         const ratio = Math.max(dx / startW, dy / startH)
         // (правка 1393) 500 % — тот же потолок, что у ползунка и normalizeLayer;
         // раньше ручки давали 20×, а после перезапуска слой молча сжимался до 5×.
         const newScale = Math.max(0.05, Math.min(5, t.startScale * ratio))
-        const newW = canvasW * newScale
-        const newH = canvasH * newScale
+        const newW = (swapped ? canvasH : canvasW) * newScale
+        const newH = (swapped ? canvasW : canvasH) * newScale
         let newOffsetX = t.startOffsetX
         let newOffsetY = t.startOffsetY
         if (t.mode === 'tl') { newOffsetX = t.anchorX - newW; newOffsetY = t.anchorY - newH }
         else if (t.mode === 'tr') { newOffsetX = t.anchorX; newOffsetY = t.anchorY - newH }
         else if (t.mode === 'bl') { newOffsetX = t.anchorX - newW; newOffsetY = t.anchorY }
         else if (t.mode === 'br') { newOffsetX = t.anchorX; newOffsetY = t.anchorY }
-        updateLayer(activeMeta.id, { scale: newScale, offsetX: newOffsetX, offsetY: newOffsetY })
+        // Offsets refer to the unrotated top-left; handles use the rotated bounds.
+        updateLayer(activeMeta.id, {
+          scale: newScale,
+          offsetX: newOffsetX + (newW - canvasW * newScale) / 2,
+          offsetY: newOffsetY + (newH - canvasH * newScale) / 2,
+        })
       }
       return
     }
@@ -1885,18 +2014,13 @@ export function PhotoEditorView() {
         canvasW,
         canvasH,
         zoom,
-        {
-          x: Math.min(start.x, endX),
-          y: Math.min(start.y, endY),
-          w: Math.abs(endX - start.x),
-          h: Math.abs(endY - start.y),
-        },
+        cropBounds(start, endX, endY, ratio),
       )
       return
     }
 
     if (!drawingRef.current) return
-    const pt = mainToLayerCoords(mainPt.x, mainPt.y, activeMeta)
+    const pt = layerTransform(activeMeta,canvasW,canvasH).inverse(mainPt.x,mainPt.y)
 
     if (tool === 'brush' || tool === 'eraser') {
       const isEraser = tool === 'eraser'
@@ -1929,14 +2053,9 @@ export function PhotoEditorView() {
       // относительно курсора; теперь start/pt переводятся в main и режутся
       // границами слоя, как реальный commit.
       const layerScale = activeMeta.scale || 1
-      const mainStart = {
-        x: activeMeta.offsetX + start.x * layerScale,
-        y: activeMeta.offsetY + start.y * layerScale,
-      }
-      const mainPtLayer = {
-        x: activeMeta.offsetX + pt.x * layerScale,
-        y: activeMeta.offsetY + pt.y * layerScale,
-      }
+      const transform = layerTransform(activeMeta,canvasW,canvasH)
+      const mainStart = transform.project(start.x,start.y)
+      const mainPtLayer = transform.project(pt.x,pt.y)
       const bounds = getLayerBounds(activeMeta, canvasW, canvasH)
       octx.save()
       octx.beginPath()
@@ -1969,7 +2088,7 @@ export function PhotoEditorView() {
       }
       octx.restore()
     }
-  }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, doComposite, updateLayer, shapeFill, saveMetaUndo])
+  }, [ratio, getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, zoom, getCanvasCoords, doComposite, updateLayer, shapeFill, saveMetaUndo])
 
   const onPointerUp = useCallback((e: React.PointerEvent) => {
     const ctx = getActiveCtx()
@@ -1987,12 +2106,7 @@ export function PhotoEditorView() {
       const endPt = getCanvasCoords(e)
       const endX = Math.min(canvasW, Math.max(0, endPt.x))
       const endY = Math.min(canvasH, Math.max(0, endPt.y))
-      const rect = {
-        x: Math.min(start.x, endX),
-        y: Math.min(start.y, endY),
-        w: Math.abs(endX - start.x),
-        h: Math.abs(endY - start.y),
-      }
+      const rect = cropBounds(start, endX, endY, ratio)
       // Мелкое выделение (< 4 px) не считаем — оверлей чистится эффектом.
       setCropRect(rect.w >= 4 && rect.h >= 4 ? rect : null)
       return
@@ -2002,7 +2116,7 @@ export function PhotoEditorView() {
     const mainPt = getCanvasCoords(e)
     const activeMeta = layers.find((l) => l.id === activeLayerId)
     if (!activeMeta) return
-    const pt = mainToLayerCoords(mainPt.x, mainPt.y, activeMeta)
+    const pt = layerTransform(activeMeta,canvasW,canvasH).inverse(mainPt.x,mainPt.y)
 
     // Фигура commit'ом ложится в пиксели активного слоя.
     if (tool === 'rect' || tool === 'ellipse' || tool === 'line') {
@@ -2033,7 +2147,7 @@ export function PhotoEditorView() {
     lastPointRef.current = null
     shapeStartRef.current = null
     forceTick()
-  }, [getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, getCanvasCoords, doComposite, shapeFill])
+  }, [ratio, getActiveCtx, layers, activeLayerId, tool, brushColor, brushSize, brushOpacity, canvasW, canvasH, getCanvasCoords, doComposite, shapeFill])
 
   // ─── Пан средней кнопкой (на контейнере — можно тянуть и вокруг холста) ──
   // (правка 1345) одна ветка на всех зумах — трансформ холста: scroll-ветка
@@ -2042,7 +2156,7 @@ export function PhotoEditorView() {
   // и перемещение «вставало». Трансформ-ветка от переполнения не зависит.
 
   const onContainerPointerDown = useCallback((e: React.PointerEvent) => {
-    if (e.button !== 1) return
+    if (e.button !== 1 && !(space.current && e.button === 0)) return
     e.preventDefault()
     panningRef.current = {
       startX: e.clientX,
@@ -2051,6 +2165,7 @@ export function PhotoEditorView() {
       startOffsetY: panOffsetRef.current.y,
     }
     setIsPanning(true)
+    autoFit.current = false
     try {
       ;(e.currentTarget as HTMLElement).setPointerCapture(e.pointerId)
     } catch { /* ignore */ }
@@ -2061,7 +2176,7 @@ export function PhotoEditorView() {
     if (!p) return
     // (правка 1345) Кнопку могли отпустить без pointerup (auxclick/смена
     // фокуса) — пан завершается, а не залипает.
-    if (!(e.buttons & 4)) {
+    if (!(e.buttons & 4) && !(e.buttons & 1)) {
       panningRef.current = null
       setIsPanning(false)
       return
@@ -2105,19 +2220,28 @@ export function PhotoEditorView() {
       return
     }
     saveUndo()
-    const layerPt = mainToLayerCoords(textOverlay.x, textOverlay.y, activeMeta)
+    const layerPt = layerTransform(activeMeta,canvasW,canvasH).inverse(textOverlay.x,textOverlay.y)
+    ctx.save()
+    ctx.translate(layerPt.x,layerPt.y)
+    ctx.rotate(-(activeMeta.turns ?? 0)*Math.PI/2)
     ctx.fillStyle = brushColor
     ctx.globalAlpha = brushOpacity / 100
     // (правка 1393) Семейства с пробелами (Times New Roman, Courier New)
     // требуют кавычек в canvas-шорткате; без них браузер игнорировал font.
-    ctx.font = `${fontSize}px "${fontFamily.replace(/"/g, '')}"`
+    ctx.font = `${italic ? 'italic ' : ''}${bold ? 'bold ' : ''}${fontSize}px "${fontFamily.replace(/"/g, '')}"`
+    ctx.textAlign = align
     ctx.textBaseline = 'top'
-    ctx.fillText(textOverlay.value, layerPt.x, layerPt.y)
+    ctx.fillText(textOverlay.value, 0, 0)
+    if (underline) {
+      const width = ctx.measureText(textOverlay.value).width
+      ctx.fillRect(-width * (align === 'center' ? .5 : align === 'right' ? 1 : 0), fontSize, width, Math.max(1,fontSize/18))
+    }
+    ctx.restore()
     ctx.globalAlpha = 1
     doComposite()
     forceTick()
     setTextOverlay(null)
-  }, [textOverlay, getActiveCtx, layers, activeLayerId, brushColor, brushOpacity, fontSize, fontFamily, saveUndo, doComposite])
+  }, [canvasW,canvasH,bold,italic,underline,align,textOverlay, getActiveCtx, layers, activeLayerId, brushColor, brushOpacity, fontSize, fontFamily, saveUndo, doComposite])
 
   // ─── Горячие клавиши ─────────────────────────────────────────────────────
 
@@ -2127,6 +2251,7 @@ export function PhotoEditorView() {
       // трогать холст под ним: Backspace/Delete иначе очищал активный слой.
       const modalOpen = newDialogOpen || sizeDialogOpen || adjOpen || sharpOpen || galleryPickerOpen
       if (textOverlay || modalOpen) return
+      if (switching || assetFile || document.querySelector('[role="dialog"]')) return
       const target = e.target as HTMLElement
       const tag = target.tagName
       // (правка 1349) Ctrl+Z глотают только ТЕКСТОВЫЕ поля: ползунки (range)
@@ -2135,13 +2260,20 @@ export function PhotoEditorView() {
       const isTextEntry =
         tag === 'TEXTAREA' || tag === 'SELECT' ||
         (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'file', 'color'].includes((target as HTMLInputElement).type))
-      if (isTextEntry) return
+      if (isTextEntry || target.isContentEditable) return
+      if (e.key === 'Tab' && (tag === 'BODY' || tag === 'CANVAS')) {
+        e.preventDefault(); setFocusMode(v => !v); return
+      }
+      if (e.code === 'Space' && tag !== 'BUTTON' && tag !== 'SUMMARY') { e.preventDefault(); space.current = true; return }
+      if (e.key === 'Escape') { setLayerMenu(false); setFocusMode(false); setCropRect(null); return }
+      if (welcome || layerMenu) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault()
         if (e.shiftKey) redo()
         else undo()
         return
       }
+      if (e.ctrlKey || e.metaKey || e.altKey) return
       const key = e.key.toLowerCase()
       const toolEntry = TOOLS.find((t) => t.key.toLowerCase() === key)
       if (toolEntry) {
@@ -2156,161 +2288,167 @@ export function PhotoEditorView() {
       }
     }
     window.addEventListener('keydown', handler)
-    return () => window.removeEventListener('keydown', handler)
-  }, [undo, redo, clearLayer, textOverlay, newDialogOpen, sizeDialogOpen, adjOpen, sharpOpen, galleryPickerOpen])
+    const release = (e: KeyboardEvent | Event) => { if (!('code' in e) || e.code === 'Space') space.current = false }
+    window.addEventListener('keyup', release)
+    window.addEventListener('blur', release)
+    return () => {
+      window.removeEventListener('keydown', handler)
+      window.removeEventListener('keyup', release)
+      window.removeEventListener('blur', release)
+    }
+  }, [switching,welcome,layerMenu,assetFile,undo, redo, clearLayer, textOverlay, newDialogOpen, sizeDialogOpen, adjOpen, sharpOpen, galleryPickerOpen])
 
   // ─── Render ──────────────────────────────────────────────────────────────
 
   const currentTool = TOOLS.find((t) => t.id === tool)
 
+  const layer = activeLayerMeta
+  const index = layers.findIndex(l => l.id === activeLayerId)
+  const below = layers[index - 1]
+  const canMerge = layer && below && [layer, below].every(l => l.visible && !l.locked && l.blendMode === 'source-over')
+  const mergeDown = () => {
+    if (!layer || !canMerge) return
+    const snapshot = snapshotDocument()
+    if (!snapshot) { warnHistoryTooBig(); return }
+    const canvas = document.createElement('canvas')
+    canvas.width = canvasW
+    canvas.height = canvasH
+    const ctx = canvas.getContext('2d')!
+    const map = layerCanvasesRef.current
+    compositeLayers(ctx, [below, layer], map, canvasW, canvasH)
+    pushUndo(snapshot)
+    lastMetaHistoryRef.current = null
+    map.set(below.id, {canvas,ctx})
+    map.delete(layer.id)
+    const next = [...layers]
+    next.splice(index-1, 2, {...below, opacity:100, scale:1, offsetX:0, offsetY:0, turns:0})
+    setLayers(next)
+    setActiveLayerId(below.id)
+    forceTick()
+  }
+  const rotateLayer = () => {
+    if (!layer || layer.locked) return
+    updateLayerWithHistory(layer.id, {turns: ((layer.turns ?? 0)+1)%4})
+  }
+  const reorder = (id: string, target: number) => {
+    const from = layers.findIndex(l => l.id === id)
+    if (from < 0 || from === target || layers[from].locked) return
+    pushMetaUndo()
+    const next = [...layers]
+    next.splice(target, 0, ...next.splice(from, 1))
+    setLayers(next)
+  }
+  const editLayer = (patch: Partial<LayerMeta>, key?:string) => {
+    if (layer && !layer.locked) updateLayerWithHistory(layer.id, patch, key && `${key}:${layer.id}`)
+  }
+  const resetEffects = () => {
+    setAdj({...ADJUSTMENT_NEUTRAL}); setTone(neutralTone); setSharpAmount(60)
+  }
+  const showEffect = (kind: 'light' | 'sharp') => {
+    resetEffects(); setSplit(0); setOriginal(false); setRightHidden(false); setFocusMode(false)
+    setCropRect(null); setLayerMenu(false)
+    setAdjOpen(kind === 'light'); setSharpOpen(kind === 'sharp')
+  }
+  const closeEffect = () => { setAdjOpen(false); setSharpOpen(false) }
+  const newCanvas = () => { setNewConfirmOpen(false); setNewDialogOpen(true) }
+  const openImage = () => fileInputRef.current?.click()
+  const openResize = () => { setSizeW(String(canvasW)); setSizeH(String(canvasH)); setSizeDialogOpen(true) }
+  const imageCommands = <>
+    <button onClick={openResize}><ScalingIcon/>{tt('Размер холста')}</button>
+    <button onClick={rotateCanvas}><RotateCwIcon/>{tt('Поворот 90°')}</button>
+    <button onClick={mirrorCanvas}><FlipHorizontal2Icon/>{tt('Зеркало')}</button>
+  </>
+  const groups: [string, EditorTool[]][] = [
+    [tt('Основные'), ['move','crop']], [tt('Рисование'), ['brush','eraser','fill','eyedropper']],
+    [tt('Объекты'), ['text','rect','ellipse','line']],
+  ]
+  const tips: Record<EditorTool,string> = {
+    move:tt('Перетащите слой или потяните за угол'), crop:tt('Выделите область на холсте'),
+    brush:tt('Рисование на выбранном слое'), eraser:tt('Стирание до прозрачности'),
+    fill:tt('Заливка области одного цвета'), eyedropper:tt('Выберите цвет на холсте'),
+    text:tt('Щёлкните на холсте и введите текст'), line:tt('Протяните линию'),
+    rect:tt('Потяните от угла к углу'), ellipse:tt('Потяните от угла к углу'),
+  }
+  const presets = [
+    {label:tt('Оригинал'), values:ADJUSTMENT_NEUTRAL},
+    {label:tt('Кино'), values:{exposure:96,contrast:120,saturation:82,hue:-5}},
+    {label:tt('Ярко'), values:{exposure:107,contrast:110,saturation:126,hue:0}},
+    {label:tt('Ч/Б'), values:{exposure:103,contrast:118,saturation:0,hue:0}},
+  ]
+  const effectDisabled = !layer?.visible || layer.locked || welcome
+  const hideSides = focusMode && !editing
+  const recentList = recents.length > 0 && <div className="pe-recent">
+    <strong>{tt('Недавние проекты')}</strong>
+    {recents.map(r => <div key={r.key}>
+      <button onClick={() => void restoreRecent(r)} title={new Date(r.time).toLocaleString()}><img width="30" height="30" src={r.thumb} alt=""/><span>{r.name}</span></button>
+      <button title={tt('Удалить из недавних')} onClick={async () => {
+        if (window.confirm(tt('Удалить сохранённую копию проекта?')) && await updateRecent(r)) setRecents(await recentProjects())
+      }}>×</button>
+    </div>)}
+  </div>
   return (
-    <div className="h-full w-full flex flex-col bg-[var(--surface-1)] text-foreground overflow-hidden">
-      {/* (правка 1335) Верхняя панель: перенос с переносом строк — на узком
-          окне кнопки не режутся, а переносятся (правило новичка). */}
-      <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-border bg-[var(--surface-1)] shrink-0">
-        <div className="flex items-center gap-2 mr-1">
-          <div className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0 gradient-creative">
-            <PaletteIcon className="w-3.5 h-3.5 text-white" />
-          </div>
-          <div className="flex flex-col">
-            <span className="text-sm font-semibold leading-tight">{tt('Графический редактор')}</span>
-            <span className="text-[10px] text-muted-foreground leading-tight">{canvasW} × {canvasH}px</span>
-          </div>
+    <div ref={editorRoot} inert={switching} className="pe h-full w-full flex flex-col bg-[var(--surface-1)] text-foreground overflow-hidden"
+      onPointerDownCapture={e => { if (!(e.target as Element).closest('.pe-layer-menu,.pe-more')) setLayerMenu(false) }}>
+      <input ref={fileInputRef} type="file" accept="image/*" hidden onChange={e => {
+        const file = e.target.files?.[0]; if (file) handleImport(file); e.target.value = ''
+      }}/>
+      {assetFile && <AssetCreateDialog open initialFile={assetFile} onOpenChange={open => {if (!open) setAssetFile(null)}}/>}
+      <div className="pe-top pe-controls" inert={!mounted || editing}>
+        <EditorMenu label={tt('Файл')}>
+          <button onClick={newCanvas}><FileIcon/>{tt('Новый холст')}</button>
+          <button onClick={openImage}><UploadIcon/>{tt('Импорт')}</button>
+          <button onClick={openGalleryPicker}><ImagesIcon/>{tt('Из галереи')}</button>
+          {recentList}
+        </EditorMenu>
+        <EditorMenu label={tt('Правка')}>
+          <button onClick={undo}><Undo2Icon/>{tt('Отменить')} · Ctrl+Z</button>
+          <button onClick={redo}><Redo2Icon/>{tt('Повторить')} · Ctrl+Shift+Z</button>
+          <button disabled={layer?.locked} onClick={clearLayer}><Trash2Icon/>{tt('Очистить слой')}</button>
+        </EditorMenu>
+        <EditorMenu label={tt('Изображение')}>{imageCommands}</EditorMenu>
+        <button title={tt('Отменить (Ctrl+Z)')} onClick={undo}><Undo2Icon/></button>
+        <button title={tt('Повторить (Ctrl+Shift+Z)')} onClick={redo}><Redo2Icon/></button>
+        <div className="pe-actions" inert={saving || welcome}>
+          <EditorMenu label={tt('Отправить в…')}>
+            {Object.entries({video:tt('Видео · первый кадр'),photo:tt('Изображения · референс'),refine:tt('Refine'),upscale:tt('Апскейл'),asset:tt('Ассеты'),board:tt('Доска')}).map(([id,label]) =>
+              <button key={id} onClick={() => void handleSaveToGallery(id)}><SendIcon/>{label}</button>)}
+          </EditorMenu>
+          <button onClick={() => void handleSaveToGallery()}><GalleryHorizontalIcon/>{saving ? tt('Сохранение…') : tt('В галерею')}</button>
+          <EditorMenu label={tt('Экспорт')}>
+            <label>PNG <select aria-label={tt('Размер экспортной картинки')} value={exportScale} onChange={e => setExportScale(+e.target.value)}>
+              {[1,2,4].map(n => <option key={n} value={n}>×{n} · {canvasW*n} × {canvasH*n}</option>)}
+            </select></label>
+            <button onClick={handleExport}><DownloadIcon/>{tt('Скачать PNG')}</button>
+          </EditorMenu>
         </div>
-        <Separator orientation="vertical" className="h-6 mx-1" />
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setNewConfirmOpen(false)
-            setNewDialogOpen(true)
-          }}
-        >
-          <FileIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Новый')}
-        </Button>
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const f = e.target.files?.[0]
-            if (f) handleImport(f)
-            e.target.value = ''
-          }}
-        />
-        <Button variant="outline" size="sm" onClick={() => fileInputRef.current?.click()}>
-          <UploadIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Импорт')}
-        </Button>
-        <Button variant="outline" size="sm" onClick={openGalleryPicker}>
-          <ImagesIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Из галереи')}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => {
-            setSizeW(String(canvasW))
-            setSizeH(String(canvasH))
-            setSizeDialogOpen(true)
-          }}
-          title={tt('Ресайз всех слоёв под новый размер холста')}
-        >
-          <ScalingIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Размер холста')}
-        </Button>
-        <Select value={String(exportScale)} onValueChange={(v) => setExportScale(Number(v))}>
-          <SelectTrigger className="h-8 w-[64px] text-xs" title={tt('Размер экспортной картинки')}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {[1, 2, 4].map((s) => (
-              <SelectItem key={s} value={String(s)}>×{s}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button variant="outline" size="sm" onClick={handleExport}>
-          <DownloadIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Экспорт')}
-        </Button>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={handleSaveToGallery}
-          disabled={saving}
-          title={tt('В галерею')}
-        >
-          <GalleryHorizontalIcon className="w-3.5 h-3.5 mr-1.5" />
-          {saving ? tt('Сохранение…') : tt('В галерею')}
-        </Button>
-        {/* (правка 1346) Кроп закреплён — кнопки Применить/Отмена */}
-        {cropRect && (
-          <>
-            <Separator orientation="vertical" className="h-6 mx-1" />
-            <Button size="sm" onClick={applyCrop}>
-              <CropIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Применить кроп')}
-            </Button>
-            <Button variant="outline" size="sm" onClick={() => setCropRect(null)}>
-              {tt('Отмена')}
-            </Button>
-          </>
-        )}
-        <Separator orientation="vertical" className="h-6 mx-1" />
-        <Button variant="outline" size="icon" onClick={undo} title={tt('Отменить (Ctrl+Z)')}>
-          <Undo2Icon className="w-4 h-4" />
-        </Button>
-        <Button variant="outline" size="icon" onClick={redo} title={tt('Повторить (Ctrl+Shift+Z)')}>
-          <Redo2Icon className="w-4 h-4" />
-        </Button>
-        <Button variant="outline" size="sm" onClick={clearLayer} title={tt('Очистить')}>
-          <Trash2Icon className="w-3.5 h-3.5 mr-1.5" /> {tt('Очистить')}
-        </Button>
-        {/* (правка 1349) Эффекты — одна оговорённая группа с подписью:
-            поворот, зеркало, резкость, коррекция (раньше разбросаны по панели) */}
-        <Separator orientation="vertical" className="h-6 mx-1" />
-        <div className="flex items-center gap-1.5 rounded-lg border border-border px-2 py-1">
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">{tt('Эффекты')}</span>
-          <Button variant="outline" size="icon" onClick={rotateCanvas} title={tt('Поворот 90°')}>
-            <RotateCwIcon className="w-4 h-4" />
-          </Button>
-          <Button variant="outline" size="icon" onClick={mirrorCanvas} title={tt('Зеркало')}>
-            <FlipHorizontal2Icon className="w-4 h-4" />
-          </Button>
-          <Button variant="outline" size="sm" onClick={() => setSharpOpen(true)} title={tt('Резкость — до активного слоя, с ползунком силы')}>
-            <FocusIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Резкость')}
-          </Button>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setAdj({ ...ADJUSTMENT_NEUTRAL })
-              setAdjOpen(true)
-            }}
-            title={tt('Коррекция — до активного слоя')}
-          >
-            <SlidersHorizontalIcon className="w-3.5 h-3.5 mr-1.5" /> {tt('Коррекция')}
-          </Button>
-        </div>
-        <Separator orientation="vertical" className="h-6 mx-1" />
-        {/* (правка 1349) Кнопки зума — мультипликативный шаг и привязка к
-            центру вьюпорта (тот же applyZoomAt, что у колеса — раньше были
-            линейные ±0.1 без привязки, и вид «прыгал») */}
-        <Button variant="outline" size="icon" onClick={() => applyZoomAt(zoomRef.current / 1.25)} title={tt('Уменьшить')}>
-          <ZoomOutIcon className="w-4 h-4" />
-        </Button>
-        <span className="text-xs text-muted-foreground w-12 text-center tabular-nums">{Math.round(zoom * 100)}%</span>
-        <Button variant="outline" size="icon" onClick={() => applyZoomAt(zoomRef.current * 1.25)} title={tt('Увеличить')}>
-          <ZoomInIcon className="w-4 h-4" />
-        </Button>
-        <Button variant="outline" size="icon" onClick={fitToView} title={tt('Уместить холст в окно')}>
-          <MaximizeIcon className="w-4 h-4" />
-        </Button>
-        <Button
-          variant={showGrid ? 'default' : 'outline'}
-          size="icon"
-          onClick={() => setShowGrid(!showGrid)}
-          title={tt('Сетка')}
-        >
-          <Grid3x3Icon className="w-4 h-4" />
-        </Button>
       </div>
+      {!hideSides && !welcome && <div className="pe-context pe-controls">
+        <strong>{editing ? (sharpOpen ? tt('Резкость') : tt('Коррекция')) : currentTool && tt(currentTool.label)}</strong>
+        {editing ? <><span>{layer?.name}</span><button onClick={closeEffect}>{tt('Отмена')}</button></> : <>
+          {tool === 'crop' && <>
+            <select aria-label={tt('Пропорции')} value={ratio} onChange={e => {setRatio(+e.target.value);setCropRect(null)}}>
+              <option value={0}>{tt('Свободно')}</option>
+              {['1:1','16:9','9:16','4:3','3:2','4:5'].map(r => {const [a,b] = r.split(':').map(Number); return <option key={r} value={a/b}>{r}</option>})}
+            </select>
+            {cropRect ? <><span>{Math.round(cropRect.w)} × {Math.round(cropRect.h)}</span><button className="pe-primary" onClick={applyCrop}>{tt('Применить')}</button></> : tips.crop}
+            <button onClick={() => {setCropRect(null);setTool('move')}}>{tt('Отмена')}</button>
+          </>}
+          {tool === 'move' && <>{tips.move}<button onClick={rotateCanvas} title={tt('Поворот 90°')}><RotateCwIcon/></button><button onClick={mirrorCanvas} title={tt('Зеркало')}><FlipHorizontal2Icon/></button></>}
+          {!['move','crop','eraser'].includes(tool) && <label>{tt('Цвет')}<input type="color" value={brushColor} onChange={e => setBrushColor(e.target.value)}/><input key={brushColor} aria-label="HEX" defaultValue={brushColor} maxLength={7} onBlur={e => {
+            if (/^#[\da-f]{6}$/i.test(e.target.value)) setBrushColor(e.target.value); else e.target.value=brushColor
+          }} onKeyDown={e => {if (e.key==='Enter') e.currentTarget.blur()}}/></label>}
+          {tool === 'text' && <>
+            <select aria-label={tt('Шрифт')} value={fontFamily} onChange={e => setFontFamily(e.target.value)}>{FONTS.map(f => <option key={f}>{f}</option>)}</select>
+            <Dial label={tt('Размер шрифта')} min={1} max={512} value={fontSize} reset={48} change={setFontSize} unit="px"/>
+            <button aria-pressed={bold} onClick={() => setBold(!bold)}><b>B</b></button><button aria-pressed={italic} onClick={() => setItalic(!italic)}><i>I</i></button><button aria-pressed={underline} onClick={() => setUnderline(!underline)}><u>U</u></button>
+            <select aria-label={tt('Выравнивание')} value={align} onChange={e => setAlign(e.target.value as typeof align)}><option value="left">{tt('Слева')}</option><option value="center">{tt('По центру')}</option><option value="right">{tt('Справа')}</option></select>
+          </>}
+          {['brush','eraser','rect','ellipse','line'].includes(tool) && <Dial label={tt('Размер')} value={brushSize} min={1} max={200} reset={20} change={setBrushSize} unit="px"/>}
+          {!['move','crop','eyedropper','fill'].includes(tool) && <Dial label={tt('Непрозрачность')} value={brushOpacity} min={0} max={100} reset={100} change={setBrushOpacity} unit="%"/>}
+          {(tool==='rect'||tool==='ellipse') && <label><input type="checkbox" checked={shapeFill} onChange={e => setShapeFill(e.target.checked)}/>{tt('Заливка фигуры')}</label>}
+          {['fill','eyedropper'].includes(tool) && tips[tool]}
+        </>}
+      </div>}
       {/* (правка 1390) silent-fail больше нет: если оба хранилища не записали
           проект, пользователь видит предупреждение всё время сессии. */}
       {persistFailed && (
@@ -2319,41 +2457,34 @@ export function PhotoEditorView() {
         </div>
       )}
 
-      {/* Тело: инструменты · холст · свойства/слои */}
-      <div className="flex-1 min-h-0 flex">
-        <div className="w-12 border-r border-border bg-[var(--surface-1)] flex flex-col items-center py-2 gap-1 shrink-0">
-          {TOOLS.map((tl) => {
-            const Icon = tl.icon
-            return (
-              <button
-                key={tl.id}
-                type="button"
-                onClick={() => setTool(tl.id)}
-                className={cn(
-                  'w-9 h-9 rounded-lg flex items-center justify-center transition-colors',
-                  tool === tl.id
-                    ? 'bg-[var(--surface-3)] text-[var(--mode)]'
-                    : 'text-muted-foreground hover:text-foreground hover:bg-[var(--surface-2)]',
-                )}
-                title={`${tt(tl.label)} (${tl.key})`}
-              >
-                <Icon className="w-4 h-4" />
+      <div className="pe-body" data-editing={editing}>
+        {!hideSides && <div className="pe-tools pe-controls" data-compact={compact} inert={editing}>
+          <button title={tt('Панель инструментов')} onClick={() => setCompact(!compact)}><PanelLeftIcon/><span>{tt('Инструменты')}</span></button>
+          {groups.map(([label,ids]) => <div className="pe-section" key={label}>
+            <small>{label}</small>
+            {ids.map(id => {
+              const item = TOOLS.find(t => t.id===id)!
+              const Icon = item.icon
+              return <button key={id} aria-pressed={tool===id} title={tt(item.label)+' ('+item.key+') · '+tips[id]} onClick={e => {setTool(id);setWelcome(false);if(e.detail) mainCanvasRef.current?.focus()}}>
+                <Icon/><span>{id==='move'?tt('Перемещение'):tt(item.label)}</span><kbd>{item.key}</kbd>
               </button>
-            )
-          })}
-        </div>
-
+            })}
+          </div>)}
+          <div className="pe-section"><small>{tt('Обработка')}</small>
+            <button title={tt('Коррекция')} disabled={effectDisabled} aria-pressed={adjOpen} onClick={() => showEffect('light')}><SlidersHorizontalIcon/><span>{tt('Коррекция')}</span></button>
+            <button title={tt('Резкость')} disabled={effectDisabled} aria-pressed={sharpOpen} onClick={() => showEffect('sharp')}><FocusIcon/><span>{tt('Резкость')}</span></button>
+          </div>
+        </div>}
         <div
           ref={viewportRef}
           className="flex-1 min-w-0 overflow-hidden relative"
-          /* (правка 1335) шахматка под холстом — из токенов темы, не hex:
-             на светлой теме фон становится светлым, холст читается. */
-          style={{
-            backgroundImage:
-              'linear-gradient(45deg, var(--surface-2) 25%, transparent 25%), linear-gradient(-45deg, var(--surface-2) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--surface-2) 75%), linear-gradient(-45deg, transparent 75%, var(--surface-2) 75%)',
-            backgroundSize: '20px 20px',
-            backgroundPosition: '0 0, 0 10px, 10px -10px, -10px 0px',
-            cursor: isPanning ? 'grabbing' : 'grab',
+          style={{background: 'var(--pe-desk)', cursor: isPanning ? 'grabbing' : 'grab'}}
+          onDragOver={e => {if(e.dataTransfer.types.includes('Files')) e.preventDefault()}}
+          onDrop={e => {e.preventDefault();if(mounted && !busy) for(const f of Array.from(e.dataTransfer.files)) if(f.type.startsWith('image/')) handleImport(f)}}
+          onPointerMoveCapture={e => {
+            if (!pointerReadout.current || !mainCanvasRef.current) return
+            const p=getCanvasCoords(e)
+            pointerReadout.current.textContent=p.x>=0&&p.x<canvasW&&p.y>=0&&p.y<canvasH?'X '+Math.floor(p.x)+'   Y '+Math.floor(p.y):''
           }}
           title={tt('Средняя кнопка — перемещение, колесо — масштаб')}
           onPointerDown={onContainerPointerDown}
@@ -2362,12 +2493,19 @@ export function PhotoEditorView() {
           onPointerLeave={onContainerPointerUp}
           onAuxClick={(e) => { if (e.button === 1) e.preventDefault() }} // (правка 1336) автоскролл/вставка по средней кнопке
         >
+          {mounted && welcome && <div className="pe-welcome pe-controls">
+            <PaletteIcon/><strong>{tt('Начните редактирование')}</strong>
+            <span>{tt('Перетащите изображение или нажмите Ctrl+V')}</span>
+            <div><button className="pe-primary" onClick={openImage}><UploadIcon/>{tt('Открыть фото')}</button><button onClick={openGalleryPicker}><ImagesIcon/>{tt('Из галереи')}</button></div>
+            <button onClick={newCanvas}><FileIcon/>{tt('Новый холст')}</button>
+            {recentList}
+          </div>}
           {mounted && (
             /* (правка 1349) Холст — трансформ translate(pan) scale(zoom), начало
                координат 0,0: зум к курсору точен на любом масштабе, пан не
                зависит от того, переполнен контейнер или нет. */
             <div
-              className="absolute left-0 top-0"
+              className="absolute left-0 top-0 pe-paper"
               style={{
                 width: canvasW,
                 height: canvasH,
@@ -2390,11 +2528,13 @@ export function PhotoEditorView() {
               )}
               <canvas
                 ref={mainCanvasRef}
+                tabIndex={-1}
                 width={canvasW}
                 height={canvasH}
                 className="absolute inset-0 w-full h-full"
                 style={{
                   imageRendering: zoom >= 2 ? 'pixelated' : 'auto',
+                  clipPath: editing && !original ? `inset(0 ${100-split}% 0 0)` : undefined,
                   touchAction: 'none',
                   cursor: isPanning ? 'grabbing' : (tool === 'move' ? cursor : 'crosshair'),
                 }}
@@ -2406,10 +2546,17 @@ export function PhotoEditorView() {
               />
               <canvas
                 ref={overlayCanvasRef}
+                hidden={editing}
                 width={canvasW}
                 height={canvasH}
                 className="absolute inset-0 w-full h-full pointer-events-none"
               />
+              {editing && <>
+                <canvas ref={adjOpen ? adjPreviewRef : sharpPreviewRef} className="absolute inset-0 w-full h-full pointer-events-none" style={{opacity:original?0:1,clipPath:'inset(0 0 0 '+split+'%)'}}/>
+                {!!split && !original && <div className="pe-split" style={{left:split+'%',width:2/zoom}} onPointerDown={e => {e.stopPropagation(); e.currentTarget.setPointerCapture(e.pointerId)}} onPointerMove={e => {
+                  if(e.currentTarget.hasPointerCapture(e.pointerId)) setSplit(Math.max(1,Math.min(99,getCanvasCoords(e).x*100/canvasW)))
+                }}/>}
+              </>}
               {textOverlay && (
                 /* (правка 1349) Координаты — пиксели холста: трансформ
                    масштабирует оверлей и шрифт сам, множителя zoom нет */
@@ -2432,6 +2579,8 @@ export function PhotoEditorView() {
                       fontSize: Math.max(1, fontSize * (activeLayerMeta?.scale ?? 1)),
                       fontFamily,
                       color: brushColor,
+                      fontWeight:bold?'bold':'normal',fontStyle:italic?'italic':'normal',textDecoration:underline?'underline':'none',
+                      textAlign:align,transform:align==='center'?'translateX(-50%)':align==='right'?'translateX(-100%)':undefined,
                       minWidth: 100,
                       lineHeight: 1,
                     }}
@@ -2442,256 +2591,88 @@ export function PhotoEditorView() {
           )}
         </div>
 
-        {/* Свойства + слои */}
-        <div className="w-64 border-l border-border bg-[var(--surface-1)] flex flex-col shrink-0">
-          <div className="p-3 border-b border-border space-y-3">
-            <span className="text-[10px] font-semibold text-muted-foreground uppercase tracking-wide">
-              {tt('Свойства')} — {currentTool ? tt(currentTool.label) : ''}
-            </span>
-
-            <div className="space-y-1.5">
-              <Label className="text-xs text-muted-foreground">{tt('Цвет')}</Label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={brushColor}
-                  onChange={(e) => setBrushColor(e.target.value)}
-                  className="w-8 h-8 rounded-md border border-border cursor-pointer bg-transparent shrink-0"
-                />
-                <input
-                  type="text"
-                  value={brushColor}
-                  onChange={(e) => setBrushColor(e.target.value)}
-                  className="flex-1 min-w-0 bg-[var(--surface-2)] border border-border rounded-md px-2 py-1 text-xs font-mono"
-                />
-              </div>
+        {(!welcome && !rightHidden && !hideSides || editing) && <aside className="pe-side pe-controls" style={{width:panelWidth}}>
+          <div className="pe-resize" onPointerDown={e => { e.currentTarget.setPointerCapture(e.pointerId) }} onPointerMove={e => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) setPanelWidth(Math.max(256,Math.min(420,e.currentTarget.parentElement!.getBoundingClientRect().right-e.clientX)))
+          }}/>
+          {editing ? <>
+            <div className="pe-group pe-effects">
+              <canvas ref={histogram} width={256} height={64} className="pe-hist" aria-label={tt('Гистограмма')}/>
+              <button className="pe-hold" onPointerDown={e => {e.currentTarget.setPointerCapture(e.pointerId);setOriginal(true)}} onLostPointerCapture={() => setOriginal(false)} onPointerUp={() => setOriginal(false)} onBlur={() => setOriginal(false)} onKeyDown={e => {if(e.key===' ') setOriginal(true)}} onKeyUp={() => setOriginal(false)}><EyeIcon/>{tt('Удерживайте для сравнения')}</button>
+              <label><input type="checkbox" checked={!!split} onChange={e => setSplit(e.target.checked?50:0)}/>{tt('До / После')}</label>
+              {split>0 && <input type="range" min={1} max={99} value={split} aria-label={tt('До / После')} onChange={e => setSplit(+e.target.value)}/>}
+              {sharpOpen ? <Dial label={tt('Резкость')} min={0} max={200} value={sharpAmount} change={setSharpAmount} reset={60} unit="%"/> : <>
+                <div className="pe-presets">{presets.map(p => <button key={p.label} onClick={() => {setAdj(p.values);setTone(neutralTone)}}>
+                  {layer && thumbnails[layer.id] && <img alt="" src={thumbnails[layer.id]} style={{filter:adjustmentFilterString(p.values)}}/>}{p.label}
+                </button>)}</div>
+                {ADJ_SLIDERS.map(({key,label}) => <Dial key={key} label={tt(label)} {...ADJUSTMENT_LIMITS[key]} value={adj[key]} reset={ADJUSTMENT_NEUTRAL[key]} change={v => setAdj(a => ({...a,[key]:v}))} unit={key==='hue'?'°':'%'}/>)}
+                {(['shadows','highlights','temperature'] as const).map((key,i) => <Dial key={key} label={[tt('Тени'),tt('Светлые участки'),tt('Температура')][i]} min={-100} max={100} value={tone[key]} reset={0} change={v => setTone(t => ({...t,[key]:v}))}/>)}
+              </>}
+              <button onClick={resetEffects}>{tt('Сброс')}</button>
             </div>
-
-            <SettingSlider
-              label={tt('Размер')}
-              value={brushSize}
-              min={1}
-              max={200}
-              step={1}
-              onChange={setBrushSize}
-              formatValue={(v) => `${v}px`}
-            />
-
-            <SettingSlider
-              label={tt('Непрозрачность')}
-              value={brushOpacity}
-              min={0}
-              max={100}
-              step={1}
-              onChange={setBrushOpacity}
-              formatValue={(v) => `${v}%`}
-            />
-
-            {(tool === 'rect' || tool === 'ellipse') && (
-              <label className="flex items-center gap-2 text-xs cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={shapeFill}
-                  onChange={(e) => setShapeFill(e.target.checked)}
-                  className="accent-[var(--mode)]"
-                />
-                <span>{tt('Заливка фигуры')}</span>
-              </label>
-            )}
-
-            {tool === 'text' && (
-              <>
-                <Separator className="bg-border opacity-50" />
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">{tt('Шрифт')}</Label>
-                  <Select value={fontFamily} onValueChange={setFontFamily}>
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {FONTS.map((f) => (
-                        <SelectItem key={f} value={f}>{f}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-                <SettingSlider
-                  label={tt('Размер шрифта')}
-                  value={fontSize}
-                  min={8}
-                  max={256}
-                  step={1}
-                  onChange={setFontSize}
-                  formatValue={(v) => `${v}px`}
-                />
-              </>
-            )}
-          </div>
-
-          <div className="flex-1 flex flex-col min-h-0">
-            <div className="flex items-center justify-between px-3 py-2 border-b border-border">
-              <div className="flex items-center gap-1.5">
-                <LayersIcon className="w-3.5 h-3.5" />
-                <span className="text-[10px] font-semibold uppercase tracking-wide">{tt('Слои')}</span>
-                <span className="text-[10px] text-muted-foreground">({layers.length})</span>
-              </div>
-              <Button size="sm" variant="ghost" onClick={addLayer} className="h-6 px-2 text-xs">
-                <PlusIcon className="w-3 h-3 mr-1" /> {tt('Слой')}
-              </Button>
+            <div className="pe-row"><button onClick={closeEffect}>{tt('Отмена')}</button><button className="pe-primary" onClick={adjOpen ? applyAdjustments : sharpenActive}>{tt('Применить')}</button></div>
+          </> : <>
+            {layer && <details className="pe-props" open>
+              <summary>{tt('Свойства слоя')}<ChevronDownIcon/></summary>
+              <fieldset disabled={layer.locked} className="pe-group" key={layer.id}>
+                <div className="pe-row">{(['offsetX','offsetY'] as const).map((key,i) => <label key={key}>{i?'Y':'X'}<input key={Math.round(layer[key])} type="number" defaultValue={Math.round(layer[key])} onKeyDown={e => {if(e.key==='Enter')e.currentTarget.blur()}} onBlur={e => {if(e.target.value)editLayer({[key]:+e.target.value},key)}} /></label>)}
+                  <button title={`${tt('Повернуть слой на 90°')} · ${(layer.turns ?? 0)*90}°`} onClick={rotateLayer}><RotateCwIcon/></button>
+                  <button onClick={() => editLayer({offsetX:0,offsetY:0,scale:1,turns:0})}>{tt('Сброс')}</button></div>
+                <Dial label={tt('Масштаб слоя')} min={5} max={500} value={Math.round(layer.scale*100)} reset={100} unit="%" change={v => {
+                  const d = (layer.scale-v/100)/2
+                  editLayer({scale:v/100,offsetX:layer.offsetX+canvasW*d,offsetY:layer.offsetY+canvasH*d},'scale')
+                }}/>
+                <select aria-label={tt('Режим наложения')} value={layer.blendMode} onChange={e => editLayer({blendMode:e.target.value as BlendMode})}>{BLEND_MODES.map(b => <option key={b.value} value={b.value}>{tt(b.label)}</option>)}</select>
+                <Dial label={tt('Непрозрачность слоя')} min={0} max={100} value={layer.opacity} reset={100} unit="%" change={v => editLayer({opacity:v},'opacity')}/>
+              </fieldset>
+            </details>}
+            <div className="pe-row"><strong>{tt('Слои')} · {layers.length}</strong><button onClick={addLayer}><PlusIcon/>{tt('Слой')}</button></div>
+            <div className="pe-list">
+              {[...layers].reverse().map((l,i) => <div key={l.id} className="pe-layer" data-active={layer?.id===l.id}
+                onClick={() => setActiveLayerId(l.id)} onContextMenu={e => {e.preventDefault();setActiveLayerId(l.id);setLayerMenu(true)}}
+                draggable={!l.locked && !renaming} onDragStart={e => {e.dataTransfer.setData('application/x-h3-layer',l.id);e.dataTransfer.effectAllowed='move'}}
+                onDragOver={e => {if(e.dataTransfer.types.includes('application/x-h3-layer')){e.preventDefault();e.currentTarget.dataset.over='true'}}}
+                onDragLeave={e => delete e.currentTarget.dataset.over}
+                onDrop={e => {e.preventDefault();delete e.currentTarget.dataset.over;reorder(e.dataTransfer.getData('application/x-h3-layer'),layers.length-i-1)}}>
+                <button title={tt('Видимость')} onClick={e => {e.stopPropagation();updateLayerWithHistory(l.id,{visible:!l.visible})}}>{l.visible?<EyeIcon/>:<EyeOffIcon/>}</button>
+                {thumbnails[l.id] && <img alt="" draggable={false} style={{transform:`rotate(${(l.turns ?? 0)*90}deg)`}} src={thumbnails[l.id]}/>}
+                {renaming===l.id ? <input autoFocus defaultValue={l.name} maxLength={80} onFocus={e => e.target.select()} onKeyDown={e => {
+                  if (e.key==='Enter') e.currentTarget.blur()
+                  if (e.key==='Escape') {e.currentTarget.value=l.name;e.currentTarget.blur()}
+                }} onBlur={e => {updateLayerWithHistory(l.id,{name:e.target.value.trim()||l.name});setRenaming(null)}}/> :
+                  <button className="pe-name" title={l.name} onDoubleClick={() => setRenaming(l.id)}><span>{l.name}</span></button>}
+                <button aria-pressed={!!l.locked} title={l.locked?tt('Разблокировать'):tt('Заблокировать')} onClick={() => updateLayerWithHistory(l.id,{locked:!l.locked})}>{l.locked?<LockIcon/>:<LockOpenIcon/>}</button>
+              </div>)}
             </div>
-
-            <div className="flex-1 overflow-y-auto">
-              {[...layers].reverse().map((layer) => (
-                <div
-                  key={layer.id}
-                  onClick={() => setActiveLayerId(layer.id)}
-                  className={cn(
-                    'flex items-center gap-1.5 px-2 py-1.5 border-b border-border/50 cursor-pointer transition-colors',
-                    activeLayerId === layer.id ? 'bg-[var(--surface-3)]' : 'hover:bg-[var(--surface-2)]',
-                  )}
-                >
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      updateLayerWithHistory(layer.id, { visible: !layer.visible })
-                    }}
-                    className="shrink-0"
-                  >
-                    {layer.visible
-                      ? <EyeIcon className="w-3.5 h-3.5" />
-                      : <EyeOffIcon className="w-3.5 h-3.5 opacity-40" />}
-                  </button>
-                  {thumbnails[layer.id] && (
-                    <img
-                      src={thumbnails[layer.id]}
-                      alt={layer.name}
-                      className="w-9 h-9 rounded border border-border shrink-0"
-                    />
-                  )}
-                  <span className="text-xs truncate flex-1 min-w-0">{layer.name}</span>
-                  <div className="flex flex-col gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); moveLayer(layer.id, 'up') }}
-                      className="text-muted-foreground hover:text-foreground"
-                      title={tt('Выше')}
-                    >
-                      <ChevronUpIcon className="w-3 h-3" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={(e) => { e.stopPropagation(); moveLayer(layer.id, 'down') }}
-                      className="text-muted-foreground hover:text-foreground"
-                      title={tt('Ниже')}
-                    >
-                      <ChevronDownIcon className="w-3 h-3" />
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); duplicateLayer(layer.id) }}
-                    className="text-muted-foreground hover:text-foreground shrink-0"
-                    title={tt('Дублировать')}
-                  >
-                    <CopyIcon className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={(e) => { e.stopPropagation(); deleteLayer(layer.id) }}
-                    className="text-muted-foreground hover:text-destructive shrink-0"
-                    title={tt('Удалить')}
-                  >
-                    <Trash2Icon className="w-3 h-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            {activeLayerMeta && (
-              <div className="p-3 border-t border-border space-y-2.5 bg-[var(--surface-1)]">
-                <div className="text-[10px] text-muted-foreground uppercase tracking-wide">
-                  {activeLayerMeta.name}
-                </div>
-                <SettingSlider
-                  label={tt('Прозрачность слоя')}
-                  value={activeLayerMeta.opacity}
-                  min={0}
-                  max={100}
-                  step={1}
-                  onChange={(v) => updateLayerWithHistory(
-                    activeLayerMeta.id,
-                    { opacity: v },
-                    `opacity:${activeLayerMeta.id}`,
-                  )}
-                  formatValue={(v) => `${v}%`}
-                />
-                <SettingSlider
-                  label={tt('Масштаб слоя')}
-                  value={Math.round(activeLayerMeta.scale * 100)}
-                  min={5}
-                  max={500}
-                  step={1}
-                  onChange={(v) => {
-                    // Масштаб от центра: центр слоя остаётся на месте.
-                    const newScale = v / 100
-                    const oldScale = activeLayerMeta.scale || 1
-                    const oldCenterX = activeLayerMeta.offsetX + (canvasW * oldScale) / 2
-                    const oldCenterY = activeLayerMeta.offsetY + (canvasH * oldScale) / 2
-                    updateLayerWithHistory(
-                      activeLayerMeta.id,
-                      {
-                        scale: newScale,
-                        offsetX: oldCenterX - (canvasW * newScale) / 2,
-                        offsetY: oldCenterY - (canvasH * newScale) / 2,
-                      },
-                      `scale:${activeLayerMeta.id}`,
-                    )
-                  }}
-                  formatValue={(v) => `${v}%`}
-                />
-                <div className="grid grid-cols-2 gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => updateLayerWithHistory(activeLayerMeta.id, { scale: 1, offsetX: 0, offsetY: 0 })}
-                    title={tt('Сбросить масштаб и позицию')}
-                  >
-                    {tt('Сброс')}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => setTool('move')}
-                    title={tt('Выбрать инструмент «Перемещение / Трансформация»')}
-                  >
-                    {tt('Трансформ.')}
-                  </Button>
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-muted-foreground">{tt('Режим наложения')}</Label>
-                  <Select
-                    value={activeLayerMeta.blendMode}
-                    onValueChange={(v) => updateLayerWithHistory(activeLayerMeta.id, { blendMode: v as BlendMode })}
-                  >
-                    <SelectTrigger className="h-8 text-xs">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {BLEND_MODES.map((b) => (
-                        <SelectItem key={b.value} value={b.value}>{tt(b.label)}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-            )}
-          </div>
+            {layer && <div className="pe-row pe-layer-actions">
+              <button disabled={layer.locked || index===layers.length-1} title={tt('Выше')} onClick={() => moveLayer(layer.id,'up')}><ChevronUpIcon/></button>
+              <button disabled={layer.locked || index===0} title={tt('Ниже')} onClick={() => moveLayer(layer.id,'down')}><ChevronDownIcon/></button>
+              <button title={tt('Дублировать')} onClick={() => duplicateLayer(layer.id)}><CopyIcon/></button>
+              <button title={tt('Удалить')} disabled={layers.length<2 || layer.locked} onClick={() => deleteLayer(layer.id)}><Trash2Icon/></button>
+              <button className="pe-more" title={tt('Действия со слоем')} onClick={() => setLayerMenu(!layerMenu)}><MoreHorizontalIcon/></button>
+              {layerMenu && <div className="pe-menu pe-layer-menu" onClick={() => setLayerMenu(false)}>
+                <button onClick={() => setRenaming(layer.id)}>{tt('Переименовать')}</button>
+                <button onClick={() => duplicateLayer(layer.id)}>{tt('Дублировать')}</button>
+                <button disabled={!canMerge} title={tt('Два видимых незаблокированных слоя с обычным наложением')} onClick={mergeDown}>{tt('Объединить с нижним')}</button>
+                <button disabled={layer.locked} onClick={clearLayer}>{tt('Очистить слой')}</button>
+                <button disabled={layer.locked || layers.length===1} onClick={() => deleteLayer(layer.id)}>{tt('Удалить')}</button>
+              </div>}
+            </div>}
+          </>}
+        </aside>}
+      </div>
+      <div className="pe-status pe-controls">
+        <span>{canvasW} × {canvasH} px</span><span ref={pointerReadout}/>
+        <div className="pe-actions">
+          <button title={tt('Уменьшить')} onClick={() => applyZoomAt(zoomRef.current / 1.25)}><ZoomOutIcon/></button>
+          <button onClick={() => applyZoomAt(1)} title="100%">{Math.round(zoom*100)}%</button>
+          <button title={tt('Увеличить')} onClick={() => applyZoomAt(zoomRef.current * 1.25)}><ZoomInIcon/></button>
+          <button title={tt('Уместить холст в окно')} onClick={fitToView}><MaximizeIcon/>{tt('Вписать')}</button>
+          <button aria-pressed={showGrid} title={tt('Сетка')} onClick={() => setShowGrid(!showGrid)}><Grid3x3Icon/></button>
+          <button disabled={editing} aria-pressed={!rightHidden} title={tt('Слои')} onClick={() => {setFocusMode(false); setRightHidden(!rightHidden)}}><PanelRightIcon/></button>
+          <button disabled={editing} title={tt('Скрыть панели')+' · Tab'} onClick={() => setFocusMode(!focusMode)}><PanelLeftIcon/></button>
         </div>
       </div>
-
       {/* (правка 1336) пикер «Из галереи» — сетка картинок из output */}
       {galleryPickerOpen && (
         <div
@@ -2788,101 +2769,6 @@ export function PhotoEditorView() {
         </div>
       )}
 
-      {/* Диалог «Коррекция» (правка 1346): живое превью + 4 ползунка */}
-      {adjOpen && (
-        <div
-          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
-          onClick={() => setAdjOpen(false)}
-        >
-          <div
-            className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-[380px] max-w-[94vw] space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold">{tt('Коррекция')}</h3>
-            <p className="text-[10px] text-muted-foreground leading-snug">
-              {tt('Действует на активный слой')}
-            </p>
-            <canvas
-              ref={adjPreviewRef}
-              className="w-full rounded-md border border-border bg-[var(--surface-2)]"
-            />
-            {ADJ_SLIDERS.map((s) => (
-              <label key={s.key} className="block space-y-1 text-xs text-muted-foreground">
-                <span>
-                  {tt(s.label)}: <span className="tabular-nums text-foreground">{adj[s.key]}</span>
-                </span>
-                <input
-                  type="range"
-                  min={ADJUSTMENT_LIMITS[s.key].min}
-                  max={ADJUSTMENT_LIMITS[s.key].max}
-                  value={adj[s.key]}
-                  onChange={(e) => setAdj((prev) => ({ ...prev, [s.key]: Number(e.target.value) }))}
-                  className="w-full accent-[var(--mode)]"
-                />
-              </label>
-            ))}
-            <div className="flex gap-2 justify-end">
-              <Button variant="outline" size="sm" onClick={() => setAdj({ ...ADJUSTMENT_NEUTRAL })}>
-                {tt('Сброс')}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setAdjOpen(false)}>
-                {tt('Отмена')}
-              </Button>
-              <Button size="sm" onClick={applyAdjustments}>
-                {tt('Применить')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Диалог «Резкость» (правка 1349): сила + живое превью */}
-      {sharpOpen && (
-        <div
-          className="modal-backdrop fixed inset-0 bg-black/60 flex items-center justify-center z-50"
-          onClick={() => setSharpOpen(false)}
-        >
-          <div
-            className="bg-[var(--surface-1)] border border-border rounded-xl p-5 w-[380px] max-w-[94vw] space-y-3"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold">{tt('Резкость')}</h3>
-            <p className="text-[10px] text-muted-foreground leading-snug">
-              {tt('Действует на активный слой')}
-            </p>
-            <canvas
-              ref={sharpPreviewRef}
-              className="w-full rounded-md border border-border bg-[var(--surface-2)]"
-            />
-            <label className="block space-y-1 text-xs text-muted-foreground">
-              <span>
-                {tt('Сила')}: <span className="tabular-nums text-foreground">{sharpAmount}%</span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={200}
-                step={1}
-                value={sharpAmount}
-                onChange={(e) => setSharpAmount(Number(e.target.value))}
-                className="w-full accent-[var(--mode)]"
-              />
-            </label>
-            <div className="flex gap-2 justify-end">
-              <Button variant="outline" size="sm" onClick={() => setSharpAmount(Math.round(SHARPEN_AMOUNT * 100))}>
-                {tt('Сброс')}
-              </Button>
-              <Button variant="outline" size="sm" onClick={() => setSharpOpen(false)}>
-                {tt('Отмена')}
-              </Button>
-              <Button size="sm" onClick={sharpenActive}>
-                {tt('Применить')}
-              </Button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Диалог «Новый холст» */}
       {newDialogOpen && (
         <div
@@ -2909,7 +2795,7 @@ export function PhotoEditorView() {
             </Select>
             {newConfirmOpen && (
               <p className="text-xs text-warning leading-snug">
-                {tt('Текущая работа будет потеряна. Создать новый холст?')}
+                {tt('Текущий проект останется в «Недавних». Хранятся три последние копии. Создать новый холст?')}
               </p>
             )}
             <div className="flex gap-2 justify-end">
@@ -2932,7 +2818,7 @@ export function PhotoEditorView() {
                     setNewDialogOpen(false)
                   }}
                 >
-                  {tt('Создать всё равно')}
+                  {tt('Создать')}
                 </Button>
               ) : (
                 <Button

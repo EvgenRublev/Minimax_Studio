@@ -57,6 +57,8 @@ const tpl = loadTs(path.join(ROOT, 'src/lib/comfy/minimax-h3-template.ts')).expo
 const plan = loadTs(path.join(ROOT, 'src/lib/comfy/h3-vram-plan.ts')).exports
 const gpu = loadTs(path.join(ROOT, 'src/lib/comfy/gpu-vram.ts')).exports
 const tune = loadTs(path.join(ROOT, 'src/lib/comfy/h3-attention-autotune.ts')).exports
+const generation = loadTs(path.join(ROOT, 'src/lib/comfy/h3-generation-plan.ts')).exports
+const emptyRefs = { images: [], videos: [], audio: [], unknown: 0 }
 
 let fails = 0
 const check = (cond, msg) => {
@@ -66,6 +68,103 @@ const check = (cond, msg) => {
 
 /** Полная последовательность прогона — как её считают роуты. */
 const seqOf = (w, h, frames) => tpl.h3TransientGB(w, h, frames).seq
+
+// (правка 1444) Диагностика 8–12 ГБ по запросу. Значения — прогноз активаций,
+// скорость и фактическую VRAM здесь не измеряем. Не отправляем графы в ComfyUI.
+if (process.argv.includes('--matrix')) {
+  if (['0', '1'].includes(process.env.MINIMAX_BOUNDED_ATTN)) {
+    throw new Error('Матрица требует автоматического Bounded Attention без MINIMAX_BOUNDED_ATTN')
+  }
+  const totals = { jobs: 0, over: 0, ffOnly: 0, boundedAfterFF: 0, differentHeads: 0, differentFF: 0 }
+  const current = { jobs: 0, over: 0, fast: 0, split: 0, bounded: 0, recovered: 0, newlyOver: 0, withWindow: 0, warnedWithWindows: 0, suggestions: 0 }
+  const windows = new Map()
+  const sizes = [[854, 480], [1280, 720], [1920, 1080]]
+  const durations = [3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20]
+  function compare(vramGb, [width, height], seconds, ffChunks, loraPatches) {
+    const seqTokens = seqOf(width, height, tpl.framesForDuration(seconds))
+    const cfg = { vramGb, reserveGb: 2, headroomGb: 1, ffChunks, loraPatches }
+    const a = tune.autotuneH3Chunks({ ...cfg, seqTokens })
+    const fitsFull = a.profile !== 'safe'
+    const genMP = width * height / 1e6
+    const bounded = gpu.resolveBoundedAttention('auto', vramGb, { seqTokens, genMP, fitsWithoutBounded: fitsFull })
+    const input = { ...cfg, width, height, seconds, fitsFull, bounded }
+    const full = plan.planH3Vram(input)
+    const withBounded = plan.planH3Vram({ ...input, bounded: true })
+    const win = plan.planH3Vram({ ...input, autoWindow: true }).window
+    const graph = tpl.buildMiniMaxH3Workflow({
+      prompt: 't', mode: 't2v', aspectRatio: '16:9', duration: seconds, seed: 7,
+      targetDimensions: { width, height }, finalResolution: genMP, vramTotalGb: vramGb,
+      vramFitsFull: fitsFull, boundedAttention: bounded, chunkFFChunks: ffChunks,
+      customLoras: loraPatches ? [{ name: 'test.safetensors', strength: 1 }] : [],
+    })
+    if (full.window || graph['46:70']) throw new Error('Окно без разрешения')
+    const params = { prompt: 'test', mode: 't2v', targetDimensions: { width, height }, duration: seconds,
+      finalResolution: genMP, chunkFFChunks: ffChunks, seed: 1, refImages: [],
+      customLoras: loraPatches ? [{ name: 'mock', strength: 1 }] : [] }
+    const budget = { ...cfg, refs: emptyRefs, assets: 0, supported: true, bounded: 'auto', autoWindow: false }
+    const next = generation.planGeneration(params, budget)
+    const g = tpl.buildMiniMaxH3Workflow({ ...params, generationChunks: next.chunks, boundedAttention: next.bounded })
+    if (next.window || g['46:70'] || g['46:43'].inputs.head_chunks !== next.chunks.headChunks
+      || g['46:40'].inputs.chunks !== next.chunks.ffChunks || !!g['46:45'] !== next.bounded
+      || (next.bounded && g['46:45'].inputs.token_chunk !== next.chunks.tokenChunk)) throw Error('План расходится с графом')
+    current.jobs++
+    current[next.overBudget ? 'over' : next.profile]++
+    if (full.overBudget && !next.overBudget) current.recovered++
+    if (!full.overBudget && next.overBudget) {
+      current.newlyOver++
+      console.log('new risk', vramGb, height, seconds, ffChunks, loraPatches, next.peakGb.toFixed(3), next.safeGb.toFixed(3))
+    }
+    const optIn = generation.planGeneration(params, { ...budget, autoWindow: true })
+    if (optIn.window) {
+      current.withWindow++
+      const { length, overlap } = optIn.window
+      windows.set(`${optIn.frames}/${length}/${overlap}`, [optIn.frames, length, overlap])
+      const windowGraph = tpl.buildMiniMaxH3Workflow({ ...params, generationChunks: optIn.chunks, boundedAttention: optIn.bounded,
+        contextWindow: { length, overlap }, pass1NoWindow: optIn.pass1NoWindow })
+      if (windowGraph['46:70']?.inputs.context_length !== length || windowGraph['46:40'].inputs.chunks !== optIn.chunks.ffChunks
+        || optIn.pass1.frames !== (optIn.pass1NoWindow ? optIn.frames : length) || optIn.pass2.frames !== length
+        || !optIn.pass1.fits || !optIn.pass2.fits) throw Error('План окна расходится с графом')
+    }
+    if (optIn.overBudget) current.warnedWithWindows++
+    if (!next.overBudget && optIn.window) throw Error('Лишнее окно')
+    for (const s of generation.suggestGeneration(params, budget, next)) {
+      const alt = generation.planGeneration({ ...params, targetDimensions: { width: s.width, height: s.height }, duration: s.seconds }, budget)
+      if (alt.overBudget || alt.window || s.seconds > seconds || s.width > width || s.height > height) throw Error('Неподходящий совет')
+      current.suggestions++
+    }
+    if (win) windows.set(`${full.frames}/${win.length}/${win.overlap}`, [full.frames, win.length, win.overlap])
+    totals.jobs++
+    if (a.profile === 'moderate') {
+      if (graph['46:43'].inputs.head_chunks !== a.headChunks) totals.differentHeads++
+      if (graph['46:40'].inputs.chunks !== a.ffChunks) totals.differentFF++
+    }
+    if (full.overBudget) {
+      totals.over++
+      if (!bounded && !plan.planH3Vram({ ...input, ffChunks: 8 }).overBudget) totals.ffOnly++
+      else if (!bounded && !withBounded.overBudget) totals.boundedAfterFF++
+    }
+    if (loraPatches === 0 && ffChunks === 2) {
+      console.log([vramGb, height, seconds, full.peakGb.toFixed(2), next.overBudget ? 'warn' : next.profile,
+        next.chunks.ffChunks, next.chunks.headChunks, next.peakGb.toFixed(2),
+        optIn.window ? `${optIn.window.length}/${optIn.window.overlap}` : '-'].join('\t'))
+    }
+  }
+  console.log('ГБ\tp\tсек\t1444\t1446\tFFN\tгруппы\tпик\tокно при разрешении')
+  for (const vram of [8, 10, 12]) for (const size of sizes) for (const sec of durations) {
+    for (const ff of [2, 4]) for (const loras of [0, 1]) compare(vram, size, sec, ff, loras)
+  }
+  console.log(JSON.stringify(totals))
+  console.log('1446', JSON.stringify(current))
+  const { resolveComfyRoot } = require('./sync_custom_nodes.js')
+  const embedded = path.join(resolveComfyRoot(ROOT), 'python_embeded', 'python.exe')
+  const py = fs.existsSync(embedded) ? embedded : 'python'
+  const run = require('node:child_process').spawnSync(py,
+    ['-I', '-X', 'utf8', path.join(ROOT, 'scripts/context-windows-schedule-test.py'), '--matrix'],
+    { input: JSON.stringify([...windows.values()]), encoding: 'utf8' })
+  if (run.status !== 0) throw run.error ?? new Error(run.stderr || run.stdout)
+  console.log(run.stdout.trim())
+  process.exit(0)
+}
 
 /* ── 1. случай из жалобы: 3050 8 ГБ, 854×480, 158 кадров, 1 LoRA, reserve 2 + headroom 1 ── */
 {
@@ -178,7 +277,7 @@ const seqOf = (w, h, frames) => tpl.h3TransientGB(w, h, frames).seq
 /* ── 5. таблица для лога: как менялся профиль по канвам на 8 ГБ ── */
 console.log('\n--- матрица на 8 ГБ (reserve 2, headroom 1, 1 LoRA) ---')
 for (const [w, h, seconds] of [[854, 480, 5], [854, 480, 15], [1280, 720, 5], [1280, 720, 15], [1920, 1080, 5], [1920, 1080, 15]]) {
-  const frames = 17 * Math.round((seconds * 24 - 5) / 17) + 5
+  const frames = tpl.framesForDuration(seconds)
   const seq = seqOf(w, h, frames)
   const a = tune.autotuneH3Chunks({ seqTokens: seq, vramGb: 8, reserveGb: 2, headroomGb: 1, loraPatches: 1 })
   console.log(`  ${w}x${h} · ${seconds} c → «${a.profile}» bounded=${a.bounded} пик=${a.peakGb.toFixed(2)} бюджет=${a.budgetGb.toFixed(2)}`)

@@ -3,18 +3,19 @@ import { promises as fs } from 'fs'
 import { existsSync } from 'fs'
 import os from 'os' // (правка 871)
 import path from 'path'
-import { submitRefine, submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
+import { refineStreamAvailable, submitRefine, submitWorkflowJson } from '@/lib/comfy/minimax-h3-client'
 import { setActivePrompt } from '@/lib/comfy/progress-tracker'
 import { getAppConfig } from '@/lib/app-config'
 import { coreSupportsVeda } from '@/lib/comfy/core-version' // (правка 1115)
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { runGeneration, assertGenerationAllowed } from '@/lib/vram-arbiter'
-import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry } from '@/lib/comfy/refine-template' // (правка 1095: геометрия окон для авторешения bounded)
+import { refineDimensions, buildChunkedRefineWorkflow, planChunkWindows, refineChunkStages, windowedH3Geometry, refineFrameGrid, refineTileComposite, refineWindowFrames } from '@/lib/comfy/refine-template'
 import { h3TransientGB, PHOTO_FRAMES, EXTEND_CLIP_MAX_FRAMES } from '@/lib/comfy/minimax-h3-template' // (правка 1095; 1278 — фото-кадр 22; 1283 — потолок длины «Целиком»)
 import { isRefinePhotoQuality, refinePhotoFrames } from '@/lib/comfy/photo-quality'
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
-import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop, readMetaAudioReplaced, resolveSourceLatent } from '@/lib/refine-meta'
-import { probeVideoFile } from '@/lib/video-probe'
+import { readPromptChain, readPromptChainParts, readMetaImageRefs, readMetaLoop } from '@/lib/refine-meta'
+import { probeVideoFile, refineVideoProbe } from '@/lib/video-probe'
+import { REFINE_CHUNKS_SIGMA, refineSigmaLadder } from '@/lib/comfy/refine-sigmas'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
 import { REFINER_LORA_NAME, clampRefinerStrength } from '@/lib/comfy/refiner-lora'
@@ -113,49 +114,21 @@ function effectiveTarget(
     : 'same'
 }
 
-/**
- * (правка 871) Pre-flight guard режима «Целый» для mp4-ветки Refine.
- * В этой ветке VHS_LoadVideo грузит ВЕСЬ исходник в CPU-память float32
- * (батч IMAGE), ImageFromBatch и ImageResizeKJv2 делают ещё по копии —
- * пик пика ≈ кадры × max(кадр исходника, кадр кодирования) × 3 канала ×
- * 4 байта, плюс накладные расходы декода. На больших исходниках (~4K,
- * ~340 кадров) это 30+ ГБ и «alloc_cpu ... not enough memory» внутри
- * ComfyUI — джоб падает уже после запуска. Оцениваем пик до отправки и
- * отклоняем с понятной подсказкой («Частями»), если он не помещается в
- * ~90% физической RAM. Оценка консервативна (коэффициент 2.2), точные
- * размеры берутся из той же геометрии, что у buildRefineWorkflow
- * (ceil32 / downscale-правило / сетка 17k+5).
- * Возвращает текст ошибки или null (памяти достаточно).
- */
-function wholeModeMemoryError(
+/** Без потоковых нод VHS держит полные RGB-батчи при чтении и записи.
+ * Оценка пика: float32 RGB с копиями и доборкой, бюджет — 90% RAM. */
+function legacyVideoExceedsRam(
   probe: { width: number; height: number; frames: number },
   dims: { genW: number; genH: number },
   opts: { skipFrames?: number; frameCap?: number },
-): string | null {
-  if (probe.frames <= 0 || probe.width <= 0 || probe.height <= 0) return null
+): boolean {
+  if (probe.frames <= 0 || probe.width <= 0 || probe.height <= 0) return false
   const skip = Math.max(0, Math.round(opts.skipFrames ?? 0))
   let loaded = probe.frames - skip
   const cap = Math.max(0, Math.round(opts.frameCap ?? 0))
   if (cap > 0) loaded = Math.min(loaded, cap)
-  if (loaded <= 0) return null
-  // Сетка 17k+5 ('r_cap' в воркфлоу) — столько кадров доходит до ресайза.
-  const grid = Math.max(5, loaded - ((loaded - 5) % 17))
-  // Геометрия кодирования — как в buildRefineWorkflow (правка 871).
-  const ceil32 = (n: number) => Math.max(32, Math.ceil(n / 32) * 32)
-  const downscale = dims.genW < ceil32(probe.width) || dims.genH < ceil32(probe.height)
-  const encW = downscale ? dims.genW : ceil32(probe.width)
-  const encH = downscale ? dims.genH : ceil32(probe.height)
-  const perFrame = Math.max(probe.width * probe.height, encW * encH) * 3 * 4 // float32 RGB
-  const peak = grid * perFrame * 2.2
-  const budget = 0.9 * os.totalmem()
-  if (peak <= budget) return null
-  const gb = (n: number) => (n / 1024 ** 3).toFixed(0)
-  return (
-    `Режим «Целый» не подходит для этого видео: исходник ${probe.width}×${probe.height}, ` +
-    `${grid} кадров потребует около ${gb(peak)} ГБ оперативной памяти, а на ПК всего ` +
-    `${gb(os.totalmem())} ГБ — ComfyUI упадёт с ошибкой нехватки памяти. ` +
-    `Используйте режим «Частями» (он обрабатывает видео окнами по несколько секунд).`
-  )
+  if (loaded <= 0) return false
+  const pixels = Math.max(probe.width * probe.height, dims.genW * dims.genH)
+  return refineFrameGrid(loaded) * pixels * 3 * 4 * 2.2 > 0.9 * os.totalmem()
 }
 
 /**
@@ -197,6 +170,10 @@ function wholeModeLengthError(frames: number): NextResponse | null {
     },
     { status: 400 },
   )
+}
+
+function legacyStreamError(): NextResponse {
+  return NextResponse.json({ error: st("Для этого видео нужна потоковая обработка Refine. Она подключится при следующем запуске обновлённой студии.") }, { status: 409 })
 }
 
 function vramNote(dims: { genW: number; genH: number }, vramGb: number | null): void {
@@ -292,7 +269,7 @@ export async function POST(req: NextRequest) {
       boundedTokenChunk?: number
       /** (правка 494) «Свободное разрешение»: цель в мегапикселях (до 4K =
        *  8.3 Мп). Перебивает target — конвертация в короткую сторону здесь,
-       *  по реальным размерам источника (канва латента в lossless-ветке). */
+       *  по реальным размерам mp4-источника. */
       targetMp?: number
       /** (правка 509) Картинки-референсы от пользователя (имена файлов в
        *  input/, до 8) — для источников с диска (inputSource), у которых
@@ -322,6 +299,17 @@ export async function POST(req: NextRequest) {
     }
     // (правка 1385) Конкретный seed пишем в граф и сайдкар (0 — валиден).
     body.seed = resolveSeed(body.seed)
+    const windowed = body.windowed === true && body.photoMode !== true && !body.chunkJob && body.mode !== 'chunks'
+    const byParts = windowed || body.mode === 'chunks'
+    if (!body.photoMode) {
+      // Два шага используют BasicScheduler с denoise=0.2, без ManualSigmas.
+      const sigma = body.sigmaStart ?? (byParts ? REFINE_CHUNKS_SIGMA : undefined)
+      body.sigmaStart = body.steps === 2 ? undefined : parseFloat(refineSigmaLadder(body.steps ?? 3, sigma))
+    }
+    const probeSource = async (file: string) => {
+      const source = await probeVideoFile(file)
+      return body.photoMode ? source : refineVideoProbe(source)
+    }
 
     // Fast-path 409 (как в /api/comfy/generate): ассистент занят — не тратим
     // время на копирование и пробу файла.
@@ -395,9 +383,12 @@ export async function POST(req: NextRequest) {
         `на ${vramGb?.toFixed(1)} ГБ VRAM большее окно 1080p не помещается`,
       )
     }
+    const tesseraParams = windowed && body.tessera === true
+      ? resolveTesseraTiles(body.tesseraParams, chunkSeconds, vramGb)
+      : null
     const windowFrames = windowedH3Geometry(chunkSeconds).context_length
-    const framesFor = (windowed: boolean, totalFrames: number) =>
-      windowed ? windowFrames : Math.max(5, totalFrames)
+    const framesFor = (totalFrames: number) => windowed
+      ? refineWindowFrames(totalFrames, chunkSeconds, tesseraParams) : refineFrameGrid(totalFrames)
 
     // (правка 1175) Ассеты (RefMod): те же правила, что и в генерации — имена
     // сверяются с models/refmods до отправки (нода-загрузчик на неизвестном
@@ -548,27 +539,29 @@ export async function POST(req: NextRequest) {
     // (правка 1058) Тайловый режим: финальные значения ручек (те же климпы,
     // что в шаблоне) — в воркфлоу и в сайдкар, чтобы по мете было видно,
     // с каким швом/контекстом считали ролик.
-    const tesseraParams = body.tessera === true
-      ? resolveTesseraTiles(body.tesseraParams, chunkSeconds)
-      : null
     const tesseraRequest = tesseraParams ? { tesseraParams } : {}
-    const tesseraMeta = tesseraParams
+    const tesseraMeta = (frames: number) => tesseraParams
       ? {
           tessera: true,
+          tessera_params: { ...tesseraParams, composite: refineTileComposite(tesseraParams, frames) },
+          tessera_requested_composite: body.tesseraParams?.composite ?? 'latent',
+          tessera_requested_window: body.tesseraParams?.temporalTile ?? 'auto',
           tessera_tile: tesseraParams.spatialTile === 'custom'
             ? `${tesseraParams.tileWidth}x${tesseraParams.tileHeight}`
             : tesseraParams.spatialTile,
           tessera_seam: tesseraParams.seamOverlap,
           tessera_context_border: tesseraParams.contextBorder,
-          tessera_temporal_window: tesseraParams.nodeTemporalTile === 'custom'
-            ? tesseraParams.nodeTemporalSize
-            : tesseraParams.nodeTemporalTile,
+          tessera_temporal_window: tesseraParams.nodeTemporalTile === 'off' ? 'off' : tesseraParams.nodeTemporalSize,
           tessera_temporal_overlap: tesseraParams.temporalOverlap,
-          tessera_composite: tesseraParams.composite,
+          tessera_composite: refineTileComposite(tesseraParams, frames),
           tessera_ref_crop: tesseraParams.videoRefCrop,
           tessera_guide_release: tesseraParams.guideRelease,
         }
       : {}
+    const videoModeMeta = (frames: number) => windowed
+      ? { refine_mode: 'chunks', windowed: true, chunk_seconds: chunkSeconds,
+          requested_chunk_seconds: requestedChunkSeconds, ...tesseraMeta(frames) }
+      : { refine_mode: 'whole' }
     // (правка 722) Общие поля сайдкара рефайна. Раньше в метаданных рефайна
     // НЕ БЫЛО пайплайна, шагов, сэмплера и настроек внимания — по сайдкару
     // нельзя было понять, чем именно считался ролик. Значения — как в
@@ -735,7 +728,6 @@ export async function POST(req: NextRequest) {
         targetDims: args.dims,
         promptSource: args.promptSource,
         promptUsed: args.prompt ?? '',
-        lossless: false,
       })
     }
 
@@ -765,7 +757,7 @@ export async function POST(req: NextRequest) {
       // дальше по общему пути (whole / chunks) с реальными dims.
       let probe: { width: number; height: number; frames: number }
       try {
-        probe = await probeVideoFile(inPath)
+        probe = await probeSource(inPath)
       } catch (e) {
         return NextResponse.json(
           { error: st(body.photoMode === true ? "Не удалось прочитать картинку: {{p1}}" : "Не удалось прочитать видео: {{p1}}", { p1: e instanceof Error ? e.message : String(e) }) },
@@ -813,7 +805,7 @@ export async function POST(req: NextRequest) {
       }
 
       // (правка 1283) Тот же потолок для «Целиком» и в ветке файла из input/.
-      if (body.mode !== 'chunks' && !body.chunkJob) {
+      if (!byParts && !body.chunkJob) {
         const tooLong = wholeModeLengthError(probe.frames)
         if (tooLong) return tooLong
       }
@@ -884,7 +876,6 @@ export async function POST(req: NextRequest) {
             input_source: true,
             minimax_h3_reference_detail: refImageSize, // (правка 317)
             ...refineCommonMeta, // (правка 722) пайплайн/шаги/сэмплер/LoRA/внимание
-            ...tesseraMeta, // (правка 1058) шов/контекст/чанки тайлового режима
             ...vedaMeta, // (правка 408)
             // (правка 318) референсы исходника — якоря повторного рефайна;
             // (правка 509) приоритет — референсы, поданные пользователем.
@@ -904,24 +895,24 @@ export async function POST(req: NextRequest) {
         })
       }
 
-      // Режим «Целый»
-      // (правка 871) оценка памяти; (правка 1078) — только запись в лог: отказа
-      // нет, слабое железо должно иметь возможность попробовать большой режим.
-      const memNote = wholeModeMemoryError(probe, dims, {})
-      if (memNote) console.warn(`[refine] ${memNote}`)
+      const streamVideo = await refineStreamAvailable()
+      if (!streamVideo && (probe.frames > MAX_WHOLE_REFINE_FRAMES || legacyVideoExceedsRam(probe, dims, {}))) {
+        return legacyStreamError()
+      }
       const run = await runGeneration(() =>
         submitRefine({
           sourceVideo: inName,
+          streamVideo,
           // (правка 1381) результат — в выбранную папку, как в галерейной ветке
           outputSubfolder: outSub,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
           lowVram, // (правка 1076)
-          boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
-        vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
-        h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
-          windowed: body.windowed === true,
+          boundedAttention: boundedFor(dims, framesFor(probe.frames)),
+          vramFitsFull: tuneFor(dims, framesFor(probe.frames)).profile !== 'safe',
+          h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
+          windowed,
           // (правка 1056) «Частями»: длина части → геометрия окон H3
-          chunkSeconds: chunkSeconds,
+          chunkSeconds,
           // (правка 1057) «Частями по тайлам» (Tessera) — экономичный тракт для 8 ГБ
           tessera: body.tessera === true,
           ...tesseraRequest, // (правка 1058) ручки тайлового режима
@@ -931,6 +922,7 @@ export async function POST(req: NextRequest) {
           latentUpscalerSharpness: body.latentUpscalerSharpness,
           sourceWidth: srcW,
           sourceHeight: srcH,
+          sourceFrames: probe.frames,
           targetShortSide: target,
           prompt: userPrompt,
           seed: body.seed,
@@ -939,14 +931,12 @@ export async function POST(req: NextRequest) {
           refImageSize, // (правка 317)
           lowVramAttention: body.lowVramAttention !== false, // (правка 968)
           chunkFeedForward: body.chunkFeedForward !== false,
-              chunkFFChunks: body.chunkFFChunks,
-              chunkFFThreshold: body.chunkFFThreshold,
-              // (правка 1095) head_chunks/token_chunk из настроек + VRAM карты
-              // для авторазмера token_chunk в шаблоне.
-              lowVramHeadChunks: body.lowVramHeadChunks,
-              boundedTokenChunk: body.boundedTokenChunk,
-              vramTotalGb: vramGb,
-              previewEnabled: cfg.livePreview, // (правка 1133)
+          chunkFFChunks: body.chunkFFChunks,
+          chunkFFThreshold: body.chunkFFThreshold,
+          lowVramHeadChunks: body.lowVramHeadChunks,
+          boundedTokenChunk: body.boundedTokenChunk,
+          vramTotalGb: vramGb,
+          previewEnabled: cfg.livePreview, // (правка 1133)
           ...veda, // (правка 408)
           ...sparse, // (правка 466)
           ...loraParams, // (правка 483)
@@ -968,7 +958,7 @@ export async function POST(req: NextRequest) {
           model_type: 'minimax_h3_ref2va',
           workflow: 'refine-v2v-latent-upscaler',
           generation_mode: 'refine',
-          refine_mode: 'whole',
+          ...videoModeMeta(probe.frames),
           source_video: { filename: inName, subfolder: 'input' },
           source: { width: srcW, height: srcH, frames: probe.frames },
           target: target === 'same' ? 'same' : target,
@@ -990,6 +980,8 @@ export async function POST(req: NextRequest) {
       }
       return NextResponse.json({
         ...run.result,
+        ...videoModeMeta(probe.frames),
+        sigma_start: body.sigmaStart ?? null,
         inputName: inName,
         inputSource: true,
         source: { width: srcW, height: srcH, frames: probe.frames },
@@ -1033,7 +1025,8 @@ export async function POST(req: NextRequest) {
         )
       }
       destName = reuseName
-      probe = { width: sw, height: sh, frames: 0 }
+      probe = body.chunkJob ? { width: sw, height: sh, frames: 0 }
+        : await probeSource(path.join(cfg.inputDir, reuseName))
     } else {
       await fs.mkdir(cfg.inputDir, { recursive: true })
       destName = safeName
@@ -1060,7 +1053,7 @@ export async function POST(req: NextRequest) {
 
       // ─── Проба исходника ───
       try {
-        probe = await probeVideoFile(destPath)
+        probe = await probeSource(destPath)
       } catch (e) {
         await fs.unlink(destPath).catch(() => {})
         return NextResponse.json(
@@ -1112,29 +1105,18 @@ export async function POST(req: NextRequest) {
     }
     const refineRefImages = [...metaRefImages, ...extraRefs.list]
 
-    // ─── (правки 376→382) Lossless-ветка: латент исходника из меты ───
-    // Работает для ОБОИХ режимов («Целый» и «Частями», правка 382). Не works:
-    // legacy-кусок (chunkJob/skipFrames/frameCap) и реюз без свежей пробы.
-    // Геометрия цели считается от КАКНВЫ ЛАТЕНТА (≥ mp4 из-за кропа генерации,
-    // всегда /32): conditioning и латент-затравка гарантированно совпадают
-    // (ceil32 от mp4 мог отличаться от канвы свободного-MП генератора).
-    // Цель меньше канвы → внутренний апскейлер получил бы уменьшение
-    // (запрещено) → fallback на mp4-путь (он ресайзит пиксели до encode).
     // (правка 829) «Зациклено»: флаг из сайдкара исходника. Тогда рефайн
     // идёт циклической цепочкой (Loop после сэмплера + Loop Decode),
     // иначе — обычный проход. «Частями» цикл не поддерживает: окна режутся
     // независимо, стык конец→начало так не собрать.
     const srcLoop = readMetaLoop(sub, safeName)
-    // (правка 1428) У mp4 мог быть заменён звук (audio_replaced_from): тогда
-    // аудио-половина .latent — старая дорожка, её нельзя отдавать на выход.
-    const srcAudioReplaced = readMetaAudioReplaced(sub, safeName)
-    if (srcLoop.loop && body.mode === 'chunks') {
-      console.warn(`[refine] ${safeName}: исходник зациклен, но режим «Частями» цикл не поддерживает — идём обычным проходом`)
+    if (srcLoop.loop && byParts) {
+      console.warn(`[refine] ${safeName}: обработка частями без замыкания цикла`)
     }
-    const loopParams = srcLoop.loop && body.mode !== 'chunks'
+    const loopParams = srcLoop.loop && !byParts
       ? { loop: true as const, loopPadClips: srcLoop.padClips, loopViews: srcLoop.views }
       : {}
-    const loopMeta = srcLoop.loop && body.mode !== 'chunks'
+    const loopMeta = srcLoop.loop && !byParts
       ? {
           loop: true,
           // (правка 829) В mp4 ровно один цикл — столько же кадров, сколько
@@ -1145,44 +1127,11 @@ export async function POST(req: NextRequest) {
         }
       : {}
 
-    const latentEligible =
-      !body.chunkJob && !body.skipFrames && !body.frameCap && probe.frames > 0
-      // (правка 829) у зацикленных роликов латента нет (в нём 17k+5 кадров,
-      // в mp4 — 17k; сохранение отключено и в генерации, и в рефайне)
-      && !srcLoop.loop
-    let sourceLatent: string | undefined
-    let srcW = probe.width
-    let srcH = probe.height
-    if (latentEligible) {
-      const resolved = resolveSourceLatent(sub, safeName, probe, (reason) =>
-        console.warn(`[refine] mp4-путь (${safeName}): латент не подхвачен — ${reason}`),
-      )
-      if (resolved) {
-        // (правка 587) Guard проверяет ЭФФЕКТИВНУЮ цель (с учётом targetMp):
-        // раньше сравнивали с body.target, а в воркфлоу уходил targetEff из
-        // targetMp — маленький targetMp проходил guard и просил латентный
-        // апскейлер УМЕНЬШИТЬ канву (запрещённый случай, падающий джоб).
-        const dLat = refineDimensions(
-          resolved.width,
-          resolved.height,
-          effectiveTarget(body, resolved.width, resolved.height),
-        )
-        if (dLat.genW < resolved.width || dLat.genH < resolved.height) {
-          console.warn(
-            `[refine] mp4-путь (${safeName}): латент не подхвачен — цель меньше канвы латента ` +
-            `${resolved.width}×${resolved.height}`,
-          )
-        } else {
-          sourceLatent = resolved.file
-          srcW = resolved.width
-          srcH = resolved.height
-          // (правка 421) Явная отметка в консоли сервера: какая ветка работает
-          console.log(`[refine] ЛАТЕНТ ✓ (${safeName}): ${resolved.file} — lossless-ветка, без VAEEncode исходника`)
-        }
-      }
-    }
-    // (правка 494) Свободное разрешение (Мп) — от РЕАЛЬНОЙ канвы: в
-    // lossless-ветке это канва латента (srcW/srcH уже подменены выше).
+    // (правка 1435) Сырые .latent удалены из программы — Refine всегда
+    // стартует с mp4 (VHS_LoadVideo → VAEEncode). Размеры — размеры mp4.
+    const srcW = probe.width
+    const srcH = probe.height
+    // (правка 494) Свободное разрешение (Мп) — от РЕАЛЬНОЙ канвы mp4.
     const targetEff = typeof body.targetMp === 'number' && Number.isFinite(body.targetMp) && body.targetMp > 0
       ? targetFromMp(srcW, srcH, body.targetMp)
       : target
@@ -1211,9 +1160,12 @@ export async function POST(req: NextRequest) {
 
     // (правка 1283) «Целиком» не переваривает ролики длиннее потолка ноды:
     // раньше граф молча брал первые 3592 кадра, а звук — целиком.
-    if (body.mode !== 'chunks' && !body.chunkJob) {
+    if (!byParts && !body.chunkJob) {
       const tooLong = wholeModeLengthError(probe.frames)
-      if (tooLong) return tooLong
+      if (tooLong) {
+        if (copiedPath) await fs.unlink(copiedPath).catch(() => {})
+        return tooLong
+      }
     }
 
     // ─── (правка 253) Режим «Частями»: ОДИН воркфлоу с цепочкой кусков
@@ -1238,10 +1190,6 @@ export async function POST(req: NextRequest) {
         vramFitsFull: tuneFor(dims, windowFrames).profile !== 'safe', // (правка 1312)
         h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
             videoFormat: getVideoFormatSettings(), // (правка 386)
-            // (правка 382) lossless-ветка «Частями»: окна режутся токенами
-            // из сохранённого латента; размеры = канва латента
-            ...(sourceLatent && { sourceLatent }),
-            ...(srcAudioReplaced && { sourceAudioReplaced: true }),
             sourceWidth: srcW,
             sourceHeight: srcH,
             sourceFrames: probe.frames,
@@ -1308,8 +1256,6 @@ export async function POST(req: NextRequest) {
           ...(metaRefImages.length > 0 && { meta_ref_count: metaRefImages.length }),
           // (правка 318) и сами референсы — якоря повторного рефайна
           ...(refineRefImages.length > 0 && { references: metaRefsForSidecar(refineRefImages) }),
-          // (правка 382) lossless-режим «Частями»
-          ...(sourceLatent && { latent_source: sourceLatent }),
         })
       }
       return NextResponse.json({
@@ -1320,33 +1266,28 @@ export async function POST(req: NextRequest) {
         targetDims: { genW: dims.genW, genH: dims.genH, outW: dims.outW, outH: dims.outH },
         promptSource,
         promptUsed: resolvedPrompt ?? '',
-        lossless: !!sourceLatent, // (правка 382)
       })
     }
 
     // ─── Сборка + отправка ───
-    // (правка 871) Pre-flight по памяти для mp4-ветки «Целый»: весь исходник
-    // грузится в CPU-батч (VHS_LoadVideo + копии), на 4K-исходниках — 30+ ГБ
-    // и падение ComfyUI («alloc_cpu ... not enough memory»). Lossless-ветка
-    // (латент) и куски целиком mp4 не грузят — их не трогаем.
-    if (!sourceLatent && !body.chunkJob) {
-      const memNote2 = wholeModeMemoryError(probe, dims, {
-        skipFrames: body.skipFrames,
-        frameCap: body.frameCap,
-      })
-      if (memNote2) console.warn(`[refine] ${memNote2}`) // (правка 1078) оценки памяти — справочные, не отказ
+    const streamVideo = !body.chunkJob && !loopParams.loop && await refineStreamAvailable()
+    if (!streamVideo && !body.chunkJob && !loopParams.loop &&
+        (probe.frames > MAX_WHOLE_REFINE_FRAMES || legacyVideoExceedsRam(probe, dims, body))) {
+      if (copiedPath) await fs.unlink(copiedPath).catch(() => {})
+      return legacyStreamError()
     }
     const run = await runGeneration(() =>
       submitRefine({
         sourceVideo: destName,
+        streamVideo,
         diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
         lowVram, // (правка 1076)
-        boundedAttention: boundedFor(dims, framesFor(body.windowed === true, probe.frames)), // (правки 1088, 1092, 1095)
-        vramFitsFull: tuneFor(dims, framesFor(body.windowed === true, probe.frames)).profile !== 'safe', // (правка 1312)
+        boundedAttention: boundedFor(dims, framesFor(probe.frames)),
+        vramFitsFull: tuneFor(dims, framesFor(probe.frames)).profile !== 'safe',
         h3Splitting: body.h3Splitting === 'off' ? 'off' : 'auto', // (правка 1313)
-        windowed: body.windowed === true,
+        windowed,
         // (правка 1056) «Частями»: длина части → геометрия окон H3
-        chunkSeconds: chunkSeconds,
+        chunkSeconds,
         // (правка 1057) «Частями по тайлам» (Tessera) — экономичный тракт для 8 ГБ
         tessera: body.tessera === true,
         ...tesseraRequest, // (правка 1058) ручки тайлового режима
@@ -1354,14 +1295,11 @@ export async function POST(req: NextRequest) {
         // (правка 1262) бэкенд апскейлера и резкость — из настроек программы
         latentUpscalerBackend: body.latentUpscalerBackend,
         latentUpscalerSharpness: body.latentUpscalerSharpness,
-        // (правка 376) lossless-ветка: первозданный латент генерации;
-        // (правка 382) размеры = канва латента (геометрия всей ветки от неё)
-        ...(sourceLatent && { sourceLatent, sourceFrames: probe.frames }),
-        ...(srcAudioReplaced && { sourceAudioReplaced: true }),
         // (правка 829) цикл — по мете исходника (обёртка + Loop Decode)
         ...loopParams,
         sourceWidth: srcW,
         sourceHeight: srcH,
+        sourceFrames: probe.frames,
         targetShortSide: targetEff,
         prompt: resolvedPrompt,
         seed: body.seed,
@@ -1373,14 +1311,12 @@ export async function POST(req: NextRequest) {
         refImageSize, // (правка 317)
         lowVramAttention: body.lowVramAttention !== false, // (правка 968)
         chunkFeedForward: body.chunkFeedForward !== false,
-              chunkFFChunks: body.chunkFFChunks,
-              chunkFFThreshold: body.chunkFFThreshold,
-              // (правка 1095) head_chunks/token_chunk из настроек + VRAM карты
-              // для авторазмера token_chunk в шаблоне.
-              lowVramHeadChunks: body.lowVramHeadChunks,
-              boundedTokenChunk: body.boundedTokenChunk,
-              vramTotalGb: vramGb,
-              previewEnabled: cfg.livePreview, // (правка 1133)
+        chunkFFChunks: body.chunkFFChunks,
+        chunkFFThreshold: body.chunkFFThreshold,
+        lowVramHeadChunks: body.lowVramHeadChunks,
+        boundedTokenChunk: body.boundedTokenChunk,
+        vramTotalGb: vramGb,
+        previewEnabled: cfg.livePreview, // (правка 1133)
         ...veda, // (правка 408)
         ...sparse, // (правка 466)
         ...loraParams, // (правка 483)
@@ -1412,7 +1348,7 @@ export async function POST(req: NextRequest) {
         model_type: 'minimax_h3_ref2va',
         workflow: 'refine-v2v-latent-upscaler',
         generation_mode: 'refine',
-        refine_mode: 'whole',
+        ...videoModeMeta(probe.frames),
         source_video: { filename: safeName, subfolder: sub },
         source: { width: probe.width, height: probe.height, frames: probe.frames },
         target: targetEff === 'same' ? 'same' : targetEff,
@@ -1426,8 +1362,6 @@ export async function POST(req: NextRequest) {
         ...(metaRefImages.length > 0 && { meta_ref_count: metaRefImages.length }),
         // (правка 318) и сами референсы — якоря повторного рефайна
         ...(refineRefImages.length > 0 && { references: metaRefsForSidecar(refineRefImages) }),
-        // (правка 376) lossless-режим: рефайн стартовал с латента генерации
-        ...(sourceLatent && { latent_source: sourceLatent }),
         prompt_source: promptSource,
         minimax_h3_reference_detail: refImageSize, // (правка 317)
         ...refineCommonMeta, // (правка 722) пайплайн/шаги/сэмплер/LoRA/внимание
@@ -1437,12 +1371,13 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ...run.result,
+      ...videoModeMeta(probe.frames),
+      sigma_start: body.sigmaStart ?? null,
       inputName: destName,
       source: { width: probe.width, height: probe.height, frames: probe.frames },
       targetDims: { genW: dims.genW, genH: dims.genH, outW: dims.outW, outH: dims.outH },
       promptSource,
       promptUsed: resolvedPrompt ?? '',
-      lossless: !!sourceLatent, // (правка 376)
     })
   } catch (err) {
     // (правка 716) Убираем осиротевшую копию в input/, если задача так и не

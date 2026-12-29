@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 400 40" preserveAspectRatio="none">
+  <style>
+    @keyframes pulse { 0%,100% {opacity:.36} 40% {opacity:1} }
+    .lamps { animation:pulse 2s ease-in-out infinite }
+    .gold { animation-delay:-.7s }
+    .green { animation-delay:-1.35s }
+    @media (prefers-reduced-motion:reduce) { .lamps {animation-duration:3s} }
+  </style>
+  <defs>
+    <path id="wire" vector-effect="non-scaling-stroke" d="M0 0Q90 31 400 28"/>
+    <g id="lamp" stroke-linecap="round" stroke-dasharray=".1 59.9">
+      <use xlink:href="#wire" stroke-width="15" opacity=".14"/>
+      <use xlink:href="#wire" stroke-width="9" opacity=".32"/>
+      <use xlink:href="#wire" stroke-width="5"/>
+      <use xlink:href="#wire" stroke-width="2" stroke="#fffce7"/>
+    </g>
+  </defs>
+  <g fill="none">
+    <use xlink:href="#wire" stroke="#cba669" stroke-width="1.5"/>
+    <use class="lamps" xlink:href="#lamp" stroke="#ff4459" stroke-dashoffset="-12"/>
+    <use class="lamps gold" xlink:href="#lamp" stroke="#ffcf54" stroke-dashoffset="-32"/>
+    <use class="lamps green" xlink:href="#lamp" stroke="#65ffba" stroke-dashoffset="-52"/>
+  </g>
+</svg>

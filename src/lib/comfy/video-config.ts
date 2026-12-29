@@ -85,8 +85,8 @@ export interface VideoGenerateParams {
   /** (правка 164) extend: имя исходного видео в ComfyUI input/ (для LoadVideo → ref_video_1). */
   extendSourceVideo?: string
   /** (правка 385) extend: имя файла-ОРИГИНАЛА в output/ (копия в input/ имеет
-   *  случайное имя) — вместе с extendSourceSubfolder адрес сайдкара исходника:
-   *  роут по нему резолвит латент исходника (lossless-сид продления). */
+   *  случайное имя) — вместе с extendSourceSubfolder адрес сайдкара исходника
+   *  (из него наследуются промпт и рефы). */
   extendSourceName?: string
   /** (правка 385) extend: подпапка output, из которой взят источник-галерея. */
   extendSourceSubfolder?: string
@@ -210,7 +210,7 @@ export interface VideoGenerateParams {
   boundedTokenChunk?: number
   /** (правка 1095) Полная VRAM карты в ГБ (сервер подставляет сам, если не передана). */
   vramTotalGb?: number | null
-  /** (правка 1131) Авто-временные окна в «Генерации» (default true): если клип
+  /** (правка 1131) Авто-временные окна в «Генерации» (правка 1438: default false): если клип
    *  не влезает в бюджет VRAM, сервер режет его на окна 17n+5 кадров. */
   autoContextWindows?: boolean
 

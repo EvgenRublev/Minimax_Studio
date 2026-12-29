@@ -169,22 +169,8 @@ export interface FaceRefineParams {
   lora?: string
   /** Сила LoRA для fr_lora (по умолчанию 1.0). Имеет смысл только вместе с `lora`. */
   loraStrength?: number
-  /**
-   * Размеры/длина исходника (probe роута). Нужны для .latent-сайдкара:
-   * итоговые кадры кодируются на канве ceil32 (латент обязан быть кратен
-   * 32 — его проверяет validateLatentFile), а длина — для тишины, когда
-   * исходник беззвучный. Не заданы — латент не сохраняется (старый behaviour).
-   */
-  width?: number
-  height?: number
+  /** Длина исходника — для тишины нужной длины в аудио-гайде беззвучных. */
   frames?: number
-  /**
-   * (правка 1427) Сохранять ли .latent итога (ресайз всего результата на
-   * ceil32-канву + VAEEncode). На 32-ГБ машине после H3 на это уже может не
-   * хватить RAM — роут выключает ветку при `totalmem < 48 ГБ`, сохраняя сам
-   * Face Refine и mp4. Не задано / true = прежнее поведение.
-   */
-  saveLatent?: boolean
   /** Подпапка вывода. */
   outputSubfolder?: string
   /** Формат/качество видео-выхода ([video] config.ini). */
@@ -607,85 +593,8 @@ export function buildFaceRefineWorkflow(p: FaceRefineParams): Record<string, unk
       _meta: { title: 'Video Combine' },
     },
 
-    // ═══════════════════════════════════════════════
-    //  SAVE AV LATENT — для lossless-переиспользования
-    // ═══════════════════════════════════════════════
-    // Латент сэмплера (fr_sample) — это латент КРОПОВ лиц, а не итога:
-    // результатом face-refine служат исходные кадры с вклеенными лицами
-    // (fr_stitch). Поэтому .latent-сайдкар строим отдельно — VAE-кодируем
-    // именно итоговые кадры (тот же паттерн, что mp4-ветка рефайна:
-    // ресайз на канву ceil32 ≥ исходника → VAEEncode) + аудио исходника
-    // (AudioOrSilent защищает от беззвучных) → AV-латент → safetensors.
-    // Финализация меты подхватит .latent из outputs и запишет latent_file
-    // в сайдкар mp4 — следующий рефайн/апскейл этого видео пойдёт по
-    // lossless-пути, минуя h264-декод и повторный VAEEncode.
-    ...(p.width && p.height && p.saveLatent !== false
-      ? {
-          fr_ls_res: {
-            inputs: {
-              image: [p.trimFrames && p.trimFrames > 0 ? 'fr_trim' : 'fr_stitch', 0],
-              width: Math.ceil(p.width / 32) * 32,
-              height: Math.ceil(p.height / 32) * 32,
-              upscale_method: 'lanczos',
-              keep_proportion: 'stretch',
-              pad_color: '0, 0, 0',
-              crop_position: 'center',
-              divisible_by: 16,
-              device: 'cpu',
-            },
-            class_type: 'ImageResizeKJv2',
-            _meta: { title: `Итог → ceil32-канва (кодирование)` },
-          },
-          fr_ls_enc: {
-            inputs: { pixels: ['fr_ls_res', 0], vae: ['fr_vae_video', 0] },
-            class_type: 'VAEEncode',
-            _meta: { title: 'VAE-кодирование итога' },
-          },
-          // (правка 1146) Звук подрезаем до итоговой сетки — иначе в .latent
-          // видео 107 кадров, а аудио на исходные 120: пара A/V невалидна.
-          ...(p.trimFrames && p.trimFrames > 0
-            ? {
-                fr_ls_atrim: {
-                  inputs: {
-                    audio: ['fr_src', 2],
-                    start_index: 0,
-                    duration: Number((Math.round(p.trimFrames) / 24).toFixed(4)),
-                  },
-                  class_type: 'TrimAudioDuration',
-                  _meta: { title: `Звук → ${Math.round(p.trimFrames)} кадров` },
-                },
-              }
-            : {}),
-          fr_ls_asafe: {
-            inputs: {
-              audio: p.trimFrames && p.trimFrames > 0 ? ['fr_ls_atrim', 0] : ['fr_src', 2],
-              fallback_seconds: Number((((p.trimFrames && p.trimFrames > 0 ? p.trimFrames : p.frames) ?? 120) / 24).toFixed(2)),
-            },
-            class_type: 'MiniMaxH3AudioOrSilent',
-            _meta: { title: 'Аудио исходника (или тишина)' },
-          },
-          fr_ls_aenc: {
-            inputs: { audio: ['fr_ls_asafe', 0], vae: ['fr_vae_audio', 0] },
-            class_type: 'VAEEncodeAudio',
-            _meta: { title: 'Аудио → латент' },
-          },
-          fr_ls_cat: {
-            inputs: { video_latent: ['fr_ls_enc', 0], audio_latent: ['fr_ls_aenc', 0] },
-            class_type: 'LTXVConcatAVLatent',
-            _meta: { title: 'AV-латент итога' },
-          },
-          fr_ls_save: {
-            inputs: {
-              samples: ['fr_ls_cat', 0],
-              filename_prefix: `${sub}latents/Minimax_Studio_facerefine`,
-              vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-            },
-            class_type: 'MiniMaxStudioSaveAVLatent',
-            _meta: { title: 'Save AV Latent (для lossless-переиспользования)' },
-          },
-        }
-      : {}),
-
+    // (правка 1435) Сохранение .latent результата Face Refine удалено:
+    // сырые латенты больше не пишутся и не используются.
     ...(previewOn ? {
     'fr_prev_clamp': {
       // (правка 1132) Кадров не больше бюджета превью и 8 fps реального времени.

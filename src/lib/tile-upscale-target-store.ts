@@ -78,6 +78,8 @@ interface TileUpscaleState {
   setSource: (s: TileUpscaleSource | null) => void
   params: TileUpscaleUiParams
   patchParams: (p: Partial<TileUpscaleUiParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник не трогаем). */
+  resetParams: () => void
 }
 
 export const useTileUpscaleTarget = create<TileUpscaleState>((set, get) => ({
@@ -96,4 +98,5 @@ export const useTileUpscaleTarget = create<TileUpscaleState>((set, get) => ({
   },
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({ params: { ...DEFAULT_PARAMS } })),
 }))

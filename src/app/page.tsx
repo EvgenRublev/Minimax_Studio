@@ -30,6 +30,7 @@ import { BoardView } from '@/components/h3/board-view'
 // (правка 1236) Мост «Перегенерации» с Доски: живёт вне вкладок, чтобы прогон,
 // запущенный с карточки, не осиротел при переключении вкладки (см. компонент)
 import { BoardRegenBridge } from '@/components/h3/board/board-regen-bridge'
+import { VramWarning } from '@/components/h3/vram-warning'
 import { LearnView } from '@/components/h3/learn/learn-view'
 import { SettingsDialog } from '@/components/h3/settings-dialog'
 import { PrefsSync } from '@/components/h3/prefs-sync' // (правка 804)
@@ -153,6 +154,7 @@ export default function Home() {
     const gotoMontage = () => setActiveTab('montage') // (правка 720)
     // (правка 1239) «Показать» в тосте «Отправлено на „Доску“»
     const gotoBoard = () => setActiveTab('board')
+    const gotoEditor = () => goPhoto('editor')
     // (правка 1430) переходы MCP-действий: кинотека живёт во вкладке «Библиотека»
     const gotoLibrary = () => setActiveTab('library')
     const gotoLearn = () => setActiveTab('learn')
@@ -169,6 +171,8 @@ export default function Home() {
       useAssistantPanel.getState().setCollapsed(false)
     }
     window.addEventListener('h3:goto-generate', gotoGenerate)
+    const gotoPhotoGenerate = () => goPhoto('generate')
+    window.addEventListener('h3:goto-photo-generate', gotoPhotoGenerate)
     window.addEventListener('h3:goto-extend', gotoExtend)
     window.addEventListener('h3:goto-refine', gotoRefine)
     window.addEventListener('h3:goto-photo-refine', gotoPhotoRefine) // (правка 1278)
@@ -181,11 +185,13 @@ export default function Home() {
     window.addEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
     window.addEventListener('h3:goto-montage', gotoMontage) // (правка 720)
     window.addEventListener('h3:goto-board', gotoBoard) // (правка 1239)
+    window.addEventListener('h3:goto-editor', gotoEditor)
     window.addEventListener('h3:goto-library', gotoLibrary) // (правка 1430)
     window.addEventListener('h3:goto-learn', gotoLearn) // (правка 1430)
     window.addEventListener('h3:open-assistant-panel', openAssistantPanel)
     return () => {
       window.removeEventListener('h3:goto-generate', gotoGenerate)
+      window.removeEventListener('h3:goto-photo-generate', gotoPhotoGenerate)
       window.removeEventListener('h3:goto-extend', gotoExtend)
       window.removeEventListener('h3:goto-refine', gotoRefine)
       window.removeEventListener('h3:goto-photo-refine', gotoPhotoRefine) // (правка 1278)
@@ -198,6 +204,7 @@ export default function Home() {
       window.removeEventListener('h3:goto-assets', gotoAssets) // (правка 1175)
       window.removeEventListener('h3:goto-montage', gotoMontage) // (правка 720)
       window.removeEventListener('h3:goto-board', gotoBoard) // (правка 1239)
+      window.removeEventListener('h3:goto-editor', gotoEditor)
       window.removeEventListener('h3:goto-library', gotoLibrary) // (правка 1430)
       window.removeEventListener('h3:goto-learn', gotoLearn) // (правка 1430)
       window.removeEventListener('h3:open-assistant-panel', openAssistantPanel)
@@ -351,6 +358,7 @@ export default function Home() {
       <PrefsSync />
       {/* (правка 1236) мост перегенерации карточек Доски — рендерит null */}
       <BoardRegenBridge />
+      <VramWarning />
       <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} />
 
       {/* (правка 112) Приветствие при первом запуске — поверх всего */}

@@ -12,6 +12,8 @@
  */
 import { toast } from '@/lib/toast'
 import { uploadInputFile } from './upload'
+import { beginReferenceUpload } from './assistant-ref-uploads'
+import type { AssistantChatMode } from './assistant-refs'
 import { t } from '@/lib/i18n' // (правка 955)
 
 /** Нормализованный кроп-прямоугольник (0..1 от размера картинки). */
@@ -125,12 +127,18 @@ export async function applyCropToRef(
   ref: CropableRef,
   rect: CropRect,
   blob: Blob,
-  onPatch: (patch: CropPatch) => void,
+  onPatch: (patch: CropPatch) => void | Promise<void>,
+  mode?: AssistantChatMode,
 ): Promise<void> {
+  const finishCrop = mode && beginReferenceUpload(mode)
+  let loaded = false
   try {
-    onPatch(await applyRefCrop(ref, rect, blob))
+    await onPatch(await applyRefCrop(ref, rect, blob))
+    loaded = true
     toast.success(t("Кроп применён"))
   } catch (err) {
     toast.error(err instanceof Error ? err.message : t("Не удалось применить кроп"))
+  } finally {
+    finishCrop?.(loaded)
   }
 }

@@ -25,7 +25,7 @@
   "Фото обрезано — оригинал сохранён в ComfyUI input/": "Photo cropped — the original is kept in ComfyUI input/",
   "Проверяю модели детекторов…": "Checking detector models…",
   "Изменились зависимости — после перезапуска откроется окно установки компонентов, дождитесь его завершения.": "Dependencies changed — after the restart an installer window will open; wait for it to finish.",
-  "Зациклено — в «Частями» цикл не сохраняется": "Looped — the loop is not kept in \"By tiles\"",
+  "Зациклено — в «Частями» цикл не сохраняется": "Looped — In chunks does not preserve the loop",
   "Зациклено ✓ — рефайн сохранит цикл": "Looped ✓ — refine will keep the loop",
   "Refine картинки принимает только PNG, JPEG, WebP или BMP": "Image Refine accepts only PNG, JPEG, WebP or BMP",
   "Заполните промпт хотя бы одного клипа": "Fill in the prompt of at least one clip",
@@ -124,7 +124,7 @@
   "Подготовленные файлы обновления потеряны — скачайте обновление заново": "The prepared update files are missing — download the update again",
   "Пустая аудиозапись — ничего не распознано": "Empty recording — nothing was recognized",
   "Путь вне разрешённых папок (выход и/или загрузка)": "The path is outside the allowed folders (traversal and/or upload)",
-  "Режим «Частями» с реюзом inputName требует свежей копии (нет числа кадров)": "The \"By tiles\" mode reusing inputName needs a fresh copy (frame count is unknown)",
+  "Режим «Частями» с реюзом inputName требует свежей копии (нет числа кадров)": "The \"In chunks\" mode needs a fresh copy because the frame count is unknown for the reused inputName.",
   "Режим {{p1}} использует только аудио-референсы. {{p2}} шт. не загружено.": "Mode {{p1}} uses audio references only. {{p2}} item(s) were not uploaded.",
   "Реф продления «{{p1}}» не найден в input/ ComfyUI — удалите его из списка и загрузите заново.": "The extension reference \"{{p1}}\" is missing in ComfyUI's input/ — remove it from the list and upload it again.",
   "Референс «{{p1}}» не найден в папке input/ ComfyUI. Так бывает, если настройки восстановлены после переустановки или файл удалён из input/ вручную. Уберите референс из списка и загрузите его заново.": "The reference \"{{p1}}\" is missing in ComfyUI's input/ folder. This happens after a reinstall or when the file was deleted from input/ by hand. Remove the reference from the list and upload it again.",
@@ -187,5 +187,7 @@
   "Не удалось перенести ассеты из папки": "Could not move the assets out of the folder",
   "Неизвестное действие с папкой": "Unknown folder action",
   "Задача не найдена в ComfyUI (процесс перезапустился или постановка не дошла). Очередь разблокирована — можно запускать заново.": "Task not found in ComfyUI (the process was restarted, or the submission never arrived). The queue is unblocked — you can start again.",
-  "Отправка в ComfyUI не состоялась — задача не попала в очередь. Очередь разблокирована.": "Submission to ComfyUI never happened — the task did not enter the queue. The queue is unblocked."
+  "Отправка в ComfyUI не состоялась — задача не попала в очередь. Очередь разблокирована.": "Submission to ComfyUI never happened — the task did not enter the queue. The queue is unblocked.",
+  "Не удалось определить число кадров видео": "Could not determine the video frame count",
+  "Обрезка дала {{p1}} кадров вместо {{p2}}": "The trim produced {{p1}} frames instead of {{p2}}"
 }

@@ -754,10 +754,9 @@ async function main() {
       audioGuide: true, keepOriginalAudio: true,
     }],
     ['gen:flf', H3, { ...h3base, mode: 'flf', firstFrame: 'f.png', lastFrame: 'l.png', firstFrameWidth: 1280, firstFrameHeight: 720 }],
-    ['gen:extend-latent', H3, {
+    ['gen:extend-full', H3, {
       ...h3base, mode: 'extend', extendSourceVideo: 'v.mp4', extendSourceFrames: 241,
-      extendSourceLatentFile: 'v.latent', extendSourceLatentWidth: 480, extendSourceLatentHeight: 854,
-      extendSourceTokens: 1200, extendSourceAudioSteps: 6, extendOverlapFrames: 24,
+      extendOverlapFrames: 24,
       extendTwoPass: true, extendClipSteps: 6, extendClips: [{ prompt: 'p', duration: 5, seed: 1 }],
     }],
     ['gen:extend-mp4', H3, {
@@ -787,8 +786,8 @@ async function main() {
     ['gen:target-dims', H3, { ...h3base, mode: 't2v', targetDimensions: { width: 864, height: 480 }, lowResMP: 0.25, firstSamplerSteps: 6 }],
     ['refine:same', R, { ...refineBase }],
     ['refine:x2-windowed', R, { ...refineBase, targetShortSide: 'x2', windowed: true, chunkSeconds: 5, sigmaStart: 0.55, lowVram: true }],
-    ['refine:tessera', R, { ...refineBase, tessera: true, tesseraParams: {} }],
-    ['refine:latent', R, { ...refineBase, sourceLatent: 'v.latent' }],
+    ['refine:tessera', R, { ...refineBase, windowed: true, tessera: true, tesseraParams: {} }],
+    ['refine:tessera-legacy', R, { ...refineBase, windowed: true, tessera: true, streamVideo: false }],
     ['refine:loop-refs-loras', R, {
       ...refineBase, loop: true, loopPadClips: 1, loopViews: 2,
       refImages: [{ path: 'a.png', role: 'subject' }], refImageSize: 'max',
@@ -802,7 +801,7 @@ async function main() {
     ['chunked-refine:x2', (p) => refine.buildChunkedRefineWorkflow(p), { ...refineBase, sourceFrames: 481, targetShortSide: 'x2', chunkSeconds: 5 }],
     ['chunked-refine:same', (p) => refine.buildChunkedRefineWorkflow(p), { ...refineBase, sourceFrames: 481, chunkSeconds: 4, latentUpscalerBackend: '3d' }],
     ['tile:same', T, { ...tileBase }],
-    ['tile:latent', T, { ...tileBase, sourceLatent: 'v.latent', denoise: 0.4, steps: 4, boundedAttention: true }],
+    ['tile:denoise-attn', T, { ...tileBase, denoise: 0.4, steps: 4, boundedAttention: true }],
     ['tile:tiled-diffusion', T, { ...tileBase, tiledDiffusion: true }],
     ['tile:tiled-diffusion-uniform', T, { ...tileBase, tiledDiffusion: true, tiledDiffusionMethod: 'uniform', tileSize: 1024, overlap: 64 }],
     ['fps:rife', F, { sourceVideo: 'v.mp4', sourceFps: 24, mode: 'rife', multiplier: 2 }],

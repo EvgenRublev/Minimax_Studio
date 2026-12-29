@@ -13,7 +13,7 @@
  * ассеты, целевое разрешение, проход, «Влияние Refine», «Детализация» — всё
  * рисует общий `RefineSettings`, который использует и «Видео → Refine». Разница
  * только в том, чего у картинки нет: режим «Целый/Частями», тайлы Tessera,
- * латентный lossless-путь и опции звука (это children видеовкладки).
+ * обычный mp4-путь и опции звука (это children видеовкладки).
  *
  * (правка 1289) Галерея — ОДИНАКОВАЯ с «Генерацией картинок» до кнопок: клик по
  * карточке открывает просмотр с листанием (RefViewerDialog), на карточке те же
@@ -31,11 +31,12 @@ import { toast } from '@/lib/toast'
 
 import { RefineSettings } from './refine-settings'
 import { PhotoAdvancedSettings } from './photo-advanced-settings'
+import { DEFAULT_REFINE_PHOTO_QUALITY } from '@/lib/comfy/photo-quality'
 import { RefPreviewThumb } from './ref-preview-thumb'
 import { RefModStrip } from './refmod-strip'
 import { normalizeMetaMods, refModsForSubmit, useRefModSelection } from '@/lib/refmod-selection-store'
 import { GenerationStatus } from './generation-status'
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { PromptFixDialog } from './prompt-editor-dialog'
 import { requestImprovePrompt } from '@/hooks/use-improve-prompt'
 import { usePasteImageFiles } from '@/hooks/use-paste-image-files'
@@ -77,6 +78,7 @@ export function PhotoRefineView() {
   const setSource = usePhotoRefine((s) => s.setSource)
   const params = usePhotoRefine((s) => s.params)
   const patchParams = usePhotoRefine((s) => s.patchParams)
+  const resetParams = usePhotoRefine((s) => s.resetParams)
   const prompt = usePhotoRefine((s) => s.prompt)
   const setPromptStore = usePhotoRefine((s) => s.setPrompt)
   const userRefs = usePhotoRefine((s) => s.userRefs)
@@ -84,6 +86,18 @@ export function PhotoRefineView() {
   const removeUserRef = usePhotoRefine((s) => s.removeUserRef)
   const patchUserRef = usePhotoRefine((s) => s.patchUserRef)
   const { target, steps, strength, detail, refDetail, targetMp } = params
+  const handleResetPanel = () => {
+    resetParams()
+    // «Качество Refine» хранится в config.ini (его читает PhotoAdvancedSettings).
+    void fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ photo_refine_quality: DEFAULT_REFINE_PHOTO_QUALITY }),
+    }).then((res) => {
+      if (res.ok) window.dispatchEvent(new Event('h3:photo-quality-changed'))
+    }).catch(() => {})
+    toast.success(tt("Настройки сброшены к значениям по умолчанию"))
+  }
 
   const gpu = useGpuVram() as GpuVramInfo | null
   const gpuGb = gpu?.gb ?? null
@@ -388,7 +402,13 @@ export function PhotoRefineView() {
     <div className="flex h-full w-full min-w-0" style={colorVar(MODE_COLOR.refine)}>
       {/* ═══ Панель параметров — ОБЩАЯ с «Видео → Refine» (правка 1281) ═══ */}
       <aside className="w-[390px] shrink-0 my-3 ml-3 mr-2 rounded-xl border border-border bg-[var(--surface-1)] flex flex-col overflow-hidden">
-        <ViewHeader compact mode="refine" icon={Wand2Icon} title="Refine" />
+        <ViewHeader
+          compact
+          mode="refine"
+          icon={Wand2Icon}
+          title="Refine"
+          actions={<ResetPanelButton label={tt("Сбросить настройки панели")} onClick={handleResetPanel} />}
+        />
         <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           <RefineSettings
             target={target}

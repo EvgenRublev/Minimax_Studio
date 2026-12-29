@@ -6,6 +6,12 @@
  * Показывает видео, таймлайн с двумя маркерами (начало / конец),
  * кнопку проигрывания и «Обрезать и сохранить».
  * После обрезки — новый файл в галерее с бейджем «Edited».
+ *
+ * (правка 1434) Пользователь выбирает НОМЕРА КАДРОВ, а не «секунды, которые
+ * потом снапнутся»: startFrame включается, endFrame — исключительная граница.
+ * Все подписи, маркеры и запрос на сервер считаются от этих двух чисел.
+ * Раньше после отпускания маркера диалог спрашивал план и переставлял конец
+ * на сетку латента (17k+5, до ±9 кадров) — ползунок «убегал» с выбранного кадра.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -18,10 +24,20 @@ import {
   DialogDescription,
 } from '@/components/ui/dialog'
 import { Button } from '@/components/ui/button'
-import { ScissorsIcon, PlayIcon, PauseIcon, CheckIcon, Loader2Icon } from 'lucide-react'
+import { Input } from '@/components/ui/input'
+import {
+  ScissorsIcon,
+  PlayIcon,
+  PauseIcon,
+  CheckIcon,
+  Loader2Icon,
+  MinusIcon,
+  PlusIcon,
+} from 'lucide-react'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store' // (правка 474)
 import type { VideoGalleryFile } from './video-gallery-grid'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import { clampTrimEndFrame, clampTrimStartFrame } from '@/lib/trim-frames'
 
 interface VideoTrimDialogProps {
   file: VideoGalleryFile | null
@@ -30,116 +46,236 @@ interface VideoTrimDialogProps {
   onDone?: () => void // refresh gallery
 }
 
+/** Время с точностью до миллисекунды: по кадру видно, где именно граница. */
 function fmt(sec: number): string {
-  if (!isFinite(sec) || sec < 0) return '0:00'
-  const m = Math.floor(sec / 60)
-  const s = Math.floor(sec % 60)
-  const ms = Math.round((sec % 1) * 10)
-  return `${m}:${String(s).padStart(2, '0')}.${ms}`
+  if (!isFinite(sec) || sec < 0) return '0:00.000'
+  const totalMs = Math.round(sec * 1000)
+  const m = Math.floor(totalMs / 60_000)
+  const s = Math.floor((totalMs % 60_000) / 1000)
+  const ms = totalMs % 1000
+  return `${m}:${String(s).padStart(2, '0')}.${String(ms).padStart(3, '0')}`
+}
+
+/**
+ * Число-кадр с черновиком: пока поле в фокусе, можно стереть и набрать новое,
+ * не прыгая в 0. Значение коммитится по Enter/уходу и зажимается в [min, max].
+ */
+function FrameInput({
+  value,
+  min,
+  max,
+  label,
+  onChange,
+  disabled,
+}: {
+  value: number
+  min: number
+  max: number
+  label: string
+  onChange: (value: number) => void
+  disabled?: boolean
+}) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => { setDraft(String(value)) }, [value])
+
+  const commit = () => {
+    const n = Number(draft.replace(',', '.'))
+    if (!Number.isFinite(n)) {
+      setDraft(String(value))
+      return
+    }
+    const v = Math.max(min, Math.min(max, Math.round(n)))
+    setDraft(String(v))
+    if (v !== value) onChange(v)
+  }
+
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={min}
+      max={max}
+      step={1}
+      value={draft}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className="h-7 w-[4.75rem] px-1.5 py-0 text-center font-mono text-[11px]"
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={commit}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault()
+          e.currentTarget.blur()
+        }
+      }}
+    />
+  )
 }
 
 export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimDialogProps) {
   const { t: tt } = useTranslation() // (правка 955)
 
   const videoRef = useRef<HTMLVideoElement>(null)
-  const [duration, setDuration] = useState(0)
   const [current, setCurrent] = useState(0)
   const [playing, setPlaying] = useState(false)
-  const [trimStart, setTrimStart] = useState(0)
-  const [trimEnd, setTrimEnd] = useState(0)
   const [saving, setSaving] = useState(false)
   const [dragging, setDragging] = useState<'start' | 'end' | null>(null)
   const timelineRef = useRef<HTMLDivElement>(null)
-  /** (правка 1424) фактические границы/кадры после снапа латента */
-  const [trimPlan, setTrimPlan] = useState<{ start: number; end: number; frames: number } | null>(null)
+
+  /**
+   * (правка 1434) Паспорт ролика от ffprobe: fps и фактическое число кадров.
+   * Пока он не пришёл, таймлайн пуст — выбирать «примерные» секунды нельзя.
+   */
+  const [meta, setMeta] = useState<{ fps: number; totalFrames: number } | null>(null)
+  const [metaLoading, setMetaLoading] = useState(false)
+  const [metaError, setMetaError] = useState('')
+  const [reloadKey, setReloadKey] = useState(0)
+
+  /** [startFrame, endFrame): первый кадр включается, endFrame уже не входит. */
+  const [startFrame, setStartFrame] = useState(0)
+  const [endFrame, setEndFrame] = useState(0)
 
   // Reset when file changes or dialog opens
   useEffect(() => {
     if (open && file) {
-      setTrimStart(0)
-      setTrimEnd(0) // will be set on metadata load
       setCurrent(0)
       setPlaying(false)
-      setTrimPlan(null)
+      setDragging(null)
+      setMeta(null)
+      setMetaError('')
+      setStartFrame(0)
+      setEndFrame(0)
     }
   }, [open, file])
 
-  const handleLoadedMetadata = useCallback(() => {
-    const v = videoRef.current
-    if (v && v.duration > 0) {
-      setDuration(v.duration)
-      setTrimEnd(v.duration)
-    }
-  }, [])
+  /**
+   * (правка 1434) Где-то один раз на открытие берём у сервера реальные fps и
+   * число кадров. Ответ планировщика больше НЕ двигает маркеры: startFrame и
+   * endFrame остаются ровно теми, что выбрал пользователь.
+   */
+  useEffect(() => {
+    if (!open || !file) return
+    let cancelled = false
+    setMetaLoading(true)
+    setMetaError('')
+    void (async () => {
+      try {
+        const res = await fetch('/api/comfy/trim', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            filename: file.filename,
+            subfolder: file.subfolder,
+            plan: true,
+          }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok || data?.plan !== true) {
+          throw new Error(typeof data?.error === 'string' && data.error ? data.error : 'trim-plan')
+        }
+        const fps = Number(data.fps)
+        const totalFrames = Number(data.totalFrames)
+        if (!(Number.isFinite(fps) && fps > 0)
+          || !(Number.isInteger(totalFrames) && totalFrames > 0)) {
+          throw new Error('bad-frame-info')
+        }
+        if (cancelled) return
+        setMeta({ fps, totalFrames })
+        setStartFrame(0)
+        setEndFrame(totalFrames)
+      } catch (err: unknown) {
+        if (!cancelled) setMetaError(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (!cancelled) setMetaLoading(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [open, file, reloadKey])
+
+  const fps = meta?.fps ?? 0
+  const totalFrames = meta?.totalFrames ?? 0
+  const trimStart = fps > 0 ? startFrame / fps : 0
+  const trimEnd = fps > 0 ? endFrame / fps : 0
+  const duration = fps > 0 ? totalFrames / fps : 0
+  const selectedFrames = Math.max(0, endFrame - startFrame)
+  const selectedDuration = Math.max(0, trimEnd - trimStart)
 
   const handleTimeUpdate = useCallback(() => {
     const v = videoRef.current
     if (v) setCurrent(v.currentTime)
   }, [])
 
+  /**
+   * Показать конкретный кадр. Ставим время на середину кадра, а не на его
+   * границу: так браузер не промахивается на кадр из-за округления.
+   */
+  const seekFrame = useCallback((frame: number, pause = true) => {
+    const v = videoRef.current
+    if (!v || !meta) return
+    if (pause) {
+      if (!v.paused) v.pause()
+      setPlaying(false)
+    }
+    const n = Math.max(0, Math.min(meta.totalFrames - 1, Math.round(frame)))
+    const t = (n + 0.5) / meta.fps
+    try { v.currentTime = t } catch { /* ещё не готово — timeupdate догонит */ }
+    setCurrent(t)
+  }, [meta])
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current
-    if (!v) return
+    if (!v || !meta) return
     if (v.paused) {
-      // If at or past trimEnd, jump to trimStart
-      if (v.currentTime >= trimEnd - 0.05) v.currentTime = trimStart
+      // If outside the selected range, start from its first frame.
+      if (v.currentTime < trimStart || v.currentTime >= trimEnd - 0.5 / fps) {
+        v.currentTime = (startFrame + 0.5) / fps
+      }
       v.play().catch(() => {})
       setPlaying(true)
     } else {
       v.pause()
       setPlaying(false)
     }
-  }, [trimStart, trimEnd])
+  }, [meta, trimStart, trimEnd, fps, startFrame])
 
-  // Pause when reaching trimEnd during preview
+  // Pause when reaching trimEnd during preview (endFrame is exclusive).
   useEffect(() => {
-    if (playing && current >= trimEnd - 0.05) {
+    if (playing && meta && current >= trimEnd - 0.5 / fps) {
       videoRef.current?.pause()
       setPlaying(false)
     }
-  }, [current, playing, trimEnd])
+  }, [current, playing, meta, trimEnd, fps])
 
   const handleSeek = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
     const el = timelineRef.current
     const v = videoRef.current
-    if (!el || !v || duration === 0) return
+    if (!el || !v || !meta) return
     const rect = el.getBoundingClientRect()
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    v.currentTime = pct * duration
-    setCurrent(pct * duration)
-  }, [duration])
-
-  // (правка 474) Кадр под маркером во время перетаскивания: видео встаёт
-  // на позицию маркера и на паузу — видно, что именно попадёт в обрезок.
-  const seekPreview = useCallback((t: number) => {
-    const v = videoRef.current
-    if (!v) return
-    if (!v.paused) v.pause()
-    setPlaying(false)
-    v.currentTime = t
-    setCurrent(t)
-  }, [])
+    const frame = Math.max(0, Math.min(meta.totalFrames - 1, Math.floor(pct * meta.totalFrames)))
+    // Клик по таймлайну — только перемотка; воспроизведение не сбиваем.
+    seekFrame(frame, v.paused)
+  }, [meta, seekFrame])
 
   const handleTrimDrag = useCallback((e: React.MouseEvent) => {
-    if (!dragging) return
+    if (!dragging || !meta) return
     const el = timelineRef.current
-    if (!el || duration === 0) return
-    setTrimPlan(null)
+    if (!el) return
     const rect = el.getBoundingClientRect()
     const pct = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    const t = pct * duration
+    // Граница маркера — номер кадра: округляем к ближайшей, а не к секундам.
+    const frame = Math.round(pct * meta.totalFrames)
     if (dragging === 'start') {
-      const nt = Math.min(t, trimEnd - 0.2)
-      setTrimStart(nt)
-      seekPreview(nt) // (правка 474)
+      const nf = clampTrimStartFrame(frame, endFrame, meta.totalFrames)
+      setStartFrame(nf)
+      seekFrame(nf)
     } else {
-      const nt = Math.max(t, trimStart + 0.2)
-      setTrimEnd(nt)
-      // (правка 1424) граница end исключительная: кадр ровно на ней уже не
-      // попадёт в файл. На 1 мс левее — последний включённый кадр (как V1).
-      seekPreview(Math.max(trimStart, nt - 0.001))
+      const nf = clampTrimEndFrame(frame, startFrame, meta.totalFrames)
+      setEndFrame(nf)
+      seekFrame(nf - 1) // последний ВКЛЮЧЁННЫЙ кадр, а не первый исключённый
     }
-  }, [dragging, duration, trimStart, trimEnd, seekPreview])
+  }, [dragging, meta, startFrame, endFrame, seekFrame])
 
   useEffect(() => {
     if (!dragging) return
@@ -153,54 +289,24 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
     }
   }, [dragging, handleTrimDrag])
 
-  // (правка 1424) После отпускания маркера спрашиваем сервер, какие границы
-  // реально будут в файле. При наличии .latent trim снапается на сетку
-  // 17k+5 — до 9 кадров в любую сторону. Раньше диалог показывал запрошенный
-  // конец, а в сохранённом файле кадров было больше/меньше. Теперь маркеры и
-  // превью переставляются на фактические границы, и рядом видно число кадров.
-  useEffect(() => {
-    if (!open || !file || dragging) return
-    if (!(duration > 0) || !(trimEnd - trimStart >= 0.2)) return
-    let cancelled = false
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const res = await fetch('/api/comfy/trim', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              filename: file.filename,
-              subfolder: file.subfolder,
-              start: trimStart,
-              end: trimEnd,
-              plan: true,
-            }),
-          })
-          const data = await res.json().catch(() => ({}))
-          if (cancelled || !res.ok || data?.plan !== true) return
-          const ps = Number(data.start)
-          const pe = Number(data.end)
-          const fr = Number(data.frames)
-          if (!Number.isFinite(ps) || !Number.isFinite(pe)) return
-          const frames = Number.isFinite(fr) && fr > 0 ? Math.round(fr) : null
-          if (Math.abs(ps - trimStart) > 0.0005 || Math.abs(pe - trimEnd) > 0.0005) {
-            setTrimStart(ps)
-            setTrimEnd(pe)
-            seekPreview(Math.max(ps, pe - 0.001))
-          }
-          setTrimPlan(frames ? { start: ps, end: pe, frames } : null)
-        } catch { /* сеть не критична: обрезка пойдёт как раньше */ }
-      })()
-    }, 160)
-    return () => {
-      cancelled = true
-      window.clearTimeout(timer)
-    }
-  }, [open, file, dragging, trimStart, trimEnd, duration, seekPreview])
+  const applyStartFrame = useCallback((value: number) => {
+    if (!meta) return
+    const nf = clampTrimStartFrame(value, endFrame, meta.totalFrames)
+    setStartFrame(nf)
+    seekFrame(nf)
+  }, [meta, endFrame, seekFrame])
+
+  /** value — исключительная граница endFrame; превью — её последний включённый кадр. */
+  const applyEndFrame = useCallback((value: number) => {
+    if (!meta) return
+    const nf = clampTrimEndFrame(value, startFrame, meta.totalFrames)
+    setEndFrame(nf)
+    seekFrame(nf - 1)
+  }, [meta, startFrame, seekFrame])
 
   const handleSave = useCallback(async () => {
-    if (!file || saving) return
-    if (trimStart >= trimEnd - 0.1) {
+    if (!file || !meta || saving) return
+    if (endFrame - startFrame < 1) {
       toast.error(tt("Диапазон слишком короткий"))
       return
     }
@@ -212,19 +318,15 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
         body: JSON.stringify({
           filename: file.filename,
           subfolder: file.subfolder,
-          // (правка 1424) не округляем до сотых: иначе уже снапнутая граница
-          // могла сместиться и план пересчитался бы не туда.
-          start: Math.round(trimStart * 1000) / 1000,
-          end: Math.round(trimEnd * 1000) / 1000,
+          // (правка 1434) Только кадры. Сервер режет ровно [startFrame, endFrame).
+          startFrame,
+          endFrame,
         }),
       })
-      const data = await res.json()
+      const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Ошибка обрезки')
       toast.success(tt("Обрезано: {{p1}} → {{p2}} ({{p3}} с)", { p1: fmt(trimStart), p2: fmt(trimEnd), p3: data.duration })
-        /* (правка 1300) честная пометка: латент сохранён → Refine обрезки будет
-           lossless; snapped — границы подвинули к сетке 17 кадров. */
-        + (data.latent_preserved ? tt(' · сырой латент сохранён') : '')
-        + (data.snapped ? tt(' · границы выровнены по сетке латента') : ''))
+        + ` · ${Number(data.frames) || selectedFrames} ${tt("кадров")}`)
       // (правка 474) Глобальный сигнал обновления: onDone → load() без
       // include_hot не видел свежий файл — files-роут пропускает «горячие»
       // файлы младше 4 секунд. bump запускает во всех галереях серию
@@ -238,13 +340,15 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
     } finally {
       setSaving(false)
     }
-  }, [file, saving, trimStart, trimEnd, onOpenChange, onDone])
+  }, [file, meta, saving, startFrame, endFrame, trimStart, trimEnd, selectedFrames, onOpenChange, onDone, tt])
 
   // Percentages for the timeline
-  const startPct = duration > 0 ? (trimStart / duration) * 100 : 0
-  const endPct = duration > 0 ? (trimEnd / duration) * 100 : 100
+  const startPct = totalFrames > 0 ? (startFrame / totalFrames) * 100 : 0
+  const endPct = totalFrames > 0 ? (endFrame / totalFrames) * 100 : 100
   const currentPct = duration > 0 ? (current / duration) * 100 : 0
-  const selectedDuration = Math.max(0, trimEnd - trimStart)
+  const currentFrame = meta
+    ? Math.max(0, Math.min(meta.totalFrames - 1, Math.floor(current * meta.fps + 1e-6)))
+    : 0
 
   if (!file) return null
 
@@ -260,6 +364,8 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
           </DialogTitle>
           <DialogDescription className="text-xs">
             {tt("Перетащите маркеры на таймлайне, чтобы выбрать диапазон. Кнопка ▶ проигрывает только выбранный фрагмент.")}
+            {' '}
+            {tt("Границы — точно по выбранным кадрам: тяните маркеры, вводите номер или шагайте по одному кадру.")}
           </DialogDescription>
         </DialogHeader>
 
@@ -269,11 +375,15 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             ref={videoRef}
             src={file.url}
             className="w-full h-full object-contain"
-            onLoadedMetadata={handleLoadedMetadata}
             onTimeUpdate={handleTimeUpdate}
             onEnded={() => setPlaying(false)}
             playsInline
           />
+          {meta && (
+            <div className="pointer-events-none absolute left-2 top-2 rounded bg-black/65 px-1.5 py-0.5 font-mono text-[10px] text-white/90">
+              {tt("Кадр")} {currentFrame} / {meta.totalFrames - 1}
+            </div>
+          )}
         </div>
 
         {/* Timeline with trim handles */}
@@ -283,34 +393,38 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             className="relative h-8 rounded-md bg-[var(--surface-3)] cursor-pointer select-none"
             onClick={handleSeek}
           >
-            {/* Selected range highlight */}
-            <div
-              className="absolute top-0 h-full rounded-md bg-mode/20 border-x-2 border-mode/60"
-              style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
-            />
-            {/* Playhead */}
-            <div
-              className="absolute top-0 h-full w-0.5 bg-white/80 pointer-events-none"
-              style={{ left: `${currentPct}%` }}
-            />
-            {/* Start handle */}
-            <div
-              className="absolute top-0 h-full w-3 -ml-1.5 cursor-ew-resize z-10 flex items-center justify-center"
-              style={{ left: `${startPct}%` }}
-              onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('start') }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
-            </div>
-            {/* End handle */}
-            <div
-              className="absolute top-0 h-full w-3 -ml-1.5 cursor-ew-resize z-10 flex items-center justify-center"
-              style={{ left: `${endPct}%` }}
-              onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('end') }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
-            </div>
+            {meta && (
+              <>
+                {/* Selected range highlight */}
+                <div
+                  className="absolute top-0 h-full rounded-md bg-mode/20 border-x-2 border-mode/60"
+                  style={{ left: `${startPct}%`, width: `${Math.max(0, endPct - startPct)}%` }}
+                />
+                {/* Playhead */}
+                <div
+                  className="absolute top-0 h-full w-0.5 bg-white/80 pointer-events-none"
+                  style={{ left: `${currentPct}%` }}
+                />
+                {/* Start handle */}
+                <div
+                  className="absolute top-0 h-full w-3 -ml-1.5 cursor-ew-resize z-10 flex items-center justify-center"
+                  style={{ left: `${startPct}%` }}
+                  onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('start') }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
+                </div>
+                {/* End handle */}
+                <div
+                  className="absolute top-0 h-full w-3 -ml-1.5 cursor-ew-resize z-10 flex items-center justify-center"
+                  style={{ left: `${endPct}%` }}
+                  onMouseDown={(e) => { e.stopPropagation(); e.preventDefault(); setDragging('end') }}
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <div className="w-2.5 h-5 rounded-sm bg-mode border border-white/70 shadow" />
+                </div>
+              </>
+            )}
           </div>
 
           {/* Time labels */}
@@ -319,14 +433,112 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             <span className="text-mode">{fmt(trimStart)} → {fmt(trimEnd)}</span>
             <span>{fmt(duration)}</span>
           </div>
-          {trimPlan && (
-            <div className="text-[10px] text-muted-foreground">
-              {tt("В файл попадёт:")}{' '}
-              <span className="font-mono text-foreground">
-                {trimPlan.start.toFixed(3)} → {trimPlan.end.toFixed(3)} {tt("с")}
-              </span>
-              {' · '}{trimPlan.frames} {tt("кадров")}
+
+          {metaLoading && (
+            <div className="text-[10px] text-muted-foreground">{tt("Загружаю кадры…")}</div>
+          )}
+          {metaError && (
+            <div className="flex items-center gap-2 text-[11px] text-destructive">
+              <span>{tt("Не удалось определить кадры видео")}: {metaError}</span>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[10px]"
+                onClick={() => setReloadKey((k) => k + 1)}
+              >
+                {tt("Повторить")}
+              </Button>
             </div>
+          )}
+
+          {meta && (
+            <>
+              {/* (правка 1434) Точный выбор по номерам кадров: поле + шаг ±1. */}
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 pt-1 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground">{tt("Первый кадр")}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    title={tt("Шаг границы на кадр назад")}
+                    aria-label={tt("Шаг границы на кадр назад")}
+                    disabled={startFrame <= 0}
+                    onClick={() => applyStartFrame(startFrame - 1)}
+                  >
+                    <MinusIcon className="w-3 h-3" />
+                  </Button>
+                  <FrameInput
+                    value={startFrame}
+                    min={0}
+                    max={Math.max(0, endFrame - 1)}
+                    label={tt("Первый кадр")}
+                    onChange={applyStartFrame}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    title={tt("Шаг границы на кадр вперёд")}
+                    aria-label={tt("Шаг границы на кадр вперёд")}
+                    disabled={startFrame >= endFrame - 1}
+                    onClick={() => applyStartFrame(startFrame + 1)}
+                  >
+                    <PlusIcon className="w-3 h-3" />
+                  </Button>
+                </div>
+
+                <div className="flex items-center gap-1">
+                  <span className="text-muted-foreground">{tt("Последний кадр")}</span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    title={tt("Шаг границы на кадр назад")}
+                    aria-label={tt("Шаг границы на кадр назад")}
+                    disabled={endFrame - 1 <= startFrame}
+                    onClick={() => applyEndFrame(endFrame - 1)}
+                  >
+                    <MinusIcon className="w-3 h-3" />
+                  </Button>
+                  <FrameInput
+                    value={Math.max(0, endFrame - 1)}
+                    min={startFrame}
+                    max={Math.max(0, totalFrames - 1)}
+                    label={tt("Последний кадр")}
+                    onChange={(last) => applyEndFrame(last + 1)}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-7 w-7 p-0"
+                    title={tt("Шаг границы на кадр вперёд")}
+                    aria-label={tt("Шаг границы на кадр вперёд")}
+                    disabled={endFrame >= totalFrames}
+                    onClick={() => applyEndFrame(endFrame + 1)}
+                  >
+                    <PlusIcon className="w-3 h-3" />
+                  </Button>
+                </div>
+              </div>
+
+              <div className="text-[10px] text-muted-foreground">
+                {tt("В файл попадёт:")}{' '}
+                <span className="font-mono text-foreground">
+                  {tt("кадры")} {startFrame}–{endFrame - 1} · {selectedFrames} {tt("кадров")}
+                </span>
+                {' · '}
+                <span className="font-mono text-foreground">
+                  {fmt(trimStart)} → {fmt(trimEnd)}
+                </span>
+                {' · '}{fps.toFixed(3).replace(/0+$/, '').replace(/\.$/, '')} {tt("кадр/с")}
+              </div>
+            </>
           )}
         </div>
 
@@ -336,6 +548,7 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
             variant="outline"
             size="sm"
             onClick={togglePlay}
+            disabled={!meta}
             className="h-8 px-3 gap-1.5 text-xs"
           >
             {playing ? <PauseIcon className="w-3.5 h-3.5" /> : <PlayIcon className="w-3.5 h-3.5" />}
@@ -345,13 +558,13 @@ export function VideoTrimDialog({ file, open, onOpenChange, onDone }: VideoTrimD
           <div className="flex-1" />
 
           <span className="text-[10px] text-muted-foreground">
-            {tt("Фрагмент:")}{' '} <span className="text-foreground font-medium">{selectedDuration.toFixed(1)} {' '}{tt("с")}</span>
+            {tt("Фрагмент:")}{' '} <span className="text-foreground font-medium">{selectedDuration.toFixed(3)} {' '}{tt("с")}</span>
           </span>
 
           <Button
             size="sm"
             onClick={() => void handleSave()}
-            disabled={saving || duration === 0 || selectedDuration < 0.2}
+            disabled={saving || !meta || selectedFrames < 1}
             className="h-8 px-4 gap-1.5 bg-[var(--primary)] hover:brightness-95 text-primary-foreground border-0 text-xs font-medium"
           >
             {saving ? (

@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="224" height="164" viewBox="0 0 224 164">
+  <style>
+    @keyframes star { 0%,100% {opacity:.35} 50% {opacity:1} }
+    @keyframes sparkle { 0%,100% {opacity:.15} 45% {opacity:1} }
+    .star { animation:star 2.7s ease-in-out infinite }
+    .bulbs { animation:sparkle 1.9s ease-in-out infinite }
+    .alternate { animation-delay:-.95s }
+    @media (prefers-reduced-motion:no-preference) {
+      @keyframes grow { 0%,100% {transform:scale(.87)} 50% {transform:scale(1.12)} }
+      .crown { transform-origin:112px 30px; animation:grow 2.7s ease-in-out infinite }
+    }
+    @media (prefers-reduced-motion:reduce) { .star, .bulbs { animation:none } }
+  </style>
+  <defs>
+    <radialGradient id="glow"><stop stop-color="#ffdd82"/><stop offset="1" stop-color="#ffbb49" stop-opacity="0"/></radialGradient>
+    <linearGradient id="fir" x2=".35" y2="1"><stop stop-color="#4bb789"/><stop offset="1" stop-color="#08543d"/></linearGradient>
+    <g id="pine">
+      <path fill="url(#fir)" d="M0 0Q-9 21 -20 30L-12 29Q-18 42 -30 52L-19 51Q-25 65 -39 76L-25 74Q-33 89 -49 101Q0 112 49 101Q33 89 25 74L39 76Q25 65 19 51L30 52Q18 42 12 29L20 30Q9 21 0 0"/>
+      <path fill="#e1ffff" d="M0 0L-10 18L-3 15L0 19L4 13L10 18ZM-20 30L-11 20Q-9 26 0 24Q8 29 15 25L20 30Q4 34 -5 29ZM-30 52L-19 42Q-14 50 -8 44Q5 53 16 45L30 52Q18 56 7 51Q0 58 -14 51ZM-39 76L-28 66Q-22 74 -12 68Q0 79 16 68Q24 73 29 67L39 76Q24 79 13 75Q0 83 -14 75ZM-49 101L-37 91Q-31 101 -18 95Q-7 103 6 97Q22 104 34 92L49 101Q0 115 -49 101"/>
+    </g>
+    <path id="spark" fill="#fff1b5" d="M0 -6L1 -1L5 0L1 1L0 6L-1 1L-5 0L-1 -1Z"/>
+  </defs>
+  <g fill="#d9feff"><circle cx="36" cy="57" r="2"/><circle cx="82" cy="24" r="1"/><circle cx="65" cy="71" r="1.5"/><circle cx="158" cy="62" r="2"/><circle cx="200" cy="27" r="1.5"/><circle cx="17" cy="82" r="1"/><circle cx="149" cy="16" r="1"/></g>
+  <use xlink:href="#spark" x="54" y="35"/><use xlink:href="#spark" x="173" y="42"/><use xlink:href="#spark" x="191" y="74"/>
+  <g opacity=".58"><use xlink:href="#pine" transform="translate(43 75) scale(.61)"/><use xlink:href="#pine" transform="translate(175 86) scale(.48)"/><use xlink:href="#pine" transform="translate(202 96) scale(.36)"/></g>
+  <path fill="#98c8d7" d="M0 132Q36 121 95 136T224 122V163H0Z"/>
+  <use xlink:href="#pine" x="112" y="33"/>
+  <circle class="star" cx="112" cy="30" r="29" fill="url(#glow)"/>
+  <g class="crown">
+  <path fill="#ffe690" stroke="#fff5cd" d="M112 17L115 26L125 26L117 32L120 42L112 36L104 42L107 32L99 26L109 26Z"/>
+  </g>
+  <path d="M97 71Q111 81 127 69M87 94Q113 104 137 91M77 118Q108 133 146 115" fill="none" stroke="#ffda70" stroke-width="2.8" stroke-dasharray="1 6" stroke-linecap="round"/>
+  <g class="bulbs"><use xlink:href="#spark" x="103" y="74"/><use xlink:href="#spark" x="128" y="95"/><use xlink:href="#spark" x="87" y="122"/></g>
+  <g class="bulbs alternate"><use xlink:href="#spark" x="119" y="74"/><use xlink:href="#spark" x="108" y="98"/><use xlink:href="#spark" x="122" y="124"/></g>
+  <g fill="#f44449" stroke="#ffb07f"><circle cx="108" cy="69" r="3"/><circle cx="121" cy="91" r="3.5"/><circle cx="99" cy="95" r="3"/><circle cx="92" cy="116" r="4"/><circle cx="131" cy="113" r="4"/></g>
+  <path fill="#f4fcff" d="M0 138Q39 128 92 142T224 136V164H0Z"/>
+  <path fill="#bbdfea" d="M0 154Q70 160 143 145T224 148V164H0Z"/>
+  <g transform="translate(138 126) rotate(-5)"><path fill="#bb1e38" d="M0 0H24V20H0Z"/><path stroke="#ffcd62" stroke-width="4" d="M12 0V20M-1 4H25"/><path fill="none" stroke="#ffcd62" stroke-width="2" d="M12 0C-5 -2 7 -14 12 0C18 -14 29 -2 12 0Z"/></g>
+</svg>

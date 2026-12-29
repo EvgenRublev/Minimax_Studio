@@ -18,13 +18,13 @@ import {
 import { clampVedaSparsity, sanitizeVedaIndexList, buildCustomLoraNodes, getLastLoraOutput } from './minimax-h3-template' // (правка 399; хелперы LoRA — правка 483)
 // (правка 723) Лестница сигм/пресет Pass 2 вынесены в отдельный модуль без импортов,
 // чтобы вкладка Refine могла их импортировать, не таща в клиентский бандл весь шаблон.
-import { refineSigmaLadder } from './refine-sigmas'
+import { refineSigmaLadder, REFINE_CHUNKS_SIGMA } from './refine-sigmas'
 // (правка 1175) Ассеты (RefMod) в Refine — те же узлы, что в генерации.
 import { insertRefMods, type RefModSelection } from './refmod-graph'
 import { clampPreviewFrames } from './preview-limit'
 // (правка 1058) Ручки тайлового режима: типы/дефолты/климпы — в отдельном
 // модуле без импортов (его же использует клиентская вкладка Refine).
-import { resolveTesseraTiles, type TesseraTileParams } from './tessera-params'
+import { resolveTesseraTiles, type TesseraTileParams, type TesseraTilesResolved } from './tessera-params'
 import { resolveSeed } from './seed'
 /**
  * Refine — генеративный v2v-апскейл готового видео (латентная схема Pass 2).
@@ -34,22 +34,9 @@ import { resolveSeed } from './seed'
  * video-VAE в СВОЁМ разрешении и становится затравкой сэмплера — той же
  * ролью, что выход Pass 1 во вкладке «Генерация»:
  *
- *   VHS_LoadVideo (24 fps) ─IMAGE→ align 17k+5 → Resize(/32) → VAEEncode
- *                           └AUDIO→ VHS_VideoCombine (звук без re-encode)
- *   Encoded latent ──→ MinimaxH3LatentUpscaler3D (target genW×genH, узел
- *                      '46:26' вкладки «Генерация»)
- *   Empty AV latent ─→ Separate → audio-латент нужной длины
- *   Concat(upscaled video, empty audio) ──→ SamplerCustomAdvanced
- *   (RandomNoise, euler, ManualSigmas = лестницы Pass 2: 0.9035…) →
- *   Separate → VAEDecode (только видео) → [ImageCrop до номинала] → VHS
- *
- * (правка 376) Lossless-ветка: если у исходника есть сохранённый латент
- * генерации (.latent-файл, поле latent_file в мете; см. правку 375),
- * затравка строится из НЕГО (MiniMaxStudioLoadAVLatent) — h264-декод,
- * Resize и VAEEncode всего клипа пропускаются, аудио-часть тоже родная.
- * mp4 грузится только первым кадром (якорь conditioning). Дальше конвейер
- * тот же: апскейлер → лестница Pass 2 → decode. Fallback на mp4-путь —
- * автоматический (latent-файл отсутствует/изменён/VAE не совпал).
+ *   Видео → 24 fps → кодирование блоками → [латентный апскейлер] → AV.
+ *   Аудио → кодирование с перекрытием → AV и гайд на кадре 0.
+ *   AV → SamplerCustomAdvanced либо TesseraRefine → декод блоками → VHS.
  *
  * Почему так:
  *  • Sequence = только целевое разрешение (~15k токенов на 3.9 с в 1080p
@@ -63,17 +50,8 @@ import { resolveSeed } from './seed'
  *    идёт ПОСЛЕДНИМ (<Picture k+1>); без мета-рефов первый кадр =
  *    <Picture 1>, как раньше. Якорит палитру/идентичность/материалы при
  *    ре-рендере; 'match' не апскейлит — ~900 токенов.
- *  • Временная сетка: VAEEncode и EmptyMiniMaxH3LatentAV дают ОДИНАКОВЫЙ
- *    latent_t только на сетке 17k+5 (клипы < 5 кадров → 1 кадр) — поэтому
- *    кадры обрезаются in-graph до n ≡ 5 (mod 17) (паттерн кропа AddGuide),
- *    и та же величина идёт в length Empty-латента.
- *  • (правка 313) Звук перегенерируется как во 2-м проходе генерации:
- *    дорожка исходника → VAEEncodeAudio → в AV-латент → сэмплер →
- *    VAEDecodeAudio → выход. У беззвучного исходника
- *    MiniMaxH3AudioOrSilent подставляет тихую дорожку (иначе VHS_LoadVideo
- *    роняет VAEEncodeAudio). В режиме «Частями» аудио куска цепляется
- *    как видео (хвост куска k−1 ⊕ новое окно, noise mask чёрная на хвосте),
- *    а при сшивке склеивается по кускам.
+ *  • Модель получает общую сетку 17k+5 для видео и звука. На выход идут
+ *    кадры без доборки и звук исходника (либо тишина той же длины).
  *  • Сигма-лестницы — эталон Pass 2 (SIGMA_VARIANTS вкладки «Генерация»);
  *    мягкий вход (σ_start 0.63, правка 199) пересглаживал — не используем.
  *
@@ -123,22 +101,10 @@ export interface RefineParams {
    *  1024 px, и на 12 ГБ этот декод не помещается (OOM в логе юзера). На таких
    *  картах превью рисуется в 256 px — оно дешёвое и всё равно показывает прогресс. */
   lowVram?: boolean
-  /** (правка 376) Путь к сохранённому AV-латенту исходника, относительно
-   *  output/ ComfyUI (поле latent_file в .meta.json, файл ноды
-   *  MiniMaxStudioSaveAVLatent правки 372). Задан (роут уже проверил
-   *  валидность: существование, шапку safetensors, совпадение VAE/кадров/
-   *  разрешения с mp4) → затравка сэмплера строится из латента напрямую,
-   *  без h264-декода + Resize + VAEEncode всего клипа (lossless-путь).
-   *  mp4 остаётся источником только ПЕРВОГО КАДРА для conditioning. */
-  sourceLatent?: string
-  /** (правка 1428) В mp4 исходника звук заменён после генерации
-   *  (`audio_replaced_from`): аудио-половина .latent устарела. Выходной звук
-   *  берём из mp4 через VHS_LoadAudio; видео остаётся из lossless-латента. */
-  sourceAudioReplaced?: boolean
-  /** (правка 376) Кадры исходника (ffprobe, 24 fps). В latent-ветке длина
-   *  conditioning/превью считается на сервере по этой величине — mp4
-   *  целиком в граф не грузится. Обязателен при заданном sourceLatent. */
+  /** Кадры исходника (ffprobe, 24 fps) — для доборки до сетки 17k+5. */
   sourceFrames?: number
+  /** false — совместимость с запущенным ядром без нод правки 1442. */
+  streamVideo?: boolean
   /** Размеры исходника в пикселях (ffprobe на сервере) — для расчёта цели. */
   sourceWidth: number
   sourceHeight: number
@@ -313,6 +279,25 @@ export function windowedH3Geometry(chunkSeconds?: number): {
   return h3WindowGeometry(chunkSeconds, true)
 }
 
+/** Сколько кадров кодирует H3 вместе с доборкой последнего блока. */
+export function refineFrameGrid(frames: number): number {
+  return Math.max(22, 5 + 17 * Math.ceil((frames - 5) / 17))
+}
+
+/** Tessera смешивает в пикселях только один временной блок. */
+export function refineTileComposite(tiles: TesseraTilesResolved, frames: number) {
+  return tiles.nodeTemporalTile === 'off' || (frames > 0 && refineFrameGrid(frames) <= tiles.nodeTemporalSize)
+    ? tiles.composite : 'latent'
+}
+
+/** Длина одного вызова модели в «Частями» для подбора памяти и превью. */
+export function refineWindowFrames(frames: number, seconds?: number, tiles?: TesseraTilesResolved | null): number {
+  const grid = refineFrameGrid(frames)
+  if (tiles?.nodeTemporalTile === 'off') return grid
+  const window = tiles?.nodeTemporalSize ?? windowedH3Geometry(seconds).context_length
+  return frames > 0 ? Math.min(grid, window) : window
+}
+
 /* (правка 1057) Канвас тайлового режима «Частями (Tessera)». Ноды Tessera
  * требуют кратность 32 по ОБЕИМ осям (латент-ячейка 16 × DiT-patch 2), а
  * сами вычисляют канвас как round(src*upscale_by) — для произвольных осей
@@ -347,7 +332,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // стартует с ~20% расписания, модель только дорисовывает детали; сэмплер
   // res_multistep. Полный ×2-рецепт: цель 'x2' + steps=2.
   const light = p.steps === 2
-  const ladder = refineSigmaLadder(p.steps ?? 3, p.sigmaStart)
+  const ladder = refineSigmaLadder(p.steps ?? 3, p.sigmaStart ?? (p.windowed ? REFINE_CHUNKS_SIGMA : undefined))
   const basePrompt = (p.prompt ?? '').trim() || DEFAULT_REFINE_PROMPT
   // (правка 315) Слоты сохраняют нумерацию оригинальной генерации: мета-рефы
   // идут ПЕРВЫМИ — ref_image_0..k-1 → <Picture 1..k> (порядок массива =
@@ -399,7 +384,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // MiniMaxStudioLoopDecode. В латент 17k+5 (ролик цикла + 5 кадров хвоста).
   // При `chunkJob` цикл не собирается (частичный латент, стык не восстановим) —
   // как и r_savelat.
-  const loopOn = p.loop === true && !p.chunkJob
+  const loopOn = p.loop === true && !p.chunkJob && !p.windowed && !photoMode
   const loopPad = Math.max(1, Math.min(8, Math.round(p.loopPadClips ?? 1)))
   const loopViews = p.loopViews === 1 ? 1 : 2
 
@@ -425,14 +410,13 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     : null
 
   // (правка 1057) Тайловый режим: только для «Частями», не для цикла и legacy
-  // кусков; lossless-латент в нём не используется (источник всегда mp4 —
-  // стриминговый энкодер сам делает затравку окнами).
-  const tesseraOn = p.windowed === true && p.tessera === true && !p.chunkJob && p.loop !== true
+  // кусков (источник всегда mp4 — стриминговый энкодер сам делает затравку окнами).
+  const tesseraOn = p.windowed === true && p.tessera === true && !p.chunkJob && !photoMode
   const tess = tesseraOn ? tesseraCanvas(p.sourceWidth, p.sourceHeight, final.outW, final.outH) : null
   // (правка 1058) Ручки тайлового режима (шов/контекст/чанки/композит/рефы/
   // гайд) — из UI; дефолты повторяют рецепт 1057. Климпы живут в
   // tessera-params.ts (общий модуль с клиентским стором).
-  const tiles = resolveTesseraTiles(p.tesseraParams, p.chunkSeconds)
+  const tiles = resolveTesseraTiles(p.tesseraParams, p.chunkSeconds, p.vramTotalGb)
   // (правка 1057, след) пластинка через 3D-латентный апскейлер: когда цель
   // заметно больше источника, ланчоз-затравка мылит результат — латент
   // кодируется в сетке источника и поднимается обученным MinimaxH3-апскейлером
@@ -443,67 +427,35 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   const srcGridH = tesseraOn ? Math.max(32, Math.round(p.sourceHeight / 32) * 32) : 0
   // кроп нужен и в тайловом режиме: их канвас — наш /16-растр вокруг номинала
   const cropNode = tesseraOn ? (tess!.Wt !== final.outW || tess!.Ht !== final.outH) : needsCrop
-  // (правка 376) Lossless-ветка: затравка из сохранённого AV-латента.
-  // (правка 1278) у картинки латента нет — фото-режим всегда идёт пиксельным путём.
-  // (правка 1386) Зацикленный источник идёт только пиксельным путём: в
-  // сохранённом латенте 17k+5 кадров, а в mp4 — 17k; комбинация loop +
-  // sourceLatent давала ссылки на r_len/r_apad, которых в latent-ветке нет.
-  const latentMode = !photoMode && !!p.sourceLatent && !tesseraOn && p.loop !== true
-  // Сетка 17k+5 от фактических кадров исходника (эквивалент 'r_cap'), но
-  // на сервере: в latent-ветке mp4 целиком в граф не грузится. Формула та
-  // же, что у ComfyMathExpression 'r_cap': max(5, a - ((a - 5) % 17)).
+  // (правка 1435) Lossless-ветка удалена: затравка ВСЕГДА из mp4 (VAEEncode).
+  // Сетка 17k+5 от фактических кадров исходника (эквивалент 'r_cap').
   const srcFrames = Math.max(0, Math.round(p.sourceFrames ?? (photoMode ? PHOTO_FRAMES : 0)))
-  const framesGrid = Math.max(5, srcFrames - ((srcFrames - 5) % 17))
-  /**
-   * (правка 1280) Потеря хвоста в обычном («Целиком») рефайне видео.
-   *
-   * Сетка модели 17k+5 раньше округлялась ВНИЗ: исходник 25 fps / 2.8 с после
-   * `force_rate: 24` даёт 67 кадров, a - ((a-5) % 17) = 56, и на выходе 56/24 =
-   * 2.33 с — юзер видел «пропало ~10 кадров». Теперь mp4-ветка округляет ВВЕРХ
-   * и добирает недостающие кадры копией последних кадров хвоста (не повтором
-   * последнего кадра: заморозка говорит модели «сцена встала» и дёргает
-   * последние настоящие кадры), а ПЕРЕД записью результат обрезается обратно до
-   * фактического числа кадров исходника. Доборка живёт только внутри графа.
-   *
-   * Ветка включается лишь там, где длина считается по исходным пикселям:
-   * латент (lossless) и тайлы приходят на сетке сами, цикл имеет свой хвост
-   * ('r_pad', правка 829), картинка — ровно PHOTO_FRAMES, у куска legacy-пути
-   * свои frameCap/skipFrames.
-   */
-  const padOn = !photoMode && !latentMode && !tesseraOn && !loopOn && !p.chunkJob
-    // (правка 1280, перепроверка) Два края, где доборка невозможна:
-    //  • верх: `length` у MiniMaxH3ReferenceToVideo/EmptyMiniMaxH3LatentAV
-    //    ограничен 3600 (comfy_extras/nodes_minimax_h3.py), а доборка добавляет
-    //    до 17 кадров — при исходнике ближе ~149 с conditioning вылез бы за
-    //    предел и ComfyUI отклонил бы воркфлоу (link out of range). Ниже
-    //    3576 кадров capUp всегда ≤ 3592.
-    //  • низ: доборку берём из хвоста, т.е. нужно `a >= pad` кадров; на клипах
-    //    короче ~1.7 с ImageFromBatch тихо урезал бы срезку и длина разошлась
-    //    бы с conditioning. Для таких коротких исходников остаётся прежнее
-    //    округление вниз.
-    && srcFrames >= 40 && srcFrames <= 3575
+  const framesGrid = refineFrameGrid(srcFrames)
+  const video = !photoMode && !loopOn && !p.chunkJob
+  const stream = video && p.streamVideo !== false
+  const padOn = video && !stream
+  const streamEncoder = (width: number, height: number, withAudio: boolean) => ({
+    class_type: 'MiniMaxStudioRefineEncode',
+    inputs: {
+      video: p.sourceVideo, vae: ['46:3', 0], width, height,
+      skip: p.skipFrames ?? 0, cap: p.frameCap ?? 0,
+      expected_frames: srcFrames,
+      measure: withAudio && tesseraOn && tiles.flatSkip > 0, with_audio: withAudio,
+    },
+    _meta: { title: `Refine: чтение и кодирование блоками → ${width}×${height}` },
+  })
+  const pixelComposite = tesseraOn && refineTileComposite(tiles, srcFrames) === 'pixel'
 
-  // (правка 736, 737) Audio Guide (как в Generate-ref): дорожка исходника
-  // якорится на кадр 0 conditioning-а — работает ВСЕГДА, без галочки.
-  // Источник звука: mp4-ветка — готовый AUDIO 'r_asafe'; latent-ветка —
-  // waveform из аудио-половины латента ('r_aorig'; декод нужен и для выхода).
-  // Латент ноде нужен только для геометрии/длины — берём затравку сэмплера,
-  // чтобы длины A/V-потоков совпали с ним.
+  // (правка 736, 737) Дорожка исходника якорится на кадр 0 conditioning-а.
   const samplerSeedLatent: [string, number] = tesseraOn
     ? ['t_cat', 0]
-    : latentMode
-    ? (needsUpscale ? ['r_cat', 0] : ['r_lat', 0])
     : ['r_cat', 0]
   // (правка 829) в цикле гайд ведёт дорожка с хвостом (17k+5), чтобы
   // аудио-поток модели покрывал весь латент; на выход муксим ОРИГИНАЛЬНУЮ
   // дорожку (без хвоста) — она ровно по длине mp4 (17k кадров).
-  const guideAudioSrc: [string, number] = latentMode
-    ? ['r_aorig', 0]
-    : loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0]
+  const guideAudioSrc: [string, number] = stream ? ['r_src', 5] : loopOn ? ['r_apad', 0] : padOn ? ['r_aptake', 0] : ['r_asafe', 0]
 
-  const outputAudioSrc: [string, number] = latentMode
-    ? (p.sourceAudioReplaced ? ['r_mp4audio', 0] : ['r_aorig', 0])
-    : ['r_asafe', 0]
+  const outputAudioSrc: [string, number] = stream ? ['r_src', 2] : ['r_asafe', 0]
   // (правка 829) картинка декода: при цикле — Loop Decode (ровно 17k кадров);
   // (правка 1057) в тайловом режиме — IMAGE-выход TesseraRefine (pixel_out).
   const decodedImage: [string, number] = tesseraOn
@@ -525,21 +477,18 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // (правка 1045) Превью не должно ломать длинную генерацию: KJ-нода
   // принимает preview_frames только 1..1024. Числовое значение клампим,
   // для linked-значений добавляем MathExpression min(a, 1024).
-  const previewFramesSrc: number | [string, number] = loopOn
+  const previewFramesSrc: number | [string, number] = stream ? ['r_src', 4] : loopOn
     ? ['r_len', 1]
-    : latentMode
-      ? framesGrid
-      : ['r_cap', 1]
+    : ['r_cap', 1]
   // (правка 1132) Превью — 8 кадров/с времени клипа и реальная скорость
   // воспроизведения. Раньше bounded-режим отдавал 8 кадров на 6 fps (ускорение
   // в 5–7 раз), а без bounded — все кадры на 6 fps (slow-motion).
   // (правка 1136) В «Частями» превью видит ОКНО, а не весь клип: длительность
   // для fps берём из геометрии окна, иначе 2-секундное окно играло бы 5 секунд.
-  const windowedSeconds = p.windowed === true && !tesseraOn && !loopOn
-    ? windowedH3Geometry(p.chunkSeconds).context_length / 24
-    : null
-  const previewSeconds = windowedSeconds ??
-    (typeof previewFramesSrc === 'number' ? Math.max(1, previewFramesSrc / 24) : 5)
+  const samplingFrames = p.windowed && video
+    ? refineWindowFrames(srcFrames, p.chunkSeconds, tesseraOn ? tiles : null)
+    : photoFrames ?? framesGrid
+  const previewSeconds = p.windowed && video ? samplingFrames / 24 : 5
   const preview = photoMode
     // (правка 1278) как в «Изображениях»: один статичный кадр вместо 8 —
     // tiny-VAE на 22 кадрах картинки всё равно бессмыслен.
@@ -569,7 +518,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
   // в «Частями»/Tessera последовательность короче канвы, и крупный кусок просто
   // выключил бы узел (он отдаёт управление, когда S ≤ chunk).
   const chainVramGb = typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null
-  const transients = h3TransientGB(final.genW, final.genH, photoFrames ?? framesGrid)
+  const transients = h3TransientGB(final.genW, final.genH, samplingFrames)
   const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
     : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
@@ -721,88 +670,11 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
 
     // ═══════════════════════════════════════════════
     //  SOURCE → ЗАТРАВКА ЛАТЕНТА (роль Pass 1)
-    //  (правка 376) Два пути:
-    //   • latentMode — lossless: первозданный AV-латент генерации из
-    //     .latent-файла (MiniMaxStudioLoadAVLatent). Полный h264-декод +
-    //     Resize + VAEEncode всего клипа пропускаются; аудио-часть затравки
-    //     = аудио-латент той же генерации (тоже без потерь). Апскейлер и
-    //     дальше по конвейеру — без изменений (маски/швы не в этом режиме).
-    //   • обычный путь (латента нет / mp4 изменён / чужое видео) — как было.
+    //  (правка 1435) Сырые .latent удалены: всегда mp4 → VAEEncode,
+    //  как у обычного видео. Lossless-ветки больше нет.
     // ═══════════════════════════════════════════════
-    ...(latentMode ? {
-      'r_lat': {
-        inputs: { latent: p.sourceLatent },
-        class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless)' },
-      },
-      // Первый кадр mp4 — единственное, что берём из пиксельного пути:
-      // conditioning-якорь палитры/идентичности (правка 315). Загрузка
-      // ОДНОГО кадра (frame_load_cap: 1); копия исходника в input/ уже
-      // сделана роутом. Без апскейлера ('same') затравка = сам 'r_lat'.
-      'r_f0src': {
-        inputs: {
-          video: p.sourceVideo,
-          force_rate: 24,
-          custom_width: 0,
-          custom_height: 0,
-          frame_load_cap: 1,
-          skip_first_frames: 0,
-          select_every_nth: 1,
-        },
-        class_type: 'VHS_LoadVideo',
-        _meta: { title: 'Исходник: первый кадр (якорь conditioning)' },
-      },
-      // (правка 492) r_lsep нужен и БЕЗ апскейлера (цель 'same'): из
-      // аудио-половины латента берётся оригинальный звук для выхода и гайда.
-      // (правка 736) …Audio Guide теперь всегда в графе.
-      'r_lsep': {
-        inputs: { av_latent: ['r_lat', 0] },
-        class_type: 'LTXVSeparateAVLatent',
-        _meta: { title: 'Separate AV Latent (загруженный)' },
-      },
-      ...(needsUpscale && {
-        // Тот же узел/параметры, что Pass 1→2 вкладки «Генерация» ('46:26').
-        'r_up': {
-          // (правка 1262) форма узла — из общего конструктора: апскейлер
-          // переключается в настройках («Оптимизация»), по умолчанию 3D
-          ...latentUpscalerNode({
-            backend: p.latentUpscalerBackend,
-            sharpness: p.latentUpscalerSharpness,
-            latent: ['r_lsep', 0],
-            width: final.genW,
-            height: final.genH,
-            align: 32,
-          }),
-          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${final.genW}×${final.genH}` },
-        },
-        'r_cat': {
-          inputs: {
-            video_latent: ['r_up', 0],
-            // аудио-латент генерации из того же .latent-файла
-            audio_latent: ['r_lsep', 1],
-          },
-          class_type: 'LTXVConcatAVLatent',
-          _meta: { title: 'AV-латент (апскейл загруженного латента)' },
-        },
-      }),
-      // (правка 492, 737) Оригинальный звук из .latent исходника
-      // (первозданный, без aac-потерь mp4) — он же идёт в Audio Guide:
-      // на выход ВСЕГДА муксится он, поэтому декод нужен всегда.
-      'r_aorig': {
-        inputs: { samples: ['r_lsep', 1], vae: ['46:4', 0] },
-        class_type: 'VAEDecodeAudio',
-        _meta: { title: 'Оригинальный звук (аудио-латент исходника)' },
-      },
-      // (правка 1428) Звук в mp4 заменён ПОСЛЕ генерации (audio_replaced_from):
-      // аудио-половина .latent — старая дорожка. Видео по-прежнему из латента,
-      // но на выход (и только на выход) берём актуальный звук из mp4.
-      ...(p.sourceAudioReplaced ? {
-        'r_mp4audio': {
-          inputs: { audio_file: `input/${p.sourceVideo}` },
-          class_type: 'VHS_LoadAudio',
-          _meta: { title: 'Звук исходника (заменён в mp4)' },
-        },
-      } : {}),
+    ...(stream ? {
+      r_src: streamEncoder(tess?.Wt ?? encW, tess?.Ht ?? encH, true),
     } : {
       // force_rate 24: таймбаза модели; исходники H3 и так 24 fps —
       // нормализация для импортных 25/30 fps (паттерн правки 211).
@@ -842,9 +714,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         class_type: 'GetImageSizeAndCount',
         _meta: { title: 'Кадров в исходнике' },
       },
-      // Выравнивание ВНИЗ до сетки модели 17k+5 (паттерн кропа AddGuide):
-      // только на ней VAEEncode и EmptyMiniMaxH3LatentAV дают одинаковый
-      // latent_t — иначе конкат видео+аудио латентов рассогласуется.
+      // Для обычного видео дополняем до 17k+5 вверх, для цикла добавляем
+      // начало ролика отдельно. Старый chunkJob работает по готовому плану.
       'r_cap': {
         inputs: {
           // (правка 829) Цикл: ролик = ровно 17k кадров (один цикл), сетка
@@ -852,11 +723,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           expression: loopOn
             ? 'min(3592, max(17, a - (a % 17)))'
             : padOn
-              // ВВЕРХ до ближайшей точки 17k+5, СТРОГО больше a (1..17 кадров
-              // доборки): a + (1 + ((4 + a*16) % 17)). Для a=67 → 73, a=73 → 90,
-              // a=5 → 22. Модуль через a*16 (≡ -a mod 17), чтобы выражение не
-              // давало отрицательных остатков.
-              ? 'max(5, a + (1 + ((4 + (a * 16)) % 17)))'
+              ? 'max(22, a + ((5 + (a * 16)) % 17))'
               : // (правка 1280, перепроверка) min(3592, …): у нод с параметром
                 // `length` потолок 3600 (comfy_extras/nodes_minimax_h3.py), а
                 // округлённый ВНИЗ очень длинный исходник всё равно мог дать
@@ -873,11 +740,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         class_type: 'ImageFromBatch',
         _meta: { title: 'Кадры по сетке' },
       },
-      // (правка 1280) Доборка до сетки: берём ПОСЛЕДНИЕ `pad` кадров исходника
-      // (в прямом порядке — движение продолжается, а не замирает) и доклеиваем
-      // их к клипу. `r_cap` теперь всегда > числа загруженных кадров, поэтому
-      // 'r_img' = все кадры исходника (срезка ImageFromBatch клампит длину),
-      // а 'r_imgpad' = ровно r_cap кадров, как ждёт conditioning.
+      // ImageFromBatch требует length >= 1. При нулевой доборке отбрасываем
+      // лишний кадр после склейки, при очень коротком исходнике повторяем хвост.
       ...(padOn ? {
         'r_padn': {
           inputs: {
@@ -898,20 +762,32 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           _meta: { title: 'Откуда брать доборку' },
         },
         'r_padtake': {
-          inputs: { image: ['r_src', 0], batch_index: ['r_pidx', 1], length: ['r_padn', 1] },
+          inputs: { image: ['r_src', 0], batch_index: ['r_pidx', 1], length: 22 },
           class_type: 'ImageFromBatch',
           _meta: { title: 'Хвост для доборки' },
         },
-        'r_imgpad': {
-          inputs: { image1: ['r_img', 0], image2: ['r_padtake', 0] },
+        'r_repeat': {
+          inputs: { expression: 'max(1, ceil(a / b))', 'values.a': ['r_padn', 1], 'values.b': ['r_cnt', 3] },
+          class_type: 'ComfyMathExpression',
+        },
+        'r_tail': {
+          inputs: { image: ['r_padtake', 0], amount: ['r_repeat', 1] },
+          class_type: 'RepeatImageBatch',
+        },
+        'r_join': {
+          inputs: { image1: ['r_img', 0], image2: ['r_tail', 0] },
           class_type: 'ImageBatch',
+        },
+        'r_imgpad': {
+          inputs: { image: ['r_join', 0], batch_index: 0, length: ['r_cap', 1] },
+          class_type: 'ImageFromBatch',
           _meta: { title: 'Кадры + доборка (17k+5)' },
         },
         // Аудио-латент обязан покрыть те же r_cap кадров, иначе геометрия
         // AV-латента разъедется (тот же смысл, что у 'r_apad' для цикла).
         // Содержимое доборки не важно: на выход идёт ОРИГИНАЛЬНАЯ дорожка.
         'r_apdur': {
-          inputs: { expression: 'a / 24', 'values.a': ['r_padn', 1] },
+          inputs: { expression: 'a / 24', 'values.a': ['r_cap', 1] },
           class_type: 'ComfyMathExpression',
           _meta: { title: 'Доборка звука (сек)' },
         },
@@ -919,12 +795,16 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           // сокет 0 = FLOAT (у ComfyMathExpression выходы FLOAT/INT/BOOL по
           // порядкам 0/1/2): duration у TrimAudioDuration — FLOAT, поэтому
           // именно 0, а не 1 (INT), как в ссылках на длину кадров.
-          inputs: { audio: ['r_asafe', 0], start_index: 0, duration: ['r_apdur', 0] },
+          inputs: { audio: ['r_apadcat', 0], start_index: 0, duration: ['r_apdur', 0] },
           class_type: 'TrimAudioDuration',
           _meta: { title: 'Звук: кусок для доборки' },
         },
+        'r_silpad': {
+          inputs: { duration: ['r_apdur', 0], sample_rate: 32000, channels: 2 },
+          class_type: 'EmptyAudio',
+        },
         'r_apadcat': {
-          inputs: { audio1: ['r_asafe', 0], audio2: ['r_aptake', 0], direction: 'after' },
+          inputs: { audio1: ['r_asafe', 0], audio2: ['r_silpad', 0], direction: 'after' },
           class_type: 'AudioConcat',
           _meta: { title: 'Звук + доборка' },
         },
@@ -980,7 +860,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         _meta: { title: 'VAE-кодирование исходника' },
       },
       }),
-      // (правка 313) Аудио перегенерируется: дорожка исходника защищена
+      // (правка 313) В запасном графе дорожка исходника защищена
       // MiniMaxH3AudioOrSilent (у беззвучного видео обращение к waveform из
       // VHS_LoadVideo бросает исключение и роняло бы VAEEncodeAudio — раньше
       // VHS_VideoCombine просто пропускал mux, теперь подставляем тишину)
@@ -1017,7 +897,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           audio: photoMode ? ['r_sil', 0] : ['r_src', 2],
           fallback_seconds: photoMode
             ? Number((PHOTO_FRAMES / 24).toFixed(2))
-            : Number((Math.max(1, p.sourceFrames ?? 120) / 24).toFixed(2)),
+            : Math.max(0.1, (srcFrames || 120) / 24),
         },
         class_type: 'MiniMaxH3AudioOrSilent',
         _meta: { title: 'Аудио исходника (или тишина)' },
@@ -1037,10 +917,13 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           _meta: { title: 'Звук цикла + хвост' },
         },
       } : {}),
-      'r_aenc': {
-        // (правка 1280) в mp4-ветке с доборкой аудио латента покрывает r_cap
-        // кадров, а не исходные — берём дорожку с доклеенным куском.
-        inputs: { audio: loopOn ? ['r_apad', 0] : padOn ? ['r_apadcat', 0] : ['r_asafe', 0], vae: ['46:4', 0] },
+    }),
+      'r_aenc': stream ? {
+        inputs: { audio: guideAudioSrc, vae: ['46:4', 0], grid: ['r_src', 4] },
+        class_type: 'MiniMaxStudioRefineAudio',
+        _meta: { title: 'Refine: кодирование звука блоками' },
+      } : {
+        inputs: { audio: guideAudioSrc, vae: ['46:4', 0] },
         class_type: 'VAEEncodeAudio',
         _meta: { title: 'Аудио → латент' },
       },
@@ -1053,7 +936,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           ...latentUpscalerNode({
             backend: p.latentUpscalerBackend,
             sharpness: p.latentUpscalerSharpness,
-            latent: ['r_enc', 0],
+            latent: [stream ? 'r_src' : 'r_enc', 0],
             width: final.genW,
             height: final.genH,
             align: 32,
@@ -1062,14 +945,16 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         },
       }),
       ...(tesseraOn ? {
-        // (правка 1057) Стриминговый энкодер: кадры по сетке 17k+5 ('r_img')
-        // сначала пред-ресейл на CPU в точный /16-канвас (иначе Tessera
-        // ругается геометрией), затем Encode с upscale_by = 1.0: он режет
-        // окно на временные сегменты и кодирует стримингом — полный пиксельный
-        // клип в памяти не живёт никогда.
+        ...(stream ? {
+          't_enc': {
+            inputs: { positive: condTail, video: ['r_src', 0], stats: ['r_src', 6] },
+            class_type: 'MiniMaxStudioRefineGuide',
+            _meta: { title: 'Tessera: гайд по кадрам исходника' },
+          },
+        } : {
         't_res': {
           inputs: {
-            image: ['r_img', 0],
+            image: ['r_imgpad', 0],
             width: tess!.Wt,
             height: tess!.Ht,
             upscale_method: 'lanczos',
@@ -1096,13 +981,15 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           class_type: 'TesseraEncode',
           _meta: { title: `Streamed Encode → ${tess!.Wt}×${tess!.Ht}` },
         },
+        }),
         ...(plateUp ? {
           // (правка 1057) Пластинка через 3D-апскейлер: код в сетке источника
           // (дешёвый энкод), обученный MinimaxH3LatentUpscaler3D поднимает
           // латент до канваса — вместо мыльного ланчоза в пикселях.
+          ...(stream ? { s_enc: streamEncoder(srcGridW, srcGridH, false) } : {
           's_res': {
             inputs: {
-              image: ['r_img', 0],
+              image: ['r_imgpad', 0],
               width: srcGridW,
               height: srcGridH,
               upscale_method: 'lanczos',
@@ -1120,6 +1007,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
             class_type: 'VAEEncode',
             _meta: { title: 'VAE-кодирование (сетка источника)' },
           },
+          }),
           's_up': {
             // (правка 1262) форма узла — из общего конструктора: апскейлер
             // переключается в настройках («Оптимизация»), по умолчанию 3D
@@ -1136,7 +1024,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         } : {}),
         't_cat': {
           inputs: {
-            video_latent: plateUp ? ['s_up', 0] : ['t_enc', 1],
+            video_latent: plateUp ? ['s_up', 0] : stream ? ['r_src', 0] : ['t_enc', 1],
             // (правка 313) реальное аудио исходника, закодированное audio-VAE
             audio_latent: ['r_aenc', 0],
           },
@@ -1164,7 +1052,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
             tile_select: '',
             tile_limit: 0,
             flat_skip: tiles.flatSkip,
-            composite: tiles.composite,
+            composite: pixelComposite ? 'pixel' : 'latent',
           },
           class_type: 'TesseraArgs',
           _meta: { title: 'Tessera Args (рефы/гайд/композит)' },
@@ -1173,7 +1061,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       ...photoNodes,
       'r_cat': {
         inputs: photoAV ?? {
-          video_latent: [needsUpscale ? 'r_up' : 'r_enc', 0],
+          video_latent: [needsUpscale ? 'r_up' : stream ? 'r_src' : 'r_enc', 0],
           // (правка 313) реальное аудио исходника, закодированное audio-VAE
           audio_latent: ['r_aenc', 0],
         },
@@ -1181,7 +1069,6 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         _meta: { title: 'AV-латент (затравка сэмплера)' },
       },
       }),
-    }),
     // ─── Conditioning: мета-рефы (<Picture 1..k>) + ПЕРВЫЙ КАДР видео
     // ПОСЛЕДНИМ слотом (<Picture k+1>; без мета-рефов — <Picture 1>) —
     // якорь внешнего вида (правка 315). Нода та же, что в режиме 'ref'
@@ -1195,9 +1082,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     },
     'r_f0': {
       inputs: {
-        // (правка 376) latent-ветка: кадр берём из однокадровой загрузки
-        // 'r_f0src' (mp4 целиком не грузится); mp4-ветка — из 'r_img'.
-        image: latentMode ? ['r_f0src', 0] : ['r_img', 0],
+        image: stream ? ['r_src', 1] : ['r_img', 0],
         batch_index: 0,
         length: 1,
       },
@@ -1220,38 +1105,37 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         // Tessera (он же сетка латента затравки), иначе обычный gen-канвас.
         width: tesseraOn ? tess!.Wt : final.genW,
         height: tesseraOn ? tess!.Ht : final.genH,
-        // (правка 376) latent-ветка: длина от сервера (кадры mp4 уже на
-        // сетке 17k+5 — совпадает с T загруженного латента); mp4-ветка —
-        // из графа ('r_cap'). (правка 829) в цикле — 17k+5 ('r_len').
-        length: loopOn ? ['r_len', 1] : latentMode ? framesGrid : ['r_cap', 1],
+        // Длина из графа ('r_cap'). (правка 829) в цикле — 17k+5 ('r_len').
+        // Только картинки и текст: выход пустого латента не используется.
+        // Длина сэмпла берётся из реального AV-латента, без лимита этого узла.
+        length: stream ? 5 : loopOn ? ['r_len', 1] : ['r_cap', 1],
         ref_image_size: p.refImageSize ?? 'match', // (правка 1117, было 'max')
         clip: ['46:15', 0],
         vae: ['46:3', 0],
         audio_vae: ['46:4', 0],
         // (правка 315) Мета-рефы первыми (ref_image_0..k-1 = <Picture 1..k>),
         // первый кадр — последним (ref_image_k = <Picture k+1>).
-        // (правка 587) В латент-цепи якорь первого кадра НЕ включается
-        // (тест: убрать влияние на мягкость/резкость refine-результата).
         ...Object.fromEntries(
           metaRefs.map((_, i) => [`ref_images.ref_image_${i}`, [`r_ref_${i}`, 0]]),
         ),
-        ...(!latentMode && { [`ref_images.ref_image_${metaRefs.length}`]: ['r_f0', 0] }),
+        [`ref_images.ref_image_${metaRefs.length}`]: ['r_f0', 0],
       },
       class_type: 'MiniMaxH3ReferenceToVideo',
-      _meta: { title: latentMode
-        ? `Conditioning (${metaRefs.length} мета-рефов, без якоря кадра)`
-        : `Conditioning (${1 + metaRefs.length} рефов: меты + кадр)` },
+      _meta: { title: `Conditioning (${1 + metaRefs.length} рефов: меты + кадр)` },
     },
     // (правка 1175) узлы ассетов (RefMod) — только когда ассеты выбраны
     ...refModChain.nodes,
-    // (правка 736, 737) Audio Guide: тот же MiniMaxH3AddGuide, что в
-    // Generate-ref — conditioning якорит дорожку исходника на кадр 0, и
+    // (правка 736, 737) Audio Guide: conditioning якорит дорожку на кадр 0, и
     // модель ведёт губы по реальному звуку. Всегда в графе (кроме legacy
     // chunkJob: у куска нет своего среза аудио — гайд от начала дорожки
     // разъехался бы с кадрами куска); сэмплер берёт хвост цепочки.
     // (правка 1384) у картинки нет звука: r_ag (даже с тишиной) не строим.
     ...(!p.chunkJob && !photoMode && {
-      'r_ag': {
+      'r_ag': stream ? {
+        inputs: { positive: tesseraOn ? ['t_enc', 0] : condTail, audio: ['r_aenc', 0] },
+        class_type: 'MiniMaxStudioRefineGuide',
+        _meta: { title: 'Аудиогайд по звуку исходника' },
+      } : {
         inputs: {
           // (правка 1057) в тайловом тракте conditioning идёт ОТ TesseraEncode:
           // он вшивает гайд пластинки ключевым кадром кадра 0 (заменяет собой
@@ -1334,8 +1218,8 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         jpeg_quality: 80,
         suppress_default_preview: true,
         // Как на вкладке «Генерация» ('46:19'): превью покрывает всё видео
-        // (кадры по сетке 17k+5; (правка 376) в latent-ветке — от сервера;
-        // (правка 829) в цикле — 17k+5 ('r_len')), скорость — реальная (1132).
+        // (кадры по сетке 17k+5; (правка 829) в цикле — 17k+5 ('r_len')),
+        // скорость — реальная (1132).
         preview_frames: previewFrames,
         preview_fps: preview.fps,
       },
@@ -1357,9 +1241,11 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       },
       't_plan': {
         inputs: {
-          width: ['t_enc', 2],
-          height: ['t_enc', 3],
-          frames: ['t_enc', 4],
+          width: stream ? tess!.Wt : ['t_enc', 2],
+          height: stream ? tess!.Ht : ['t_enc', 3],
+          // В TesseraPlan число кадров нужно только для диаграммы. Сам
+          // TesseraRefine строит временной план по длине латента.
+          frames: stream ? (framesGrid <= 8192 ? framesGrid : 0) : ['t_enc', 4],
           spatial_tile: tiles.spatialTile,
           tile_width: tiles.tileWidth,
           tile_height: tiles.tileHeight,
@@ -1395,7 +1281,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
           cfg: 1.0,
           seed,
           seed_mode: 'global',
-          pixel_out: true,
+          pixel_out: !stream || pixelComposite,
           console_progress: 'overall',
           prompt,
           positive: condConsumer,
@@ -1429,9 +1315,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         guider: ['46:29', 0],
         sampler: ['46:18', 0],
         sigmas: ['46:33', 0],
-        // (правка 376) Затравка: latent-ветка без апскейлера ('same') — сам
-        // загруженный AV-латент ('r_lat'); с апскейлером — 'r_cat' (апскейл
-        // видео-части + родное аудио). mp4-ветка — 'r_cat', как раньше.
+        // Затравка — 'r_cat' (mp4 → VAEEncode → [апскейлер] → AV-латент).
         // (правка 1061) через 'r_rst_pre': сброс резидентности перед первым
         // fault'ом — иначе Refine после генерации виснет на 0%.
         latent_image: ['r_rst_pre', 0],
@@ -1451,29 +1335,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     },
     }),
 
-    // (правка 471) Сохраняем AV-латент результата — повторный рефайн и
-    // тайловый апскейл этого видео стартует с первозданного латента
-    // (lossless), как у обычной генерации ('46:49'). Финализация меты
-    // подхватит .latent из outputs и запишет latent_file в сайдкар.
-    // В legacy chunkJob (покусочные refinepart) латент — лишь окно,
-    // не сохраняем.
-    // (правка 829) При цикле латент прогона — лишь половина гребня,
-    // lossless-повтор по нему невозможен, не сохраняем.
-    // (правка 1278) У картинки продолжения нет: её латент (22 кадра) ни для
-    // повторного refine, ни для апскейла не нужен — галерея живёт на PNG.
-    ...(!p.chunkJob && !loopOn && !photoMode && {
-      'r_savelat': {
-        inputs: {
-          // (правка 1057) в тайловом режиме латент результата — выход TesseraRefine
-          samples: tesseraOn ? (['t_ref', 0] as [string, number]) : (['r_rst', 0] as [string, number]),
-          filename_prefix: `${sub}latents/Minimax_Studio_refine`,
-          vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-        },
-        class_type: 'MiniMaxStudioSaveAVLatent',
-        _meta: { title: 'Save AV Latent (для lossless-рефайна)' },
-      },
-    }),
-
+    // (правка 1435) Сохранение .latent результата Refine удалено.
     // ═══════════════════════════════════════════════
     //  DECODE (только видео) + ТОЧНЫЙ КРОП
     // ═══════════════════════════════════════════════
@@ -1493,7 +1355,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
       },
     // (правка 1057) в тайловом режиме отдельного декода нет: картинку отдаёт
     // сам TesseraRefine (pixel_out), латент — тоже он же (выход 0).
-    } : tesseraOn ? {} : {
+    } : tesseraOn || stream ? {} : {
       '46:35': {
         inputs: { av_latent: ['r_rst', 0] },
         class_type: 'LTXVSeparateAVLatent',
@@ -1509,7 +1371,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
     // проходе генерации (minimax-h3-template.ts).
     // (правка 737) На выход ВСЕГДА муксится оригинальная дорожка, поэтому
     // декод перегенерированного аудио больше не нужен — узел убран.
-    ...(cropNode && {
+    ...(cropNode && !stream && {
       '46:48': {
         inputs: {
           // (правка 829) при цикле — картинка с LoopDecode.
@@ -1540,9 +1402,7 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
 
     // ═══════════════════════════════════════════════
     //  OUTPUT: видео + звук. (правка 737) Звук — ВСЕГДА оригинальная
-    //  дорожка исходника: mp4-путь 'r_asafe' (VHS_LoadVideo грузит исходник
-    //  целиком, frame_load_cap=0 — дорожка не режется; у беззвучного —
-    //  тишина), latent-путь — декод родного аудио-латента ('r_aorig').
+    //  дорожка исходника без доборки (у беззвучного — тишина).
     //  В legacy-пути chunkJob звук и так кладёт сшивка из оригинала.
     //  (правка 1278) Фото-Refine: вместо mp4 — PNG одного кадра. Кадр берём
     //  после точного кропа (тот же путь, что у видео), звук в PNG не пишется.
@@ -1564,6 +1424,21 @@ export function buildRefineWorkflow(p: RefineParams): Record<string, unknown> {
         },
         class_type: 'SaveImage',
         _meta: { title: 'Save Image (refine)' },
+      },
+    } : stream ? {
+      '45': {
+        inputs: {
+          filename_prefix: `${sub}Minimax_Studio_refine`,
+          format: vhsEnc.format,
+          ...('crf' in vhsEnc ? { crf: vhsEnc.crf } : { bitrate: vhsEnc.bitrate }),
+          frames: ['r_src', 3], audio: outputAudioSrc,
+          width: final.outW, height: final.outH,
+          x: tess?.cropX ?? final.cropX, y: tess?.cropY ?? final.cropY,
+          ...(pixelComposite ? { images: ['t_ref', 2] }
+            : { samples: [tesseraOn ? 't_ref' : 'r_rst', 0], vae: ['46:3', 0] }),
+        },
+        class_type: 'MiniMaxStudioRefineSave',
+        _meta: { title: 'Refine: декодирование и запись видео' },
       },
     } : {
     '45': {
@@ -1630,23 +1505,9 @@ export interface ChunkedRefineParams {
   latentUpscalerSharpness?: number
   /** (правка 1076) см. RefineParams.lowVram — превью в 256 px вместо 1024. */
   lowVram?: boolean
-  /** (правка 382) Путь к сохранённому AV-латенту исходника (относительно
-   *  output/, поле latent_file меты; роут валидировал и передал
-   *  sourceWidth/sourceHeight = канву ЛАТЕНТА). Окна режутся ТОКЕНАМИ из
-   *  загруженного латента (LatentCut) вместо пиксельных срезов + VAEEncode:
-   *  без h264-декода и повторного кодирования. Аудио окна — срезы
-   *  аудио-латента генерации (dim 'x'). mp4 грузится одним кадром
-   *  (якорь conditioning). Токен-границы латента считаются ТОЧНО по
-   *  позиционному паттерну VAE (правка 468); off-grid skip (back-ветка
-   *  плана) округляется вниз на ≤17 кадров — срезы аудио и стыковочная
-   *  арифметика считаются от тех же эффективных границ. */
-  sourceLatent?: string
-  /** (правка 1428) см. RefineParams.sourceAudioReplaced. */
-  sourceAudioReplaced?: boolean
   sourceWidth: number
   sourceHeight: number
-  /** Всего кадров исходника (ffprobe, 24 fps) — план окон; в latent-ветке
-   *  (правка 382) ещё и число токенов полного латента. */
+  /** Всего кадров исходника (ffprobe, 24 fps) — план окон. */
   sourceFrames: number
   targetShortSide: 'same' | 'x2' | number
   /** Желаемая длина окна куска в секундах (3 | 5 | 8, default 5). */
@@ -1763,11 +1624,11 @@ export function planChunkWindows(
    * (правка 1285) Округление последнего окна — ПО ВЕТКЕ билдера, параметр
    * `alignUp` (его передаёт buildChunkedRefineWorkflow как !tokenGeom).
    *
-   * Пиксельная ветка (mp4 без апскейла и без .latent) — ВВЕРХ, как задумано
+   * Пиксельная ветка (mp4 без апскейла) — ВВЕРХ, как задумано
    * в 1284: окно = пиксельный срез, хвост добирается повторными кадрами
    * (cwpad/cwbd), conditioning и латент окна равны `cap` и стоят на сетке.
    *
-   * Токен-ветка (lossless из .latent и mp4 С апскейлом — почти любой рефайн
+   * Токен-ветка (mp4 С апскейлом — почти любой рефайн
    * своей генерации) — ВНИЗ, как в 7.4.2. Там длина окна считается токенами
    * полного латента: `tTok = min(tokOf(cap), totalTok − sTok)`. При округлении
    * вверх `cap` оказывался больше остатка латента, срабатывал кламп, и
@@ -1878,26 +1739,24 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   const lw = Math.max(1, Math.round(final.genW / 16))
   const lh = Math.max(1, Math.round(final.genH / 16))
 
-  // ─── (правка 382) Lossless-ветка: окна из сохранённого латента ───
   // (правка 1285) эти развилки объявлены ДО плана окон: округление «Частями»
   // зависит от ветки (токен — вниз, пиксель — вверх).
-  const latentMode = !!p.sourceLatent
   /**
    * (правка 1108) mp4-путь С апскейлом: кодируем и апскейлим ИСТОЧНИК ЦЕЛИКОМ
-   * один раз (та же схема, что lossless-ветка), а окна режем токенами.
+   * один раз, а окна режем токенами.
    *
    * Раньше апскейлер шёл на КАЖДОЕ окно отдельно: временной 3D-апскейлер
    * получал разный контекст на границах, соседние окна выходили с чуть разным
-   * масштабом/геометрией — на стыке это читалось как деформация сцены (та же
-   * болезнь, которую правка 1031 вылечила в lossless-ветке). Плюс у ноды
+   * масштабом/геометрией — на стыке это читалось как деформация сцены.
+   * Плюс у ноды
    * force_unload: true — это была ещё и N-кратная загрузка модели апскейлера.
    * Память не растёт: VAE-энкод и 3D-апскейлер H3 сами режут время на чанки
    * (encode_temporal / enable_temporal_chunking), а кадры исходника и так
    * лежат в памяти одним батчем.
    */
-  const wholeSeed = !latentMode && needsUpscale
+  const wholeSeed = needsUpscale
   /** Окна режем токенами (точные границы сетки) и в mp4-пути с апскейлом. */
-  const tokenGeom = latentMode || wholeSeed
+  const tokenGeom = wholeSeed
 
   /**
    * (правка 1285) Округление вверх — ТОЛЬКО пиксельной ветке (!tokenGeom).
@@ -1985,7 +1844,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
   /** Аудио-эквивалент сохранённой головы (5/3 шага на кадр). */
   const aHead = Math.round((headFrames * 5) / 3) // 65
 
-  // (правка 1285) latentMode / wholeSeed / tokenGeom объявлены выше — до плана окон.
+  // (правка 1285) wholeSeed / tokenGeom объявлены выше — до плана окон.
   // (правка 468) Токены полного латента — точно по FPT: tokOf — линейная
   // аппроксимация, на несеточных длинах ошибается на ±1 токен.
   const totalTok = Math.max(1, tokCover(Math.max(5, p.sourceFrames ?? 0)))
@@ -1994,8 +1853,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
    *  сетке 17k+5, и tokOf(85) давал 26 вместо точных 25 — окно стартовало
    *  на кадр позже, а его токены вставали в финальный латент со сдвигом
    *  фазы позиционного паттерна VAE (1,4,4,4,4) → мерцание окон 1+ в
-   *  latent-ветке (в mp4-ветке срезы пиксельные, сдвига фазы нет — потому
-   *  там чисто). Берём наибольший t с framesForTok(t) ≤ skip (off-grid skip
+   *  токен-ветке. Берём наибольший t с framesForTok(t) ≤ skip (off-grid skip
    *  округляется ВНИЗ — overlap только растёт, дыр не бывает). */
   const tokOfSkip = (skip: number) =>
     skip <= 0 ? 0 : Math.min(tokHeadAtMost(skip), Math.max(0, totalTok - 1))
@@ -2161,7 +2019,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         suppress_default_preview: true,
         // Как на вкладке «Генерация»: превью покрывает весь кусок (у более
         // коротких окон лишний лимит безвреден — сабсэмплинга нет), скорость
-        // реальная (1132). (правка 382) latent-ветка: от эффективных длин окон.
+        // реальная (1132); число кадров — от эффективных длин окон.
         preview_frames: Math.min(
           preview.frames,
           clampPreviewFrames(Math.max(...winGeo.map((g) => g.effCap)))),
@@ -2178,7 +2036,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
     // MiniMaxH3ReferenceToVideo (в цикле ниже): length у окон различается
     // (последнее окно короче). ───
     'r_f0c': {
-      inputs: { image: [latentMode ? 'r_f0src' : 'r_src', 0], batch_index: 0, length: 1 },
+      inputs: { image: ['r_src', 0], batch_index: 0, length: 1 },
       class_type: 'ImageFromBatch',
       _meta: { title: `Первый кадр → <Picture ${metaRefs.length + 1}>` },
     },
@@ -2191,60 +2049,9 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
     ),
 
     // ─── Источник (один загрузчик на все окна) ───
-    // (правка 382) latent-ветка: первозданный AV-латент + разделение на
-    // видео/аудио потоки; mp4 грузится ОДНИМ кадром для якоря conditioning.
+    // mp4 — источник для окон; один загрузчик на все окна.
     // Окна режутся в цикле ниже (LatentCut по токенам/аудио-шагам).
-    ...(latentMode ? {
-      'r_lat': {
-        inputs: { latent: p.sourceLatent },
-        class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless)' },
-      },
-      'r_lsep': {
-        inputs: { av_latent: ['r_lat', 0] },
-        class_type: 'LTXVSeparateAVLatent',
-        _meta: { title: 'Separate AV Latent (загруженный)' },
-      },
-      // (правка 1031) Один общий 3D-апскейл исходного латента на весь ролик.
-      // Окна ниже режутся уже из r_up, а не апскейлятся по отдельности.
-      ...(needsUpscale ? {
-        'r_up': {
-          // (правка 1262) форма узла — из общего конструктора: апскейлер
-          // переключается в настройках («Оптимизация»), по умолчанию 3D
-          ...latentUpscalerNode({
-            backend: p.latentUpscalerBackend,
-            sharpness: p.latentUpscalerSharpness,
-            latent: ['r_lsep', 0],
-            width: final.genW,
-            height: final.genH,
-            align: 32,
-          }),
-          _meta: { title: `Latent Upscaler (${latentUpscalerLabel(p.latentUpscalerBackend)}) → ${final.genW}×${final.genH}` },
-        },
-      } : {}),
-      'r_f0src': {
-        inputs: {
-          video: p.sourceVideo,
-          force_rate: 24,
-          custom_width: 0,
-          custom_height: 0,
-          frame_load_cap: 1,
-          skip_first_frames: 0,
-          select_every_nth: 1,
-        },
-        class_type: 'VHS_LoadVideo',
-        _meta: { title: 'Исходник: первый кадр (якорь conditioning)' },
-      },
-      // (правка 1428) см. whole-ветку: заменённый в mp4 звук вместо старого
-      // аудио-латента; видео-окна по-прежнему режутся из lossless-латента.
-      ...(p.sourceAudioReplaced ? {
-        'r_mp4audio': {
-          inputs: { audio_file: `input/${p.sourceVideo}` },
-          class_type: 'VHS_LoadAudio',
-          _meta: { title: 'Звук исходника (заменён в mp4)' },
-        },
-      } : {}),
-    } : {
+    ...({
       'r_src': {
         inputs: {
           video: p.sourceVideo,
@@ -2259,7 +2066,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         _meta: { title: 'Исходник (24 fps)' },
       },
       // (правка 1108) mp4 + апскейл: один общий энкод и ОДИН апскейл на всё
-      // видео (как в lossless-ветке). Окна ниже режутся из r_wup токенами.
+      // видео. Окна ниже режутся из r_wup токенами.
       ...(wholeSeed ? {
         'r_wres': {
           inputs: {
@@ -2320,22 +2127,15 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
         const prevOverlapTok = prevG ? tokHeadAtMost(overlapFrames) : 0
         const prevAudioOverlap = prevG ? Math.round((overlapFrames * 5) / 3) : 0
 
-        // Видео-латент окна (правка 382 — два пути):
-        //  • mp4: пиксельный срез [skip, skip+cap) → resize → VAEEncode;
-        //  • latent: срез полного латента ГЕНЕРАЦИИ по токенам
-        //    [sTok, sTok+tTok) — без h264-декода и кодирований.
-        // Дальше оба пути едины: [апскейл до gen-канвы] → латент окна.
+        // Видео-латент окна — всегда из mp4:
+        //  • пиксельный срез [skip, skip+cap) → resize → VAEEncode;
+        //  • mp4 + апскейл (tokenGeom): окно режется токенами из общего r_wup.
         let encLatent: [string, number]
         if (tokenGeom) {
-          // (правка 1031) Lossless-ветка: апскейлим ИСХОДНЫЙ латент ОДИН раз
-          // (r_up, уже построен выше) и режем окна уже из него. Раньше каждое
-          // окно апскейлилось отдельно (cu_k): временной 3D-апскейлер получал
-          // разный контекст на границах, и соседние окна выходили с чуть
-          // разным масштабом/геометрией — это читалось как деформация сцены
-          // на стыке. Один общий апскейл гарантирует одну шкалу на всё видео.
-          const latentSrc: [string, number] = wholeSeed
-            ? ['r_wup', 0]
-            : (needsUpscale ? ['r_up', 0] : ['r_lsep', 0])
+          // (правка 1031) Апскейлим ИСХОДНЫЙ mp4-латент ОДИН раз (r_wup,
+          // уже построен выше) и режем окна уже из него. Один общий апскейл
+          // гарантирует одну шкалу на всё видео.
+          const latentSrc: [string, number] = ['r_wup', 0]
           encLatent = chainLatentCut(
             nodes, `cl_${k}`,
             latentSrc,
@@ -2394,9 +2194,8 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
           }
           encLatent = [`ce_${k}`, 0]
         }
-        // (правка 1031) В latent-ветке апскейл уже сделан один раз над всем
-        // исходником (r_up). Повторный cu_k на каждом окне только сбивал
-        // масштаб на стыках. В mp4-ветке по-прежнему апскейлим окно.
+        // (правка 1031) В токен-ветке апскейл уже сделан один раз над всем
+        // исходником (r_wup). В пиксельной ветке по-прежнему апскейлим окно.
         const genLatent: [string, number] = (needsUpscale && !tokenGeom)
           ? (() => {
               nodes[`cu_${k}`] = {
@@ -2416,59 +2215,34 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
             })()
           : encLatent
 
-        // Аудио-латент окна:
-        //  • mp4 (правка 313): дорожка исходника (MiniMaxH3AudioOrSilent — у
-        //    беззвучного видео VHS_LoadVideo роняет VAEEncodeAudio) → срез
-        //    окна в секундах → VAEEncodeAudio;
-        //  • latent (правка 382): срез АУДИО-латента генерации по шагам
-        //    [aStart, aStart+aTotal) — родной звук без повторного кодирования.
-        let audioEnc: [string, number]
-        if (latentMode) {
-          // (правка 395) aStart = effSkip·5/3 при источнике >~6,8 мин
-          // превышает MAX_RESOLUTION=16384 → 400 на submit; дробим.
-          audioEnc = chainLatentCut(
-            nodes, `cla_${k}`,
-            ['r_lsep', 1],
-            'x', geo.aStart, aTotal,
-            `Аудио окна ${k + 1}: шаги [${geo.aStart}, ${geo.aStart + aTotal})`,
-          )
-        } else {
-          nodes[`cask_${k}`] = {
-            inputs: { audio: ['r_src', 2], fallback_seconds: Number(((effCap / 24) + 0.5).toFixed(2)) },
-            class_type: 'MiniMaxH3AudioOrSilent',
-            _meta: { title: `Аудио окна ${k + 1} (или тишина)` },
-          }
-          nodes[`caw_${k}`] = {
-            inputs: {
-              audio: [`cask_${k}`, 0],
-              // (правка 1108) effSkip, а не плановый skip: в токен-геометрии
-              // окно начинается на пару кадров раньше — звук должен совпадать
-              // с картинкой.
-              start_seconds: Number((effSkip / 24).toFixed(4)),
-            },
-            class_type: 'MiniMaxH3AudioSliceFrom',
-            _meta: { title: `Окно аудио ${k + 1} от ${effSkip} кадра` },
-          }
-          nodes[`caenc_${k}`] = {
-            inputs: { audio: [`caw_${k}`, 0], vae: ['46:4', 0] },
-            class_type: 'VAEEncodeAudio',
-            _meta: { title: `Аудио → латент (окно ${k + 1})` },
-          }
-          audioEnc = [`caenc_${k}`, 0]
+        // Аудио-латент окна — всегда из mp4-дорожки исходника:
+        // MiniMaxH3AudioOrSilent (у беззвучного видео VHS_LoadVideo роняет
+        // VAEEncodeAudio) → срез окна в секундах → VAEEncodeAudio.
+        nodes[`cask_${k}`] = {
+          inputs: { audio: ['r_src', 2], fallback_seconds: Number(((effCap / 24) + 0.5).toFixed(2)) },
+          class_type: 'MiniMaxH3AudioOrSilent',
+          _meta: { title: `Аудио окна ${k + 1} (или тишина)` },
         }
+        nodes[`caw_${k}`] = {
+          inputs: {
+            audio: [`cask_${k}`, 0],
+            // (правка 1108) effSkip, а не плановый skip: в токен-геометрии
+            // окно начинается на пару кадров раньше — звук должен совпадать
+            // с картинкой.
+            start_seconds: Number((effSkip / 24).toFixed(4)),
+          },
+          class_type: 'MiniMaxH3AudioSliceFrom',
+          _meta: { title: `Окно аудио ${k + 1} от ${effSkip} кадра` },
+        }
+        nodes[`caenc_${k}`] = {
+          inputs: { audio: [`caw_${k}`, 0], vae: ['46:4', 0] },
+          class_type: 'VAEEncodeAudio',
+          _meta: { title: `Аудио → латент (окно ${k + 1})` },
+        }
+        const audioEnc: [string, number] = [`caenc_${k}`, 0]
 
-        // (правка 736, 737) Audio Guide окна — всегда: нода принимает AUDIO,
-        // поэтому mp4-ветка берёт готовый срез 'caw_${k}', latent-ветка
-        // декодирует срез аудио-латента окна (VAEDecodeAudio).
-        let guideAudio: [string, number] = [`caw_${k}`, 0]
-        if (latentMode) {
-          nodes[`cadec_${k}`] = {
-            inputs: { samples: audioEnc, vae: ['46:4', 0] },
-            class_type: 'VAEDecodeAudio',
-            _meta: { title: `Аудио окна ${k + 1} → waveform (Audio Guide)` },
-          }
-          guideAudio = [`cadec_${k}`, 0]
-        }
+        // (правка 736, 737) Audio Guide окна — всегда из mp4-среза.
+        const guideAudio: [string, number] = [`caw_${k}`, 0]
 
         // Видео-латент куска (правка 272, схема D-версии — рабочая):
         // k=0: окно целиком (маска не нужна).
@@ -2749,8 +2523,8 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       // (правка 1284) Сшитая цепочка не должна быть длиннее исходника. В
       // mp4-ветке последние `pad` кадров последнего окна — намеренные дубли
       // (доборка до сетки 17k+5), в токен-ветке перекрытие может дать +1…3
-      // кадра из-за границы паттерна (1,4,4,4,4). Без среза дубли уезжали бы и
-      // в сохранённый .latent (следующий lossless-рефайн), и в готовый mp4.
+      // кадра из-за границы паттерна (1,4,4,4,4). Без среза дубли уезжали бы
+      // в готовый mp4.
       const sourceFrames = Math.max(5, Math.round(p.sourceFrames ?? 0))
       const stitchedTok = Math.max(1, Math.min(tTokTotal, totalTok))
       const stitchedAudioTok = Math.max(1, Math.round((sourceFrames * 5) / 3))
@@ -2767,24 +2541,7 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       fullVideo = ['cfvt', 0]
       fullAudio = ['cfat', 0]
 
-      // (правка 471) Сохраняем полный сшитый AV-латент результата —
-      // повторный рефайн/апскейл стартует с него lossless (как '46:49'
-      // генерации). Финализация меты подхватит .latent из outputs.
-      nodes['cfullav'] = {
-        inputs: { video_latent: fullVideo, audio_latent: fullAudio },
-        class_type: 'LTXVConcatAVLatent',
-        _meta: { title: 'Полный AV-латент (для сохранения)' },
-      }
-      nodes['csavelat'] = {
-        inputs: {
-          samples: ['cfullav', 0],
-          filename_prefix: `${sub}latents/Minimax_Studio_refine`,
-          vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-        },
-        class_type: 'MiniMaxStudioSaveAVLatent',
-        _meta: { title: 'Save AV Latent (для lossless-рефайна)' },
-      }
-
+      // (правка 1435) Сохранение .latent результата «Частями» удалено.
       // (правка 1033) Декодируем ОДНУ чистую непрерывную латентную цепочку
       // fullVideo (без дублей и без pyxel-crossfade между окнами).
       // Соседние кадры на стыке окон приходят из одного и того же латента,
@@ -2927,31 +2684,18 @@ export function buildChunkedRefineWorkflow(p: ChunkedRefineParams): Record<strin
       framesAll = ['couttrim', 0]
 
       // (правка 492, 737) На выход ВСЕГДА муксится ОРИГИНАЛЬНАЯ дорожка
-      // исходника: mp4-путь — 'r_src' pin 2 (загрузка целиком, дорожка не
-      // режется; беззвучный → тишина длиной ролика), latent-путь — декод
-      // родного аудио-латента из .latent. Декод перегенерированного аудио
-      // (бывший 'cadec') больше не нужен — узел убран.
-      let outAudio: [string, number]
-      if (latentMode && p.sourceAudioReplaced) {
-        outAudio = ['r_mp4audio', 0]
-      } else if (latentMode) {
-        nodes['corigdec'] = {
-          inputs: { samples: ['r_lsep', 1], vae: ['46:4', 0] },
-          class_type: 'VAEDecodeAudio',
-          _meta: { title: 'Оригинальный звук (аудио-латент исходника)' },
-        }
-        outAudio = ['corigdec', 0]
-      } else {
-        nodes['corigs'] = {
-          inputs: {
-            audio: ['r_src', 2],
-            fallback_seconds: Number((p.sourceFrames / 24).toFixed(2)),
-          },
-          class_type: 'MiniMaxH3AudioOrSilent',
-          _meta: { title: 'Оригинальный звук исходника (или тишина)' },
-        }
-        outAudio = ['corigs', 0]
+      // исходника: аудио-выход 'r_src' pin 2 (загрузка целиком, дорожка не
+      // режется; беззвучный → тишина длиной ролика).
+      nodes['corigs'] = {
+        inputs: {
+          audio: ['r_src', 2],
+          fallback_seconds: Number((p.sourceFrames / 24).toFixed(2)),
+        },
+        class_type: 'MiniMaxH3AudioOrSilent',
+        _meta: { title: 'Оригинальный звук исходника (или тишина)' },
       }
+      const outAudio: [string, number] = ['corigs', 0]
+
       // ОДИН VHS_VideoCombine: единственное h264-кодирование (было: encode
       // каждого refinepart + повторный encode при ffmpeg-сшивке).
       nodes[`co`] = {

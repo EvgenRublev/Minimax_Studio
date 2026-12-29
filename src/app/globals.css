@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *, .dark-gray *, .dark-calm *)); /* (правка 61) тема «Аврора» удалена; (правка 441) + «Студия» (dark-calm) */
+@custom-variant dark (&:is(.dark *, .dark-gray *, .dark-calm *, .new-year *));
 
 /* System font stacks — defined locally so the build works fully offline
    (no Google Fonts fetch at build time, required for portable/offline use).
@@ -487,7 +487,7 @@ body.h3-lightbox-open .h3-titlebar {
   -webkit-backdrop-filter: blur(12px);
 }
 
-:root:not(.dark):not(.dark-gray):not(.dark-calm) .glass {
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) .glass {
   background: rgba(255, 255, 255, 0.8);
 }
 
@@ -495,7 +495,7 @@ body.h3-lightbox-open .h3-titlebar {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
-:root:not(.dark):not(.dark-gray):not(.dark-calm) .glass-border {
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) .glass-border {
   border: 1px solid rgba(0, 0, 0, 0.08);
 }
 
@@ -528,7 +528,7 @@ body.h3-lightbox-open .h3-titlebar {
   pointer-events: none;
 }
 
-:root:not(.dark):not(.dark-gray):not(.dark-calm) .aurora-bg::before {
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) .aurora-bg::before {
   background:
     radial-gradient(45% 55% at 20% 30%, rgba(124, 58, 237, 0.08), transparent 70%),
     radial-gradient(40% 50% at 80% 20%, rgba(6, 182, 212, 0.08), transparent 70%);
@@ -589,7 +589,7 @@ input[type="checkbox"]:disabled {
   cursor: not-allowed;
 }
 
-:root:not(.dark):not(.dark-gray):not(.dark-calm) select {
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) select {
   color-scheme: light;
 }
 
@@ -618,7 +618,7 @@ input[type="checkbox"]:disabled {
   color: var(--foreground) !important;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.24) !important;
 }
-:root:not(.dark):not(.dark-gray):not(.dark-calm) [data-sonner-toast] {
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) [data-sonner-toast] {
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12) !important;
 }
 [data-sonner-toast] [data-title] {
@@ -749,7 +749,7 @@ input[type="checkbox"]:disabled {
    умолчанию». Отдельно от next-themes, иначе на первой отрисовке получается
    тёмный UI со светлыми системными контролами. */
 .dark, .dark-gray, .dark-calm { color-scheme: dark; }
-:root:not(.dark):not(.dark-gray):not(.dark-calm) { color-scheme: light; }
+:root:not(.dark):not(.dark-gray):not(.dark-calm):not(:where(.new-year)) { color-scheme: light; }
 
 /* Группа параметров внутри вкладки. Рамок у групп нет: колонка параметров
    читается как один список, а «рамка у каждой группы» превращала её в стопку
@@ -2388,4 +2388,203 @@ main span[class*="text-[11px]"][class*="text-muted-foreground"] {
     linear-gradient(155deg, transparent 59%, #263e74 60%),
     linear-gradient(28deg, #5269af 40%, transparent 41%),
     linear-gradient(#8bb9f2, #ffdece);
+}
+
+/* Новогодняя: хвоя, снег и тёплый свет. Геометрия студии остаётся общей. */
+:root.new-year {
+  color-scheme: dark !important; /* next-themes может оставить inline light */
+  --surface-0: #061810;
+  --surface-1: #0e2d20;
+  --surface-2: #163e2d;
+  --surface-3: #20513b;
+  --surface-4: #306549;
+  --background: var(--surface-0);
+  --foreground: #f1fbf8;
+  --muted-foreground: #c2d9ca;
+  --primary: #ffda82;
+  --primary-foreground: #251a0a;
+  --mode-accent: var(--primary);
+  --secondary: var(--surface-3);
+  --secondary-foreground: var(--foreground);
+  --muted: var(--surface-2);
+  --accent: var(--surface-4);
+  --accent-foreground: #fff1ce;
+  --card: var(--surface-2);
+  --card-foreground: var(--foreground);
+  --popover: #113425;
+  --popover-foreground: var(--foreground);
+  --toast-surface: var(--popover);
+  /* (правка 1449) Золотой кант панелей, более тихие линии внутри. */
+  --winter-gold: #ffc054;
+  --winter-frame: color-mix(in srgb, var(--winter-gold) 82%, transparent);
+  --border: color-mix(in srgb, var(--winter-gold) 35%, transparent);
+  --input: color-mix(in srgb, var(--winter-gold) 50%, transparent);
+  --ring: #ffda82;
+  --sidebar: var(--surface-1);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--accent);
+  --sidebar-accent-foreground: var(--accent-foreground);
+  --sidebar-border: var(--winter-frame);
+  --sidebar-ring: var(--ring);
+  --creative: var(--primary);
+  --creative-foreground: var(--primary-foreground);
+  --splash-a: #fff1ce;
+  --splash-b: #79d7c4;
+  --splash-c: var(--primary);
+  --winter-snow: url('./winter/snow.svg');
+  --winter-lights: url('./winter/lights.svg');
+}
+
+.new-year :is(.studio-top-bar, .studio-sidebar, .ui-panel, .my-3.rounded-xl.border-border) {
+  border-color: var(--winter-frame);
+}
+.new-year .ui-stack > * + * {
+  border-top-color: color-mix(in srgb, var(--winter-gold) 18%, transparent);
+}
+/* Только штатные белые рамки, без цветовых меток и ошибок валидации. */
+.new-year :is(input, textarea, [data-slot='select-trigger']).border-white\/5:not([aria-invalid='true']) {
+  border-color: var(--input);
+  &:focus-visible { border-color: var(--ring); }
+}
+.new-year .studio-top-bar {
+  background: linear-gradient(105deg, #a51e34, #671229 44%, #871a2b);
+  --muted-foreground: #ffe3da;
+  --surface-3: #b83649;
+  --surface-2: #91253a;
+}
+.new-year .studio-monogram, .new-year .ui-btn--primary {
+  background: linear-gradient(115deg, #fff0bd, #ffcf79);
+  color: var(--primary-foreground);
+}
+.new-year .ui-btn--primary:hover:not(:disabled) { background: #ffeab5; }
+.new-year .studio-nav-active {
+  background: linear-gradient(110deg, #a91e36, #781529);
+  box-shadow: inset 0 0 0 1px var(--winter-frame);
+}
+.new-year .studio-sidebar {
+  background: linear-gradient(#16442e, #0b2b1e 62%);
+}
+/* Only the unused space below navigation can grow into the illustration. */
+.new-year .studio-sidebar[data-collapsed='false'] > nav { flex: 0 0 auto; }
+.new-year .studio-sidebar[data-collapsed='false']::after {
+  content: '';
+  order: 1;
+  flex: 1 1 0;
+  min-height: 0;
+  pointer-events: none;
+  background: url('./winter/forest.svg') center bottom / contain no-repeat;
+}
+.new-year .studio-sidebar[data-collapsed='false'] > nav ~ * { order: 2; }
+
+.new-year .studio-sidebar::before,
+.new-year .studio-top-bar::before,
+.new-year .studio-top-bar::after {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  inset-inline: 6px;
+  height: 1.35rem;
+  z-index: 1;
+}
+.new-year .studio-top-bar::before,
+.new-year .studio-top-bar::after { top: -.5rem; }
+.new-year .studio-top-bar::before {
+  background: var(--winter-lights) center / 12.15rem 100% repeat-x,
+              var(--winter-snow) center top / 22rem .68rem repeat-x;
+}
+.new-year .studio-sidebar::before {
+  inset: -.78rem 0 auto;
+  background: var(--winter-lights) center bottom / 12rem .95rem repeat-x,
+              var(--winter-snow) center top / 100% 1rem no-repeat;
+}
+/* Anchor outside the clipped 390px settings column, in its top margin. */
+.new-year main .flex:has(> .w-\[390px\].my-3.ml-3:first-child)::before {
+  content: '';
+  position: absolute;
+  pointer-events: none;
+  z-index: 1;
+  top: .25rem;
+  left: calc(.75rem + 2px);
+  width: min(386px, calc(100% - .75rem - 4px));
+  height: 1rem;
+  background: var(--winter-snow) center / 100% 100% no-repeat;
+}
+.new-year .ui-panel__head {
+  background: var(--winter-snow) center -.25rem / 22rem .72rem repeat-x;
+}
+.new-year .studio-top-bar::after {
+  background: radial-gradient(ellipse .36rem .07rem at 16.67% 46%, white, transparent),
+              radial-gradient(ellipse .07rem .4rem at 16.67% 46%, white, transparent),
+              radial-gradient(circle .65rem at 16.67% 46%, #ffffe6, #ffe78d73 38%, transparent),
+              radial-gradient(circle .57rem at 61.11% 62%, white, #ffedbb80 35%, transparent),
+              radial-gradient(circle .46rem at 83.33% 46%, white, transparent);
+  background-size: 12.15rem 100%;
+  background-position: center;
+  animation: winter-twinkle 2.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .new-year .studio-top-bar::after {
+    animation: winter-glow 1.6s ease-in-out infinite alternate;
+  }
+}
+@keyframes winter-glow {
+  from { opacity: .12; }
+  to { opacity: .88; }
+}
+@keyframes winter-twinkle {
+  0%, 48% { opacity: 0; scale: 1 1; }
+  22% { opacity: 1; }
+  49%, 100% { opacity: 0; scale: -1 1; }
+  72% { opacity: .95; }
+}
+
+.winter-greeting { display: none; }
+.new-year .winter-greeting {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 240px minmax(0, 1fr);
+  justify-content: center;
+  margin-top: calc(-.5rem - 3px);
+  margin-inline: 8px;
+  pointer-events: none;
+  user-select: none;
+}
+.new-year .winter-greeting::before,
+.new-year .winter-greeting::after {
+  content: '';
+  height: 40px;
+  background: url('./winter/strand.svg') center / 100% 100% no-repeat;
+}
+.new-year .winter-greeting::after { transform: scaleX(-1); }
+.new-year .winter-greeting span {
+  margin-top: 10px;
+  text-align: center;
+  white-space: nowrap;
+  font: bold italic 21px/36px Georgia, serif;
+  color: #fff2c9;
+  text-shadow: 0 1px 2px #490916;
+  border: 2px solid #ffd687;
+  border-radius: 12px;
+  background: radial-gradient(circle at 12px 50%, #ffedb0 2px, #95501e 3px, transparent 4px),
+              radial-gradient(circle at calc(100% - 12px) 50%, #ffedb0 2px, #95501e 3px, transparent 4px),
+              linear-gradient(#ba283c, #811328);
+  box-shadow: inset 0 0 0 3px #8b1627, inset 0 0 0 4px #f7c87a99, 0 3px 8px #0005;
+}
+
+.theme-sample[data-palette='new-year'] {
+  --paper: #163e2d;
+  --line: #ffc054a6;
+  --ink: #ffda82;
+  background: linear-gradient(#ae2434 10%, #061810 10%);
+}
+.theme-sample[data-palette='new-year'] > span {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+.theme-sample[data-palette='new-year'] .theme-sample-stage {
+  background:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 80 48'%3E%3Ccircle cx='57' cy='13' r='6' fill='%23ffe6a8'/%3E%3Cpath fill='%23c2e7e8' d='M0 35Q20 28 40 36T80 32V48H0Z'/%3E%3Cpath fill='%230e4143' d='M21 7L13 21H17L9 31H14L5 42H37L28 31H33L25 21H29Z M42 17L35 29H38L31 38H53L46 29H49Z'/%3E%3Cpath fill='%23ffdc87' d='M21 3L22 6L25 7L22 8L21 11L20 8L17 7L20 6Z'/%3E%3Cpath fill='%23f2ffff' d='M0 44Q22 37 40 41T80 39V48H0Z'/%3E%3C/svg%3E") center bottom / auto 100% no-repeat,
+    radial-gradient(circle, #eefaff 0 .7px, transparent 1px) 0 0 / 13px 11px,
+    linear-gradient(#103345, #63beaf);
 }

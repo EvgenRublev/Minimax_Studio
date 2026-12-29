@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="216" height="24" viewBox="0 0 216 24">
+  <style>
+    @keyframes shine {
+      0%,100% { opacity:.38 }
+      32%,48% { opacity:1 }
+      74% { opacity:.58 }
+    }
+    use { animation:shine 1.85s ease-in-out infinite }
+    use:nth-of-type(3n+2) { animation-delay:-.61s }
+    use:nth-of-type(3n) { animation-delay:-1.24s }
+    @media (prefers-reduced-motion:reduce) {
+      use { animation:none }
+    }
+  </style>
+  <defs>
+    <radialGradient id="light"><stop stop-color="white"/><stop offset=".3" stop-color="white" stop-opacity=".5"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <g id="bulb">
+      <path d="M-2 -5H2V-2H-2Z" fill="#caa76a"/>
+      <circle r="10" opacity=".22"/><ellipse rx="3.6" ry="4.1"/><circle r="8" fill="url(#light)"/>
+      <path d="M0 -7L.8 -1L6 0L.8 1L0 7L-.8 1L-6 0L-.8 -1Z" fill="#fffdea"/>
+      <ellipse rx=".8" ry="1.4" cx="-1" cy="-1" fill="white"/>
+    </g>
+  </defs>
+  <path stroke="#ae9458" stroke-width="1.2" fill="none" d="M0 2Q108 21 216 2"/>
+  <use xlink:href="#bulb" transform="translate(12 8) rotate(16)" fill="#ff3954"/>
+  <use xlink:href="#bulb" transform="translate(36 11) rotate(-8)" fill="#ffc12f"/>
+  <use xlink:href="#bulb" transform="translate(60 14) rotate(10)" fill="#26ecaa"/>
+  <use xlink:href="#bulb" transform="translate(84 15)" fill="#ff7452"/>
+  <use xlink:href="#bulb" transform="translate(108 16)" fill="#ffce36"/>
+  <use xlink:href="#bulb" transform="translate(132 15) rotate(-12)" fill="#66beff"/>
+  <use xlink:href="#bulb" transform="translate(156 14)" fill="#ff3859"/>
+  <use xlink:href="#bulb" transform="translate(180 11) rotate(8)" fill="#ffe263"/>
+  <use xlink:href="#bulb" transform="translate(204 8) rotate(-12)" fill="#22dfab"/>
+</svg>

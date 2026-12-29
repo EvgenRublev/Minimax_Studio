@@ -29,7 +29,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -92,6 +92,7 @@ export function FaceRefineView() {
   const identityOverridesSelection = Boolean(identityRef) && !facePoint
   const params = useFaceRefineTarget((s) => s.params)
   const patchParams = useFaceRefineTarget((s) => s.patchParams)
+  const resetParams = useFaceRefineTarget((s) => s.resetParams)
 
   const prevSourceUrlRef = useRef<string | null>(null)
   const setSourceSafe = useCallback(
@@ -380,7 +381,23 @@ export function FaceRefineView() {
           mode="face-refine"
           icon={ScanFaceIcon}
           title={'Face Refine'}
-          actions={<HintIcon text={t("H3 плохо рисует лица, когда голова занимает малую долю кадра. Нода находит лицо, перерисовывает его крупно и вклеивает обратно — остальной кадр остаётся исходным.")} />}
+          actions={
+            <>
+              <HintIcon text={t("H3 плохо рисует лица, когда голова занимает малую долю кадра. Нода находит лицо, перерисовывает его крупно и вклеивает обратно — остальной кадр остаётся исходным.")} />
+              <ResetPanelButton
+                label={t("Сбросить настройки панели")}
+                onClick={() => {
+                  resetParams()
+                  // Выбранное кликом лицо — это контент, а не настройка: не
+                  // теряем его, оставляем правило, согласованное с точкой.
+                  if (useFaceRefineTarget.getState().facePoint) {
+                    useFaceRefineTarget.getState().patchParams({ select: 'closest_to_xy' })
+                  }
+                  toast.success(t("Настройки сброшены к значениям по умолчанию"))
+                }}
+              />
+            </>
+          }
         />
 
 

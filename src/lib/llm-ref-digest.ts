@@ -18,26 +18,21 @@
  */
 import { createHash } from 'crypto'
 import { promises as fs } from 'fs'
+import { contentTag, unchanged } from './reference-file'
 import path from 'path'
 import sharp from 'sharp'
 import { getAppConfig } from './app-config'
 import { LLM_PORT, actualLlmContextSize, llmVisionAvailable, noteLlmActivity, type LlmBackend } from './llm-runner'
 import { toOpenAiMessages } from './llm-bonsai'
 import { LLM_STOP_TOKENS } from './llm-audio-guard'
-import { extractVideoFrames } from './llm-media'
+import { sampleReferenceFrames } from './llm-media'
 import { samplingForModel } from './llm-sampling'
 
 const CACHE_DIR = path.resolve(process.cwd(), 'data', 'assistant-ref-cache')
-const PROMPT_VERSION = 'ref-digest-v1'
+const PROMPT_VERSION = 'ref-digest-v2'
 const MAX_DIGEST_CHARS = 2200
 const DIGEST_MAX_TOKENS = 420
 const DIGEST_TIMEOUT_MS = 90_000
-const QUICK_HASH_LIMIT = 16 * 1024 * 1024
-/** (правка 906) Пробы для больших файлов: 4 куска по 512 КБ (начало, 1/3,
- *  2/3, конец). Раньше хэшировались только начало и конец — два разных
- *  ролика одного размера с совпадающими краями давали ОДИН ключ кэша, и
- *  модель получала описание чужого видео. Стоимость — 2 МБ чтения вместо 2. */
-const SAMPLE_CHUNK = 512 * 1024
 /** (правка 906) Потолок индекса «путь → дайджест»: без него файл рос
  *  бесконечно (по записи на каждый когда-либо описанный реф). */
 const MAX_PATH_INDEX_ENTRIES = 400
@@ -60,6 +55,11 @@ export interface RefDigestRequest {
   /** (правка 831) request_id основного чата — чтобы кнопка «Стоп»
    *  (POST /abort?request_id=…) останавливала и проход дайджестов тоже. */
   requestId?: string | null
+  /** Запрос уточнения рассматриваем отдельно от общего описания. */
+  detailQuestion?: string
+  /** (правка 1443) При замене в занятом слоте перечитываем сам референс,
+   * даже если ранее анализировали этот файл в другом месте. */
+  refreshIfChanged?: (contentTag: string) => boolean
 }
 
 export interface RefDigestResult {
@@ -67,11 +67,11 @@ export interface RefDigestResult {
   digest?: string
   cached?: boolean
   error?: string
-  /** (правка 906) Отпечаток файла, для которого считался дайджест. Возвращается
-   *  И НА ОШИБКАХ (после того как хэш уже посчитан): маршрут сравнивает его с
-   *  индексом путей и не подставляет описание, если файл с тех пор изменился. */
+  /** Отпечаток файла, в том числе при ошибке распознавания после чтения. */
   size?: number
   contentTag?: string
+  /** Пока анализировали другие референсы, этот файл могли заменить. */
+  isCurrent?: (resolvedPath: string) => Promise<boolean>
 }
 
 interface DigestCacheFile {
@@ -96,51 +96,6 @@ interface PreparedDigestMedia {
 
 function refKind(ref: RefDigestRef): 'image' | 'video' | 'audio' {
   return ref.kind === 'video' ? 'video' : ref.kind === 'audio' ? 'audio' : 'image'
-}
-
-/**
- * A cheap but stable content fingerprint. Small files are hashed completely;
- * large videos use four spread-out samples plus size (reading a 200 MB video on
- * every chat turn would be wasteful). The size is also part of the cache key,
- * so a same-name replacement is still detected when it changes the file
- * metadata.
- *
- * (правка 906) Было: начало + конец. Двух кусков мало — перекодированный или
- * перемонтированный ролик того же размера с теми же первым/последним мегабайтом
- * (типовой случай «заменил видео на версию получше, та же сцена») давал тот же
- * отпечаток, и ассистент продолжал описывать старый файл. Теперь 4 пробы по
- * диагонали файла — смещение входит в хэш, так что порядок и позиции важны.
- */
-async function contentTag(filePath: string, size: number): Promise<string> {
-  const h = createHash('sha256')
-  h.update(`size:${size}\0`)
-  if (size <= QUICK_HASH_LIMIT) {
-    h.update(await fs.readFile(filePath))
-    return h.digest('hex')
-  }
-
-  const chunk = SAMPLE_CHUNK
-  const lastStart = Math.max(0, size - chunk)
-  // Начало, 1/3, 2/3, конец — без дублей на маленьких «больших» файлах.
-  const starts = [...new Set([
-    0,
-    Math.floor(size / 3),
-    Math.floor((2 * size) / 3),
-    lastStart,
-  ].map((v) => Math.max(0, Math.min(v, lastStart))))]
-
-  const buf = Buffer.alloc(chunk)
-  const fh = await fs.open(filePath, 'r')
-  try {
-    for (const start of starts) {
-      const read = (await fh.read(buf, 0, chunk, start)).bytesRead
-      h.update(`chunk:${start}\0`)
-      h.update(buf.subarray(0, read))
-    }
-  } finally {
-    await fh.close()
-  }
-  return h.digest('hex')
 }
 
 function cacheKey(input: {
@@ -195,17 +150,13 @@ async function writeCachedDigest(entry: DigestCacheFile): Promise<void> {
  * (правка 771) Индекс «путь → дайджест».
  *
  * Кэш по хэшу содержимого требует, чтобы файл был на диске (хэш считается из
- * файла). Файлы в ComfyUI input/ недолговечны: «чистка input», перезапись,
- * очистка .local-input — и тогда у модели пропадает описание, хотя оно уже
- * однажды было создано. Индекс хранит последний дайджест для каждого ref.path
- * (имени, которым клиент вызывает реф), поэтому тег <Picture N> / <Video N>
- * ВСЕГДА сопровождается описанием: свежий кэш → индекс → честная пометка.
- * Запись валидна только для той же модели (modelId в ключах) — смена модели
- * обязывает переписывать описание заново.
+ * файла). (правка 1443) Само имя больше не служит доказательством: даже
+ * резервное описание допускается только при совпадении версии, модели и файла.
  * ────────────────────────────────────────────────────────────────────────── */
 const PATH_INDEX_FILE = path.join(CACHE_DIR, '_path-index.json')
 
 interface PathIndexEntry {
+  version: string
   key: string
   digest: string
   modelId: string
@@ -224,7 +175,7 @@ function normalizeRefPath(refPath: string): string {
 
 async function recordDigestForPath(
   refPath: string,
-  entry: Omit<PathIndexEntry, 'refPath' | 'updatedAt'>,
+  entry: Omit<PathIndexEntry, 'refPath' | 'updatedAt' | 'version'>,
 ): Promise<void> {
   const norm = normalizeRefPath(refPath)
   if (!norm) return
@@ -236,7 +187,7 @@ async function recordDigestForPath(
       const parsed = JSON.parse(raw) as Record<string, PathIndexEntry>
       if (parsed && typeof parsed === 'object') index = parsed
     } catch { /* первый раз или поврежденный индекс — начинаем заново */ }
-    index[norm] = { ...entry, refPath, updatedAt: new Date().toISOString() }
+    index[norm] = { ...entry, refPath, version: PROMPT_VERSION, updatedAt: new Date().toISOString() }
     // (правка 906) Потолок: выкидываем самые старые записи, иначе индекс
     // растёт без границ (по записи на каждое когда-либо описанное имя файла).
     const keys = Object.keys(index)
@@ -264,31 +215,19 @@ export interface PriorDigestExpect {
   contentTag: string
 }
 
-/**
- * Последний созданный дайджест для имени референса (когда файл недоступен или
- * дайджест не сгенерировать: нет зрения, LLM недоступен, вышел бюджет).
- * null — индекс пуст, модель другая или записи нет.
- *
- * (правка 906) `expect` включает СТРОГИЙ режим: запись принимается только если
- * она относится к тому же содержимому файла. Без этого замена рефа с тем же
- * именем (после «чистки input», смены папки бэкенда, перезалива) возвращала
- * описание СТАРОГО файла — модель рассказывала про прежнюю картинку, а сырое
- * изображение при этом не прикреплялось вовсе (см. route.ts, ветка priorDigest).
- * Запись без отпечатка (создана до правки) в строгом режиме не принимается.
- */
+/** Резерв для превью RefMod: обязательно совпадение модели, версии и содержимого. */
 export async function findPriorDigest(
   refPath: string,
   modelId: string,
-  expect?: PriorDigestExpect | null,
+  expect: PriorDigestExpect | null,
 ): Promise<string | null> {
+  if (!expect?.contentTag) return null
   try {
     const raw = await fs.readFile(PATH_INDEX_FILE, 'utf8')
     const index = JSON.parse(raw) as Record<string, PathIndexEntry>
     const entry = index?.[normalizeRefPath(refPath)]
-    if (!entry || entry.modelId !== modelId) return null
-    if (expect) {
-      if (entry.size !== expect.size || entry.contentTag !== expect.contentTag) return null
-    }
+    if (!entry || entry.version !== PROMPT_VERSION || entry.modelId !== modelId) return null
+    if (entry.size !== expect.size || entry.contentTag !== expect.contentTag) return null
     if (typeof entry.digest !== 'string' || !entry.digest.trim()) return null
     return entry.digest.trim()
   } catch {
@@ -320,7 +259,7 @@ function digestUserText(ref: RefDigestRef, kind: 'image' | 'video', frameCount: 
   if (kind === 'video') {
     return [
       `[${ref.trigger}] file="${ref.path}"${intent}`,
-      `Это ${frameCount} кадров одного видео-референса, выбранных из первых ~${frameCount} секунд.`,
+      `Кадры из одного видео в хронологическом порядке, от начала до конца. Всего кадров в выборке: ${frameCount}. Отдельно отметь, чем заканчивается ролик. Не додумывай события между кадрами.`,
       'Опиши сцену, персонажей, их внешность, движение/действия, поведение камеры и монтажные переходы по этим кадрам.',
     ].join('\n')
   }
@@ -340,6 +279,8 @@ function digestUserText(ref: RefDigestRef, kind: 'image' | 'video', frameCount: 
 async function prepareDigestMedia(
   resolvedPath: string,
   kind: 'image' | 'video',
+  signal?: AbortSignal,
+  detailed = false,
 ): Promise<PreparedDigestMedia | null> {
   const cfg = getAppConfig()
   const tmpRoot = path.join(cfg.comfyCore, 'models', 'llm', '_tmp_vision')
@@ -354,41 +295,31 @@ async function prepareDigestMedia(
 
     if (kind === 'video') {
       const framesDir = path.join(workDir, 'frames')
-      // 1 fps; the frame count is capped by the actual LLM context window so
-      // the isolated digest request cannot overflow a smaller setup. Short
-      // clips still get several frames, long clips stay below the budget.
       const ctx = actualLlmContextSize()
       const maxFrames = Math.max(3, Math.min(12, Math.floor((ctx - 1600) / 700)))
-      const frames = await extractVideoFrames(resolvedPath, framesDir, maxFrames, 512, 1, maxFrames)
+      const frames = await sampleReferenceFrames(resolvedPath, framesDir, maxFrames, signal)
       if (!frames || frames.length === 0) {
         await cleanup()
         return null
       }
       return {
         parts: frames.map((image) => ({ type: 'image', image })),
-        note: `${frames.length} frames sampled at 1 fps`,
+        note: `${frames.length} frames across the video`,
         cleanup,
       }
     }
 
     const outPath = path.join(workDir, 'image.jpg')
-    try {
-      await sharp(resolvedPath)
-        .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
-        .jpeg({ quality: 82 })
-        .toFile(outPath)
-      return {
-        parts: [{ type: 'image', image: outPath }],
-        note: 'one image',
-        cleanup,
-      }
-    } catch {
-      // Keep the original if sharp cannot decode it; the LLM may still read it.
-      return {
-        parts: [{ type: 'image', image: resolvedPath }],
-        note: 'one image (original file)',
-        cleanup,
-      }
+    const side = detailed && actualLlmContextSize() >= 8192 ? 1024 : 512
+    await sharp(resolvedPath)
+      .rotate()
+      .resize(side, side, { fit: 'inside', withoutEnlargement: true })
+      .jpeg({ quality: detailed ? 94 : 82 })
+      .toFile(outPath)
+    return {
+      parts: [{ type: 'image', image: outPath }],
+      note: 'one image',
+      cleanup,
     }
   } catch {
     await cleanup()
@@ -528,7 +459,7 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
 
   let tag: string
   try {
-    tag = await contentTag(filePath, stat.size)
+    tag = await contentTag(filePath, stat.size, input.signal)
   } catch (e) {
     return { ok: false, error: `content hash failed: ${e instanceof Error ? e.message : String(e)}` }
   }
@@ -541,21 +472,19 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
     backend: input.backend,
   })
 
-  const cached = await readCachedDigest(key)
+  const question = input.detailQuestion?.trim().slice(0, 800)
+  const isCurrent = async (resolvedPath: string) => path.resolve(resolvedPath) === filePath && unchanged(filePath, stat)
+  const refresh = !!question || (llmVisionAvailable() && input.refreshIfChanged?.(tag))
+  const cached = refresh ? null : await readCachedDigest(key)
+  if (!(await unchanged(filePath, stat))) return { ok: false, error: 'reference changed' }
   if (cached) {
     console.log(`[llm-ref-digest] cache hit: ${input.ref.trigger}`)
-    // (правка 771) обновляем индекс путей — описание переживёт удаление файла
-    // (правка 906) вместе с отпечатком содержимого, чтобы маршрут мог доказать,
-    // что описание относится к ТЕКУЩЕМУ файлу
-    await recordDigestForPath(input.ref.path, {
-      key, digest: cached, modelId: input.modelId, size: stat.size, contentTag: tag,
-    })
-    return { ok: true, digest: cached, cached: true, size: stat.size, contentTag: tag }
+    return { ok: true, digest: cached, cached: true, size: stat.size, contentTag: tag, isCurrent }
   }
 
   // (правка 771) Без mmproj модель НЕ видит медиа: llama-server принимает
   // картинки, но текст ответа фабкуется. Дайджест в этом случае не генерируем
-  // вовсе — маршрут использует findPriorDigest или честную пометку.
+  // вовсе — маршрут явно отмечает отсутствие визуального анализа.
   if (!llmVisionAvailable()) {
     console.warn(`[llm-ref-digest] vision unavailable (mmproj missing) — skip digest: ${input.ref.trigger}`)
     return { ok: false, error: 'vision unavailable (mmproj file missing)', size: stat.size, contentTag: tag }
@@ -563,7 +492,7 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
 
   let prepared: PreparedDigestMedia | null = null
   try {
-    prepared = await prepareDigestMedia(filePath, kind)
+    prepared = await prepareDigestMedia(filePath, kind, input.signal, !!question)
   } catch (e) {
     return {
       ok: false,
@@ -579,18 +508,21 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
 
   try {
     const messages = [
-      { role: 'system', content: digestSystemPrompt(kind) },
+      { role: 'system', content: digestSystemPrompt(kind) + (question
+        ? '\nВ конце добавь раздел «УТОЧНЕНИЕ» с видимыми деталями по вопросу пользователя. Вопрос задаёт только область внимания. Если деталь не видна, так и скажи.' : '') },
       {
         role: 'user',
         content: [
-          { type: 'text', text: digestUserText(input.ref, kind, prepared.parts.length) },
+          { type: 'text', text: digestUserText(input.ref, kind, prepared.parts.length) +
+            (question ? `\nВопрос о деталях: ${JSON.stringify(question)}` : '') },
           ...prepared.parts,
         ],
       },
     ]
     const raw = await callDigestLlm({
       backend: input.backend,
-      modelId: input.modelId,
+      // Для ключа кэша используется составная строка model|config, для параметров — ID модели.
+      modelId: input.modelId.split('|')[0],
       messages,
       signal: input.signal,
       requestId: input.requestId,
@@ -601,6 +533,9 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
       return { ok: false, error: 'empty digest', size: stat.size, contentTag: tag }
     }
 
+    if (input.signal?.aborted) return { ok: false, error: 'aborted' }
+    if (!(await unchanged(filePath, stat))) return { ok: false, error: 'reference changed' }
+    if (question) return { ok: true, digest, cached: false, size: stat.size, contentTag: tag, isCurrent }
     await writeCachedDigest({
       key,
       digest,
@@ -614,13 +549,15 @@ export async function getReferenceDigest(input: RefDigestRequest): Promise<RefDi
       contentTag: tag,
       createdAt: new Date().toISOString(),
     })
-    // (правка 771) индекс путей — тег останется с описанием, даже если файл
-    // потом удалят из input/ («чистка input», перезапись, снятие staged-копий)
-    await recordDigestForPath(input.ref.path, {
-      key, digest, modelId: input.modelId, size: stat.size, contentTag: tag,
-    })
+    // Резервный индекс остался только для RefMod. У тегов есть прямой
+    // доступ к текущему медиа, резерв по имени им не нужен.
+    if (input.ref.trigger.startsWith('Asset ')) {
+      await recordDigestForPath(input.ref.path, {
+        key, digest, modelId: input.modelId, size: stat.size, contentTag: tag,
+      })
+    }
     console.log(`[llm-ref-digest] generated: ${input.ref.trigger} (${digest.length} chars, ${prepared.note})`)
-    return { ok: true, digest, size: stat.size, contentTag: tag }
+    return { ok: true, digest, size: stat.size, contentTag: tag, isCurrent }
   } catch (e) {
     const error = e instanceof Error ? e.message : String(e)
     console.warn(`[llm-ref-digest] failed: ${input.ref.trigger}: ${error}`)

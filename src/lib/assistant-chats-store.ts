@@ -15,6 +15,8 @@ import { t } from '@/lib/i18n' // (правка 955) заголовок ново
 export interface AssistantChatMessage {
   role: 'user' | 'assistant'
   content: string
+  /** (правка 1443) Версия файлов в этом ходе, без самих изображений. */
+  refVersion?: string
   /** (правка 87) Вложение к сообщению (изображение/видео для LLM-анализа). */
   attachment?: {
     path: string
@@ -70,6 +72,7 @@ export interface AssistantChat {
    *  «референсы изменились» — иначе <Picture N> молча меняет смысл после
    *  замены файла. У старых чатов поля нет — первый ход даёт '' (без блока). */
   refSnapshot?: string
+  refVersion?: string
 }
 
 const MAX_CHATS = 20
@@ -114,7 +117,7 @@ interface AssistantChatsState {
   appendMessage: (id: string, msg: AssistantChatMessage) => void
   /** (правка 906) Запомнить набор референсов, который модель увидела в успешном
    *  ходе (для блока «референсы изменились»). no-op для удалённого чата. */
-  setChatRefSnapshot: (id: string, snapshot: string) => void
+  setChatRefSnapshot: (id: string, snapshot: string, version?: string) => void
   clearAll: () => void
   /** Queue an auto-run for the next AssistantView mount. */
   queueImprove: (content: string, chatId: string) => void
@@ -201,9 +204,15 @@ export const useAssistantChats = create<AssistantChatsState>()(
       // (правка 906) Отпечаток референсов, реально показанных модели.
       // updatedAt НЕ трогаем: это служебное поле, чат не должен всплывать
       // наверх списка/менять порядок из-за него.
-      setChatRefSnapshot: (id, snapshot) =>
+      setChatRefSnapshot: (id, snapshot, version) =>
         set((s) => ({
-          chats: s.chats.map((c) => (c.id === id ? { ...c, refSnapshot: snapshot } : c)),
+          chats: s.chats.map((c) => {
+            if (c.id !== id) return c
+            const messages = c.messages.slice()
+            const last = messages.length - 1
+            if (messages[last]?.role === 'user') messages[last] = { ...messages[last], refVersion: version }
+            return { ...c, refSnapshot: snapshot, refVersion: version, messages }
+          }),
         })),
 
       appendMessage: (id, msg) =>

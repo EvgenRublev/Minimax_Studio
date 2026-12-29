@@ -49,6 +49,7 @@ import { useControlNetTarget } from '@/lib/controlnet-target-store' // (прав
 import { usePhotoStore } from '@/lib/photo-store' // (правка 1181) чат вкладки «Изображения»
 import {
   useAssistantStream,
+  getReferences,
   runAssistantCompletion,
   stopAssistantStream,
   stopStreamForChat,
@@ -56,6 +57,7 @@ import {
   type LlmStatusResp,
   type ChatAttachment,
 } from '@/lib/assistant-stream'
+import { liveRefVersion, mentionsChangedRefs, serializeRefSnapshot } from '@/lib/assistant-refs'
 import { uploadChatAttachment } from '@/lib/upload'
 import { MentionTagWithPreview } from '@/components/h3/mention-preview'
 import { VoiceInputButton } from '@/components/h3/voice-input-button'
@@ -215,6 +217,11 @@ export function AssistantView({
 
   // Live references (for hover previews on <Picture N>/<Video N> tags).
   const refs = useGenStore((s) => s.video.refs)
+  const genMode = useGenStore(s => s.video.mode)
+  const photoMode = usePhotoStore(s => s.mode)
+  const extendSource = useGenStore(s => s.video.extendSourceVideoPath)
+  const controlSource = useControlNetTarget(s => s.source)
+  const controlType = useControlNetTarget(s => s.params.controlType)
   // (правка 587) Подписка на непустоту промпта: ярлык кнопки «Исправить мой
   // промпт / Предложить идеи» раньше читал getState() в рендере — нереактивно,
   // метка оставалась старой до чужого ре-рендера.
@@ -244,6 +251,9 @@ export function AssistantView({
     (kind: 'image' | 'video', index: number): { url?: string; label?: string; path?: string } => {
       // (правка 502) ControlNet: только картинки (refImages без поля kind).
       if (isControlNetChat) {
+        if (kind === 'video' && index === 1 && controlSource) {
+          return { url: controlSource.url, label: controlSource.filename, path: controlSource.inputSource }
+        }
         if (kind !== 'image') return {}
         const r = controlnetRefs[index - 1]
         if (!r) return {}
@@ -263,6 +273,9 @@ export function AssistantView({
           (r.path ? `/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input` : undefined)
         return { url, label: r.name, path: r.path }
       }
+      if (isExtendChat && kind === 'video' && index === 1 && extendSource) {
+        return { url: `/api/comfy/file?filename=${encodeURIComponent(extendSource)}&type=input`, label: extendSource, path: extendSource }
+      }
       const source = isExtendChat ? extendRefs : refs
       const list = source.filter((r) => r.kind === kind)
       const r = list[index - 1]
@@ -272,7 +285,7 @@ export function AssistantView({
         (r.path ? `/api/comfy/file?filename=${encodeURIComponent(r.path)}&type=input` : undefined)
       return { url, label: r.name, path: r.path }
     },
-    [refs, extendRefs, controlnetRefs, photoRefs, isExtendChat, isControlNetChat, isPhotoChat],
+    [refs, extendRefs, controlnetRefs, photoRefs, isExtendChat, isControlNetChat, isPhotoChat, extendSource, controlSource],
   )
 
   /**
@@ -346,7 +359,7 @@ export function AssistantView({
    * from the actual prompt to copy.
    */
   const renderChatContent = useCallback(
-    (rawText: string, liveStream = false): React.ReactNode => {
+    (rawText: string, liveStream = false, preview = previewFor, open = openRefByTag): React.ReactNode => {
       if (!rawText) return null
 
       // Fence parsing — единый источник истины: src/lib/assistant-fence.ts
@@ -381,10 +394,10 @@ export function AssistantView({
               // markdown (списки, жирный, заголовки…); текст промпта — обычный,
               // с подсветкой тегов.
               const preambleNodes = fence.preamble ? (
-                <MarkdownText text={fence.preamble} previewFor={previewFor} onRefClick={openRefByTag} />
+                <MarkdownText text={fence.preamble} previewFor={preview} onRefClick={open} />
               ) : null
               const trailingNodes = fence.trailing ? (
-                <MarkdownText text={fence.trailing} previewFor={previewFor} onRefClick={openRefByTag} />
+                <MarkdownText text={fence.trailing} previewFor={preview} onRefClick={open} />
               ) : null
               return (
                 <div key={fi} className="space-y-3">
@@ -440,7 +453,7 @@ export function AssistantView({
       }
 
       // No fence — render the whole text as markdown.
-      return <MarkdownText text={rawText} previewFor={previewFor} onRefClick={openRefByTag} />
+      return <MarkdownText text={rawText} previewFor={preview} onRefClick={open} />
 
       function renderHighlightedParts(text: string): React.ReactNode[] {
         const parts = text.split(/(<(?:Picture|Video|Audio) \d+>|<d>[\s\S]*?<\/d>)/g)
@@ -450,7 +463,7 @@ export function AssistantView({
           if (m) {
             const kind = m[1] === 'Picture' ? 'image' : 'video'
             const index = parseInt(m[2], 10)
-            const { url, label } = previewFor(kind, index)
+            const { url, label } = preview(kind, index)
             const cls =
               kind === 'video'
                 ? 'bg-mode/15 text-mode'
@@ -484,7 +497,7 @@ export function AssistantView({
         })
       }
     },
-    [previewFor, copiedPrompt, isExtendChat],
+    [previewFor, openRefByTag, copiedPrompt, isExtendChat],
   )
 
   /** Activate the persisted chat (or create one) on first mount only. */
@@ -562,6 +575,21 @@ export function AssistantView({
   }, [streaming, activeId, pendingImprove])
 
   const activeChat = chats.find((c) => c.id === activeId) ?? null
+  // (правка 1443) Старый <Picture 1> нельзя показывать с превью нового файла.
+  // Подписки выше обновляют снимок и до следующей отправки в чат.
+  const currentRefs = useMemo(() => getReferences(activeChatMode),
+    [activeChatMode, refs, extendRefs, controlnetRefs, photoRefs, genMode, photoMode, extendSource, controlSource, controlType])
+  const currentVersion = useMemo(() => liveRefVersion(activeChat?.refVersion, activeChat?.refSnapshot, currentRefs),
+    [activeChat?.refVersion, activeChat?.refSnapshot, currentRefs])
+  const streamRefsChanged = activeChat?.refSnapshot !== serializeRefSnapshot(currentRefs)
+  const refAccess = (version?: string) => {
+    const changed = (kind: 'image' | 'video', index: number) =>
+      mentionsChangedRefs(`<${kind === 'image' ? 'Picture' : 'Video'} ${index}>`, version, currentVersion)
+    const preview: typeof previewFor = (kind, index) => changed(kind, index) ? {} : previewFor(kind, index)
+    const open: typeof openRefByTag = (kind, index) => { if (!changed(kind, index)) openRefByTag(kind, index) }
+    return { preview, open }
+  }
+  const streamAccess = refAccess(streamRefsChanged ? undefined : activeChat?.refVersion)
   /** Сообщения выведены РЕАКТИВНО из персист-стора: ответ, закоммиченный
    *  движком, пока мы были на другой вкладке, появляется здесь сам. */
   const messages = activeChat?.messages ?? []
@@ -1282,6 +1310,11 @@ export function AssistantView({
             )}
             <div className="space-y-3 max-w-3xl mx-auto">
               {messages.map((m, i) => {
+                const stale = mentionsChangedRefs(m.content, m.refVersion, currentVersion)
+                const access = refAccess(m.refVersion)
+                const insert = (apply: () => void) => {
+                  if (!stale || window.confirm(tt('Референсы в этом ответе могли измениться. Вставить промпт с текущей нумерацией?'))) apply()
+                }
                 // (правка 1083) Один маленький значок копирования в углу пузыря.
                 // У ответа с fence-промптом иконка уже есть в углу карточки
                 // промпта — второй не ставим. Текстовые «Скопировать» убраны.
@@ -1376,8 +1409,8 @@ export function AssistantView({
                         «генерируется…» к сообщению юзера. Fence-карточки нужны
                         только в ответах ассистента. */}
                     {m.role === 'user'
-                      ? (<div className={cn('leading-relaxed break-words', showCornerCopy && 'pr-6')}><MarkdownText text={displayUserText(m.content)} previewFor={previewFor} onRefClick={openRefByTag} /></div>)
-                      : (<div className={cn(showCornerCopy && 'pr-6')}>{renderChatContent(m.content) || ''}</div>)}
+                      ? (<div className={cn('leading-relaxed break-words', showCornerCopy && 'pr-6')}><MarkdownText text={displayUserText(m.content)} previewFor={access.preview} onRefClick={access.open} /></div>)
+                      : (<div className={cn(showCornerCopy && 'pr-6')}>{renderChatContent(m.content, false, access.preview, access.open) || ''}</div>)}
                     {/* (правка 427) Вставка — по режиму чата: «В промпт»
                         только в чатах «Генерация»; в чатах «Продление» —
                         per-fence «В клип N» (по маркеру `clip: N`, а без
@@ -1390,13 +1423,13 @@ export function AssistantView({
                       <div className="mt-2 pt-2 border-t border-border/60 flex items-center gap-2">
                         <button
                           type="button"
-                          onClick={() =>
+                          onClick={() => insert(() =>
                             isPhotoChat
                               ? insertIntoPhotoPrompt(m.content)
                               : isControlNetChat
                                 ? insertIntoControlNetPrompt(m.content)
                                 : insertIntoPrompt(m.content)
-                          }
+                          )}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                         >
                           <ArrowDownToLineIcon className="w-3 h-3" />
@@ -1464,7 +1497,7 @@ export function AssistantView({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => insertAllIntoClips(marked)}
+                                onClick={() => insert(() => insertAllIntoClips(marked))}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                               >
                                 <ArrowDownToLineIcon className="w-3 h-3" />
@@ -1479,7 +1512,7 @@ export function AssistantView({
                               <div key={p.clip} className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => insertIntoClip(p.content, p.clip)}
+                                  onClick={() => insert(() => insertIntoClip(p.content, p.clip))}
                                   className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                                 >
                                   <ArrowDownToLineIcon className="w-3 h-3" />
@@ -1492,11 +1525,11 @@ export function AssistantView({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() =>
+                                onClick={() => insert(() =>
                                   insertAllIntoClips(
                                     unmarked.map((u, i) => ({ content: u.content, clip: i + 1 })),
                                   )
-                                }
+                                )}
                                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                               >
                                 <ArrowDownToLineIcon className="w-3 h-3" />
@@ -1524,7 +1557,7 @@ export function AssistantView({
                                     <button
                                       key={k}
                                       type="button"
-                                      onClick={() => insertIntoClip(content, k + 1)}
+                                      onClick={() => insert(() => insertIntoClip(content, k + 1))}
                                       className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[10px] border border-assistant/30 bg-assistant/10 text-assistant hover:bg-assistant/20 transition-colors"
                                     >
                                       {tt("Клип")}{' '} {k + 1}
@@ -1544,7 +1577,7 @@ export function AssistantView({
                   { streamingHere && (
                 <div className="flex justify-start">
                   <div className="select-text max-w-[85%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed break-words bg-[var(--surface-2)]/60 border border-border/60 text-foreground/95 rounded-bl-sm">
-                    {streamText ? renderChatContent(streamText, true) : tt("Готовлю ответ…")}
+                    {streamText ? renderChatContent(streamText, true, streamAccess.preview, streamAccess.open) : tt("Готовлю ответ…")}
                   </div>
                 </div>
               )}

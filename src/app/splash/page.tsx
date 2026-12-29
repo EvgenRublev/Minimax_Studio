@@ -45,6 +45,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { useTranslation } from 'react-i18next' // (правка 955)
+import './splash.css'
 
 const POLL_MS = 2000
 /** Пауза на «Готово» перед переходом, мс. */
@@ -443,7 +444,7 @@ export default function SplashPage() {
        срабатывала через раз. no-drag на весь оверлей вычитает его из
        перетаскиваемой зоны, и кнопка получает клики всегда. */
     <div
-      className="fixed inset-0 flex flex-col overflow-hidden bg-black"
+      className="h3-splash fixed inset-0 flex flex-col overflow-hidden bg-black"
       style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
     >
       {/* ── Работы: один клип 16:9 во весь экран, по очереди и по кругу ── */}
@@ -464,28 +465,18 @@ export default function SplashPage() {
         <video ref={preloadRef} className="hidden" muted playsInline preload="auto" aria-hidden="true" />
       </div>
 
-      {/* Затемнение сверху и снизу: бренд, подпись работы и статус читаются на
-          любом кадре. Сверху — выше и плотнее: подпись теперь по центру, а кадр
-          в верхней части часто светлый (небо). */}
-      <div
-        className="pointer-events-none absolute inset-x-0 top-0 z-[5] h-36"
-        style={{ background: 'linear-gradient(to bottom, rgba(0,0,0,.62), transparent)' }}
-      />
-      <div
-        className="pointer-events-none absolute inset-x-0 bottom-0 z-[5] h-32"
-        style={{ background: 'linear-gradient(to top, rgba(0,0,0,.65), transparent)' }}
-      />
+      <div className="splash-canopy" aria-hidden="true" />
+      <div className="splash-winter" aria-hidden="true" />
 
       {/* ── Верхняя панель: слева бренд, справа подписи окна ──
           (правка 1173) Подпись работы уехала в отдельный центрированный блок:
           в левом углу и так бренд, а с тремя строками подписи угол превращался
           в кашу. Центр сверху читается как «сейчас в эфире» и не спорит с
           логотипом. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between px-8 py-5">
+      <div className="splash-brand pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between px-8 py-5">
         <div className="flex items-center gap-3">
           <div
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold text-white"
-            style={{ background: 'linear-gradient(135deg, var(--splash-a), var(--splash-b))', boxShadow: '0 0 20px -6px var(--splash-glow)' }}
+            className="splash-monogram flex h-9 w-9 items-center justify-center rounded-lg text-sm font-bold text-white"
           >
             H3
           </div>
@@ -510,7 +501,7 @@ export default function SplashPage() {
           у inner-блока свой `key`. `z-20` и `pointer-events-auto` на ссылке
           обязательны: весь оверлей заставки объявлен no-drag (правка 1173), иначе
           клик по пилюле попадал бы в полосу перетаскивания Electron. */}
-      <div className="pointer-events-none absolute left-1/2 top-[18px] z-20 -translate-x-1/2">
+      <div className="splash-author pointer-events-none absolute left-1/2 top-[18px] z-20 -translate-x-1/2">
         {(() => {
           const w = SPLASH_WORKS[active]
           const href = /^https?:\/\//i.test(w.url) ? w.url : undefined
@@ -554,7 +545,7 @@ export default function SplashPage() {
           Кнопка крупнее прежней (28×28, глиф ✕ вместо текста), помечена
           `no-drag`: без этого её верхняя половина лежала в drag-полосе шапки
           Electron и клик «залипал» через раз. */}
-      <div className="pointer-events-none absolute right-8 top-5 z-10 flex items-center gap-3 text-xs text-white/60">
+      <div className="splash-info pointer-events-none absolute right-8 top-5 z-10 flex items-center gap-3 text-xs text-white/60">
         <span>by Evgen Rublev</span>
         <span className="opacity-50">·</span>
         <span className="font-medium text-white/80">Comfy UI</span>
@@ -579,7 +570,16 @@ export default function SplashPage() {
       {/* ── Статус загрузки (как в прежнем splash) ──
           `pointer-events-none`: полоса занимает всю ширину внизу и раньше
           перехватывала клики по ссылке автора (правка 1173). */}
-      <div className="pointer-events-none relative z-10 mt-auto flex flex-col items-center gap-3 px-8 pb-3 pt-2">
+      <div className="splash-foot pointer-events-none relative z-10 mt-auto flex flex-col items-center gap-3 px-8 pb-3 pt-2">
+        <div className="splash-village" aria-hidden="true">
+          <svg viewBox="0 0 1000 30" preserveAspectRatio="none">
+            <path fill="#f4fcff" d="M0 7Q60 -4 142 10T280 20Q380 23 500 30Q620 22 720 21T860 10Q960 -4 1000 6V30H0Z" />
+            <path fill="#bbdfea" d="M0 13Q45 24 106 17T270 26L369 30H0ZM1000 19Q940 9 861 23L710 30H1000Z" />
+          </svg>
+        </div>
+        {!failed && setup?.state !== 'error' && (
+          <div className="splash-wish">{t('С Новым Годом!')}</div>
+        )}
         {ready ? (
           <div className="flex items-center gap-2 text-emerald-300 drop-shadow-[0_1px_3px_rgba(0,0,0,.9)]">
             <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
@@ -589,18 +589,18 @@ export default function SplashPage() {
           </div>
         ) : setup?.state === 'error' ? (
           /* (правка 748) Установка упала — честно говорим и не ждём вечно. */
-          <div className="flex flex-col items-center gap-1.5">
+          <div className="splash-error flex flex-col items-center gap-1.5">
             <p className="max-w-2xl text-center text-sm font-medium text-red-300 drop-shadow-[0_1px_3px_rgba(0,0,0,.9)]">
-              {setup.title || 'Установка завершилась с ошибкой'}
+              {setup.title || t('Установка завершилась с ошибкой')}
             </p>
             {/* (правка 941) причину не обрезаем: install.ps1 пишет hint целиком,
                 а сообщение про битый архив содержит длинный путь. */}
-            <p className="max-w-2xl text-center text-xs text-white/70">
-              {setup.hint || 'Подробности — в файле install.log в папке программы.'}
+            <p className="max-w-2xl text-center text-xs text-white/90">
+              {setup.hint || t('Подробности — в файле install.log в папке программы.')}
               {' '}{t("Можно закрыть программу и запустить снова — установка продолжится с того места, где оборвалась.")}
             </p>
             {setup.log && (
-              <p className="max-w-2xl break-all text-center text-[10px] text-white/40">
+              <p className="max-w-2xl break-all text-center text-xs text-white/80">
                 {setup.log}
               </p>
             )}
@@ -609,7 +609,7 @@ export default function SplashPage() {
           /* (правка 748) Установка зависимостей идёт — детерминированный
              прогресс по шагам install.ps1 (N/9), а не бесконечный шиммер. */
           <>
-            <div className="h-1 w-64 overflow-hidden rounded-full bg-white/15 relative">
+            <div className="splash-track h-1 w-64 overflow-hidden rounded-full bg-white/15 relative">
               <div
                 className="absolute inset-y-0 left-0 rounded-full transition-[width] duration-700"
                 style={{
@@ -618,12 +618,12 @@ export default function SplashPage() {
                 }}
               />
             </div>
-            <p className="flex items-center gap-2 text-xs tabular-nums text-white/70">
+            <p className="splash-line flex items-center gap-2 text-xs tabular-nums text-white/70">
               <span
                 className="inline-block h-1.5 w-1.5 rounded-full animate-[splash-pulse_1.5s_ease-in-out_infinite]"
                 style={{ background: 'var(--splash-a)' }}
               />
-              {' '}{t("Установка компонентов: [")}{setup.step ?? 0}/{setup.total ?? 9}] {setup.title || '…'}
+              <span>{t("Установка компонентов: [")}{setup.step ?? 0}/{setup.total ?? 9}] {setup.title || '…'}</span>
               <span className="opacity-50">·</span>
               {/* (правка 942) время берём из установщика (elapsed_min от heartbeat):
                   собственный таймер заставки сбрасывается при каждом её монтировании,
@@ -635,7 +635,7 @@ export default function SplashPage() {
             {/* (правка 941) что происходит на шаге и сколько он уже идёт —
                 окно установки можно свернуть, а заставка объясняет сама. */}
             {(setup.hint || setup.detail) && (
-              <p className="max-w-2xl text-center text-[11px] text-white/55">
+              <p className="max-w-2xl text-center text-xs text-white/80">
                 {setup.detail && <span>{setup.detail} · </span>}
                 {t(setup.hint ?? '')}
               </p>
@@ -644,20 +644,20 @@ export default function SplashPage() {
         ) : (
           <>
             {/* Бегущая полоска-шиммер */}
-            <div className="h-1 w-64 overflow-hidden rounded-full bg-white/15 relative">
+            <div className="splash-track h-1 w-64 overflow-hidden rounded-full bg-white/15 relative">
               <div
-                className="absolute inset-y-0 w-1/3 rounded-full animate-[splash-slide_1.6s_ease-in-out_infinite]"
+                className="splash-shimmer absolute inset-y-0 w-1/3 rounded-full"
                 style={{ background: 'linear-gradient(90deg, transparent, var(--splash-a), transparent)' }}
               />
             </div>
-            <p className="flex items-center gap-2 text-xs tabular-nums text-white/70">
+            <p className="splash-line flex items-center gap-2 text-xs tabular-nums text-white/70">
               <span
                 className="inline-block h-1.5 w-1.5 rounded-full animate-[splash-pulse_1.5s_ease-in-out_infinite]"
                 style={{ background: 'var(--splash-a)' }}
               />
-              {failed
+              <span>{failed
                 ? t("ComfyUI стартует дольше обычного — детали в окне консоли…")
-                : t("Идёт загрузка ComfyUI…")}
+                : t("Идёт загрузка ComfyUI…")}</span>
               <span className="opacity-50">·</span>
               <span className="font-semibold text-white">
                 {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}
@@ -707,10 +707,6 @@ export default function SplashPage() {
            Подчёркивания нет: кнопка и так читается как кнопка. */
         .splash-credit-link {
           -webkit-app-region: no-drag;
-        }
-        @keyframes splash-slide {
-          0% { left: -35%; }
-          100% { left: 100%; }
         }
         @keyframes splash-pulse {
           0%, 100% { opacity: 0.4; transform: scale(1); }

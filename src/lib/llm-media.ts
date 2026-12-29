@@ -15,10 +15,53 @@ import { promisify } from 'util'
 import { promises as fs } from 'fs'
 import path from 'path'
 import { resolveFfmpeg } from './thumb'
+import { probeVideoFile } from './video-probe'
 
 const execFileAsync = promisify(execFile)
 
 const FFMPEG_OPTS = { timeout: 180_000, maxBuffer: 64 * 1024 * 1024 } as const
+
+/** (правка 1443) Референс нужен целиком, особенно последний кадр продления.
+ * Для коротких роликов выбираем кадры за один проход. Длинные не декодируем
+ * целиком: последовательный seek по времени, последний кадр — из хвоста. */
+export async function sampleReferenceFrames(
+  source: string, outDir: string, maxFrames: number, signal?: AbortSignal,
+): Promise<string[]> {
+  const bin = await resolveFfmpeg()
+  if (!bin) return []
+  const info = await probeVideoFile(source)
+  const limit = Math.min(12, Math.max(2, Math.floor(maxFrames)))
+  const count = Math.min(limit, Math.max(1, info.frames || limit), Math.max(3, Math.ceil(info.durationSec)))
+  await fs.mkdir(outDir, { recursive: true })
+  const opts = { ...FFMPEG_OPTS, signal }
+  const base = ['-hide_banner', '-loglevel', 'error', '-y', '-threads', '2']
+  const scale = 'scale=min(512\\,iw):min(512\\,ih):force_original_aspect_ratio=decrease:force_divisible_by=2'
+  const output = ['-map', '0:v:0', '-an', '-fps_mode', 'vfr', '-q:v', '3', '-threads', '1']
+  const files: string[] = []
+  if (info.durationSec <= 30 && info.frames > 0) {
+    const indices = Array.from({ length: count }, (_, i) => Math.round(i * (info.frames - 1) / Math.max(1, count - 1)))
+    const select = indices.map(i => `eq(n\\,${i})`).join('+')
+    await execFileAsync(bin, [...base, '-i', source, ...output, '-vf', `select=${select},${scale}`,
+      '-frames:v', String(count), path.join(outDir, 'frame_%03d.jpg')], opts)
+    for (let i = 1; i <= count; i++) {
+      const file = path.join(outDir, `frame_${String(i).padStart(3, '0')}.jpg`)
+      if (await fs.stat(file).catch(() => null)) files.push(file)
+    }
+    if (files.length === count) return files
+    files.length = 0 // неточный nb_frames — используем временную шкалу
+  }
+  for (let i = 0; i < count; i++) {
+    signal?.throwIfAborted()
+    const file = path.join(outDir, `sample_${i}.jpg`)
+    const last = i === count - 1 && i > 0
+    const seek = last ? ['-sseof', '-2'] : ['-ss', String(i * info.durationSec / Math.max(1, count - 1))]
+    // Обновляем один JPEG до конца потока: последний кадр остаётся на диске и при VFR.
+    await execFileAsync(bin, [...base, ...seek, '-i', source, ...output, '-vf', scale,
+      ...(last ? ['-update', '1'] : ['-frames:v', '1']), file], opts)
+    if (await fs.stat(file).catch(() => null)) files.push(file)
+  }
+  return files
+}
 
 export interface LlmVideoMedia {
   /** Downscaled, fps-capped, video-only MP4 (for the `video` content part). */

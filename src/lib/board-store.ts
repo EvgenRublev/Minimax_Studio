@@ -12,8 +12,6 @@
  *
  * Чего здесь НЕТ сознательно:
  *  • `rotation` — в демо поле было, а UI поворота не было вовсе: мёртвый код;
- *  • undo/redo — в демо его тоже не было, а история пиксельных снапшотов стоит
- *    памяти; для доски это отдельная правка, если понадобится;
  *  • hex-цветов — тон элемента хранится КЛЮЧОМ палитры (`'a'..'e'`, `'accent'`),
  *    а цвет даёт тема (токены `--board-*` / `--mode`). Перекрасить стикер —
  *    значит сменить тему, а не чинить сохранённые данные.
@@ -36,6 +34,8 @@ import {
 } from './board-geometry'
 // (правка 1249) тип направляющей привязки — из чистой геометрии board-snap
 import type { SnapGuide } from './board-snap'
+import { copySet, isLocked, itemBounds, moveSet, remapCopies, reorderLayers, visibleOnBoard } from './board-rules'
+export { groupMembers, isLocked, itemBounds, sortedItemIds, visibleOnBoard } from './board-rules'
 
 /** Ключ палитры: `'accent'` = цвет вкладки, `'a'..'e'` = токены `--board-*`. */
 export type BoardTone = 'accent' | 'a' | 'b' | 'c' | 'd' | 'e' | 'gray' | 'white'
@@ -72,6 +72,13 @@ export interface BoardMediaRef {
 }
 
 interface BoardBase {
+  label?: string
+  locked?: boolean
+  group?: string
+  parent?: string
+  area?: boolean
+  collapsed?: boolean
+  curved?: boolean
   id: string
   z: number
   createdAt: number
@@ -85,6 +92,15 @@ interface Boxed extends BoardBase {
 }
 
 export interface BoardMediaItem extends Boxed {
+  takes?: Array<BoardMediaRef & {draft?:string}>
+  best?: number
+  favorite?: boolean
+  tag?: BoardTone
+  order?: number
+  duration?: number
+  camera?: string
+  action?: string
+  prompt?: string
   type: 'image' | 'video'
   media: BoardMediaRef
   /** подпись под карточкой (имя файла без расширения, правится пользователем) */
@@ -126,6 +142,12 @@ export interface BoardShapeItem extends Boxed {
   tone: BoardTone
   strokeWidth: number
   filled: boolean
+  /**
+   * (правка 1439) Непрозрачность фигуры 0–100 (как CSS opacity: 100 —
+   * полностью видимая, 0 — прозрачная). Поле необязательно в старых
+   * персистах: UI читает `opacity ?? 100`, а normalizeBoardDoc его дописывает.
+   */
+  opacity: number
 }
 
 export interface BoardArrowItem extends BoardBase {
@@ -157,16 +179,6 @@ export type BoardItemInput =
   | Omit<BoardShapeItem, 'id' | 'z' | 'createdAt'>
   | Omit<BoardArrowItem, 'id' | 'z' | 'createdAt'>
 
-/** Габарит элемента в world-координатах (для culling, marquee и вписывания). */
-export function itemBounds(item: BoardItem): BoardRect {
-  if (item.type === 'arrow') {
-    const x = Math.min(item.x1, item.x2)
-    const y = Math.min(item.y1, item.y2)
-    return { x, y, w: Math.abs(item.x2 - item.x1), h: Math.abs(item.y2 - item.y1) }
-  }
-  return { x: item.x, y: item.y, w: item.width, h: item.height }
-}
-
 export function isBoxed(item: BoardItem): item is BoardMediaItem | BoardNoteItem | BoardTextItem | BoardShapeItem {
   return item.type !== 'arrow'
 }
@@ -178,7 +190,21 @@ export function boardOrdinal(index: number, total: number): string {
 
 export type BoardTool = 'note' | 'text' | 'rect' | 'rounded' | 'ellipse' | 'arrow'
 
+export interface BoardProject {
+  projectId:string
+  projectName:string
+  modified:number
+  items:Record<string,BoardItem>
+  maxZ:number
+  viewport:BoardViewport
+}
 interface BoardState {
+  projectName: string
+  projectId: string
+  modified: number
+  projects: BoardProject[]
+  remoteEpoch: number
+  sizingEpoch: number
   items: Record<string, BoardItem>
   maxZ: number
   selected: string[]
@@ -268,7 +294,7 @@ interface BoardState {
    */
   clipboard: BoardItem[]
   pasteCounter: number
-  copyItems: (ids: string[]) => void
+  copyItems: (ids: string[], exact?: boolean) => void
   cutItems: (ids: string[]) => void
   /**
    * Вставка. `at` — мировая точка, в центр которой ставят габарит вставки
@@ -317,6 +343,7 @@ const PASTE_CASCADE = 28
 export const useBoardStore = create<BoardState>()(
   persist(
     (set, get) => ({
+      projectName:'', projectId:'main', modified:0, projects:[], remoteEpoch:0,sizingEpoch:0,
       items: {},
       maxZ: 1,
       selected: [],
@@ -382,20 +409,26 @@ export const useBoardStore = create<BoardState>()(
         set((s) => {
           const cur = s.items[id]
           if (!cur) return s
-          return { items: { ...s.items, [id]: { ...cur, ...patch } as BoardItem } }
+          const geometry='width' in patch || 'height' in patch || 'x' in patch || 'y' in patch
+          if(geometry && isLocked(cur,s.items))return s
+          const items={ ...s.items, [id]: { ...cur, ...patch } as BoardItem }
+          const collapse='collapsed' in patch
+          return { items:geometry||collapse?reattachArrows(items,new Set([id])):items,
+            selected:collapse && patch.collapsed?s.selected.filter(k=>items[k] && visibleOnBoard(items[k],items)):s.selected }
         }),
 
       setSize: (id, width, height) =>
         set((s) => {
           const cur = s.items[id]
-          if (!cur || !isBoxed(cur)) return s
+          if (!cur || isLocked(cur,s.items) || !isBoxed(cur)) return s
           if (Math.abs(cur.width - width) < 0.5 && Math.abs(cur.height - height) < 0.5) return s
-          return { items: { ...s.items, [id]: { ...cur, width, height } } }
+          return { sizingEpoch:s.sizingEpoch+1,items:reattachArrows({ ...s.items, [id]: { ...cur, width, height } },new Set([id])) }
         }),
 
       removeItems: (ids) =>
         set((s) => {
-          const gone = new Set(ids)
+          const gone = new Set(ids.filter(id=>s.items[id] && !isLocked(s.items[id],s.items)))
+          if(!gone.size)return s
           const items: Record<string, BoardItem> = {}
           for (const [id, it] of Object.entries(s.items)) {
             if (gone.has(id)) continue
@@ -412,17 +445,22 @@ export const useBoardStore = create<BoardState>()(
               items[id] = { ...it, fromId, toId }
               continue
             }
-            items[id] = it
+            items[id] = it.parent && gone.has(it.parent) ? {...it,parent:undefined} : it
           }
-          return { items, selected: s.selected.filter((id) => !gone.has(id)) }
+          if([...gone].some(id=>{const i=s.items[id];return i && 'order' in i && i.order})){
+            Object.values(items).filter((it):it is BoardMediaItem=>'order' in it && !!it.order)
+              .sort((a,b)=>a.order!-b.order!).forEach((it,n)=>{items[it.id]={...it,order:n+1}})
+          }
+          return { items, selected: s.selected.filter((id) => !!items[id]) }
         }),
 
       moveBy: (ids, dx, dy) =>
         set((s) => {
           if (!ids.length || (!dx && !dy)) return s
-          const moved = new Set(ids)
+          const moved = moveSet(ids,s.items)
+          if(!moved.size)return s
           const items: Record<string, BoardItem> = { ...s.items }
-          for (const id of ids) {
+          for (const id of moved) {
             const it = items[id]
             if (!it) continue
             if (isBoxed(it)) items[id] = { ...it, x: it.x + dx, y: it.y + dy }
@@ -439,7 +477,7 @@ export const useBoardStore = create<BoardState>()(
           const items = { ...s.items }
           let maxZ = s.maxZ
           const byOld = new Map<string, string>()
-          for (const id of ids) {
+          for (const id of copySet(ids,s.items)) {
             const src = items[id]
             if (!src) continue
             const nid = newId()
@@ -470,16 +508,17 @@ export const useBoardStore = create<BoardState>()(
             const toId = it.toId ? byOld.get(it.toId) ?? it.toId : it.toId
             items[id] = { ...it, fromId, toId }
           }
-          return { items, maxZ, selected: created }
+          remapCopies(items,byOld,newId)
+          return { items, maxZ, selected: created.filter(id=>visibleOnBoard(items[id],items)) }
         })
         return created
       },
 
       /* ── (правка 1237) буфер обмена доски: Ctrl+C / Ctrl+X / Ctrl+V ── */
 
-      copyItems: (ids) =>
+      copyItems: (ids, exact=false) =>
         set((s) => {
-          const picked = ids
+          const picked = (exact?ids:copySet(ids,s.items))
             .map((id) => s.items[id])
             .filter((it): it is BoardItem => !!it)
           if (!picked.length) return s
@@ -490,8 +529,11 @@ export const useBoardStore = create<BoardState>()(
         }),
 
       cutItems: (ids) => {
-        get().copyItems(ids)
-        get().removeItems(ids)
+        const {items}=get()
+        const picked=copySet(ids,items).filter(id=>items[id] && !isLocked(items[id],items))
+        if(!picked.length)return
+        get().copyItems(picked,true)
+        get().removeItems(picked)
       },
 
       pasteItems: (at) => {
@@ -532,36 +574,14 @@ export const useBoardStore = create<BoardState>()(
               toId: it.toId ? byOld.get(it.toId) ?? null : it.toId,
             }
           }
-          return { items, maxZ, selected: created, pasteCounter: s.pasteCounter + 1 }
+          remapCopies(items,byOld,newId)
+          return { items, maxZ, selected:created.filter(id=>visibleOnBoard(items[id],items)), pasteCounter: s.pasteCounter + 1 }
         })
         return created
       },
 
-      raise: (ids) =>
-        set((s) => {
-          let z = s.maxZ
-          const items = { ...s.items }
-          for (const id of ids) {
-            const it = items[id]
-            if (!it) continue
-            z += 1
-            items[id] = { ...it, z } as BoardItem
-          }
-          return { items, maxZ: z }
-        }),
-
-      lower: (ids) =>
-        set((s) => {
-          let z = s.maxZ - ids.length - 1
-          const items = { ...s.items }
-          for (const id of ids) {
-            const it = items[id]
-            if (!it) continue
-            items[id] = { ...it, z } as BoardItem
-            z += 1
-          }
-          return { items }
-        }),
+      raise: (ids) => set(s=>reorderLayers(s.items,s.maxZ,ids,'raise')??s),
+      lower: (ids) => set(s=>reorderLayers(s.items,s.maxZ,ids,'lower')??s),
 
       setSelection: (ids) => set({ selected: ids }),
       toggleSelected: (id) =>
@@ -625,6 +645,7 @@ export const useBoardStore = create<BoardState>()(
           tone: st.shapeTone,
           strokeWidth: st.lineWidth,
           filled: false,
+          opacity: 100,
         })
       },
 
@@ -663,7 +684,7 @@ export const useBoardStore = create<BoardState>()(
       fitToContent: (container) =>
         set((s) => {
           const box = container ?? s.container
-          const all = Object.values(s.items).map(itemBounds)
+          const all = Object.values(s.items).filter(it=>visibleOnBoard(it,s.items)).map(itemBounds)
           const next = fitViewport(unionBounds(all), box)
           return { targetViewport: next }
         }),
@@ -680,6 +701,7 @@ export const useBoardStore = create<BoardState>()(
       // (правка 1240) railOpen — запоминать, свёрнута ли рейка «Источники»
       // (правка 1259/1260) её ширина, порядок и выбранная папка — тоже
       partialize: (s) => ({
+        projects:s.projects,projectName:s.projectName,projectId:s.projectId,modified:s.modified,
         items: s.items,
         maxZ: s.maxZ,
         viewport: s.viewport,
@@ -702,7 +724,7 @@ export const useBoardStore = create<BoardState>()(
  * (edgePoint) и смотрит на другой конец. Свободный конец остаётся там, где его
  * поставил пользователь. Без этого стрелки «отстают» при драге карточки.
  */
-function reattachArrows(items: Record<string, BoardItem>, moved: Set<string>): Record<string, BoardItem> {
+export function reattachArrows(items: Record<string, BoardItem>, moved: Set<string>): Record<string, BoardItem> {
   const out = { ...items }
   for (const [id, it] of Object.entries(items)) {
     if (it.type !== 'arrow') continue
@@ -721,11 +743,4 @@ function reattachArrows(items: Record<string, BoardItem>, moved: Set<string>): R
     out[id] = { ...it, x1: p1.x, y1: p1.y, x2: p2.x, y2: p2.y }
   }
   return out
-}
-
-/** Отсортированные по z id — порядок обхода при отрисовке. */
-export function sortedItemIds(items: Record<string, BoardItem>): string[] {
-  return Object.values(items)
-    .sort((a, b) => a.z - b.z || a.createdAt - b.createdAt)
-    .map((i) => i.id)
 }

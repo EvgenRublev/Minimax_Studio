@@ -21,7 +21,7 @@ const EXCLUDE = /(\\|\/)learn(\\|\/)|(\\|\/)comfy(\\|\/)|assistant-stream|llm-ru
 /** Серверные модули: их тексты рождаются в Node → st() из i18n/server. */
 /** Серверные модули (в браузерный бандл не попадают): их тексты рождаются в Node
  * → st() из i18n/server. Список = lib-модули, недостижимые из клиентских файлов. */
-const SERVER_ONLY = new Set(['app-update', 'assistant-refs', 'assistant-sse', 'extend-meta', 'extra-model-paths', 'gallery-folders', 'inflight-journal', 'latent-file', 'local-file', 'loras-config', 'model-downloader', 'multipart-stream', 'pending-meta', 'ref-video-compress', 'refine-meta', 'replace-video-audio', 'stt-runner', 'thumb', 'upscale-meta', 'upscale-paths', 'upscale-runner', 'video-format', 'video-probe', 'vram-arbiter', 'splash'])
+const SERVER_ONLY = new Set(['app-update', 'assistant-refs', 'assistant-sse', 'extend-meta', 'extra-model-paths', 'gallery-folders', 'inflight-journal', 'local-file', 'loras-config', 'model-downloader', 'multipart-stream', 'pending-meta', 'ref-video-compress', 'refine-meta', 'replace-video-audio', 'stt-runner', 'thumb', 'upscale-meta', 'upscale-paths', 'upscale-runner', 'video-format', 'video-probe', 'vram-arbiter', 'splash'])
 
 function walk(dir, out = []) {
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {

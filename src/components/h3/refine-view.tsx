@@ -45,7 +45,7 @@ import {
 } from '@/components/ui/select'
 import { VideoGalleryGrid, type VideoGalleryFile } from '@/components/h3/video-gallery-grid'
 // (правка 1197) Каркас вкладок: общая шапка и сегментированные переключатели.
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 // (правка 1281) панель настроек Refine — общая с «Изображения → Refine»
 import { Segmented } from '@/components/h3/kit/view'
 import { RefineSettings } from '@/components/h3/refine-settings'
@@ -123,6 +123,7 @@ export function RefineView() {
 
   const params = useRefineTarget((s) => s.params)
   const patchParams = useRefineTarget((s) => s.patchParams)
+  const resetParams = useRefineTarget((s) => s.resetParams)
   // (правка 1058) Ручки тайлового режима — отдельный объект в сторе.
   const patchTesseraParams = useRefineTarget((s) => s.patchTesseraParams)
   const resetTesseraParams = useRefineTarget((s) => s.resetTesseraParams)
@@ -166,15 +167,11 @@ export function RefineView() {
   // (правка 1169) Сколько слотов <Picture 1..k> занято рефами из метаданных —
   // свои референсы нумеруются после них и вместе с ними упираются в 8.
   const metaRefCount = source && !source.inputSource ? (metaRefs?.length ?? 0) : 0
-  // (правка 377) Наличие латента у источника: true → lossless-путь
-  // (refine стартует с первозданного латента, без h264+VAE-потерь).
-  const [latentOk, setLatentOk] = useState(false)
   // (правка 829) Источник зациклен (флаг loop в его сайдкаре): рефайн
   // автоматически идёт циклической цепочкой — показываем это бейджем.
   const [srcLoop, setSrcLoop] = useState(false)
   useEffect(() => {
     setMetaRefs(null)
-    setLatentOk(false)
     setSrcLoop(false)
     setMetaPromptText('')
     setPromptOpen(false)
@@ -199,13 +196,11 @@ export function RefineView() {
           applied_refmods?: Array<{ id?: unknown; strength?: unknown }>
           generation_mode?: string
           first_frame?: string | null
-          latent_available?: boolean // (правка 377)
           loop?: boolean // (правка 829)
         }
       })
       .then((meta) => {
         if (cancelled) return
-        setLatentOk(meta?.latent_available === true)
         setSrcLoop(meta?.loop === true)
         // (правка 1178) Ассеты, которые реально держали внешность оригинала,
         // подставляются в Refine так же, как промпт и картинки-референсы
@@ -525,7 +520,21 @@ export function RefineView() {
             режима (Refine — зелёный), заголовок, без градиентной плашки и без
             цветной тени. Группы параметров разделяет hairline (`.ui-stack`),
             а не рамка у каждой: колонка читается как один список настроек. */}
-        <ViewHeader compact mode="refine" icon={Wand2Icon} title="Refine" />
+        <ViewHeader
+          compact
+          mode="refine"
+          icon={Wand2Icon}
+          title="Refine"
+          actions={
+            <ResetPanelButton
+              label={t("Сбросить настройки панели")}
+              onClick={() => {
+                resetParams()
+                toast.success(t("Настройки сброшены к значениям по умолчанию"))
+              }}
+            />
+          }
+        />
         <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           <RefineSettings
             target={target}
@@ -607,7 +616,7 @@ export function RefineView() {
               className="text-[10px] -mt-1 flex items-center gap-1.5 text-mode/90"
               title={mode === 'whole'
                 ? t("Исходник помечен как зацикленный: рефайн добавит 5 кадров хвоста, сэмплер получит обёрнутый контекст, а декод отдаст ровно один цикл — стык «конец → начало» сохранится.")
-                : t("В режиме «Частями» цикл не поддерживается: окна режутся независимо, стык не собрать. Рефайн пойдёт обычным проходом.")}
+                : t("Видео обработается частями. Для сохранения стыка между концом и началом выберите «Целый».")}
             >
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-loop" />
               {mode === 'whole'
@@ -629,27 +638,6 @@ export function RefineView() {
             </p>
           )}
 
-          {/* (правка 377) Бейдж «латент ✓»: источник несёт сохранённый
-              AV-латент генерации → рефайн пойдёт по lossless-пути (без
-              h264-декода и повторного VAEEncode) — в ОБОИХ режимах:
-              «Целый» и «Частями» (правка 382: окна режутся токенами
-              латента). Показываем только при наличии латента: его
-              отсутствие — обычный mp4-путь (старые файлы, чужие видео).
-              (правка 829) У зацикленных роликов латента нет — бейдж не
-              показываем, чтобы не обещать lossless-путь. */}
-          {source && !source.inputSource && latentOk && !srcLoop && (
-            <p
-              className="text-[10px] -mt-1 flex items-center gap-1.5 text-success/90"
-              title={
-                mode === 'whole'
-                  ? t("Рефайн стартует с первозданного латента генерации — без потерь от h264 и повторного VAE-кодирования")
-                  : t("Окна режима «Частями» режутся токенами прямо из латента генерации — без потерь на кодировании")
-              }
-            >
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-success" />
-              {' '}{t("Латент ✓ — рефайн без потерь")}
-            </p>
-          )}
               </>
             }
           >
@@ -683,7 +671,7 @@ export function RefineView() {
             {mode === 'chunks' && (
               <div
                 className="space-y-1.5 pt-1"
-                title={t("Длинное видео обрабатывается кусками с перекрытием, затем куски незаметно склеиваются. Звук перегенерируется вместе с видео — галочка «Оставить оригинальный звук» ниже подставит дорожку исходника.")}
+                title={t("Видео обрабатывается частями с перекрытием. Сохраняется исходный звук. Если звука нет, добавляется тишина по длине видео.")}
               >
                 <Select value={chunkSec} onValueChange={(v) => patchParams({ chunkSec: v as '2' | '3' | '5' | '8' })}>
                   <SelectTrigger className="w-full h-9 bg-[var(--surface-2)] border-border text-sm rounded-md">
@@ -712,7 +700,7 @@ export function RefineView() {
                       {t("Режим по тайлам (для слабых ГПУ)")}
                     </span>
                     <span className="block text-[10px] text-muted-foreground leading-relaxed">
-                      {t("Видео режется на пространственные тайлы и временные чанки; кодирование и декод идут стримингом, весь клип в память не загружается вообще. Медленнее обычного «Частями», но единственный вариант для 8 ГБ на длинных или больших роликах. Выбор длины части задаёт размер чанка (до 3 с — маленький).")}
+                      {t("Каждый кадр делится на тайлы. Это экономит видеопамять, но может замедлить обработку. На картах до 10 ГБ окно ограничено 56 кадрами, от 10 до 13 ГБ — 73 кадрами. Длинным роликам требуется больше оперативной памяти.")}
                     </span>
                   </span>
                 </label>
@@ -852,7 +840,7 @@ export function RefineView() {
                         <div className="space-y-1">
                           <Label
                             className="text-xs text-muted-foreground"
-                            title={t("Как склеиваются тайлы. «В латенте» — один декод готового канваса (быстрее, меньше VRAM); «в пикселях» — каждый тайл декодируется отдельно и смешивается попиксельно (медленнее).")}
+                              title={t("В пикселях каждый тайл декодируется отдельно. Если видео занимает несколько временных окон, Tessera объединяет тайлы в латенте.")}
                           >
                             {t("Склейка тайлов")}
                           </Label>
@@ -876,7 +864,7 @@ export function RefineView() {
                           <div className="space-y-1">
                             <Label
                               className="text-xs text-muted-foreground"
-                              title={t("Длина временного окна. «Авто» берёт значение из «длины части» (2–3 с → 73 кадра, 5–8 с → 124). «Весь клип» — без чанков (максимум VRAM, стыков по времени нет).")}
+                              title={t("«Авто» выбирает 73 кадра для частей по 2–3 с и 124 кадра для 5–8 с. Ограничение по видеопамяти действует и при выборе «Весь клип».")}
                             >
                               {t("Окно по времени")}
                             </Label>

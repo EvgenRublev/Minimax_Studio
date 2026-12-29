@@ -386,7 +386,7 @@ function cleanCurveChannel(raw: unknown): CurveNode[] | null {
       .map(([x, y]) => [clamp01(x, 0), clamp01(y, 0)] as CurveNode)
       .sort((a, b) => a[0] - b[0])
       // неявные концы кривой
-      .filter(([x, y]) => !((x <= 0.004 || x >= 0.996) && Math.abs(y - x) <= 0.004))
+      .filter(([x, y]) => !((x <= 0.004 || x >= 0.996) && x === y))
     // строгое возрастание x для фильтра ffmpeg curves
     const nodes: CurveNode[] = []
     for (const n of sorted) {
@@ -394,7 +394,8 @@ function cleanCurveChannel(raw: unknown): CurveNode[] | null {
       if (prev && n[0] - prev[0] < 0.015) continue
       nodes.push(n)
     }
-    return nodes.length ? nodes : null
+    // Нейтральные опорные точки нужны редактору. Не переопределяем ими RGB (all).
+    return nodes.some(([x, y]) => x !== y) ? nodes : null
   }
 
   // legacy-формат: [y1, y2, y3] на x = 0.25, 0.5, 0.75

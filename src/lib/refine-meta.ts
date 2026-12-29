@@ -38,7 +38,6 @@ import fs from 'fs'
 import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
-import { validateLatentFile } from '@/lib/latent-file'
 
 /** Есть ли в тексте хотя бы одно «настоящее» слово (2+ буквы)?
  *  Промпт из одних точек/цифр («.» — тестовые клипы продления) якорем
@@ -160,26 +159,6 @@ export function readMetaLoop(subfolder: string, filename: string): MetaLoopInfo 
     }
   } catch {
     return off
-  }
-}
-
-/**
- * (правка 1428) Был ли звук mp4 заменён ПОСЛЕ генерации (`audio_replaced_from`).
- * В этом случае аудио-половина .latent описывает старую дорожку: для выхода
- * Refine нельзя брать r_aorig, иначе вернётся старый звук другой громкости.
- */
-export function readMetaAudioReplaced(subfolder: string, filename: string): boolean {
-  const OUTPUT_DIR = getAppConfig().outputDir
-  if (!OUTPUT_DIR || !filename) return false
-  const safeSub = subfolder ? sanitizeFolderPath(subfolder) : ''
-  const safeName = path.basename(filename)
-  const metaFile = path.resolve(path.join(OUTPUT_DIR, ...safeSub.split('/').filter(Boolean), safeName + '.meta.json'))
-  if (!isInsideOutput(metaFile, OUTPUT_DIR)) return false
-  try {
-    const meta = JSON.parse(fs.readFileSync(metaFile, 'utf-8')) as { audio_replaced_from?: unknown }
-    return typeof meta.audio_replaced_from === 'string' && meta.audio_replaced_from.trim().length > 0
-  } catch {
-    return false
   }
 }
 
@@ -323,111 +302,6 @@ export function readPromptChainParts(subfolder: string, filename: string): strin
   } catch {
     return null
   }
-}
-
-/**
- * (правка 375/376) Прочитать из сайдкара исходника данные для lossless-ветки
- * рефайна: путь сохранённого AV-латента (latent_file — пишет финализация
- * меты из ui.latents ноды '46:49') + video_length/resolution той же меты.
- * Роут сверяет их с ffprobe-данными mp4: не совпало (видео обрезано/изменено
- * после генерации) → латент непригоден, рефайн идёт обычным mp4-путём.
- */
-export function readMetaLatentSource(
-  subfolder: string,
-  filename: string,
-): { latentFile: string; videoLength: number; resolution: string } | null {
-  const metaFile = resolveMetaFile(subfolder, filename)
-  if (!metaFile) return null
-
-  try {
-    const raw = fs.readFileSync(metaFile, 'utf-8')
-    const meta = JSON.parse(raw) as {
-      latent_file?: unknown
-      video_length?: unknown
-      resolution?: unknown
-    }
-    if (typeof meta.latent_file !== 'string' || meta.latent_file.length === 0) return null
-    return {
-      latentFile: meta.latent_file,
-      videoLength: typeof meta.video_length === 'number' ? meta.video_length : -1,
-      resolution: typeof meta.resolution === 'string' ? meta.resolution : '',
-    }
-  } catch {
-    return null
-  }
-}
-
-export interface ResolvedSourceLatent {
-  /** Путь к .latent относительно output/ ComfyUI. */
-  file: string
-  /** Пиксельная канва латента (из шапки safetensors, латент × 16).
-   *  Это канва ГЕНЕРАЦИИ (до кропа под номинал) — вся геометрия
-   *  lossless-ветки (цель, conditioning, апскейл) считается от неё. */
-  width: number
-  height: number
-  /** Число видео-токенов латента (точно, из shape). */
-  tokens: number
-  /** Число аудио-шагов латента (точно, из shape; 0 = не читается). */
-  audioSteps: number
-}
-
-/**
- * (правки 381/382) ЕДИНЫЙ резолвер lossless-ветки для refine «Целый» /
- * «Частями» / Tile Upscale: мета → целостность mp4 → валидация файла →
- * пиксельная канва латента. Любой отказ → null (тихий fallback на mp4),
- * причина — в console.warn от вызывающего (флаг verbose).
- *
- * Проверки:
- *  • latent_file в сайдкаре, mp4 НЕ менялся (кадры/разрешение меты = ffprobe);
- *  • файл существует, шапка safetensors цела, версия/VAE совпадают;
- *  • канва латента ≥ размеров mp4 (кроп генерации только срезает) и кратна 32.
- */
-export function resolveSourceLatent(
-  subfolder: string,
-  filename: string,
-  probe: { width: number; height: number; frames: number },
-  warn?: (msg: string) => void,
-): ResolvedSourceLatent | null {
-  const log = warn ?? (() => {})
-  const ls = readMetaLatentSource(subfolder, filename)
-  if (!ls) return null
-  if (ls.videoLength !== probe.frames || ls.resolution !== `${probe.width}x${probe.height}`) {
-    log(`mp4 не совпадает с метой (обрезан/изменён после генерации)`)
-    return null
-  }
-  const check = validateLatentFile(ls.latentFile)
-  if (!check.ok || !check.dims) {
-    log(check.reason ?? 'нет размеров латента в шапке')
-    return null
-  }
-  const { width, height, tokens, audioSteps } = check.dims
-  if (width < probe.width || height < probe.height) {
-    log(`канва латента ${width}×${height} меньше mp4 ${probe.width}×${probe.height} — мета не согласована`)
-    return null
-  }
-  // (правка 396, 431) Канва обязана быть кратна 32 (это обещает docstring;
-  // с правкой 431 extend-комбайн тоже пишет латент на канве ceil32 — до неё
-  // ceil16 давал нечётный латент и падение LatentConcat на пост-сборке).
-  // Иначе геометрия conditioning lossless-ветки расходится — тихий fallback
-  // на mp4.
-  if (width % 32 !== 0 || height % 32 !== 0) {
-    log(`канва латента ${width}×${height} не кратна 32 — lossless отклонён`)
-    return null
-  }
-  // (правка 1101) Латент обязан быть на сетке 17k+5 И покрывать РОВНО столько
-  // кадров, сколько в mp4. Раньше длина латента не сверялась: combined-латент
-  // продления на 196 кадров при mp4 194 проходил проверку по мете, Refine вёл
-  // таймлайн по латенту — и картинка со стыка и до конца уезжала (артефакты).
-  if (tokens < 2 || (tokens - 2) % 5 !== 0) {
-    log(`латент не на сетке 17k+5 (tokens=${tokens}) — lossless отклонён`)
-    return null
-  }
-  const latentFrames = 5 + 17 * ((tokens - 2) / 5)
-  if (latentFrames !== probe.frames) {
-    log(`латент покрывает ${latentFrames} кадров, mp4 — ${probe.frames}: lossless отклонён`)
-    return null
-  }
-  return { file: ls.latentFile, width, height, tokens, audioSteps }
 }
 
 /**

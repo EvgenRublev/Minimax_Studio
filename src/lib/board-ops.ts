@@ -12,7 +12,7 @@ import type {
   BoardMediaItem,
   BoardShapeItem,
 } from './board-store'
-import type { BoardRect } from './board-geometry'
+import { copySet, isLocked, itemBounds, moveSet, remapCopies, reorderLayers, sortedItemIds, visibleOnBoard } from './board-rules'
 import {
   BOARD_ARROW_PAD,
   BOARD_MAX_ZOOM,
@@ -24,23 +24,8 @@ import {
 } from './board-geometry'
 import { normalizeBoardDoc, type BoardDoc } from './board-doc'
 
-/* Чистые копии трёх помощников стора: серверный маршрут MCP не должен
-   исполнять модуль zustand-хранилища. */
-function itemBounds(item: BoardItem): BoardRect {
-  if (item.type === 'arrow') {
-    const x = Math.min(item.x1, item.x2)
-    const y = Math.min(item.y1, item.y2)
-    return { x, y, w: Math.abs(item.x2 - item.x1), h: Math.abs(item.y2 - item.y1) }
-  }
-  return { x: item.x, y: item.y, w: item.width, h: item.height }
-}
 function isBoxed(item: BoardItem): item is Exclude<BoardItem, BoardArrowItem> {
   return item.type !== 'arrow'
-}
-function sortedItemIds(items: Record<string, BoardItem>): string[] {
-  return Object.values(items)
-    .sort((a, b) => a.z - b.z || a.createdAt - b.createdAt)
-    .map((i) => i.id)
 }
 
 let seq = 0
@@ -92,7 +77,7 @@ export function addBoardItem(doc: BoardDoc, input: BoardItemInput): { doc: Board
 
 /** Свободная точка для новой карточки: центр уже лежащего контента + каскад. */
 export function nextBoardSpot(doc: BoardDoc, width: number, height: number): BoardPoint {
-  const all = Object.values(doc.items).map(itemBounds)
+  const all = Object.values(doc.items).filter(it=>visibleOnBoard(it,doc.items)).map(itemBounds)
   const b = all.length ? unionBounds(all) : null
   const cx = b ? b.x + b.w / 2 : 0
   const cy = b ? b.y + b.h / 2 : 0
@@ -122,13 +107,20 @@ export function arrowEndpoints(
 export function patchBoardItem(doc: BoardDoc, id: string, patch: Record<string, unknown>): BoardDoc | null {
   const cur = doc.items[id]
   if (!cur) return null
+  const geometry=['x','y','width','height','x1','y1','x2','y2','fromId','toId'].some(k=>k in patch)
+  if(geometry && isLocked(cur,doc.items))throw new Error('Элемент закреплён на доске')
+  if(cur.area && isBoxed(cur) && ('x' in patch || 'y' in patch)){
+    const dx=typeof patch.x==='number'?patch.x-cur.x:0,dy=typeof patch.y==='number'?patch.y-cur.y:0
+    doc=moveBoardItems(doc,[id],dx,dy)
+  }
   const merged = { ...cur, ...patch, id: cur.id, z: cur.z, createdAt: cur.createdAt, type: cur.type } as BoardItem
-  return normalizeBoardDoc({ ...doc, items: { ...doc.items, [id]: merged } })
+  const next=normalizeBoardDoc({ ...doc, items: { ...doc.items, [id]: merged } })
+  return geometry?{...next,items:reattachArrows(next.items,new Set([id]))}:next
 }
 
 export function removeBoardItems(doc: BoardDoc, ids: string[]): { doc: BoardDoc; removed: string[] } {
-  const gone = new Set(ids)
-  const removed = ids.filter((id) => !!doc.items[id])
+  const gone = new Set(ids.filter(id=>doc.items[id] && !isLocked(doc.items[id],doc.items)))
+  const removed = [...gone]
   const items: Record<string, BoardItem> = {}
   for (const [id, it] of Object.entries(doc.items)) {
     if (gone.has(id)) continue
@@ -143,8 +135,10 @@ export function removeBoardItems(doc: BoardDoc, ids: string[]): { doc: BoardDoc;
       items[id] = { ...it, fromId, toId }
       continue
     }
-    items[id] = it
+    items[id] = it.parent && gone.has(it.parent)?{...it,parent:undefined}:it
   }
+  Object.values(items).filter((it):it is BoardMediaItem=>'order' in it && !!it.order)
+    .sort((a,b)=>a.order!-b.order!).forEach((it,n)=>{items[it.id]={...it,order:n+1}})
   return {
     doc: normalizeBoardDoc({
       ...doc,
@@ -157,9 +151,9 @@ export function removeBoardItems(doc: BoardDoc, ids: string[]): { doc: BoardDoc;
 
 export function moveBoardItems(doc: BoardDoc, ids: string[], dx: number, dy: number): BoardDoc {
   if (!ids.length || (!dx && !dy)) return doc
-  const moved = new Set(ids)
+  const moved = moveSet(ids,doc.items)
   const items: Record<string, BoardItem> = { ...doc.items }
-  for (const id of ids) {
+  for (const id of moved) {
     const it = items[id]
     if (!it) continue
     if (isBoxed(it)) items[id] = { ...it, x: it.x + dx, y: it.y + dy }
@@ -175,10 +169,10 @@ export function duplicateBoardItems(doc: BoardDoc, ids: string[], dx = 24, dy = 
   const items = { ...doc.items }
   let maxZ = doc.maxZ
   const byOld = new Map<string, string>()
-  for (const id of ids) {
+  for (const id of copySet(ids,items)) {
     const src = items[id]
     if (!src) continue
-    const nid = newBoardId({ ...doc.items, ...items })
+    const nid = newBoardId(items)
     created.push(nid)
     maxZ += 1
     if (isBoxed(src)) {
@@ -204,36 +198,17 @@ export function duplicateBoardItems(doc: BoardDoc, ids: string[], dx = 24, dy = 
     const toId = it.toId ? byOld.get(it.toId) ?? it.toId : it.toId
     items[nid] = { ...it, fromId, toId }
   }
-  return { doc: normalizeBoardDoc({ ...doc, items, maxZ, selected: created }), created }
+  remapCopies(items,byOld,()=>newBoardId(items))
+  return { doc: normalizeBoardDoc({ ...doc, items, maxZ, selected: created.filter(id=>visibleOnBoard(items[id],items)) }), created }
 }
 
 export function orderBoardItems(doc: BoardDoc, ids: string[], action: 'raise' | 'lower'): BoardDoc {
-  if (!ids.length) return doc
-  const items = { ...doc.items }
-  let maxZ = doc.maxZ
-  if (action === 'raise') {
-    let z = maxZ
-    for (const id of ids) {
-      const it = items[id]
-      if (!it) continue
-      z += 1
-      items[id] = { ...it, z } as BoardItem
-    }
-    maxZ = z
-  } else {
-    let z = doc.maxZ - ids.length - 1
-    for (const id of ids) {
-      const it = items[id]
-      if (!it) continue
-      items[id] = { ...it, z } as BoardItem
-      z += 1
-    }
-  }
-  return normalizeBoardDoc({ ...doc, items, maxZ })
+  const result=reorderLayers(doc.items,doc.maxZ,ids,action)
+  return result?normalizeBoardDoc({...doc,...result}):doc
 }
 
 export function selectBoardItems(doc: BoardDoc, ids: string[]): BoardDoc {
-  const selected = ids.filter((id) => !!doc.items[id])
+  const selected = ids.filter((id) => !!doc.items[id] && visibleOnBoard(doc.items[id],doc.items))
   return { ...doc, selected }
 }
 
@@ -255,7 +230,7 @@ export function setBoardView(
 ): BoardDoc {
   let vp = { ...doc.viewport }
   if (input.action === 'fit') {
-    const all = Object.values(doc.items).map(itemBounds)
+    const all = Object.values(doc.items).filter(it=>visibleOnBoard(it,doc.items)).map(itemBounds)
     if (all.length && container.w > 0 && container.h > 0) {
       const b = unionBounds(all)
       const pad = 48
@@ -314,7 +289,7 @@ export function boardSummary(doc: BoardDoc) {
     items: order.map((id) => {
       const it = doc.items[id]
       const bounds = itemBounds(it)
-      const base = { id: it.id, type: it.type, z: it.z, bounds }
+      const base = { id: it.id, type: it.type, z: it.z, bounds, locked:isLocked(it,doc.items), area:it.area, parent:it.parent, collapsed:it.collapsed, group:it.group }
       if (it.type === 'arrow') {
         const a = it as BoardArrowItem
         return { ...base, fromId: a.fromId, toId: a.toId, tone: a.tone, strokeWidth: a.strokeWidth, dashed: a.dashed, head: a.head }
@@ -326,7 +301,7 @@ export function boardSummary(doc: BoardDoc) {
       if (it.type === 'note') return { ...base, text: it.text, tone: it.tone }
       if (it.type === 'text') return { ...base, text: it.text, tone: it.tone, align: it.align, fontSize: it.fontSize, autoSize: it.autoSize ?? null }
       const s = it as BoardShapeItem
-      return { ...base, shape: s.shape, tone: s.tone, strokeWidth: s.strokeWidth, filled: s.filled }
+      return { ...base, shape: s.shape, tone: s.tone, strokeWidth: s.strokeWidth, filled: s.filled, opacity: s.opacity ?? 100 }
     }),
   }
 }

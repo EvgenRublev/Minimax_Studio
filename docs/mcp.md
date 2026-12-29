@@ -16,6 +16,10 @@
 
 **Если пользователь явно не попросил изменить конкретную настройку — не передавайте её.** Необязательные параметры инструментов генерации и Refine нужно опускать: тогда студия использует значения по умолчанию (текущие настройки вкладок). Передавайте только то, что явно следует из запроса пользователя: например, для генерации по описанию сцены достаточно `prompt`, а для Refine — `source`. Не копируйте в вызов весь набор полей из `studio_get_options` и не перечисляйте дефолты вручную: они нужны только для справки о допустимых значениях и диапазонах.
 
+### Предупреждение о видеопамяти
+
+Если `studio_generate_video`, `studio_generate_image` или `studio_extend_video` возвращает предупреждение о видеопамяти, задание ещё не запущено. Передайте пользователю прогноз, безопасный бюджет и предложенные варианты. Повторите с выбранными параметрами. Только если пользователь явно согласился на риск, можно повторить исходный запрос с `accept_vram_risk: true`. Согласие относится к одному запуску и не разрешает временные окна. Для обычного видео окна требуют отдельного `auto_context_windows: true`.
+
 ## Действия агента видны в интерфейсе
 
 - Каждый запуск (`studio_generate_video`, `studio_generate_image`, `studio_extend_video`, `studio_refine`, `studio_create_asset`) появляется в **центре уведомлений** (колокольчик в верхней панели) и в **общей очереди** с подписью MCP. В уведомлении и в раскрытой карточке очереди показана сводка настроек, с которыми агент поставил задачу, а кнопка «Открыть» переводит на нужную вкладку.
@@ -92,7 +96,7 @@ runtime\node.exe scripts\mcp-agent.mjs call studio_generate_video "{\"prompt\":\
 - **Зацикливание:** `loop`, `loop_pad_clips` (1–8), `loop_views` (1 или 2).
 - **Аудио-гайд:** `audio_guide: true` — галочка «Сохранить оригинальный звук и вести по нему» (нужен `mode: reference` и аудио-референс).
 - **Ассеты:** `assets: [{id, strength?}]` и `ref_mod_hint` — дописывать ли описания ассетов в промпт.
-- **Память и внимание:** `low_vram_attention`, `low_vram_head_chunks` (0 = авто), `chunk_feed_forward`, `chunk_ff_chunks`, `chunk_ff_threshold`, `bounded_attention` (`auto`/`on`/`off`), `bounded_token_chunk` (0 = авто), `auto_context_windows`, `h3_splitting` (`auto`/`off` = «Не дробить ничего»).
+- **Память и внимание:** `low_vram_attention`, `low_vram_head_chunks` (0 = авто), `chunk_feed_forward`, `chunk_ff_chunks`, `chunk_ff_threshold`, `bounded_attention` (`auto`/`on`/`off`), `bounded_token_chunk` (0 = авто), `auto_context_windows` (по умолчанию выключено), `h3_splitting` (`auto`/`off` = «Не дробить ничего»).
 - **Разреженное внимание:** Sol-Attn — `sparse_attention`, `sparse_tau`, `sparse_start_percent`, `sparse_end_percent`, `sparse_min_tokens`, `sparse_extra_tokens`; Veda — `veda_attention`, `veda_generated_sparsity`, `veda_reference_sparsity`, `veda_full_attention_layers`, `veda_full_attention_steps`, `veda_verbose`.
 - **Апскейлер латентов:** `latent_upscaler` (false = простое растяжение), `latent_upscaler_backend` (`2d`/`3d`), `latent_upscaler_sharpness` (1–6 для 2D).
 
@@ -102,7 +106,7 @@ runtime\node.exe scripts\mcp-agent.mjs call studio_generate_video "{\"prompt\":\
 
 `studio_generate_image` использует те же настройки, что и «Генерация», кроме видеоспецифичных: режимы `text` / `reference` (без `first_last_frame`), без `duration`, `quality`, `loop` и `audio_guide`. Дополнительно:
 
-- `photo_quality` — «Качество изображений»: `1-1` (Турбо, 1→1), `5-5`, `9-9`, `22-9`, `22-22` или `custom:<first>-<second>` (значения из 1, 5, 9, 13, 17, 18, 22; `second ≤ first`). Не задано — текущая настройка студии. Качество задаёт длины проходов и не меняет глобальную настройку.
+- `photo_quality` — «Качество изображений»: `1-1` (Турбо, 1→1), `5-5`, `9-9`, `22-9`, `22-22` или `custom:<first>-<second>` (значения из 1, 5, 9, 13, 17, 18, 22; `second ≤ first`). Не задано — текущая настройка студии (заводская — `22-22`, Максимальный). Качество задаёт длины проходов и не меняет глобальную настройку.
 - `sigma_variant` по умолчанию — `5step` (вкладка «Изображения»), `low_res_mp` — 0.6.
 
 ## Продление видео
@@ -144,8 +148,8 @@ MCP-задачи Refine показываются в общей очереди с
 Доска синхронизируется глобально (даже когда вкладка закрыта): агент может разложить референсы, а пользователь увидит это при открытии «Доски».
 
 - **Чтение:** `studio_get_board` — карточки с `id`, типом, порядком наложения (`z`) и габаритами; у медиа-карточек — ссылка на файл (`filename`/`subfolder`/`source`).
-- **Добавление:** `studio_add_board_item` — медиа-карточка (`item_id` галереи → output, или файл с диска → грузится в input/, как drop из Проводника), заметка, надпись, фигура (`rect`/`rounded`/`ellipse`) или стрелка (пара `fromId`/`toId` либо свободные концы `x1,y1,x2,y2`). Позиция `x`/`y` и размер — по умолчанию каскад от центра уже лежащего контента; медиа берёт настоящую пропорцию файла и фиксированный стартовый размер, как «Отправить на Доску» в UI.
-- **Операции:** `studio_update_board_item` (текст, тон, выравнивание, шрифт, позиция, размер, подпись, концы стрелки), `studio_remove_board_items`, `studio_duplicate_board_items` (dx/dy), `studio_move_board_items` (dx/dy, стрелки пересчитываются), `studio_order_board_items` (`raise`/`lower`), `studio_select_board_items` (выделение видно пользователю), `studio_clear_board`.
+- **Добавление:** `studio_add_board_item` — медиа-карточка (`item_id` галереи → output, или файл с диска → грузится в input/, как drop из Проводника), заметка, надпись, фигура (`rect`/`rounded`/`ellipse`) или стрелка (пара `fromId`/`toId` либо свободные концы `x1,y1,x2,y2`). Позиция `x`/`y` и размер — по умолчанию каскад от центра уже лежащего контента; медиа берёт настоящую пропорцию файла и фиксированный стартовый размер, как «Отправить на Доску» в UI. У фигур доступны `shape`, `tone`, `strokeWidth`, `filled` и `opacity` (0–100; 100 — полностью видимая).
+- **Операции:** `studio_update_board_item` (текст, тон, выравнивание, шрифт, позиция, размер, подпись, концы стрелки; у фигуры — `shape`/`tone`/`strokeWidth`/`filled`/`opacity`), `studio_remove_board_items`, `studio_duplicate_board_items` (dx/dy), `studio_move_board_items` (dx/dy, стрелки пересчитываются), `studio_order_board_items` (`raise`/`lower`), `studio_select_board_items` (выделение видно пользователю), `studio_clear_board`.
 - **Вид и настройки:** `studio_set_board_view` — `fit`/`reset`/`zoom_in`/`zoom_out`, точный `zoom`, панорама `panX`/`panY`, `centerX`/`centerY` (сервер считает от типичного окна 1440×900); `studio_set_board_settings` — сетка, тон фигур по умолчанию, толщина линий, рейка «Источники» (открыта, ширина 292–584, сортировка, папка).
 
 ## Кинотека и обучение

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import fs from 'fs/promises'
-import { existsSync } from 'fs'
+import { constants, existsSync } from 'fs'
+import { randomUUID } from 'node:crypto'
+import { referenceContentTag, unchanged } from '@/lib/reference-file'
 import path from 'path'
 import { getAppConfig } from '@/lib/app-config'
 // (правка 1257) картинку можно брать из любой папки output — константа
@@ -58,27 +60,31 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: st('Файл не найден: {{p1}}', { p1: safeName }) }, { status: 404 })
   }
 
-  // Копия output → input. Повторная правка той же картинки НЕ должна плодить
-  // копии: если файл с таким именем уже есть и совпадает по размеру — это он же.
+  // (правка 1443) В двух папках галереи бывают разные кадры с одним именем
+  // и размером. Старые привязки в input не перезаписываем даже при гонке.
   await fs.mkdir(cfg.inputDir, { recursive: true })
-  const srcSize = (await fs.stat(src)).size
+  const before = await fs.stat(src)
+  const ext = path.extname(safeName)
+  const stem = safeName.slice(0, -ext.length)
+  let tag: string | null = null
   let name = safeName
-  let dest = path.join(cfg.inputDir, name)
-  if (existsSync(dest)) {
-    if ((await fs.stat(dest)).size === srcSize) {
-      // тот же файл — переписывать нечего
-    } else {
-      const ext = path.extname(name)
-      const stem = name.slice(0, name.length - ext.length)
-      let n = 1
-      while (existsSync(dest) && n <= 100) {
-        name = `${stem}_edit${n++}${ext}`
-        dest = path.join(cfg.inputDir, name)
-      }
-      await fs.copyFile(src, dest)
+  for (;;) {
+    const dest = path.join(cfg.inputDir, name)
+    try {
+      await fs.copyFile(src, dest, constants.COPYFILE_EXCL)
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
     }
-  } else {
-    await fs.copyFile(src, dest)
+    tag ??= await referenceContentTag(src, req.signal)
+    if (!tag) return NextResponse.json({ error: st('Не удалось добавить картинку в референсы') }, { status: 409 })
+    const existing = await fs.stat(dest).catch(() => null)
+    if (existing?.size === before.size && await referenceContentTag(dest, req.signal) === tag) break
+    const suffix = name === safeName ? tag.slice(0, 16) : randomUUID()
+    name = `${stem.slice(0, 180)}_edit_${suffix}${ext}`
+  }
+  if (!(await unchanged(src, before))) {
+    return NextResponse.json({ error: st('Не удалось добавить картинку в референсы') }, { status: 409 })
   }
 
   // Сайдкар результата: промпт, референсы, ассеты, разрешение, сид.

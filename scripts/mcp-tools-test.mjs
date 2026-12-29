@@ -81,6 +81,13 @@ check(mcpDocsSrc.includes('## Настройки по умолчанию — т�
   'docs/mcp.md: раздел о настройках по умолчанию по явному запросу')
 
 /* ── Справочники ── */
+for (const apply of [params.applyGenerationTunables, params.applyExtendTunables]) {
+  const body = {}
+  apply(body, {})
+  check(!('acceptVramRisk' in body), `${apply.name}: нет согласия по умолчанию`)
+  apply(body, { accept_vram_risk: true })
+  check(body.acceptVramRisk === true && !body.autoContextWindows, `${apply.name}: разовый риск не разрешает окна`)
+}
 check(params.MCP_ASPECTS.join(',') === '16:9,9:16,1:1,4:3,3:4,21:9', 'MCP_ASPECTS: шесть форматов кадра')
 check(params.MCP_RESOLUTIONS.join(',') === '480p,720p,1080p,1440p,2160p', 'MCP_RESOLUTIONS: пять тиров')
 check(params.MCP_SIGMA_VARIANTS.join(',') === '3step,4step,5step,6step,7step', 'sigma_variant: все 5 профилей Pass 2')
@@ -96,6 +103,10 @@ check(params.MCP_GENERATION_DEFAULTS.image.sigma_variant === '5step'
   && params.MCP_GENERATION_DEFAULTS.video.sigma_variant === '3step'
   && params.MCP_GENERATION_DEFAULTS.refine.steps === 3,
   'дефолты вкладок сохранены: видео 3step, изображения 5step, Refine 3 шага')
+check(params.MCP_GENERATION_DEFAULTS.video.auto_context_windows === false,
+  'MCP: авто-временные окна по умолчанию выключены (правка 1438)')
+check(params.MCP_GENERATION_DEFAULTS.image.photo_quality === '22-22',
+  'MCP: качество генерации изображений по умолчанию — Максимальный 22→22 (правка 1441)')
 
 /* ── Полный набор полей-настроек генерации ── */
 const generationFields = [
@@ -159,6 +170,13 @@ check(params.readReferenceInput('pic.png').source === 'pic.png', 'readReferenceI
 
 /* ── Refine-схема ── */
 const rDefault = params.refineSchema.parse({ source: 'clip.mp4' })
+const chunksCtx = { photo: false, sourceFilename: 'clip.mp4', sourceSubfolder: '' }
+check(params.buildRefineBody({ ...rDefault, mode: 'chunks' }, chunksCtx).sigmaStart === 0.7,
+  'Refine частями: тот же старт σ, что в интерфейсе')
+check(params.buildRefineBody({ ...rDefault, steps: 5 }, chunksCtx).sigmaStart === 0.9035,
+  'Refine целиком: сила Pass 2 сохранена при смене числа шагов')
+check(params.buildRefineBody({ ...rDefault, mode: 'chunks', tessera: true, sigma_start: 0.55 }, chunksCtx).sigmaStart === 0.55,
+  'Refine по тайлам: явный старт σ сохранён')
 check(rDefault.target === 'same' && rDefault.steps === 3 && rDefault.mode === 'whole' && rDefault.chunk_seconds === 5,
   'studio_refine defaults: same, 3 шага, whole, 5 с')
 const rChunks = params.refineSchema.parse({
@@ -415,6 +433,35 @@ const arrowAdded = boardOps.addBoardItem(emptyBoard, {
   tone: 'accent', strokeWidth: 2, dashed: false, head: true,
 })
 check(arrowAdded.doc.items[arrowAdded.id]?.type === 'arrow', 'addBoardItem: стрелка создаётся')
+const shapeAdded = boardOps.addBoardItem(emptyBoard, {
+  type: 'shape', x: 10, y: 20, width: 160, height: 90, shape: 'rounded', tone: 'c',
+  strokeWidth: 2, filled: true, opacity: 55,
+})
+const shapeItem = shapeAdded.doc.items[shapeAdded.id]
+check(shapeItem?.type === 'shape' && shapeItem.filled === true && shapeItem.opacity === 55,
+  'addBoardItem: фигура хранит заливку и непрозрачность (правка 1439)')
+const shapeListed = boardOps.boardSummary(shapeAdded.doc).items.find((it) => it.id === shapeAdded.id)
+check(shapeListed?.filled === true && shapeListed?.opacity === 55,
+  'boardSummary: MCP-сводка отдаёт filled/opacity фигуры')
+const shapePatched = boardOps.patchBoardItem(shapeAdded.doc, shapeAdded.id, { opacity: 25 })
+check(shapePatched?.items[shapeAdded.id]?.opacity === 25,
+  'patchBoardItem: opacity фигуры меняется через MCP-правку')
+const shapeNoOpacity = boardDoc.normalizeBoardDoc({
+  ...shapeAdded.doc,
+  items: { ...shapeAdded.doc.items, [shapeAdded.id]: { ...shapeItem, opacity: undefined } },
+})
+check(shapeNoOpacity.items[shapeAdded.id]?.opacity === 100,
+  'normalizeBoardDoc: старая фигура без opacity получает 100 (вид не меняется)')
+const shapeClamped = boardDoc.normalizeBoardDoc({
+  ...shapeAdded.doc,
+  items: { ...shapeAdded.doc.items, [shapeAdded.id]: { ...shapeItem, opacity: 700 } },
+})
+check(shapeClamped.items[shapeAdded.id]?.opacity === 100,
+  'normalizeBoardDoc: opacity зажат в 0–100')
+check((boardSrc.match(/opacity: z\.number\(\)\.min\(0\)\.max\(100\)/g) || []).length === 2
+  && boardSrc.includes("copy('opacity', args.opacity)")
+  && boardSrc.includes('opacity: args.opacity ?? 100'),
+  'MCP board tools: opacity в add/update и patch')
 const viewDoc = boardOps.setBoardView(emptyBoard, { action: 'reset' }, { w: 1440, h: 900 })
 check(viewDoc.viewport.zoom === 1 && viewDoc.viewport.x === 0, 'setBoardView reset: 100% в начало')
 

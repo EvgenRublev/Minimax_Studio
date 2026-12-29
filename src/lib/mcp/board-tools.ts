@@ -24,6 +24,7 @@ import {
   setBoardView,
 } from '../board-ops'
 import { boardStartSize } from '../board-start-size'
+import { isLocked, moveSet } from '../board-rules'
 import type { BoardItemInput, BoardMediaRef, BoardTone } from '../board-store'
 import { imageDimensions, resolveGalleryFile, resolveReference, uploadReference } from './media'
 import { normalizeBoardDoc, type BoardDoc } from '../board-doc'
@@ -174,6 +175,7 @@ export function registerBoardTools(server: McpServer): void {
         shape: z.enum(['rect', 'rounded', 'ellipse']).optional().describe('Вид фигуры'),
         strokeWidth: z.number().min(1).max(12).optional().describe('Толщина линии фигуры/стрелки'),
         filled: z.boolean().optional().describe('Залитая фигура'),
+        opacity: z.number().min(0).max(100).optional().describe('Непрозрачность фигуры 0–100 (100 — полностью видимая)'),
         dashed: z.boolean().optional().describe('Пунктирная стрелка'),
         head: z.boolean().optional().describe('Наставник у стрелки'),
         fromId: z.string().optional().describe('Стрелка от элемента (id)'),
@@ -263,6 +265,7 @@ export function registerBoardTools(server: McpServer): void {
               tone: args.tone ?? doc.shapeTone,
               strokeWidth: args.strokeWidth ?? doc.lineWidth,
               filled: args.filled === true,
+              opacity: args.opacity ?? 100,
             }
             const added = addBoardItem(doc, input)
             return { data: added.doc, result: { id: added.id, type: kind } }
@@ -304,7 +307,7 @@ export function registerBoardTools(server: McpServer): void {
     {
       title: 'Изменить элемент доски',
       description:
-        'Правка элемента по id: текст/тон/выравнивание/шрифт, тон/линия/заливка фигуры, подпись медиа, позиция x/y и размер, концы стрелки. Переданные поля заменяются, остальные не трогаются.',
+        'Правка элемента по id: текст/тон/выравнивание/шрифт, тон/линия/заливка/прозрачность фигуры, подпись медиа, позиция x/y и размер, концы стрелки. Переданные поля заменяются, остальные не трогаются.',
       inputSchema: z.object({
         id: z.string().min(1).describe('id элемента из studio_get_board'),
         x: z.number().optional().describe('Позиция X (world-px)'),
@@ -320,6 +323,7 @@ export function registerBoardTools(server: McpServer): void {
         shape: z.enum(['rect', 'rounded', 'ellipse']).optional().describe('Вид фигуры'),
         strokeWidth: z.number().min(1).max(12).optional().describe('Толщина линии'),
         filled: z.boolean().optional().describe('Залитая фигура'),
+        opacity: z.number().min(0).max(100).optional().describe('Непрозрачность фигуры 0–100 (100 — полностью видимая)'),
         dashed: z.boolean().optional().describe('Пунктирная стрелка'),
         head: z.boolean().optional().describe('Наставник у стрелки'),
         fromId: z.string().nullable().optional().describe('Стрелка от элемента; null — открепить'),
@@ -348,6 +352,7 @@ export function registerBoardTools(server: McpServer): void {
         copy('shape', args.shape)
         copy('strokeWidth', args.strokeWidth)
         copy('filled', args.filled)
+        copy('opacity', args.opacity)
         copy('dashed', args.dashed)
         copy('head', args.head)
         copy('fromId', args.fromId === null ? null : args.fromId)
@@ -381,7 +386,7 @@ export function registerBoardTools(server: McpServer): void {
       runTool(async () => {
         const outcome = await mutateState<BoardDoc, { removed: string[] }>('board', normalizeBoardDoc, (doc) => {
           const res = removeBoardItems(doc, args.ids)
-          if (!res.removed.length) throw new Error('Ни один из id не найден на доске')
+          if (!res.removed.length) throw new Error('Объекты не найдены или закреплены на доске')
           return { data: res.doc, result: { removed: res.removed } }
         })
         recordMcpActivity({ message: `Доска: удалено элементов: ${outcome.result.removed.length}`, tab: 'board' })
@@ -427,11 +432,13 @@ export function registerBoardTools(server: McpServer): void {
     },
     async (args) =>
       runTool(async () => {
-        const outcome = await mutateState<BoardDoc, Payload>('board', normalizeBoardDoc, (doc) => {
+        const outcome = await mutateState<BoardDoc, {ids:string[];dx:number;dy:number}>('board', normalizeBoardDoc, (doc) => {
+          const ids=[...moveSet(args.ids,doc.items)]
+          if(!ids.length)throw new Error('Объекты не найдены или закреплены на доске')
           const next = moveBoardItems(doc, args.ids, args.dx, args.dy)
-          return { data: next, result: { ids: args.ids, dx: args.dx, dy: args.dy } }
+          return { data: next, result: { ids, dx: args.dx, dy: args.dy } }
         })
-        recordMcpActivity({ message: `Доска: сдвинуто элементов: ${args.ids.length}`, tab: 'board' })
+        recordMcpActivity({ message: `Доска: сдвинуто элементов: ${outcome.result.ids.length}`, tab: 'board' })
         return jsonResult({ ...outcome.result, revision: outcome.revision })
       }),
   )
@@ -440,7 +447,7 @@ export function registerBoardTools(server: McpServer): void {
     'studio_order_board_items',
     {
       title: 'Порядок наложения',
-      description: 'Поднять (raise) или опустить (lower) элементы в порядке наложения: raise ставит наверх в переданном порядке, lower — под всё.',
+      description: 'Поднять (raise) или опустить (lower) незакреплённые элементы, сохранив их взаимный порядок. Области остаются под карточками.',
       inputSchema: z.object({
         ids: z.array(z.string().min(1)).min(1).max(500).describe('id элементов из studio_get_board'),
         action: z.enum(['raise', 'lower']).describe('Наверх или вниз'),
@@ -450,8 +457,10 @@ export function registerBoardTools(server: McpServer): void {
     async (args) =>
       runTool(async () => {
         const outcome = await mutateState<BoardDoc, Payload>('board', normalizeBoardDoc, (doc) => {
-          const next = orderBoardItems(doc, args.ids, args.action)
-          return { data: next, result: { ids: args.ids, action: args.action } }
+          const ids=args.ids.filter(id=>doc.items[id] && !doc.items[id].area && !isLocked(doc.items[id],doc.items))
+          if(!ids.length)throw new Error('Нет доступных для перестановки элементов')
+          const next = orderBoardItems(doc, ids, args.action)
+          return { data: next, result: { ids, action: args.action } }
         })
         recordMcpActivity({ message: `Доска: порядок элементов (${args.action})`, tab: 'board' })
         return jsonResult({ ...outcome.result, revision: outcome.revision })

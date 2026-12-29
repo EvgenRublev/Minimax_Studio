@@ -65,9 +65,23 @@ export function BoardVideoPlayer({
     if (!v) return
     v.muted = true
     v.loop = true
-    const p = v.play()
-    if (p && typeof p.catch === 'function') p.catch(() => setPlaying(false))
+    let resume=true,visible=false
+    function update(){
+      if(!visible || document.hidden || document.querySelector('.bw-modal')){
+        if(!v!.paused){resume=true;v!.pause()}
+      }else if(resume){
+        resume=false
+        void v!.play().catch(()=>setPlaying(false))
+      }
+    }
+    const observer=new IntersectionObserver(([entry])=>{visible=entry.isIntersecting;update()})
+    observer.observe(v)
+    window.addEventListener('h3:board-screen',update)
+    document.addEventListener('visibilitychange',update)
     return () => {
+      observer.disconnect()
+      window.removeEventListener('h3:board-screen',update)
+      document.removeEventListener('visibilitychange',update)
       try {
         v.pause()
       } catch {

@@ -8,6 +8,7 @@
  */
 
 import * as React from 'react'
+import { RotateCcwIcon } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { ModeColorKey } from '@/lib/mode-colors'
 import { modeStyle } from './mode'
@@ -55,6 +56,42 @@ export function ViewHeader({
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </div>
+  )
+}
+
+/* ───────────────────────── сброс панели настроек ───────────────────────── */
+
+/**
+ * (правка 1436) Маленькая кнопка «вернуть заводские настройки этой панели».
+ * Только иконка, чтобы не раздувать шапку; смысл — в title/aria-label.
+ * Что именно сбрасывается, решает вызывающая вкладка (контент — промпт,
+ * референсы, выбранный файл — не трогаем).
+ */
+export function ResetPanelButton({
+  onClick,
+  label,
+  disabled,
+  className,
+}: {
+  onClick: () => void
+  label: string
+  disabled?: boolean
+  className?: string
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      title={label}
+      aria-label={label}
+      className={cn(
+        'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-border bg-[var(--surface-2)] text-muted-foreground transition-colors hover:border-mode/40 hover:text-mode focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-mode/50 disabled:cursor-not-allowed disabled:opacity-40',
+        className,
+      )}
+    >
+      <RotateCcwIcon className="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
   )
 }
 

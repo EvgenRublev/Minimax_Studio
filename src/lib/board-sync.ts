@@ -24,6 +24,7 @@ let started = false
 function docFromStore(): BoardDoc {
   const s = useBoardStore.getState()
   return boardDocFromPartial({
+    projectId:s.projectId,projectName:s.projectName,
     items: s.items,
     maxZ: s.maxZ,
     viewport: s.viewport,
@@ -39,7 +40,12 @@ function docFromStore(): BoardDoc {
 }
 
 function applyDoc(doc: BoardDoc): void {
+  const s=useBoardStore.getState()
+  const projectId=doc.projectId||'main'
+  const previous={projectId:s.projectId,projectName:s.projectName,items:s.items,maxZ:s.maxZ,viewport:s.viewport,modified:Date.now()}
   useBoardStore.setState({
+    remoteEpoch:s.remoteEpoch+1,projectId,projectName:doc.projectName||'',
+    projects:projectId===s.projectId?s.projects:[previous,...s.projects.filter(p=>p.projectId!==projectId)],
     items: doc.items,
     maxZ: doc.maxZ,
     viewport: doc.viewport,
@@ -127,7 +133,7 @@ export function initBoardSync(): () => void {
         rev = snap.rev
         inited = true
         const sj = boardDocJson(sd)
-        if (Object.keys(sd.items).length === 0 && Object.keys(current().doc.items).length > 0) {
+        if (sd.projectId===current().doc.projectId && Object.keys(sd.items).length === 0 && Object.keys(current().doc.items).length > 0) {
           // на сервере пусто, а локально есть карточки — сеем сервер
           serverJson = sj
           await push()
@@ -195,6 +201,7 @@ export function initBoardSync(): () => void {
       return
     }
     const changed =
+      state.projectId !== prev.projectId || state.projectName !== prev.projectName ||
       state.items !== prev.items ||
       state.maxZ !== prev.maxZ ||
       state.viewport !== prev.viewport ||

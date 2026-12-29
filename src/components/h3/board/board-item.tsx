@@ -24,6 +24,9 @@
  */
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { LockIcon } from 'lucide-react'
+import { focusItems } from '@/lib/board-workspace'
+import { CardStrip, boardCommand } from './card-strip'
 import {
   AlignCenterIcon,
   AlignLeftIcon,
@@ -32,9 +35,11 @@ import {
   ArrowUpToLineIcon,
   ChevronRightIcon,
   CopyIcon,
+  DropletIcon,
   GripVerticalIcon,
   ImageIcon,
   MoreHorizontalIcon,
+  PaintBucketIcon,
   RotateCcwIcon,
   Trash2Icon,
   VideoIcon,
@@ -46,6 +51,7 @@ import {
   type BoardMediaRef,
   type BoardTone,
   isBoxed,
+  groupMembers, isLocked, visibleOnBoard,
   itemBounds,
   useBoardStore,
 } from '@/lib/board-store'
@@ -163,6 +169,7 @@ function useOutputSidecar(media: BoardMediaRef | null): boolean {
 export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: string; zoom: number }) {
   const { t: tt } = useTranslation()
   const item = useBoardStore((s) => s.items[id])
+  const locked = useBoardStore(s=>!!s.items[id] && isLocked(s.items[id],s.items))
   const selected = useBoardStore((s) => s.selected.includes(id))
   const selectedCount = useBoardStore((s) => s.selected.length)
   // (правка 1227) фактор, которым рисуется интерфейс: в веб-превью это CSS
@@ -176,7 +183,6 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   const patchItem = useBoardStore((s) => s.patchItem)
   const setSize = useBoardStore((s) => s.setSize)
   const setSelection = useBoardStore((s) => s.setSelection)
-  const toggleSelected = useBoardStore((s) => s.toggleSelected)
   const completeArrow = useBoardStore((s) => s.completeArrow)
   const beginArrow = useBoardStore((s) => s.beginArrow)
   const raise = useBoardStore((s) => s.raise)
@@ -201,7 +207,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
        пустые заметки со старой доски перехватывали фокус при загрузке */
     const it = useBoardStore.getState().items[id]
     if (!it) return
-    setEditing((it.type === 'note' || it.type === 'text') && Date.now() - it.createdAt < 1500)
+    setEditing((it.type === 'note' || it.type === 'text') && !it.text && !isLocked(it,useBoardStore.getState().items) && Date.now() - it.createdAt < 1500)
   }, [id])
 
   /* Медиа: приводим высоту к настоящей пропорции файла — карточка не должна
@@ -275,7 +281,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   /* (правка 1256) ХУК ВЫЗЫВАЕТСЯ ДО раннего return — иначе React ругается на
      меняющееся число хуков. Проверяет сайдкар только у ВЫДЕЛЕННОЙ карточки:
      иначе доска из 60 работ обстреливала бы /api/comfy/meta при каждом рендере. */
-  const regenProbe = selected && item && (item.type === 'image' || item.type === 'video')
+  const regenProbe = selected && selectedCount===1 && item && (item.type === 'image' || item.type === 'video')
     && item.media.source === 'output' && !item.regen
     ? item.media
     : null
@@ -304,6 +310,10 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   /* (правка 1227) двойной клик ловит корень: из-за `setPointerCapture` событие
      приходит на захвативший элемент, а не на заметку/поле (см. useState выше) */
   const onDoubleClick = (e: React.MouseEvent) => {
+    if ((e.target as HTMLElement).closest('[data-nogesture],button,video'))return
+    if(item.area){e.stopPropagation();focusItems([item]);return}
+    if(item.type==='image'||item.type==='video'){e.stopPropagation();boardCommand(id,'view');return}
+    if(locked)return
     if (item.type === 'note' || item.type === 'text') {
       e.stopPropagation()
       setEditing(true)
@@ -351,22 +361,26 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
       return
     }
     let ids = st.selected
+    const single=e.ctrlKey || e.metaKey
     if (e.shiftKey) {
-      toggleSelected(id)
+      const members=new Set(single?[id]:groupMembers(item,st.items))
+      setSelection(ids.includes(id)?ids.filter(k=>!members.has(k)):[...new Set([...ids,...members])])
       return
     }
-    if (!ids.includes(id)) {
-      setSelection([id])
-      ids = [id]
+    if (!ids.includes(id) || (single && item.group)) {
+      ids = single?[id]:groupMembers(item,st.items)
+      setSelection(ids)
     }
+    if(isLocked(item,st.items))return
     /* (правка 1249) снимок того, что переносится, и чужих объектов как целей
        привязки. Считаем один раз на старте: во время переноса чужие элементы
        стоят, а переносимые ездят — позицию привязки надо мерить от снимка,
        иначе поправка магнита накапливалась бы каждый кадр. */
-    const dragged = new Set(ids)
+    const dragged = new Set(ids.filter(k=>st.items[k] && !isLocked(st.items[k],st.items)))
     const base: { id: string; rect: SnapRect }[] = []
     const snapTargets: SnapRect[] = []
     for (const it of Object.values(st.items)) {
+      if(!visibleOnBoard(it,st.items) || (it.parent && dragged.has(it.parent) && !dragged.has(it.id)))continue
       const b = itemBounds(it)
       if (!(b.w > 0) || !(b.h > 0)) continue
       const rect = { x: b.x, y: b.y, w: b.w, h: b.h }
@@ -389,7 +403,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
   }
 
   const startResize = (dir: ResizeDir) => (e: React.PointerEvent) => {
-    if (e.button !== 0 || !isBoxed(item)) return
+    if (e.button !== 0 || !isBoxed(item) || locked) return
     e.stopPropagation()
     setSelection([id])
     /* (правка 1298) текстовый блок, который человек тянет за ручку сам,
@@ -503,8 +517,8 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
         left: bounds.x,
         top: bounds.y,
         width: bounds.w,
-        height: bounds.h,
-        zIndex: item.z,
+        height: item.area && item.collapsed ? 42 : bounds.h,
+        zIndex: item.area ? 0 : item.z,
         ...toneStyle(tone),
         // (правки 1225, 1227) инверсия зума для системной графики элемента: рамка
         // выделения и ручки — это интерфейс, а не содержимое, поэтому они не
@@ -521,6 +535,10 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
         ['--frame-w' as string]: `${boardUiPx(2, zoom, uiScale || 1)}px`,
       } as React.CSSProperties}
       data-type={item.type}
+      data-board-id={id}
+      data-locked={locked}
+      data-area={item.area}
+      onContextMenu={e=>{if(!(e.target as HTMLElement).closest('textarea,input')){e.preventDefault();e.stopPropagation();boardCommand(id,'menu',e.clientX,e.clientY)}}}
       onDoubleClick={onDoubleClick}
       onPointerDown={isArrow ? undefined : onPointerDown}
       onPointerMove={isArrow ? undefined : onPointerMove}
@@ -547,9 +565,12 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
           onPointerCancel={endDrag}
         />
       ) : (
-        <MediaBody item={item} selected={selected} onNatural={applyNatural} zoom={zoom} />
+        <MediaBody key={mediaSizeKey(item.media)} item={item} selected={selected} onNatural={applyNatural} zoom={zoom} />
       )}
 
+      {item.area && <div className="bw-area"><button data-nogesture title={item.collapsed?tt('Развернуть'):tt('Свернуть')} aria-expanded={!item.collapsed} onClick={()=>useBoardStore.getState().patchItem(id,{collapsed:!item.collapsed})}>{item.collapsed?'▸':'▾'}</button>{item.label}</div>}
+      {(item.type==='image'||item.type==='video') && <CardStrip item={item} scale={uiFx} locked={locked}/>}
+      {locked&&!isMedia && <span className="bw-pin" style={{transform:`scale(${uiFx})`}}><LockIcon/></span>}
       {!isArrow ? <span className="board-frame" aria-hidden="true" /> : null}
 
       {showBar ? (
@@ -563,7 +584,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
           {/* ручка перемещения: у заметки и текстового блока всё тело — поле
               ввода, поэтому их можно сдвинуть только за grip (или за полосу
               стикера) */}
-          <span
+          {!locked && <span
             className="board-item-bar__grip"
             title={tt('Переместить')}
             onPointerDown={onPointerDown}
@@ -572,7 +593,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
             onPointerCancel={endDrag}
           >
             <GripVerticalIcon className="h-3.5 w-3.5" />
-          </span>
+          </span>}
           <ItemBar
             tone={tone}
             showTone={!isMedia}
@@ -588,6 +609,12 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
             }}
             // (правка 1229) толщина линии — в параметрах фигуры и стрелки
             strokeWidth={item.type === 'shape' || item.type === 'arrow' ? item.strokeWidth : undefined}
+            filled={item.type === 'shape' ? item.filled : undefined}
+            opacity={item.type === 'shape' ? (item.opacity ?? 100) : undefined}
+            onFilled={item.type === 'shape' ? () => patchItem(id, { filled: !item.filled } as Partial<BoardItem>) : undefined}
+            onOpacity={item.type === 'shape'
+              ? (v) => patchItem(id, { opacity: Math.max(0, Math.min(100, Math.round(v))) } as Partial<BoardItem>)
+              : undefined}
             onStrokeWidth={(delta) => {
               // (правка 1229) значение читаем ИЗ СТОРА, а не из замыкания:
               // два быстрых клика «+» подряд иначе дают +1, а не +2
@@ -600,10 +627,10 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
             onFontSize={(n) => patchItem(id, { fontSize: n } as Partial<BoardItem>)}
             onDashed={item.type === 'arrow' ? () => patchItem(id, { dashed: !item.dashed }) : undefined}
             onHead={item.type === 'arrow' ? () => patchItem(id, { head: !item.head }) : undefined}
-            onRaise={() => raise([id])}
-            onLower={() => lower([id])}
+            onRaise={locked||item.area?undefined:() => raise([id])}
+            onLower={locked||item.area?undefined:() => lower([id])}
             onDuplicate={() => duplicate([id])}
-            onDelete={() => removeItems([id])}
+            onDelete={locked?undefined:() => removeItems([id])}
             // (правка 1236) запуск делает глобальный BoardRegenBridge (page.tsx):
             // у доски нет своего тракта генерации, а хук useVideoGen живёт в мосте
             // даже когда вкладка «Доска» свёрнута
@@ -614,7 +641,7 @@ export const BoardItemView = memo(function BoardItemView({ id, zoom }: { id: str
         </div>
       ) : null}
 
-      {showBar && isBoxed(item)
+      {showBar && !locked && !item.collapsed && isBoxed(item)
         ? (isMedia ? CORNERS : [...CORNERS, ...SIDES]).map((dir) => (
             <span
               key={dir}
@@ -852,7 +879,6 @@ function TextBody({
       spellCheck={false}
       readOnly={!editing}
       {...(editing ? { 'data-nogesture': '' } : {})}
-      onDoubleClick={() => setEditing(true)}
       onBlur={() => setEditing(false)}
       onChange={(e) => patch(item.id, { text: e.target.value })}
       onKeyDown={(e) => {
@@ -896,7 +922,11 @@ function ShapeBody({
           item.shape === 'ellipse' && 'board-shape--ellipse',
           !item.filled && 'board-shape--empty',
         )}
-        style={{ borderWidth: strokeW }}
+        style={{
+          borderWidth: strokeW,
+          // (правка 1439) CSS-непрозрачность фигуры; 100 = как раньше.
+          opacity: Math.max(0, Math.min(100, item.opacity ?? 100)) / 100,
+        }}
       />
       {/* незаполненная рамка: клик берётся только за штрих, interior проваливается
           к объектам под ней (и к рамке выделения канваса) */}
@@ -955,6 +985,9 @@ function ArrowBody({
      (boardUiPx, как у рамки выделения и рамки фигуры). */
   const lineW = boardUiPx(Math.max(1, item.strokeWidth + (selected ? 1.5 : 0)), zoom, uiScale)
   const hitW = boardUiPx(Math.max(14, item.strokeWidth * 6), zoom, uiScale)
+  const mx=(x1+x2)/2,my=(y1+y2)/2
+  const bend=item.curved ? Math.min(130,Math.hypot(x2-x1,y2-y1)*.28) : 0
+  const path=`M ${x1} ${y1} Q ${mx} ${my-bend} ${x2} ${y2}`
   return (
     <svg className="board-preview" width={width} height={height} style={{ overflow: 'visible' }}>
       <defs>
@@ -971,12 +1004,9 @@ function ArrowBody({
         </marker>
       </defs>
       <g onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerCancel}>
-        <line x1={x1} y1={y1} x2={x2} y2={y2} stroke="transparent" strokeWidth={hitW} />
-        <line
-          x1={x1}
-          y1={y1}
-          x2={x2}
-          y2={y2}
+        <path d={path} fill="none" stroke="transparent" strokeWidth={hitW} />
+        {item.label && <text x={mx} y={my-bend/2-6} textAnchor="middle" fill={toneValue(item.tone)} fontSize={16}>{item.label}</text>}
+        <path d={path} fill="none"
           stroke={toneValue(item.tone)}
           strokeWidth={lineW}
           strokeDasharray={item.dashed ? '6 4' : undefined}
@@ -997,10 +1027,14 @@ function ItemBar({
   dashed,
   head,
   strokeWidth,
+  filled,
+  opacity,
   onTone,
   onAlign,
   onFontSize,
   onStrokeWidth,
+  onFilled,
+  onOpacity,
   onDashed,
   onHead,
   onRaise,
@@ -1018,16 +1052,21 @@ function ItemBar({
   head?: boolean
   /** (правка 1229) толщина линии: есть у фигур и стрелок; дельту считает родитель из стора */
   strokeWidth?: number
+  /** (правка 1439) заливка и непрозрачность (0–100, 100 — видимая) — только у фигур */
+  filled?: boolean
+  opacity?: number
   onTone: (t: BoardTone) => void
   onAlign: (a: 'left' | 'center' | 'right') => void
   onFontSize: (n: number) => void
   onStrokeWidth?: (delta: number) => void
+  onFilled?: () => void
+  onOpacity?: (value: number) => void
   onDashed?: () => void
   onHead?: () => void
-  onRaise: () => void
-  onLower: () => void
+  onRaise?: () => void
+  onLower?: () => void
   onDuplicate: () => void
-  onDelete: () => void
+  onDelete?: () => void
   /** (правка 1236) «Перегенерировать»: есть только у медиа-карточек работ студии */
   onRegen?: () => void
 }) {
@@ -1102,6 +1141,45 @@ function ItemBar({
           </button>
         </div>
       ) : null}
+      {onFilled && filled !== undefined ? (
+        <button
+          type="button"
+          className="ui-icon-seg__item"
+          data-nogesture
+          aria-pressed={filled}
+          aria-label={tt('Заливка фигуры')}
+          title={tt('Заливка фигуры')}
+          onClick={onFilled}
+          style={{ width: 'auto', paddingInline: 6 }}
+        >
+          <span className="inline-flex items-center gap-1">
+            <PaintBucketIcon className="h-3.5 w-3.5" aria-hidden="true" />
+            <span className="text-[10px] leading-none">{tt('Заливка')}</span>
+          </span>
+        </button>
+      ) : null}
+      {opacity !== undefined && onOpacity ? (
+        <label
+          className="flex items-center gap-1 px-1 text-[10px] text-muted-foreground"
+          data-nogesture
+          title={tt('Прозрачность фигуры: 0% — непрозрачная, 100% — полностью прозрачная')}
+        >
+          <DropletIcon className="h-3 w-3 shrink-0" aria-hidden="true" />
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={100 - Math.max(0, Math.min(100, Math.round(opacity)))}
+            onChange={(e) => onOpacity(100 - Number(e.target.value))}
+            style={{ width: 64 }}
+            aria-label={tt('Прозрачность фигуры')}
+          />
+          <span className="w-7 text-right tabular-nums text-foreground">
+            {100 - Math.max(0, Math.min(100, Math.round(opacity)))}%
+          </span>
+        </label>
+      ) : null}
       {onDashed && onHead ? (
         <div className="ui-icon-seg" data-nogesture>
           <button type="button" className="ui-icon-seg__item" aria-pressed={dashed} title={tt('Пунктир')} onClick={onDashed}>
@@ -1135,16 +1213,16 @@ function ItemBar({
             <RotateCcwIcon className="h-3.5 w-3.5" />
           </button>
         ) : null}
-        <button type="button" className="ui-icon-seg__item" title={tt('На передний план')} onClick={onRaise}>
+        <button type="button" className="ui-icon-seg__item" title={tt('На передний план')} disabled={!onRaise} onClick={onRaise}>
           <ArrowUpToLineIcon className="h-3.5 w-3.5" />
         </button>
-        <button type="button" className="ui-icon-seg__item" title={tt('На задний план')} onClick={onLower}>
+        <button type="button" className="ui-icon-seg__item" title={tt('На задний план')} disabled={!onLower} onClick={onLower}>
           <ArrowDownToLineIcon className="h-3.5 w-3.5" />
         </button>
         <button type="button" className="ui-icon-seg__item" title={tt('Дублировать')} onClick={onDuplicate}>
           <CopyIcon className="h-3.5 w-3.5" />
         </button>
-        <button type="button" className="ui-icon-seg__item" title={tt('Удалить')} onClick={onDelete}>
+        <button type="button" className="ui-icon-seg__item" title={tt('Удалить')} disabled={!onDelete} onClick={onDelete}>
           <Trash2Icon className="h-3.5 w-3.5" />
         </button>
       </div>

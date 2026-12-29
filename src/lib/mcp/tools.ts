@@ -334,7 +334,7 @@ async function getOptionsSnapshot(kind: 'all' | 'video' | 'image' | 'extend' | '
   const refine = {
     source: 'item_id галереи или абсолютный путь: видео → Refine видео, картинка (PNG/JPEG/WebP/BMP) → Refine фото',
     steps: { min: 2, max: 7, default: 3 },
-    sigma_start: { min: 0.3, max: 0.95, default: 0.9035 },
+    sigma_start: { min: 0.3, max: 0.95, default: MCP_GENERATION_DEFAULTS.refine.sigma_start, chunks_default: MCP_GENERATION_DEFAULTS.refine.chunks_sigma_start },
     refiner_detail: { min: 0, max: 2, default: 0 },
     target_mp: { min: 0.2, max: 8.3, default: 2.0 },
     targets: [...MCP_TUNING_OPTIONS.refine_targets],
@@ -378,7 +378,8 @@ async function getOptionsSnapshot(kind: 'all' | 'video' | 'image' | 'extend' | '
         mode: 'whole',
         target: 'same',
         steps: 3,
-        sigma_start: 0.9035,
+        sigma_start: MCP_GENERATION_DEFAULTS.refine.sigma_start,
+        chunks_sigma_start: MCP_GENERATION_DEFAULTS.refine.chunks_sigma_start,
         refiner_detail: 0,
         chunk_seconds: 5,
         tessera: false,
@@ -1140,10 +1141,13 @@ async function refineMedia(input: McpRefineInput): Promise<CallToolResult> {
   const res = await studioPost<{
     prompt_id?: string
     chunks?: number
+    chunk_seconds?: number
+    sigma_start?: number | null
+    tessera_temporal_window?: number | 'off'
+    tessera_composite?: 'latent' | 'pixel'
     targetDims?: unknown
     source?: unknown
     promptUsed?: string
-    lossless?: boolean
   }>('/api/comfy/refine', body, 300_000)
   const jobId = typeof res.prompt_id === 'string' ? res.prompt_id : ''
   if (!jobId) throw new Error('Студия не вернула job_id (prompt_id) — задача Refine не поставлена')
@@ -1166,16 +1170,17 @@ async function refineMedia(input: McpRefineInput): Promise<CallToolResult> {
     target: input.target,
     target_mp: input.target === 'free' ? (input.target_mp ?? 2.0) : (input.target_mp ?? null),
     steps: input.steps,
-    sigma_start: input.sigma_start ?? null,
+    sigma_start: input.steps === 2 ? null : res.sigma_start ?? input.sigma_start ?? null,
     refiner_detail: input.refiner_detail ?? null,
-    chunk_seconds: input.chunk_seconds,
+    chunk_seconds: res.chunk_seconds ?? input.chunk_seconds,
+    tessera_temporal_window: res.tessera_temporal_window ?? null,
+    tessera_composite: res.tessera_composite ?? null,
     tessera: !photo && input.mode === 'chunks' && input.tessera === true,
     photo_quality: photo ? (input.photo_quality ?? null) : null,
     target_dims: res.targetDims ?? null,
     source_probe: res.source ?? null,
     chunks: typeof res.chunks === 'number' ? res.chunks : null,
     prompt_used: typeof res.promptUsed === 'string' ? res.promptUsed : null,
-    lossless: res.lossless === true,
     hint: 'Задача Refine в очереди. Проверяйте studio_get_job с этим job_id.',
   })
 }

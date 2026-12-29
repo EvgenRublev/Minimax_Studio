@@ -117,6 +117,8 @@ interface PhotoState extends PhotoSettings {
   moveRef: (from: number, to: number) => void
   clearRefs: () => void
   patch: (p: Partial<PhotoSettings>) => void
+  /** (правка 1436) Сбросить параметры панели, сохранив промпт/режим/рефы/папку. */
+  resetPhotoPanelSettings: () => void
   /** (правка 1273) выбор пресета; неизвестный id приводится к PRESET_NONE. */
   setPreset: (cat: PresetCategory, id: string) => void
 }
@@ -137,6 +139,22 @@ export const PHOTO_DEFAULT_SIGMA_VARIANT = '5step'
  * рисуется в первом проходе, а второй её только доводит.
  */
 export const PHOTO_DEFAULT_LOW_RES_MP = 0.6
+
+/** (правка 1436) Настройки панели «Изображения» без промпта/режима/рефов/папки. */
+export const DEFAULT_PHOTO_PANEL_SETTINGS = {
+  resolution: '1280x720',
+  freeResolution: false,
+  finalResolution: 0,
+  firstSteps: PHOTO_DEFAULT_FIRST_STEPS,
+  sigmaVariant: PHOTO_DEFAULT_SIGMA_VARIANT,
+  lowResMP: PHOTO_DEFAULT_LOW_RES_MP,
+  refinerDetail: 0,
+  seed: -1,
+  presetStyle: PRESET_NONE,
+  presetGrade: PRESET_NONE,
+  presetFilm: PRESET_NONE,
+  presetCamera: PRESET_NONE,
+} as const
 
 export const usePhotoStore = create<PhotoState>()(
   persist(
@@ -196,6 +214,7 @@ export const usePhotoStore = create<PhotoState>()(
       }),
       clearRefs: () => set({ refs: [] }),
       patch: (p) => set(p),
+      resetPhotoPanelSettings: () => set(() => ({ ...DEFAULT_PHOTO_PANEL_SETTINGS })),
       // (правка 1273) id обязан быть из справочника PROMPT_PRESETS — иначе
       // (осмотренный персист, ручная правка localStorage) ставим PRESET_NONE,
       // и в промпт не уходит ничего неизвестного.

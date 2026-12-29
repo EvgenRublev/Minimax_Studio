@@ -97,6 +97,7 @@ export interface TesseraTilesResolved extends TesseraTileParams {
 export function resolveTesseraTiles(
   raw: Partial<TesseraTileParams> | undefined,
   chunkSeconds?: number,
+  vramGb?: number | null,
 ): TesseraTilesResolved {
   const src = raw ?? {}
   const pick = <T extends string>(v: unknown, allowed: readonly T[], def: T): T =>
@@ -123,10 +124,14 @@ export function resolveTesseraTiles(
   const seamOverlap = Math.min(maxSeam, num(src.seamOverlap, DEFAULT_TESSERA_TILES.seamOverlap, 0, 128, 32))
   const temporalOverlap = num(src.temporalOverlap, DEFAULT_TESSERA_TILES.temporalOverlap, 0, 16)
 
-  const temporalTile = pick(src.temporalTile, ['auto', '73', '124', '192', 'off'] as const, 'auto')
+  const requested = pick(src.temporalTile, ['auto', '73', '124', '192', 'off'] as const, 'auto')
+  // (правка 1442) На младших картах ручное окно и «off» тоже подчиняются
+  // лимиту памяти. В 8 ГБ используем нативное окно 56 через custom.
+  const limited = vramGb != null && vramGb > 0 && vramGb < 13
+  const temporalTile = limited && requested !== 'auto' ? '73' : requested
   const chunkSec = Number(chunkSeconds)
   const autoWindow = (Number.isFinite(chunkSec) ? chunkSec : 5) <= 3 ? 'low_vram' : 'high_vram'
-  const nodeTemporalTile = temporalTile === 'auto'
+  const nodeTemporalTile = limited ? (vramGb < 10 ? 'custom' : 'low_vram') : temporalTile === 'auto'
     ? autoWindow
     : temporalTile === '73'
       ? 'low_vram'
@@ -135,7 +140,8 @@ export function resolveTesseraTiles(
         : temporalTile === '192'
           ? 'custom'
           : 'off'
-  const nodeTemporalSize = temporalTile === '192' ? 192 : 124
+  const nodeTemporalSize = limited ? (vramGb < 10 ? 56 : 73)
+    : temporalTile === '192' ? 192 : nodeTemporalTile === 'low_vram' ? 73 : 124
 
   return {
     spatialTile,
@@ -144,7 +150,7 @@ export function resolveTesseraTiles(
     contextBorder,
     seamOverlap,
     temporalTile,
-    temporalOverlap,
+    temporalOverlap: nodeTemporalSize === 56 ? Math.min(temporalOverlap, 12) : temporalOverlap,
     composite: pick(src.composite, ['latent', 'pixel'] as const, 'latent'),
     videoRefCrop: pick(src.videoRefCrop, ['per_tile', 'global'] as const, 'per_tile'),
     imageRefCrop: pick(src.imageRefCrop, ['per_tile', 'whole'] as const, 'per_tile'),

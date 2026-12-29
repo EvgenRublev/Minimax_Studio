@@ -118,8 +118,7 @@ export interface VideoGenState {
   extendSourceSubfolder: string | null
   /** (правка 385) extend: ИМЯ файла-оригинала в output/ (до импорта в input/,
    *  где копия получает случайное имя). Вместе с extendSourceSubfolder —
-   *  адрес сайдкара исходника: роут по нему резолвит ЛАТЕНТ исходника
-   *  (lossless-сид и lossless-часть комбинированного). null = с диска. */
+   *  адрес сайдкара исходника: роут по нему наследует промпт и рефы. null = с диска. */
   extendSourceName: string | null
   /** (правка 423) extend: двухпроходный режим (low-res pass 1 → апскейл →
    *  pass 2 рефайн до размера исходника). Default false = один проход. */
@@ -214,7 +213,7 @@ export interface VideoGenState {
   chunkFFThreshold: number
   /** (правка 1089) MiniMaxStudioBoundedAttention — поблочный attention,
    *  срезает пик VRAM на длинных последовательностях. 'auto' (default) —
-   *  авторешение по VRAM (вкл. на картах <12 ГБ, как в правке 1088);
+   *  в генерации включается по результатам расчёта обоих проходов;
    *  'on'/'off' — принудительная установка пользователя для всех режимов
    *  (Генерация, Продление, ControlNet, Refine, Tile Upscale, Face Refine).
    *  С Veda Sparse Attention узел несовместим — всегда выключен. */
@@ -229,7 +228,7 @@ export interface VideoGenState {
   boundedTokenChunk: number
   /** (правка 1131) Авто-временные окна в «Генерации»: если прогноз пика VRAM
    *  выше бюджета карты, сервер сам режет клип на окна 17n+5 кадров
-   *  (MiniMaxH3ContextWindows). true (default) — включено. */
+   *  (MiniMaxH3ContextWindows). (правка 1438) false (default) — выключено. */
   autoContextWindows: boolean
   /**
    * (правка 1313) Главный выключатель дробления: 'auto' (по умолчанию) — студия
@@ -326,7 +325,7 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   sparseEndPercent: 1.0, // (правка 466)
   sparseMinTokens: 12288, // (правка 466)
   sparseExtraTokens: 256, // (правка 466)
-  // (правка 575) Veda по умолчанию и при сбросе к заводским — OFF, SOL-Attn приоритетнее.
+  // (правка 575) Veda по умолчанию и при сбросе к заводским — OFF.
   vedaAttention: false,
   vedaGeneratedSparsity: '90%', // (правка 400)
   vedaReferenceSparsity: '90%', // (правка 400)
@@ -337,10 +336,10 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   chunkFeedForward: true,
   chunkFFChunks: 2,
   chunkFFThreshold: 4096,
-  boundedAttention: 'auto', // (правка 1131) дефолт 'auto': на 8–12 ГБ узел нужен всегда
+  boundedAttention: 'auto', // (правка 1312) выбор учитывает бюджет задачи
   lowVramHeadChunks: 0, // (правка 1131) 0 = авто по VRAM (4/6/8/16 групп); было 4
   boundedTokenChunk: 0, // (правка 1095) 0 = авторазмер по VRAM карты
-  autoContextWindows: true, // (правка 1131) длинный клип сам режется на окна
+  autoContextWindows: false, // (правка 1438) заводской дефолт — выключено
   h3Splitting: 'auto', // (правка 1313) по умолчанию дробление решает студия
   latentUpscaler3D: true, // (правка 806)
   // (правка 1263) по умолчанию — 2D-апскейлер (DEFAULT_BACKEND); 3D остаётся
@@ -359,6 +358,60 @@ export const DEFAULT_VIDEO_STATE: VideoGenState = {
   presetFilm: PRESET_NONE,
   presetCamera: PRESET_NONE,
   presetMotion: PRESET_NONE,
+}
+
+export const MEMORY_PRESETS = ['8gb', '10gb', '12gb', 'medium', 'strong'] as const
+export type MemoryPreset = typeof MEMORY_PRESETS[number]
+
+/** Размер QKV-блока действует только при необходимости Bounded. */
+export function videoMemoryPreset(kind: MemoryPreset) {
+  return {
+    reserve: kind === 'strong' ? 4 : 2,
+    headroom: 1,
+    video: {
+      lowVramAttention: true,
+      chunkFeedForward: true,
+      lowVramHeadChunks: 0,
+      boundedTokenChunk: { '8gb': 2048, '10gb': 3072, '12gb': 8192, medium: 0, strong: 0 }[kind],
+      chunkFFChunks: 2,
+      chunkFFThreshold: DEFAULT_VIDEO_STATE.chunkFFThreshold,
+      boundedAttention: 'auto',
+      autoContextWindows: DEFAULT_VIDEO_STATE.autoContextWindows,
+      h3Splitting: 'auto',
+    } satisfies Partial<VideoGenState>,
+  }
+}
+
+export function activeVideoMemoryPreset(video: VideoGenState, reserve: number, headroom: number, dynamic: boolean) {
+  if (!dynamic) return null
+  return MEMORY_PRESETS.find(kind => {
+    const preset = videoMemoryPreset(kind)
+    return reserve === preset.reserve && headroom === preset.headroom
+      && Object.entries(preset.video).every(([key, value]) => video[key as keyof VideoGenState] === value)
+  }) ?? null
+}
+
+/**
+ * (правка 1436) Поля video — это контент/выбор пользователя, а не параметры
+ * панели: кнопка сброса не должна удалять промпт, референсы, кадры, клипы
+ * продления, выбранный исходник и папку вывода. Всё остальное возвращаем к
+ * DEFAULT_VIDEO_STATE.
+ */
+const VIDEO_PANEL_CONTENT_KEYS: ReadonlySet<keyof VideoGenState> = new Set<keyof VideoGenState>([
+  'prompt', 'mode', 'refs', 'startFrame', 'endFrame',
+  'extendClips', 'extendImageRefs', 'extendSourceVideoPath', 'extendSourceDuration',
+  'extendSourceSubfolder', 'extendSourceName', 'outputFolder',
+])
+
+/** (правка 1436) Только настройки панели из заводского состояния video. */
+export function videoPanelDefaults(): Partial<VideoGenState> {
+  const out: Partial<VideoGenState> = {}
+  for (const key of Object.keys(DEFAULT_VIDEO_STATE) as Array<keyof VideoGenState>) {
+    if (!VIDEO_PANEL_CONTENT_KEYS.has(key)) {
+      (out as Record<string, unknown>)[key] = DEFAULT_VIDEO_STATE[key]
+    }
+  }
+  return out
 }
 
 /* ──────────────────────────── Store ──────────────────────────── */
@@ -394,6 +447,8 @@ interface GenStoreState {
   clearVideoRefs: () => void
   /** Replace several video fields at once (model-change defaults). */
   patchVideo: (patch: Partial<VideoGenState>) => void
+  /** (правка 1436) Сбросить настройки панели, сохранив промпт/рефы/режим/папку. */
+  resetVideoPanelSettings: () => void
 }
 
 export const useGenStore = create<GenStoreState>()(
@@ -480,6 +535,7 @@ export const useGenStore = create<GenStoreState>()(
           }
           return { video: { ...s.video, ...patch } }
         }),
+      resetVideoPanelSettings: () => set((s) => ({ video: { ...s.video, ...videoPanelDefaults() } })),
     }),
     {
       name: 'h3-gen-store',
@@ -522,7 +578,9 @@ export const useGenStore = create<GenStoreState>()(
       // Старое значение 0.2 было заводским и фактически всегда поднималось
       // floor'ом, поэтому считаем его авто; остальные значения сохраняем как
       // осознанный выбор пользователя.
-      version: 19,
+      // (правка 1438) version 20: авто-временные окна по умолчанию выключены.
+      // Прежний заводской true гасим разово; включение после правки остаётся.
+      version: 20,
       // (правка 804) Настройки пишутся в два места: localStorage + файл на сервере
       // (data/settings/h3-gen-store.json). Выбирается более свежая копия, поэтому
       // жёсткое убийство процесса на выходе, чистка профиля или смена origin
@@ -596,7 +654,7 @@ export const useGenStore = create<GenStoreState>()(
           const patch: Record<string, unknown> = {}
           if (v.boundedAttention !== 'on') patch.boundedAttention = 'auto'
           if (v.lowVramHeadChunks === 4) patch.lowVramHeadChunks = 0
-          if (typeof v.autoContextWindows !== 'boolean') patch.autoContextWindows = true
+          if (typeof v.autoContextWindows !== 'boolean') patch.autoContextWindows = DEFAULT_VIDEO_STATE.autoContextWindows
           if (Object.keys(patch).length) state.video = { ...v, ...patch }
         }
         // (правка 1158) version 13: «Детализация» — старый дефолт 1.0 → 0.5.
@@ -632,6 +690,12 @@ export const useGenStore = create<GenStoreState>()(
             ...state.video,
             lowResMPManual: typeof lowRes === 'number' && Number.isFinite(lowRes) && lowRes !== 0.2,
           }
+        }
+        // (правка 1438) version 20: раньше авто-временные окна были включены
+        // заводским дефолтом. Гасим сохранённый true разово; явное включение
+        // после обновления переключатель снова запишет как true.
+        if (oldVersion < 20 && state?.video && state.video.autoContextWindows === true) {
+          state.video = { ...state.video, autoContextWindows: false }
         }
         return state
       },

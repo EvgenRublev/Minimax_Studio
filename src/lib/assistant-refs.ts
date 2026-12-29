@@ -117,7 +117,7 @@ export function buildReferenceSet(
         // галерейный output-файл, и resolver должен искать его в output.
         intent: src.inputSource ? 'control_source_input' : 'control_source',
         kind: 'video',
-        includeAudio: false,
+        includeAudio: input.controlnet.controlType === 'direct',
       })
     }
     for (const r of input.controlnet.refImages) {
@@ -136,16 +136,16 @@ export function buildReferenceSet(
   if (chatMode === 'extend') {
     // (правка 1100) Исходное видео — ПЕРВЫМ, как <Video 1>: в графе продления
     // оно и так подаётся референсом-клипом, значит ассистент обязан понимать,
-    // что в нём происходит. Путь: галерейный файл (output) → subfolder/name;
-    // файл с диска (staged в ComfyUI input) → путь как есть.
+    // что в нём происходит. Для галереи тоже берём импортированную копию,
+    // которую использует H3. Оригинал в output мог измениться или исчезнуть.
     const out: AssistantRefEntry[] = []
     if (input.extendSource) {
       const src = input.extendSource
       out.push({
-        path: src.subfolder ? `${src.subfolder}/${src.name}` : src.path,
+        path: src.path,
         name: src.name,
         trigger: 'Video 1',
-        intent: src.subfolder ? 'extend_source' : 'extend_source_input',
+        intent: 'extend_source_input',
         kind: 'video',
         includeAudio: false,
       })
@@ -348,10 +348,10 @@ export function buildAssetSet(sources: AssistantAssetSource[]): AssistantAssetEn
 
 /** Компактная запись набора референсов для хранения в чате. */
 export function serializeRefSnapshot(entries: AssistantRefEntry[]): string {
-  return JSON.stringify(entries.map((e) => ({ t: e.trigger, p: e.path, n: e.name })))
+  return JSON.stringify(entries.map((e) => ({ t: e.trigger, p: e.path, n: e.name, i: e.intent, a: e.includeAudio })))
 }
 
-interface RefSnapshotItem { t: string; p: string; n: string }
+interface RefSnapshotItem { t: string; p: string; n: string; i?: string; a?: boolean }
 
 function parseRefSnapshot(raw: string | null | undefined): RefSnapshotItem[] | null {
   if (!raw) return null
@@ -365,7 +365,8 @@ function parseRefSnapshot(raw: string | null | undefined): RefSnapshotItem[] | n
       const p = (item as Record<string, unknown>).p
       const n = (item as Record<string, unknown>).n
       if (typeof t !== 'string' || typeof p !== 'string' || typeof n !== 'string') return null
-      out.push({ t, p, n })
+      const { i, a } = item as Record<string, unknown>
+      out.push({ t, p, n, i: typeof i === 'string' ? i : undefined, a: typeof a === 'boolean' ? a : undefined })
     }
     return out
   } catch {
@@ -422,5 +423,102 @@ export function describeRefsChange(
     'Если пользователь говорит «второй референс» / «тот, что был» и по смыслу это уже не текущий файл — уточни, какой именно референс он имеет в виду, прежде чем писать промпт.',
   )
   return lines.join('\n')
+}
+
+/** (правка 1443) Только последний запрос, без инструкций/примеров из истории.
+ * Если названы теги, пересматриваем только их. Для «опиши подробнее» без
+ * номера используем все активные визуальные референсы соответствующего вида. */
+export function referenceDetailTargets(text: string, refs: Array<{ trigger: string; kind?: string }>): Set<string> {
+  const targets = new Set<string>()
+  if (!refs.length) return targets
+  const review = /пересмотри|рассмотри|разгляди|присмотрись|вглядись|перепроверь|(?:посмотри|проанализируй).{0,45}(?:ещ[её] раз|снова|заново|внимательн)|(?:ещ[её] раз|снова|заново) (?:посмотри|опиши|изучи)/iu
+  const details = /(?:опиши|изучи|разбери|покажи|проанализируй).{0,60}(?:детальн|подробн|точнее|внимательн)|(?:подробн\p{L}*|детальн\p{L}*) (?:опиши|изучи|разбери)|^\s*(?:а )?(?:подробнее|детальнее)(?:[?!. ]*$|\s+.*<(?:Picture|Video))/iu
+  const visual = /что (?:(?:ты )?видишь|видно|изображено|написано|на (?:картинке|фото|видео|изображении|рефе|<))|какого цвета|во что одет|какие детали|что за .{1,25} на |что (?:в конце|на последнем кадре)|(?:опиши|изучи|проанализируй|describe|inspect)\s+<(?:Picture|Video) \d+>/iu
+  const english = /\b(?:re-?examine|re-?inspect|look (?:again|closer|carefully|more closely)|take another look|in (?:more )?detail|what (?:colou?r|is (?:in|on)|does .{1,50} say))\b/i
+  if (![review, details, visual, english].some(re => re.test(text))) return targets
+  const named = Array.from(text.matchAll(/\b(picture|video|audio)\s*(\d+)\b/gi), m => `${m[1].toLowerCase()} ${Number(m[2])}`)
+  const numbered = Array.from(text.matchAll(/(картинк\p{L}*|фото|изображени\p{L}*|видео|ролик\p{L}*)\s*№?\s*(\d+)/giu),
+    m => `${/^(видео|ролик)/i.test(m[1]) ? 'video' : 'picture'} ${Number(m[2])}`)
+  const specified = new Set([...named, ...numbered])
+  const video = /видео|ролик|\bvideo\b/i.test(text)
+  const image = /картинк|фото|изображени|\b(?:image|photo|picture)\b/i.test(text)
+  for (const r of refs) {
+    if (r.kind === 'audio') continue
+    if (specified.size ? specified.has(r.trigger.toLowerCase()) : video === image || video === (r.kind === 'video')) targets.add(r.trigger)
+  }
+  return targets
+}
+
+// Идентификатор версии содержит только тип/номер и короткий отпечаток, без имён файлов.
+export function validRefVersion(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 600 &&
+    /^(?:none|[pvasf]\d+:[a-f0-9]{24}(?:,[pvasf]\d+:[a-f0-9]{24})*)$/.test(value)
+}
+
+type HistoryEntry = { role: string; content: string | unknown[]; refVersion?: string }
+
+const REF_MENTION = /<(Picture|Video|Audio) (\d+)>/gi
+
+/** Сравнение только упомянутых номеров. Непомеченные описания относятся
+ * ко всему набору: установить их связь с конкретной картинкой нельзя. */
+export function mentionsChangedRefs(text: string, version?: string, current?: string): boolean {
+  for (const [, kind, number] of text.matchAll(REF_MENTION)) {
+    if (!validRefVersion(version) || !validRefVersion(current)) return true
+    const prefix = `${kind[0].toLowerCase()}${number}:`
+    const stamp = version.split(',').find(part => part.startsWith(prefix))
+    if (!stamp || !current.split(',').includes(stamp)) return true
+  }
+  return false
+}
+
+/** При редактировании формы до следующего запроса версия ещё старая.
+ * Для проверки превью и кнопки вставки исключаем изменённые позиции. */
+export function liveRefVersion(version: unknown, snapshot: string | undefined, live: AssistantRefEntry[]): string | undefined {
+  if (!validRefVersion(version)) return undefined
+  const prev = parseRefSnapshot(snapshot)
+  if (!prev) return undefined
+  if (snapshot === serializeRefSnapshot(live)) return version
+  const same = new Set(live.flatMap(r => {
+    const before = prev.find(item => item.t === r.trigger)
+    if (!before || before.p !== r.path || before.n !== r.name || before.i !== r.intent || before.a !== r.includeAudio) return []
+    const slot = `${r.trigger[0].toLowerCase()}${r.trigger.split(' ')[1]}`
+    return r.intent?.startsWith('control_source') && r.includeAudio ? [slot, 'a1'] : [slot]
+  }))
+  return version.split(',').filter(part => same.has(part.split(':')[0])).join(',') || 'none'
+}
+
+/** Меняется только копия истории на пути к модели. Старые ответы могут
+ * описывать заменённую картинку вообще без тега. Не воспроизводим их как
+ * наблюдения; сохраняем пожелания человека и сюжетные поля сценария. */
+export function scopeReferenceHistory(messages: HistoryEntry[], current: string, previous?: string): boolean {
+  const last = messages.findLastIndex(m => m.role === 'user')
+  let stale = false
+  for (let i = 0; i < messages.length; i++) {
+    const msg = messages[i]
+    const version = validRefVersion(msg.refVersion) ? msg.refVersion : undefined
+    delete msg.refVersion // служебные данные не уходят в llama.cpp
+    if (i >= last || msg.role === 'system' || typeof msg.content !== 'string') continue
+    if (version === current) continue
+    const hasTags = /<(?:Picture|Video|Audio) \d+>/i.test(msg.content)
+    if (hasTags && !mentionsChangedRefs(msg.content, version, current)) continue
+    if (version === 'none' && !hasTags) continue
+    if (!version && (previous === 'none' || !previous) && current === 'none' && !hasTags) continue
+    stale = true
+    const historyText = msg.content.replace(REF_MENTION, (tag, kind, n) =>
+      mentionsChangedRefs(tag, version, current) ? `[прежний ${kind} ${n}]` : tag)
+    if (msg.role === 'user') {
+      msg.content = `[Предыдущий набор референсов; сохрани замысел и пожелания.] ${historyText}`
+      continue
+    }
+    const story = msg.content.split('\n').filter(line => {
+      // «1. <Picture 1> — …» может быть простым списком наблюдений. В смешанном
+      // ответе оставляем только строки, чьи метки всё ещё актуальны.
+      if (/<(?:Picture|Video|Audio) \d+>/i.test(line)) return !mentionsChangedRefs(line, version, current)
+      return /^\s*(?:summary|сюжет|идея|сценарий|overall_soundscape|non_diegetic_music|shot_type|camera_movement)\s*:/i.test(line) ||
+        /^\s*(?:#{1,6}\s*)?(?:\*\*)?(?:идея|вариант|idea|option)\s+\d+/i.test(line)
+    }).join('\n')
+    msg.content = story ? `[Замысел прежней версии; внешность и метки устарели.]\n${story}` : '[Ответ относился к прежним референсам.]'
+  }
+  return stale
 }
 

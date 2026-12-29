@@ -121,15 +121,21 @@ export async function submitVideo(params: MiniMaxH3Params): Promise<SubmitResult
   return submitWorkflowJson(workflow, videoSamplerStages(params))
 }
 
-/**
- * Submit a Refine workflow (generative v2v upscale: encoded source latent →
- * LatentUpscaler3D → short Pass-2-style sampling).
- * Same VHS output options as submitVideo (no PNG poster / silent intermediate).
- */
+/** Ноды объявляются одним пакетом. Старое запущенное ядро ещё не
+ * получило его при синхронизации: не отправляем неизвестные class_type. */
+export async function refineStreamAvailable(): Promise<boolean> {
+  const cls = 'MiniMaxStudioRefineSave'
+  const response = await fetch(`${COMFY_URL}/object_info/${cls}`, {
+    cache: 'no-store', signal: AbortSignal.timeout(8000),
+  })
+  if (!response.ok) throw new Error(`ComfyUI: проверка нод Refine (HTTP ${response.status})`)
+  return Boolean((await response.json())?.[cls])
+}
+
 export async function submitRefine(params: RefineParams): Promise<SubmitResult> {
   const workflow = buildRefineWorkflow({ ...params, videoFormat: getVideoFormatSettings() }) // (правка 386)
-  // (правка 255) единственный проход — шкала 0–100 без деления на 2
-  return submitWorkflowJson(workflow, [['46:21']])
+  // Tessera сама суммирует шаги всех тайлов в progress узла t_ref.
+  return submitWorkflowJson(workflow, [['t_ref' in workflow ? 't_ref' : '46:21']])
 }
 
 /** POST an API-format workflow to ComfyUI /prompt. */

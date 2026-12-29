@@ -40,25 +40,9 @@ export const DEFAULT_TILE_UPSCALE_PROMPT =
 export interface TileUpscaleParams {
   /** Имя файла в ComfyUI input/ (уже скопирован роутом). */
   sourceVideo: string
-  /** (правка 381) Путь к сохранённому AV-латенту исходника (относительно
-   *  output/, поле latent_file в мете; роут уже валидировал файл и передал
-   *  sourceWidth/sourceHeight = пиксельную канву ЛАТЕНТА). Задан → латент
-   *  грузится напрямую (MiniMaxStudioLoadAVLatent) вместо
-   *  Empty+H3InjectVideoLatent: без h264-декода и повторного VAE-encode
-   *  всего клипа. mp4 остаётся источником первого кадра и аудио-дорожки. */
-  sourceLatent?: string
-  /** (правка 381) Кадры исходника (ffprobe) — в latent-ветке длина
-   *  conditioning считается на сервере (mp4 целиком не грузим). */
-  sourceFrames?: number
-  /** (правка 488) Абсолютный путь к копии исходника в ComfyUI input/ —
-   *  источник аудио-дорожки в latent-ветке (VHS_LoadAudio требует реальный
-   *  путь, именем файла через input-директорию не резолвит, в отличие от
-   *  VHS_LoadVideo). */
-  sourceAudioPath?: string
-  /** Размеры исходника в пикселях (ffprobe; в latent-ветке роут подменяет
-   *  их пиксельной канвой латента — цель ×N считается от неё). */
+  /** Размеры исходника в пикселях (ffprobe). */
   sourceWidth: number
-  /** Размеры исходника в пикселях (ffprobe / канва латента). */
+  /** Размеры исходника в пикселях (ffprobe). */
   sourceHeight: number
   /** Caption (default: enhance-промпт). */
   prompt?: string
@@ -264,12 +248,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
   const vhsEnc = vhsEncodeInputs(p.videoFormat) // (правка 386)
   const prompt = (p.prompt ?? '').trim()
 
-  // (правка 381) Lossless-ветка: затравка из сохранённого латента.
-  const latentMode = !!p.sourceLatent
-  // Сетка 17k+5 от фактических кадров (эквивалент длины из tu_src[1]),
-  // на сервере: в latent-ветке mp4 целиком в граф не грузится.
-  const srcFrames = Math.max(0, Math.round(p.sourceFrames ?? 0))
-  const framesGrid = Math.max(5, srcFrames - ((srcFrames - 5) % 17))
+  // (правка 1435) Сырые .latent удалены: Tile Upscale всегда идёт от mp4.
 
   // Target dimensions: короткая сторона = targetResolution (правка 265),
   // длинная клампится к лимиту ноды 4096 (правка 489).
@@ -383,17 +362,17 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
   // Стандартные превью в этой сборке мертвы (--preview-method NoPreviews
   // по умолчанию), без KJ-ноды превью-окошко получало бы вообще нечего.
   // Настройки идентичны вкладкам Refine/Генерация: vae-линк + preview_frames
-  // на всё видео (latent-ветка — framesGrid от сервера, пиксельная — счётчик
-  // кадров tu_src, как r_cap у refine). Превью каждого per-tile шага покрывает
+  // на всё видео (счётчик кадров tu_src, как r_cap у refine).
+  // Превью каждого per-tile шага покрывает
   // весь его временной чанк (KJ берёт min(лимит, кадров в латенте) — для
   // коротких прогонов лишний лимит безвреден, сабсэмплинга нет); taeh3 —
   // taesd-декодер H3 (24 ch). Scheduler (tu_sigmas) модель берёт БЕЗ обёртки —
   // как в refine, обёртка нужна только пути сэмплинга.
   // (правка 1045) KJ-нода принимает preview_frames 1..1024; длинная
   // генерация не должна падать из-за превью.
-  const previewFramesSrc: number | [string, number] = latentMode ? framesGrid : ['tu_src', 1]
+  const previewFramesSrc: number | [string, number] = ['tu_src', 1]
   // (правка 1132) Превью — реальная скорость: 8 кадров/с времени клипа.
-  const previewSeconds = Math.max(1, (latentMode ? framesGrid : 124) / 24)
+  const previewSeconds = Math.max(1, 124 / 24)
   const preview = h3PreviewParams(
     typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null,
     previewSeconds,
@@ -504,79 +483,47 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
     ...modelNodes,
 
     // ═══════════════════════════════════════════════
-    //  SOURCE VIDEO LOADING
-    //  (правка 381) Два пути:
-    //   • latentMode — lossless: первозданный AV-латент из .latent-файла.
-    //     Полный h264-декод + Empty→H3InjectVideoLatent (повторный VAE-encode
-    //     всего клипа) пропускаются. mp4 вообще не декодируется (правка 482 —
-    //     first_frame убран); аудио-дорожку для mux'а дёргает VHS_LoadAudio
-    //     напрямую через ffmpeg (правка 488).
-    //   • обычный путь — как было.
+    //  SOURCE VIDEO LOADING (mp4)
     // ═══════════════════════════════════════════════
-    ...(latentMode ? {
-      'tu_lat': {
-        inputs: { latent: p.sourceLatent },
-        class_type: 'MiniMaxStudioLoadAVLatent',
-        _meta: { title: 'AV-латент исходника (lossless)' },
+    'tu_src': {
+      inputs: {
+        video: p.sourceVideo,
+        force_rate: 24,
+        custom_width: 0,
+        custom_height: 0,
+        frame_load_cap: 0,
+        skip_first_frames: 0,
+        select_every_nth: 1,
       },
-      // (правка 488) Раньше аудио брали с VHS_LoadVideo (frame_load_cap=1) —
-      // но VHS режет дорожку до frame_load_cap × frame_time (≈1 кадр), и
-      // результат выходил БЕЗ звука. VHS_LoadAudio достаёт дорожку целиком
-      // через ffmpeg, не трогая видеопоток (ни RAM под кадры, ни h264-декода).
-      'tu_audio': {
-        inputs: {
-          audio_file: p.sourceAudioPath ?? p.sourceVideo,
-          seek_seconds: 0,
-          duration: 0, // 0 = вся дорожка
-        },
-        class_type: 'VHS_LoadAudio',
-        _meta: { title: 'Исходник: аудио-дорожка (mux)' },
+      class_type: 'VHS_LoadVideo',
+      _meta: { title: 'Исходник (24 fps)' },
+    },
+    'tu_size': {
+      inputs: { image: ['tu_src', 0] },
+      class_type: 'GetImageSize',
+      _meta: { title: 'Размеры кадра' },
+    },
+    // ═══════════════════════════════════════════════
+    //  AV LATENT: Empty (source size) → Inject real frames
+    // ═══════════════════════════════════════════════
+    'tu_empty': {
+      inputs: {
+        width: srcW,
+        height: srcH,
+        length: ['tu_src', 1],
       },
-    } : {
-      'tu_src': {
-        inputs: {
-          video: p.sourceVideo,
-          force_rate: 24,
-          custom_width: 0,
-          custom_height: 0,
-          frame_load_cap: 0,
-          skip_first_frames: 0,
-          select_every_nth: 1,
-        },
-        class_type: 'VHS_LoadVideo',
-        _meta: { title: 'Исходник (24 fps)' },
+      class_type: 'EmptyMiniMaxH3LatentAV',
+      _meta: { title: `Пустой AV-латент ${srcW}×${srcH}` },
+    },
+    'tu_inject': {
+      inputs: {
+        av_latent: ['tu_empty', 0],
+        images: ['tu_src', 0],
+        vae: ['tu_vae', 0],
       },
-      'tu_size': {
-        inputs: { image: ['tu_src', 0] },
-        class_type: 'GetImageSize',
-        _meta: { title: 'Размеры кадра' },
-      },
-      // Target = source × 2 (already computed server-side; these are fixed numbers)
-      // We use the pre-computed targetW/targetH as constants since we know them.
-
-      // ═══════════════════════════════════════════════
-      //  AV LATENT: Empty (source size) → Inject real frames
-      // ═══════════════════════════════════════════════
-      'tu_empty': {
-        inputs: {
-          width: srcW,
-          height: srcH,
-          // length comes from the video frame count — use VHS output (index 1)
-          length: ['tu_src', 1],
-        },
-        class_type: 'EmptyMiniMaxH3LatentAV',
-        _meta: { title: `Пустой AV-латент ${srcW}×${srcH}` },
-      },
-      'tu_inject': {
-        inputs: {
-          av_latent: ['tu_empty', 0],
-          images: ['tu_src', 0],
-          vae: ['tu_vae', 0],
-        },
-        class_type: 'H3InjectVideoLatent',
-        _meta: { title: 'Inject real frames into AV latent' },
-      },
-    }),
+      class_type: 'H3InjectVideoLatent',
+      _meta: { title: 'Inject real frames into AV latent' },
+    },
 
     // ═══════════════════════════════════════════════
     //  CONDITIONING: MiniMaxH3ImageToVideo (t2v-стиль, БЕЗ first_frame)
@@ -596,8 +543,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         prompt,
         width: targetW,
         height: targetH,
-        // length from the source video; (правка 381) latent-ветка — от сервера
-        length: latentMode ? framesGrid : ['tu_src', 1],
+        length: ['tu_src', 1],
         clip: ['tu_clip', 0],
         vae: ['tu_vae', 0],
       },
@@ -698,12 +644,11 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         // на каждом шаге, поэтому швы не мерцают.
         model: samplerModel,
         conditioning: ['tu_cond', 0],
-        // (правка 381) latent-ветка: затравка — сам загруженный латент.
         // (правка 1138) Сброс перед монолитом нужен ТОЛЬКО при реальном
         // апскейле: 3D-апскейлер идёт на GPU и не должен делить VRAM с уже
         // загруженным текстовым энкодером (иначе его forward встаёт намертво).
         // Когда апскейла нет (1080p→1080p), сброс только добавляет минуты.
-        latent: [needsUpscale ? 'tu_reset_in' : (latentMode ? 'tu_lat' : 'tu_inject'), 0],
+        latent: [needsUpscale ? 'tu_reset_in' : 'tu_inject', 0],
         noise: ['tu_noise', 0],
         sampler: ['tu_sampler', 0],
         sigmas: ['tu_sigmas', 0],
@@ -723,7 +668,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
     ...(needsUpscale ? {
       'tu_reset_in': {
         inputs: {
-          flow: [latentMode ? 'tu_lat' : 'tu_inject', 0],
+          flow: ['tu_inject', 0],
           // (правка 1140) барьер: сброс выполняется после загрузки TE и до
           // 3D-апскейлера — иначе TE/DiT остаются в VRAM и апскейлер встаёт.
           gate: ['tu_cond', 0],
@@ -764,18 +709,7 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         _meta: { title: `Кроп → ${outW}×${outH}` },
       },
     } : {}),
-    // (правка 1146) Сохраняем AV-латент результата: повторный Refine/Tile по
-    // этому mp4 пойдёт lossless-путём, без VAE-перекодирования. Канва и длина
-    // уже на сетке (framesGrid), поэтому файл валиден для resolveSourceLatent.
-    'tu_savelat': {
-      inputs: {
-        samples: ['tu_upscale', 0],
-        filename_prefix: `${sub}latents/Minimax_Studio_tile`,
-        vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-      },
-      class_type: 'MiniMaxStudioSaveAVLatent',
-      _meta: { title: 'Save AV Latent (tile upscale → lossless)' },
-    },
+    // (правка 1435) Сохранение .latent результата Tile Upscale удалено.
     'tu_out': {
       inputs: {
         frame_rate: 24,
@@ -792,10 +726,8 @@ export function buildTileUpscaleWorkflow(p: TileUpscaleParams): Record<string, u
         save_output: true,
         // (правка 930) при расхождении канвы и номинала кадры идут через кроп
         images: needsCrop ? ['tu_crop', 0] : ['tu_decode', 0],
-        // (правка 488) latent-ветка: дорожка целиком из VHS_LoadAudio;
-        // обычная — аудио-выход VHS_LoadVideo (pin 2, не режется — там
-        // frame_load_cap=0).
-        audio: latentMode ? ['tu_audio', 0] : ['tu_src', 2],
+        // Аудио-выход VHS_LoadVideo (pin 2, не режется — frame_load_cap=0).
+        audio: ['tu_src', 2],
       },
       class_type: 'VHS_VideoCombine',
       _meta: { title: 'Video Combine (tile upscale)' },

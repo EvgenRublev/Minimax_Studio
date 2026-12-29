@@ -12,7 +12,7 @@ import { gpuVramTotalGb, resolveBoundedAttention, normalizeBoundedAttentionMode 
 import { h3TransientGB } from '@/lib/comfy/minimax-h3-template' // (правка 1312)
 import { autotuneH3Chunks, formatH3Autotune } from '@/lib/comfy/h3-attention-autotune' // (правка 1312)
 import { recordPendingMetaRaw } from '@/lib/pending-meta'
-import { readPromptChain, readMetaImageRefs, resolveSourceLatent } from '@/lib/refine-meta'
+import { readPromptChain, readMetaImageRefs } from '@/lib/refine-meta'
 import { probeVideoFile } from '@/lib/video-probe'
 import { getVideoFormatSettings } from '@/lib/video-format-server' // (правка 386)
 import { enabledCustomLoras, loraTriggerSuffix } from '@/lib/loras-config'
@@ -242,7 +242,6 @@ export async function POST(req: NextRequest) {
           buildTileUpscaleWorkflow({
             sourceVideo: inName,
             diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
-            sourceAudioPath: inPath, // (правка 488) аудио для latent-ветки
             sourceWidth: probe.width,
             sourceHeight: probe.height,
             prompt: promptWithTriggers(userPrompt), // (правка 483) триггеры LoRA
@@ -354,44 +353,10 @@ export async function POST(req: NextRequest) {
     // генерации: [{ type: 'image', path, role }]); пустые не пишем.
     const tuMetaRefs = readMetaImageRefs(sub, safeName)
 
-    // ─── (правка 381) Lossless-ветка: латент исходника из меты ───
-    // Геометрия цели считается от КАКНВЫ ЛАТЕНТА (она ≥ mp4 из-за кропа
-    // генерации): цель «короткая сторона = targetResolution» должна быть
-    // не меньше канвы, иначе внутренний латент-апскейлер получил бы
-    // уменьшение (запрещено) → fallback на mp4-путь.
-    const tileTarget = Number(body.targetResolution) || 1080
-    let sourceLatent: string | undefined
-    let latentW = probe.width
-    let latentH = probe.height
-    // (правка 1138) Канва латента H3 кратна 32 и обычно на 8–16 px больше
-    // «номинала» (1088 против 1080). Раньше tileTarget 1080 < 1088 отключал
-    // lossless-ветку, и тайловый апскейл 1080p заново кодировал mp4 через VAE
-    // (полторы минуты CPU/GPU) — при том что готовый латент лежит рядом.
-    // Допускаем разницу до 32 px и поднимаем цель до канвы латента: формат
-    // выхода тот же 1080p-класс, апскейлер при этом не нужен вовсе.
-    if (tileTarget + 32 >= Math.min(latentW, latentH)) {
-      const resolved = resolveSourceLatent(sub, safeName, probe, (reason) =>
-        console.warn(`[tile-upscale] lossless-ветка отключена (${safeName}): ${reason}`),
-      )
-      if (resolved && tileTarget + 32 >= Math.min(resolved.width, resolved.height)) {
-        sourceLatent = resolved.file
-        latentW = resolved.width
-        latentH = resolved.height
-        const effTarget = Math.max(tileTarget, Math.min(latentW, latentH))
-        if (effTarget !== tileTarget) {
-          console.warn(
-            `[tile-upscale] цель ${tileTarget}p ниже канвы латента ${latentW}x${latentH}: ` +
-            `lossless-ветка, цель поднята до ${effTarget}p (без VAE-перекодирования)`,
-          )
-          body.targetResolution = effTarget
-        }
-      }
-    }
-
-    // (правка 479) tile-геометрия для монотонного прогресса
-    // Размеры: в latent-ветке — канва латента, иначе — пиксели mp4
-    const tuSrcW = sourceLatent ? latentW : probe.width
-    const tuSrcH = sourceLatent ? latentH : probe.height
+    // (правка 1435) Сырые .latent удалены из программы: Tile Upscale всегда
+    // идёт обычным mp4-путём, геометрия — по фактическим пикселям источника.
+    const tuSrcW = probe.width
+    const tuSrcH = probe.height
     const tuGeom = computeTileGeometry({
       sourceWidth: tuSrcW,
       sourceHeight: tuSrcH,
@@ -410,11 +375,7 @@ export async function POST(req: NextRequest) {
         buildTileUpscaleWorkflow({
           sourceVideo: destName,
           diffusionModel: resolveConfiguredDiffusionModel(), // (правка 1282)
-          sourceAudioPath: destPath, // (правка 488) аудио для latent-ветки
           videoFormat: getVideoFormatSettings(), // (правка 386)
-          // (правка 381) lossless-ветка: размеры = канва латента, mp4 грузится
-          // только первым кадром + аудио; иначе — как раньше (пиксельный путь)
-          ...(sourceLatent && { sourceLatent, sourceFrames: probe.frames }),
           sourceWidth: tuSrcW,
           sourceHeight: tuSrcH,
           prompt: promptWithTriggers(resolvedPrompt), // (правка 483) триггеры LoRA
@@ -461,8 +422,6 @@ export async function POST(req: NextRequest) {
         seed: body.seed ?? -1,
         prompt_source: promptSource,
         ...tileCommonMeta, // (правка 722) параметры тайлов + LoRA
-        // (правка 381) lossless-режим: апскейл стартовал с латента генерации
-        ...(sourceLatent && { latent_source: sourceLatent }),
         // (правка 319) наследуем референсы исходника
         ...(tuMetaRefs.length > 0 && {
           references: tuMetaRefs.map((r) => ({ type: 'image', path: r.path, role: r.role })),
@@ -476,7 +435,6 @@ export async function POST(req: NextRequest) {
       source: { width: probe.width, height: probe.height, frames: probe.frames },
       promptSource,
       promptUsed: resolvedPrompt ?? '',
-      lossless: !!sourceLatent, // (правка 381)
       tileInfo: tuGeom ?? undefined, // (правка 479)
     })
   } catch (err) {

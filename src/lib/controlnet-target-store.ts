@@ -113,6 +113,8 @@ interface ControlNetState {
   setOutputFolder: (folder: string) => void
   params: ControlNetUiParams
   patchParams: (p: Partial<ControlNetUiParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник/промпт/рефы не трогаем). */
+  resetParams: () => void
   prompt: string
   setPrompt: (p: string) => void
   seed: number
@@ -143,6 +145,7 @@ export const useControlNetTarget = create<ControlNetState>((set, get) => ({
   setOutputFolder: (outputFolder) => set({ outputFolder }),
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({ params: { ...DEFAULT_PARAMS } })),
   prompt: '',
   setPrompt: (prompt) => set({ prompt }),
   seed: -1,

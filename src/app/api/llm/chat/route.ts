@@ -1,10 +1,12 @@
 import { NextRequest } from 'next/server'
+import { createHash, randomUUID } from 'node:crypto'
 import { ensureLlm, LLM_PORT, actualLlmContextSize, activeLlmModelId, llmBackend, llmVisionAvailable, noteLlmActivity } from '@/lib/llm-runner'
 import { samplingForModel } from '@/lib/llm-sampling'
 import { startChat, noteLlmStreaming } from '@/lib/vram-arbiter'
 import { getAppConfig } from '@/lib/app-config'
-import { prepVideoForLlm, extractVideoFrames } from '@/lib/llm-media'
-import { findPriorDigest, getReferenceDigest } from '@/lib/llm-ref-digest'
+import { prepVideoForLlm, extractVideoFrames, sampleReferenceFrames } from '@/lib/llm-media'
+import { findPriorDigest, getReferenceDigest, type RefDigestResult } from '@/lib/llm-ref-digest'
+import { referenceContentTag } from '@/lib/reference-file'
 import { toOpenAiMessages, openAiSseToDelta } from '@/lib/llm-bonsai'
 import { LLM_STOP_TOKENS, probeAudioAnswer } from '@/lib/llm-audio-guard'
 import {
@@ -15,8 +17,8 @@ import {
 } from '@/lib/llm-context-trim'
 // (правка 823) Потолки референсов — ОДНА константа для клиента и сервера
 // (источник: src/lib/assistant-refs.ts, сборщик системного промпта).
-import { ASSET_LIMIT, REF_LIMITS } from '@/lib/assistant-refs'
-import { existsSync, mkdirSync, unlinkSync, rmdirSync, readdirSync, statSync } from 'fs'
+import { ASSET_LIMIT, REF_LIMITS, referenceDetailTargets, scopeReferenceHistory, validRefVersion } from '@/lib/assistant-refs'
+import { existsSync, mkdirSync, unlinkSync, rmSync, readdirSync, statSync } from 'fs'
 import path, { join } from 'path'
 import sharp from 'sharp'
 import { stagedPath } from '@/lib/staging'
@@ -35,8 +37,7 @@ export const dynamic = 'force-dynamic'
  *   maxTokens?, temperature?
  * }
  * Lazily starts the local LLM server, then proxies the SSE stream.
- * If references are provided, image files are read and injected as
- * vision content into the first user message.
+ * The current descriptions go into system context, fallback media into the last turn.
  */
 /** Форма истории, пришедшей от ассистента (client → /api/llm/chat). */
 type ChatMessages = Array<{ role: string; content: string | unknown[]; images?: string[] }>
@@ -146,9 +147,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Cleanup temp vision files (idempotent; called on error paths and at stream end)
-    // (правка 162) Папки с кадрами (Bonsai видео-видение) удаляем rmdirSync.
     const tempFiles: string[] = []
-    const cleanup = () => { tempFiles.forEach((f) => { try { unlinkSync(f) } catch { try { rmdirSync(f, { recursive: true }) } catch {} } }) }
+    const cleanup = () => {
+      for (const file of tempFiles) {
+        try { rmSync(file, { recursive: true, force: true }) } catch { /* повторит очистка старых файлов */ }
+      }
+    }
 
     // (правка 108) Sweep орфанов: temp-файлы _tmp_vision старше 1 часа — остаток
     // после краха процесса (свой cleanup уже не сработал). Свежие НЕ трогаем
@@ -175,7 +179,7 @@ export async function POST(req: NextRequest) {
             st.isDirectory() && /^(llmvidframes_|llmvidcaframes_|digest_)/.test(f) &&
             now - st.mtimeMs > 3600_000
           ) {
-            rmdirSync(join(sweepDir, f), { recursive: true })
+            rmSync(join(sweepDir, f), { recursive: true, force: true })
           }
         } catch { /* файл мог исчезнуть — игнорируем */ }
       }
@@ -191,15 +195,8 @@ export async function POST(req: NextRequest) {
         return { kind: 'start-error' as const, error: started.error ?? 'LLM сервер не отвечает' }
       }
 
-      // Inject references as multimodal CONTENT PARTS (llama-cpp-python 0.3.46
-      // mtmd format — the legacy `images` message field is NOT read by this
-      // version and would be silently dropped):
-      //   {"type":"image"} — sharp-resized JPEG
-      //   {"type":"video"} — whole MP4 (≤512px, 8 fps) — the MTMD video helper
-      //                      (lazy bitmap, patched into llama_multimodal.py)
-      //                      decodes it frame-by-frame during tokenization;
-      //                      + optional {"type":"audio"} part for the track
-      //   {"type":"audio"} — 16 kHz mono WAV
+      // Референсы генерации: описание или JPEG-кадры в content parts.
+      // Звуковые дорожки получает только H3. Вложения чата обрабатываются отдельно.
       const references = body?.references as Array<{
         path: string
         trigger: string
@@ -262,6 +259,23 @@ export async function POST(req: NextRequest) {
           `[llm] референсов ${references.length} — используем ${cappedReferences.length} (лимиты по видам)`,
         )
       }
+      const currentRefs = cappedReferences ?? []
+      const contentTags = new Map<string, string>()
+      const previous: string | undefined = validRefVersion(body?.previousRefVersion) ? body.previousRefVersion : undefined
+      const counters = { p: 0, v: 0, a: 0, f: 0, s: 0 }
+      const slots = new Map(currentRefs.map(ref => {
+        const key = ref.kind === 'audio' ? 'a' : ref.kind === 'video' ? 'v'
+          : ref.intent === 'first_frame' ? 's' : ref.intent === 'last_frame' ? 'f' : 'p'
+        return [ref, `${key}${++counters[key]}:`] as const
+      }))
+      const stamp = (ref: typeof currentRefs[number], content: string) => {
+        const hash = createHash('sha256').update(JSON.stringify([ref.trigger, ref.path, ref.intent, ref.includeAudio, content])).digest('hex')
+        return `${slots.get(ref)}${hash.slice(0, 24)}`
+      }
+      const question = messages.findLast(m => m.role === 'user')?.content
+      const detailText = typeof question === 'string' && (!body?.newChatAttachment || /<(?:Picture|Video) \d+>/i.test(question))
+        ? question : ''
+      const detailTargets = referenceDetailTargets(detailText, currentRefs)
       if (cappedReferences?.length) {
         const inputDir = path.join(cfg.comfyCore, 'input')
         const outputDir = cfg.outputDir
@@ -273,17 +287,11 @@ export async function POST(req: NextRequest) {
         // system message so a short answer like "1" is not buried under a big
         // reference-description block in the last user message.
         const digestTextParts: string[] = []
-        // (правка 53) true, если к запросу прикреплены кадры хотя бы одного видео-рефа
-        let videoAttached = false
-        // Reference digests: video first (as agreed with the user), then images.
+        // User-selected details first, then videos and images.
         // Each one is generated in an isolated LLM request and cached by file
         // identity; the main chat receives only the compact text. If a digest
         // fails, the old raw-media path below is kept as a fallback.
-        const digestByTrigger = new Map<string, string>()
-        // (правка 771) прошлые дайджесты из индекса путей: файл удалён или
-        // дайджест не сгенерировать — тег ВСЁ РАВНО приходит с описанием
-        const priorDigestByTrigger = new Map<string, string>()
-        let digestUsed = false
+        const digestByTrigger = new Map<string, RefDigestResult>()
         const useRefDigest = body?.useRefDigest !== false
         // Model fingerprint for cache invalidation: switching Qwen/Bonsai,
         // a different quantization, or another custom GGUF must not reuse
@@ -308,10 +316,7 @@ export async function POST(req: NextRequest) {
           // при совпадении имён input-копия может быть от другой задачи.
           // Обычные референсы output не ищут: там может лежать чужой файл с
           // тем же именем, а staged-копия — их законный fallback.
-          if (preferOutput) {
-            const output = tryOutput()
-            if (output) return output
-          }
+          if (preferOutput) return tryOutput()
           const input = tryInput()
           if (input) return input
           // (правка 697) Fallback на staging: когда ComfyUI не запущен,
@@ -325,6 +330,8 @@ export async function POST(req: NextRequest) {
           // the raw-media fallback and the chat still starts.
           const digestBudgetMs = 7 * 60_000
           const digestOrder = [...cappedReferences].sort((a, b) => {
+            const focus = Number(detailTargets.has(b.trigger)) - Number(detailTargets.has(a.trigger))
+            if (focus) return focus
             const rank = (k: string | undefined) => (k === 'video' ? 0 : k === 'image' ? 1 : 2)
             return rank(a.kind) - rank(b.kind)
           })
@@ -338,87 +345,40 @@ export async function POST(req: NextRequest) {
             if (kind === 'audio') continue
             if (kind === 'video' && !cfg.llmVideoVision) continue
             const resolved = await resolveRefPath(ref.path, ref.intent === 'control_source' || ref.intent === 'extend_source')
-            if (!resolved) {
-              // (правка 771) файл исчез с диска («чистка input», перезапись) —
-              // берём последнее созданное описание этого имени. Здесь сверять
-              // нечего: файла нет, и маршрут честно скажет об этом модели.
-              const prior = await findPriorDigest(ref.path, digestModelKey)
-              if (prior) {
-                priorDigestByTrigger.set(ref.trigger, prior)
-                digestUsed = true
-              }
-              continue
-            }
+            if (!resolved) continue
+            const before = previous?.split(',').find(part => part.startsWith(slots.get(ref)!))
             const result = await getReferenceDigest({
               ref,
               resolvedPath: resolved,
               backend,
               modelId: digestModelKey,
+              detailQuestion: detailTargets.has(ref.trigger) ? detailText : undefined,
+              refreshIfChanged: tag => !!before && before !== stamp(ref, tag),
               videoVision: cfg.llmVideoVision,
               signal: req.signal,
               requestId,
             })
             if (result.error === 'aborted' || req.signal?.aborted) break
             if (result.ok && result.digest) {
-              digestByTrigger.set(ref.trigger, result.digest)
-              digestUsed = true
+              digestByTrigger.set(ref.trigger, result)
             } else {
-              // (правка 771) генерация не удалась (нет зрения / таймаут / LLM
-              // недоступен / вышел бюджет) — фолбэк на прошлое описание.
-              //
-              // (правка 906) СРАВНИВАЕМ отпечаток файла: замена рефа с тем же
-              // именем (после «чистки input», смены папки бэкенда, перезалива)
-              // раньше подсовывала описание СТАРОГО файла, и модель рассказывала
-              // про прежнюю картинку, не видя новую (сырое медиа в этой ветке
-              // не прикреплялось). Теперь устаревшее описание отбрасывается —
-              // маршрут уходит в честный raw-media/«не вижу» путь ниже.
-              const expect = result.size !== undefined && result.contentTag
-                ? { size: result.size, contentTag: result.contentTag }
-                : null
-              const prior = await findPriorDigest(ref.path, digestModelKey, expect)
-              if (prior) {
-                priorDigestByTrigger.set(ref.trigger, prior)
-                digestUsed = true
-              } else if (expect) {
-                const stale = await findPriorDigest(ref.path, digestModelKey)
-                if (stale) {
-                  console.warn(
-                    `[llm] ref digest: описание ${ref.trigger} относится к другому содержимому файла — отбрасываю устаревшее (${result.error ?? 'unknown error'})`,
-                  )
-                }
-              }
-              if (!prior) {
-                console.warn(`[llm] ref digest unavailable for ${ref.trigger}: ${result.error ?? 'unknown error'} — falling back to raw media`)
-              }
+              console.warn(`[llm] ref digest unavailable for ${ref.trigger}: ${result.error ?? 'unknown error'} — falling back to current media`)
             }
           }
         }
         const uid = () => `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-        // (правка 169) сколько целых видео уйдёт в контекст (standard backend
-        // с включённым видением): длительность каждого ограничиваем свободным
-        // местом ЗАРАНЕЕ — кадр 512px стоит ~768 vision-токенов, и 60-секундный
-        // реф на 8 fps один занял бы всё окно контекста.
-        const genVideoCount = cfg.llmVideoVision && backend !== 'bonsai'
-          ? cappedReferences.filter((r) => r.kind === 'video').length
-          : 0
-        const refVideoSec = videoBudgetSec(budgetBase, genVideoCount, actualLlmContextSize(), cfg.llmMaxOutputTokens)
+        const genVideoCount = cappedReferences.filter(r => r.kind === 'video' && !digestByTrigger.has(r.trigger)).length
+        const refFrameLimit = Math.min(12, Math.max(2, Math.floor((actualLlmContextSize() - cfg.llmMaxOutputTokens -
+          budgetBase.reduce((sum, m) => sum + messageTokens(m), 0)) / (768 * Math.max(1, genVideoCount)))))
 
         for (const ref of cappedReferences) {
+          if (req.signal?.aborted) break
           // (правка 170) SECURITY: ref.path приходит от клиента без проверок —
           // path traversal (../../ или абсолютный путь) давал чтение
           // произвольных файлов. resolveRefPath держит путь внутри input/output
           // (подход safeAttachPath) и делает fallback на staging.
           const resolvedPath = await resolveRefPath(ref.path, ref.intent === 'control_source' || ref.intent === 'extend_source')
           if (!resolvedPath) {
-            // (правка 771) файла нет, но описание уже создавалось — тег
-            // остаётся с описанием, модель НЕ получает пустую ссылку
-            const prior = priorDigestByTrigger.get(ref.trigger)
-            if (prior) {
-              digestTextParts.push(
-                `[${ref.trigger}] file="${ref.path}" (description from a PREVIOUS analysis of this reference — the file is currently NOT on disk; treat the text below as what you saw earlier; if the actual file matters for the generation, ask the user to re-attach it):\n${prior}`,
-              )
-              continue
-            }
             // ПРАВКА 36: файл рефа отсутствует на диске — явно сообщаем модели,
             // чтобы она НЕ выдумывала его содержимое. Раньше тихий `continue`
             // давал расхождение: системный промпт реф перечислял, а медиа не
@@ -426,82 +386,45 @@ export async function POST(req: NextRequest) {
             textParts.push(`[${ref.trigger}] file="${ref.path}" (COULD NOT ATTACH — file not found on disk; do NOT describe, reference, or invent its content; if it matters, ask the user to re-attach it)`)
             continue
           }
-          const safeName = path.basename(resolvedPath).replace(/[^a-zA-Z0-9.]/g, '_')
+
+          const result = digestByTrigger.get(ref.trigger)
+          const verified = result?.isCurrent && await result.isCurrent(resolvedPath)
+          const digest = verified ? result.digest : undefined
+          // Версия нужна и без распознавания: например, аудио могут перезаписать
+          // под тем же именем. Сам звук в LLM не передаём.
+          const tagOnly = ref.kind === 'audio' || (ref.kind === 'video' && !cfg.llmVideoVision)
+          const tag = verified ? result.contentTag : await referenceContentTag(resolvedPath, req.signal)
+          if (tag) contentTags.set(ref.trigger, tagOnly ? `tag-only:${tag}` : tag)
 
           if (ref.kind === 'video') {
             // A successful digest already contains the visual facts; do not
             // attach raw frames/video again (that is the whole point of the
             // cache). The old path below remains as a fallback.
-            const digest = digestByTrigger.get(ref.trigger)
             if (digest) {
               digestTextParts.push(
                 `[${ref.trigger}] file="${ref.path}" (reference digest generated from the actual video frames — treat it as what you observed${ref.includeAudio !== false ? '; it has an audio track for MiniMax — reference it as <Video N> and do NOT invent what is "heard" in it' : ''}):\n${digest}`,
               )
               continue
             }
-            // (правка 771) свежий дайджест недоступен — прошлое описание этого же имени
-            const priorVideo = priorDigestByTrigger.get(ref.trigger)
-            if (priorVideo) {
-              digestTextParts.push(
-                `[${ref.trigger}] file="${ref.path}" (description from a PREVIOUS analysis of this video — it could not be re-analyzed right now; treat the text below as what you saw earlier; it may be outdated if the file changed${ref.includeAudio !== false ? '; it has an audio track for MiniMax — reference it as <Video N> and do NOT invent what is "heard" in it' : ''}):\n${priorVideo}`,
-              )
-              continue
-            }
-            // (правка 53) По умолчанию ассистент НЕ смотрит кадры видео —
-            // экономия контекста: модель знает только о НАЛИЧИИ видео-рефа и
-            // НЕ описывает/не выдумывает его содержимое. Полное видение включается
-            // галочкой «Видение видео ассистентом» в настройках (llm.video_vision).
+            // Когда видение выключено, модель знает только о наличии ролика.
             if (!cfg.llmVideoVision) {
               textParts.push(
                 `[${ref.trigger}] file="${ref.path}" (video reference — its frames are NOT attached: assistant video-vision is OFF. You only know the video EXISTS. Reference it as <Video N> when the user asks to use it; do NOT describe, guess or invent what happens inside it. If the user wants you to "see" the video, tell them to enable «Видение видео ассистентом» in Settings → LLM)`,
               )
               continue
             }
-            // (правка 162) Bonsai: целые видео не принимает — извлекаем кадры
-            // ffmpeg'ом в JPEG и отправляем как image_url (OpenAI-формат).
-            if (backend === 'bonsai') {
-              const stamp = uid()
-              const framesDir = path.join(tmpDir, `llmvidframes_${stamp}`)
-              const frames = await extractVideoFrames(resolvedPath, framesDir) // (правка 697)
-              if (frames) {
-                mediaParts.push({ type: 'video', video_frames: frames })
-                videoAttached = true
-                tempFiles.push(...frames, framesDir)
-                textParts.push(
-                  `[${ref.trigger}] file="${ref.path}" (video frames attached — describe the scene, motion and camera behaviour over time, ONLY what is actually in the frames${ref.includeAudio !== false ? '; it has an audio track for MiniMax — reference as <Video N> and do NOT invent what is "heard" in it' : ''})`,
-                )
-              } else {
-                textParts.push(`[${ref.trigger}] file="${ref.path}" (video reference — could NOT extract frames to attach, ask user if visual details matter; do NOT describe it as if you saw it)`)
-              }
+            if (!llmVisionAvailable()) {
+              textParts.push(`[${ref.trigger}] Vision unavailable. Do not describe the video.`)
               continue
             }
-            // Whole video as ONE {"type":"video"} part: the MTMD video helper
-            // (patched into llama_multimodal.py via lazy bitmap) decodes it
-            // frame-by-frame during tokenization. We only downscale (≤512px)
-            // and cap the rate at 8 fps so the frame count — and hence the
-            // vision tokens — stay small.
-            //
-            // ПРАВКА 36: звуковую дорожку видео НЕ отправляем в LLM — модель
-            // НЕ может прослушать аудио (в тестах отвечает «unable to hear»),
-            // а старый промпт говорил «ты её слышишь» → выдумывала реплики.
-            // Аудио уходит в MiniMax напрямую (ref_video_audio); LLM лишь
-            // расставляет <Video N> в тексте промпта.
-            const stamp = uid()
-            const baseName = ref.path.replace(/[^a-zA-Z0-9]/g, '_')
-            const videoOut = path.join(tmpDir, `llmvid_${stamp}_${baseName}.mp4`)
-            const audioOut = path.join(tmpDir, `llmvidaud_${stamp}_${baseName}.wav`)
-            // (правка 169) длительность — по свободному месту в контексте
-            const prepared = await prepVideoForLlm(resolvedPath, videoOut, audioOut, 512, 8, refVideoSec) // (правка 697)
-            if (prepared) {
-              mediaParts.push({ type: 'video', video: prepared.videoPath, est_frames: refVideoSec * 8 })
-              videoAttached = true
-              tempFiles.push(prepared.videoPath)
-              if (prepared.audioPath) tempFiles.push(prepared.audioPath) // создаётся для MiniMax, но в LLM не идёт
-              textParts.push(
-                `[${ref.trigger}] file="${ref.path}" (whole video attached — describe the scene, motion and camera behaviour over time, ONLY what is actually in the frames${ref.includeAudio !== false ? '; it has an audio track for MiniMax — reference as <Video N> and do NOT invent what is "heard" in it' : ''})`,
-              )
+            const framesDir = path.join(tmpDir, `llmvidframes_${uid()}`)
+            tempFiles.push(framesDir)
+            const frames = await sampleReferenceFrames(resolvedPath, framesDir, refFrameLimit, req.signal).catch(() => [])
+            if (frames.length) {
+              for (const image of frames) mediaParts.push({ type: 'image', image })
+              textParts.push(`[${ref.trigger}] file="${ref.path}" (${frames.length} frames in chronological order across this video; describe only visible events, no audio)`)
             } else {
-              textParts.push(`[${ref.trigger}] file="${ref.path}" (video reference — could NOT transcode it to attach, ask user if visual details matter; do NOT describe it as if you saw it)`)
+              textParts.push(`[${ref.trigger}] file="${ref.path}" (could NOT extract video frames; do not invent its contents)`)
             }
             continue
           }
@@ -519,42 +442,36 @@ export async function POST(req: NextRequest) {
             continue
           }
 
-          const imageDigest = digestByTrigger.get(ref.trigger)
-          if (imageDigest) {
+          if (digest) {
             digestTextParts.push(
-              `[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'}; reference digest generated from the actual image — treat it as what you observed):\n${imageDigest}`,
-            )
-            continue
-          }
-          // (правка 771) свежий дайджест недоступен — прошлое описание этого же имени
-          const priorImage = priorDigestByTrigger.get(ref.trigger)
-          if (priorImage) {
-            digestTextParts.push(
-              `[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'}; description from a PREVIOUS analysis of this image — it could not be re-analyzed right now; treat the text below as what you saw earlier; it may be outdated if the file changed):\n${priorImage}`,
+              `[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'}; reference digest generated from the actual image — treat it as what you observed):\n${digest}`,
             )
             continue
           }
 
-          // Image: resize to max 512px longest side — keeps vision tokens low
-          const outPath = path.join(tmpDir, `vision_${uid()}_${safeName}`)
+          if (!llmVisionAvailable()) {
+            textParts.push(`[${ref.trigger}] file="${ref.path}" (vision unavailable: do NOT infer the content from earlier messages, tell the user visual analysis is unavailable)`)
+            continue
+          }
+          // При ошибке распознавания показываем саму картинку с тем же
+          // разрешением, что и при отдельном просмотре деталей.
+          const outPath = path.join(tmpDir, `vision_${uid()}.jpg`)
+          const detailed = detailTargets.has(ref.trigger) && actualLlmContextSize() >= 8192
+          const side = detailed ? 1024 : 512
+          tempFiles.push(outPath)
           try {
             await sharp(resolvedPath) // (правка 697) staged-fallback
-              .resize(512, 512, { fit: 'inside', withoutEnlargement: true })
-              .jpeg({ quality: 80 })
+              .rotate()
+              .resize(side, side, { fit: 'inside', withoutEnlargement: true })
+              .jpeg({ quality: detailed ? 94 : 82 })
               .toFile(outPath)
             mediaParts.push({ type: 'image', image: outPath })
-            tempFiles.push(outPath)
           } catch {
-            // Fallback: use original (might be slow)
-            mediaParts.push({ type: 'image', image: resolvedPath }) // (правка 697)
+            contentTags.delete(ref.trigger)
+            textParts.push(`[${ref.trigger}] COULD NOT ATTACH — unreadable image; do not infer its content from earlier messages.`)
+            continue
           }
-          // (правка 771) без mmproj прикреплённая картинка для модели пустое
-          // место — она её НЕ видит; запрещаем выдумывать содержимое.
-          if (!llmVisionAvailable()) {
-            textParts.push(`[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'}; vision is NOT available for this model — the mmproj file is missing, so you CANNOT see this image: do NOT describe or invent its content; if visuals matter, tell the user to download the vision file (mmproj) in Settings → LLM)`)
-          } else {
-            textParts.push(`[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'})`)
-          }
+          textParts.push(`[${ref.trigger}] file="${ref.path}" (intent: ${ref.intent || 'identity'})`)
         }
 
         // Digests go into the SYSTEM context, never into the last user
@@ -581,17 +498,12 @@ export async function POST(req: NextRequest) {
           // референсы должны стоять рядом с ним; а trimToContext режет
           // историю с начала, и старое первое сообщение (с медиа) улетало
           // первым — видение тихо терялось в длинных чатах.
-          const introText = digestUsed
-            ? [
-                'Reference digests are in the system context (internal visual memory; not a user request).',
-                mediaParts.length > 0
-                  ? 'References that could not be digested are attached as raw media; you can see those directly.'
-                  : '',
-                'You CANNOT hear the audios — reference them as <Audio N> and do NOT describe or quote their content.',
-              ].filter(Boolean).join(' ')
-            : videoAttached
-              ? 'Attached references (you can SEE the images and WATCH the video frames; you CANNOT hear the audios — this model has no reliable audio input). Images: describe faces, hair, clothing, colors, distinguishing details — ONLY what is actually visible, do not invent details ABOUT THE REFERENCES THEMSELVES. Videos: attached as whole short clips (≤512px, 8 fps) — describe the scene, motion and camera behaviour over time, ONLY what is actually in the frames. Audios: attached for MiniMax voice/tone ONLY — the model CANNOT hear them, so reference them as <Audio N> and do NOT describe or quote their content. When writing a GENERATION PROMPT, do not limit yourself to the references: invent the environment, props, action, light and sound that are not shown, as the system instructions require.'
-              : 'Attached references (you can SEE the attached images — describe faces, hair, clothing, colors, distinguishing details — ONLY what is actually visible, do not invent details ABOUT THE REFERENCES THEMSELVES; video references are TAGS ONLY — their frames are NOT attached to save context, so you only know they EXIST: use their <Video N> tags when the user asks, and do NOT describe, guess or invent what happens inside them). You CANNOT hear the audios — reference them as <Audio N> and do NOT describe or quote their content. When writing a GENERATION PROMPT, do not limit yourself to the references: invent the environment, props, action, light and sound that are not shown, as the system instructions require.'
+          const introText = [
+            'Current generation references:',
+            digestTextParts.length ? 'Use the current reference descriptions in the system context.' : '',
+            mediaParts.length ? 'Images and chronological video samples follow in the listed order. Describe only visible details.' : '',
+            'Do not infer missing content from earlier messages. You cannot hear audio; use <Audio N> for MiniMax voice/tone only.',
+          ].filter(Boolean).join(' ')
           let lastUserIdx = -1
           for (let i = messages.length - 1; i >= 0; i--) {
             if (messages[i].role === 'user') { lastUserIdx = i; break }
@@ -614,6 +526,21 @@ export async function POST(req: NextRequest) {
             }
           }
         }
+      }
+
+      // (правка 1443) Номер тега не идентифицирует файл. Если проверить
+      // содержимое не удалось, не признаём старое наблюдение актуальным.
+      const refVersion = currentRefs.flatMap(ref => {
+        const version = stamp(ref, contentTags.get(ref.trigger) ?? randomUUID())
+        // В ControlNet Direct <Audio 1> — дорожка самого <Video 1>.
+        return ref.kind === 'video' && ref.intent?.startsWith('control_source') && ref.includeAudio
+          ? [version, version.replace(/^v1:/, 'a1:')] : [version]
+      }).join(',') || 'none'
+      const stale = scopeReferenceHistory(messages, refVersion, previous)
+      if (stale || (previous && previous !== refVersion)) {
+        const changed = previous && previous !== refVersion
+          ? 'РЕФЕРЕНСЫ ИЗМЕНИЛИСЬ С ПРОШЛОГО ХОДА. ' : ''
+        appendSystemBlock(messages, `${changed}Сохрани сюжет, действия и пожелания пользователя. Для внешности, предметов, деталей и нумерации используй только текущие референсы и их описания. Метки из прежней версии больше не действуют. Если данных о файле нет, скажи об этом.`)
       }
 
       // (правка 108) Вложения чата — ИЗОЛИРОВАНЫ от референсов генерации.
@@ -868,7 +795,8 @@ export async function POST(req: NextRequest) {
               } else {
                 // Файл есть, но описать не удалось (нет зрения/таймаут) — хотя бы
                 // прошлое описание этого же файла, иначе блок пустой.
-                const prior = await findPriorDigest(previewName, assetModelKey)
+                const prior = await findPriorDigest(previewName, assetModelKey, res.contentTag && res.size !== undefined
+                  ? { size: res.size, contentTag: res.contentTag } : null)
                 if (prior) {
                   visual = `\n  visual description from an EARLIER analysis of this file (it could not be re-analysed now): ${prior}`
                 } else {
@@ -1136,7 +1064,7 @@ export async function POST(req: NextRequest) {
       // Счётчик стриминга включается под mutex (контракт startChat): с этого
       // момента и до конца ответа генерация получает 409.
       noteLlmStreaming(1)
-      return { kind: 'ok' as const, body: upstreamBody }
+      return { kind: 'ok' as const, body: upstreamBody, refVersion }
     })
 
     if (!gate.ok) {
@@ -1301,6 +1229,7 @@ export async function POST(req: NextRequest) {
         status: 200,
         headers: {
           'Content-Type': 'text/event-stream; charset=utf-8',
+          'X-H3-Ref-Version': v.refVersion,
           'Cache-Control': 'no-cache',
           Connection: 'keep-alive',
         },

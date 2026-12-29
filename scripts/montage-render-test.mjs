@@ -59,6 +59,11 @@ try {
   assert.equal((await post({ audios })).status, 400)
   const base = await render({ inputs }, 24)
   assert.ok(base.rgb(10)[0] > 200)
+  const curves = { master: [[1, .4]], r: [[.5, .5]] }
+  const corrected = await render({ inputs: [{ ...inputs[0], fx: { curves } }] }, 24)
+  assert.ok(corrected.rgb(10)[0] < 150, 'нейтральная опора R не отменяет общую кривую RGB')
+  const before = await render({ inputs: [{ ...inputs[0], fx: { curves, bypassed: { curves: true } } }] }, 24)
+  assert.deepEqual(before.rgb(10), base.rgb(10), 'отключённые кривые не меняют цвет')
   const mixed = await render({ inputs, layers, audios }, 48)
   assert.ok(mixed.rgb(10)[0] > 200, 'V1')
   assert.ok(mixed.rgb(27).every(c => c < 10), 'чёрный промежуток')
@@ -73,7 +78,7 @@ try {
   const tr = { type: 'fade', dur: 0.25 }
   const chain = await render({ inputs: [{ name: 'red.mp4', tr }, { name: 'blue.mp4', tr }, ...inputs] }, 60)
   assert.ok(chain.rgb(30)[2] > 200 && chain.rgb(52)[0] > 200, 'два последовательных перехода')
-  console.log('OK: монтаж — V1, V2, паузы, скорость, подрезка, звук, пустая V1, переходы, проверка входов')
+  console.log('OK: монтаж — V1, V2, кривые, паузы, скорость, подрезка, звук, пустая V1, переходы, проверка входов')
 } finally {
   fs.rmSync(dir, { recursive: true, force: true })
 }

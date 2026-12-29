@@ -407,7 +407,7 @@ export function BoardRail({ onAdd, onPickFiles }: { onAdd: (media: BoardMediaRef
           отдельной строкой, чтобы не съедать ряд карточек */}
       <div ref={listRef} className="board-rail__list">
         {items.length === 0 ? (
-          <p className="ui-hint">
+          <p role="status" className="text-xs text-muted-foreground">
             {allOfKind.length === 0
               ? (kind === 'photo' ? tt('Картинки ещё не генерировались') : tt('Видео ещё не генерировались'))
               : tt('В выбранной папке нет ни одной работы')}

@@ -227,13 +227,8 @@ export interface MiniMaxH3Params {
   photoQuality?: string
   /** (правка 161) extend: клипы для продления. Каждый клип — промпт + длительность + seed. */
   extendClips?: Array<{ prompt: string; duration: number; seed: number }>
-  /** (правка 161) extend: имена файлов-рефов для метаданных («Повторить»).
-   *  Для самой генерации используется extendRefDescriptors. */
+  /** Продление: имя поля для старых клиентов и метаданных. В графе — refImages. */
   extendRefs?: string[]
-  /** (правка 161) extend: descriptors картинок-рефов, загруженные в
-   *  внутренний кэш Extender-ноды через /h3_extender/ref/upload.
-   *  Каждый descriptor — {id: 64-hex, width, height, ...}. До 9 штук. */
-  extendRefDescriptors?: Array<Record<string, unknown> & { id: string }>
   /** extend: имя исходного видео в ComfyUI input/ — подаётся через
    *  LoadVideo → GetVideoComponents → ref_video_1 (IMAGE frame batch).
    *  Нода использует его как reference video для продления. */
@@ -243,29 +238,6 @@ export interface MiniMaxH3Params {
    *  короче плана, а маска считалась от плана → сдвиг preserved-зоны и
    *  «чистый шум» в начале клипа. */
   extendSourceFrames?: number
-  /** (правка 385, ОТКАЧЕНА правкой 417) extend: путь к ЛАТЕНТУ исходника.
-   *  Латент-пайплайн extend (сид/голова/комбайн из первозданного латента)
-   *  откачен по результатам тестов (реплей исходника в белой зоне клипа);
-   *  extend снова целиком mp4-based. Поля оставлены в интерфейсе для
-   *  совместимости метаданных старых джобов — билдером НЕ используются. */
-  extendSourceLatent?: string
-  /** (правка 385, ОТКАЧЕНА правкой 417) Не используется, см. extendSourceLatent. */
-  extendSourceTokens?: number
-  /** (правка 385, ОТКАЧЕНА правкой 417) Не используется, см. extendSourceLatent. */
-  extendSourceAudioSteps?: number
-  /** (правка 420) extend: путь к .latent исходника (относительно output/) —
-   *  НЕ для генерации (сид остаётся пиксельным, правка 409/419), а только
-   *  для ПОСТ-СБОРКИ combined-латента ПОСЛЕ сэмплеров: латент итога
-   *  склейки сохраняется одним файлом для lossless-рефайна/апскейла.
-   *  Нет файла — исходник энкодится целиком один раз в графе. */
-  extendSourceLatentFile?: string
-  /** (правка 1044) Реальная spatial-канва latent-файла в пикселях (из шапки).
-   *  У генераций с финальным crop она может быть больше mp4 (например,
-   *  latent 704×288, mp4 672×288). Перед пост-сборкой extend такой латент
-   *  центрированно обрезается до целевой канвы, иначе LatentConcat падает:
-   *  Expected size 44 but got 42. */
-  extendSourceLatentWidth?: number
-  extendSourceLatentHeight?: number
   /** extend: число overlap-кадров между клипами (24 fps). Default 48 (2 sec). */
   extendOverlapFrames?: number
   /** (правка 423) extend: двухпроходный режим — клипы генерятся на low-res
@@ -358,9 +330,8 @@ export interface MiniMaxH3Params {
   sparseExtraTokens?: number
   /** Enable MiniMaxLowVRAMAttention (head-chunked attention, saves VRAM). Default true. */
   lowVramAttention?: boolean
-  /** (правка 1088) Bounded attention: QKV/attention/out_proj блоками по токенам.
-   *  Включается роутом на картах <12 ГБ; на 8 ГБ это единственный способ
-   *  провести pass 2 в 1080p без тайлов. */
+  /** Bounded attention: QKV/attention/out_proj блоками по токенам.
+   *  В генерации решение принимает сервер по бюджету проходов и поддержке GPU. */
   boundedAttention?: boolean
   /** Enable MiniMaxChunkFeedForward (chunked FFN, saves VRAM on long sequences). Default true. */
   chunkFeedForward?: boolean
@@ -368,8 +339,8 @@ export interface MiniMaxH3Params {
   chunkFFChunks?: number
   /** ChunkFF: sequence length threshold above which chunking kicks in (default 4096). */
   chunkFFThreshold?: number
-  /** (правка 1095) MiniMaxLowVRAMAttention: число групп голов (head_chunks,
-   *  дефолт 4, максимум 56). Больше групп — меньше транзиенты ядра attention при
+  /** MiniMaxLowVRAMAttention: число групп голов (0 — авто, максимум 56).
+   *  Больше групп — меньше транзиенты ядра attention при
    *  той же математике; платим числом запусков ядра. */
   lowVramHeadChunks?: number
   /**
@@ -379,6 +350,8 @@ export interface MiniMaxH3Params {
    * защищённый» профиль даже на 480p.
    */
   vramFitsFull?: boolean
+  /** Точные значения из серверного плана; не восстанавливать их из профиля. */
+  generationChunks?: { headChunks: number; tokenChunk: number; ffChunks: number; threshold: number }
   /**
    * (правка 1313) Общий выключатель дробления из настроек: 'off' — в граф не
    * ставятся ни MiniMaxLowVRAMAttention, ни MiniMaxStudioBoundedAttention, ни
@@ -819,6 +792,58 @@ export function h3LatentUpscaleArgs(genW: number, genH: number): { width: number
 export function framesForDuration(seconds: number, fps = 24): number {
   const frames = Math.max(5, Math.round(seconds * fps))
   return frames + (((5 - frames) % 17) + 17) % 17
+}
+
+/** Длина головы и клипа продления на сетке 17k+5. */
+export function extendOverlapFrames(index: number, sourceFrames?: number) {
+  const cap = index === 0 && sourceFrames && sourceFrames >= 5 ? Math.min(56, Math.round(sourceFrames)) : 56
+  return 5 + Math.floor((cap - 5) / 17) * 17
+}
+
+export function extendTotalFrames(seconds: number, overlap: number) {
+  const snapUp = (n: number) => 5 + Math.ceil((n - 5) / 17) * 17
+  let x = framesForDuration(seconds)
+  while (x > 5 && snapUp(overlap + x) > EXTEND_CLIP_MAX_FRAMES) x -= 17
+  return snapUp(overlap + x)
+}
+
+/** Одна геометрия и для прогноза памяти, и для сборки графа. */
+export function generationCanvases(p: MiniMaxH3Params) {
+  const finalRes = p.finalResolution ?? 0.7
+  const lowResMP = clampLowResMP(p.lowResMP ?? 0.2, finalRes)
+  let aspect = p.aspectRatio || '16:9 (Widescreen)'
+  // (правка 152) Если есть размеры первого кадра — пересчитываем aspect ratio из них
+  if (p.mode === 'flf' && p.firstFrameWidth && p.firstFrameHeight) {
+    const ratio = p.firstFrameWidth / p.firstFrameHeight
+    // Находим ближайший стандартный aspect ratio
+    if (Math.abs(ratio - 21/9) < 0.2) aspect = '21:9 (Ultrawide)'
+    else if (Math.abs(ratio - 16/9) < 0.15) aspect = '16:9 (Widescreen)'
+    else if (Math.abs(ratio - 9/16) < 0.15) aspect = '9:16 (Portrait Widescreen)'
+    else if (Math.abs(ratio - 1) < 0.1) aspect = '1:1 (Square)'
+    else if (Math.abs(ratio - 4/3) < 0.15) aspect = '4:3 (Standard)'
+    else if (Math.abs(ratio - 3/4) < 0.15) aspect = '3:4 (Portrait Standard)'
+    else if (Math.abs(ratio - 3/2) < 0.15) aspect = '3:2 (Photo)'
+    else if (Math.abs(ratio - 2/3) < 0.15) aspect = '2:3 (Portrait Photo)'
+    else aspect = '16:9 (Widescreen)'
+  }
+  if (p.targetDimensions) {
+    aspect = `${p.targetDimensions.width}:${p.targetDimensions.height}`
+  }
+  const singleCanvas = p.mode === 'flf' || (p.mode !== 'extend' && p.pipeline === 'draft')
+  const final = resolveGenerationFinalDims({
+    targetDimensions: p.targetDimensions,
+    aspect,
+    finalResMP: finalRes,
+    singleCanvas,
+  })
+  const lowRes = p.mode === 'extend' ? { w: final.genW, h: final.genH } : computePass1Canvas(
+    aspect, final, lowResMP, p.targetDimensions, singleCanvas, pass1EnforcesFloor(p),
+  )
+  return { final, lowRes }
+}
+
+export function h3FFThreshold(value?: number) {
+  return Math.max(256, Math.min(262144, Math.round(value ?? 4096)))
 }
 
 /* ─── Custom LoRA chain helpers (правка 44) ─── */
@@ -1278,8 +1303,6 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   const seed = resolveSeed(p.seed) // (правка 1385)
   // (правка 386) входы VHS-вывода из настроек формата
   const vhsEnc = vhsEncodeInputs(p.videoFormat)
-  const finalRes = p.finalResolution ?? 0.7
-  const lowResMP = clampLowResMP(p.lowResMP ?? 0.2, finalRes)
   // (правка 802) Pass 1 — единственный счётчик шагов. Сплита сигм больше нет:
   // BasicScheduler отдаёт полное расписание прямо в сэмплер pass 1, а Pass 2
   // дорисовывает по своему sigma-профилю (ManualSigmas) после апскейла.
@@ -1358,7 +1381,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     // бросает «failed to extract audio» при первом же обращении к waveform
     // (нода Reference читает его в _encode_ref_audio) и задание падает.
     // Нода отдаёт реальный звук как есть, а вместо отсутствующего — тишину.
-    if (vid.includeAudio !== false) {
+    // (правка 1433) Фото-режиму звук не нужен: не тянем аудио и из видео-рефов.
+    if (!photo && vid.includeAudio !== false) {
       const safeId = `${nodeId}_asafe`
       refVideoNodes[safeId] = {
         inputs: { audio: [nodeId, 2], fallback_seconds: 5.0 },
@@ -1409,7 +1433,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
     // на подачу: ползунок нужен только чтобы слушать референс тихо/громко, а
     // модель всегда получает исходный уровень (100%). Нода MiniMaxStudioAudioGain
     // в граф не вставляется — приглушённая дорожка хуже вела липсинк в «Кадрах».
-    if (mode === 'ref' && p.audioGuide !== true) {
+    if (!photo && mode === 'ref' && p.audioGuide !== true) {
       refAudioLinks[`ref_audios.ref_audio_${i}`] = audioSrc
     }
     // t2v/flf: источник для MiniMaxH3AddGuide (ниже) — с учётом обрезки.
@@ -1417,127 +1441,10 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   }
 
   // ─── H3 node inputs ───
-  // Resolution: pass 1 всегда lowResMP (кроме flf — там finalRes, правка 153)
-  // (правка 152) В режиме flf с известными размерами кадра — используем их пропорцию
-  let aspect = p.aspectRatio || '16:9 (Widescreen)'
-  // (правка 152) Если есть размеры первого кадра — пересчитываем aspect ratio из них
-  if (mode === 'flf' && p.firstFrameWidth && p.firstFrameHeight) {
-    const ratio = p.firstFrameWidth / p.firstFrameHeight
-    // Находим ближайший стандартный aspect ratio
-    if (Math.abs(ratio - 21/9) < 0.2) aspect = '21:9 (Ultrawide)'
-    else if (Math.abs(ratio - 16/9) < 0.15) aspect = '16:9 (Widescreen)'
-    else if (Math.abs(ratio - 9/16) < 0.15) aspect = '9:16 (Portrait Widescreen)'
-    else if (Math.abs(ratio - 1) < 0.1) aspect = '1:1 (Square)'
-    else if (Math.abs(ratio - 4/3) < 0.15) aspect = '4:3 (Standard)'
-    else if (Math.abs(ratio - 3/4) < 0.15) aspect = '3:4 (Portrait Standard)'
-    else if (Math.abs(ratio - 3/2) < 0.15) aspect = '3:2 (Photo)'
-    else if (Math.abs(ratio - 2/3) < 0.15) aspect = '2:3 (Portrait Photo)'
-    else aspect = '16:9 (Widescreen)'
-  }
-  // (правка 525) Если targetDimensions задан (пресеты 480p/720p/1080p × aspect),
-  // aspect ratio должен быть вычислен из него, чтобы lowRes (pass 1) имел ту же
-  // пропорцию, что и final. Иначе апскейлер MinimaxH3LatentUpscaler3D в режиме
-  // 'target dimensions' масштабирует lowRes → final с РАЗНЫМ коэффициентом по
-  // осям → искажение (сплющивание). Пример: targetDimensions=640×480 (4:3), но
-  // aspect='16:9' → lowRes=608×352 (пропорция 16:9) → upscale x1.05 y1.36.
-  // (При singleCanvas — flf/draft — lowRes уже считается из targetDimensions,
-  // так что aspect не важен, но пересчёт безвреден.)
-  if (p.targetDimensions) {
-    aspect = `${p.targetDimensions.width}:${p.targetDimensions.height}`
-  }
-  // (правка 153) В режиме flf pass 1 генерируется в ТОМ ЖЕ разрешении, что и pass 2.
-  // Причина: keyframe кодируется ОДИН раз (vae.encode) под разрешение pass 1.
-  // Если pass 1 ≠ pass 2, апскейлер масштабирует latent, но keyframe latent
-  // остаётся "старым" (low-res) → фикс 149 перекодирует его под pass 2, но
-  // vae.encode() под разными разрешениями даёт РАЗНЫЕ latent'ы → модель видит
-  // "два разных кадра" → ghosting/двоение.
-  //
-  // Решение: в flf pass 1 = pass 2 разрешение. Тогда:
-  //   1. Keyframe кодируется один раз под это разрешение
-  //   2. Pass 1 работает в этом разрешении — keyframe latent совпадает
-  //   3. Upscaler делает early-return (w_out == w_in && h_out == h_in)
-  //   4. Pass 2 работает в том же разрешении — keyframe latent ИДЕНТИЧЕН pass 1
-  //
-  // Это устраняет "задвоение" в режиме кадров.
-  //
-  // ВАЖНО: selectResolution() и finalDimsFromMegapixels() используют РАЗНЫЕ
-  // формулы (Math.round vs pyRound, разные расчёты scale), поэтому даже при
-  // одном MP могут дать разные размеры. Чтобы гарантировать early-return
-  // апскейлера, в flf мы: (а) считаем lowRes через selectResolution или из
-  // targetDimensions, (б) передаём его как final — тогда final = computeFinalDimensions
-  // даст genW = lowRes.w, genH = lowRes.h (ceil32 уже сделан).
-  // (правка 155) В flf с пресетом (480p/720p/1080p) targetDimensions = номинал,
-  // чтобы 480p и 720p давали разные разрешения (480×854 vs 720×1280 для 9:16).
-  // Без пресета — finalRes MP (по умолчанию 0.7).
   const flfSinglePass = mode === 'flf'
-  // Пайплайн «Драфт»: ОДИН проход по ПОЛНОМУ графику BasicScheduler
-  // (шаги = draftSteps). Без апскейлера и второго прохода. Выход = черновик
-  // для отбора; апгрейд — вкладка Refine.
   const draft = p.pipeline === 'draft'
   const draftSteps = Math.min(30, Math.max(MIN_FIRST_PASS_STEPS, Math.round(p.draftSteps ?? DEFAULT_FIRST_PASS_STEPS)))
-  // Канва одиночного прохода (flf и draft) берётся из ОСНОВНЫХ настроек
-  // разрешения: пресет → targetDimensions (ceil32), свободное → finalRes MP.
-  // lowResMP из доп. настроек управляет только канвой Pass 1 в 'full'.
-  // (правка 156) В режиме flf single-pass: pass 1 должен генерироваться в ТОМ ЖЕ
-  // разрешении, что и pass 2. Если есть targetDimensions — используем их для lowRes,
-  // иначе finalRes MP. Это гарантирует, что lowRes == final и апскейлер делает
-  // early-return (нет масштабирования → нет изменения пропорций).
-  // ВАЖНО: ComfyUI требует кратность 32 для latent-размеров. targetDimensions из
-  // пресетов (480×854, 720×1280) не кратны 32 — округляем до кратного 32 (ceil32).
-  // (драфт) Канва одиночного прохода — как во flf: из ОСНОВНЫХ настроек.
-  const singleCanvas = flfSinglePass || draft
-  // (правка 124) Точное соотношение сторон + ТОЧНОЕ итоговое разрешение:
-  //   • пресеты качества — номинальные размеры (targetDimensions),
-  //     gen = ceil32(nominal), апскейлер «target dimensions», итог —
-  //     кроп ровно до номинала (16:9 1080p → 1920×1088 → 1920×1080);
-  //   • свободное разрешение — бинарные MP узла + вписанный кроп
-  //     (finalDimsFromMegapixels).
-  // (правка 153) В flf single-pass: final = computeFinalDimensions(lowRes)
-  // — апскейлер делает early-return, keyframe latent остаётся идентичным.
-  // (правка 155) В flf с targetDimensions — используем номинал (480p/720p/1080p),
-  // без — lowRes (из finalRes MP).
-  // computeFinalDimensions / finalDimsFromMegapixels — единый источник
-  // истины для workflow (target dimensions + ImageCrop), метаданных
-  // (pending-meta, use-video-gen) и UI-бейджей — везде один результат.
-  // (правка 156) Одиночная канва (flf/draft): final = computeFinalDimensions
-  // (ceil32) — апскейлер делает early-return / не нужен, кропа нет.
-  // В других режимах — targetDimensions (номинал) или finalRes MP.
-  const final = resolveGenerationFinalDims({
-    targetDimensions: p.targetDimensions,
-    aspect,
-    finalResMP: finalRes,
-    singleCanvas,
-  })
-  // (правка 525 REVISED) Канва pass 1: подбираем lowResMP так, чтобы
-  // selectResolution(aspect, lowResMP) имел ту же пропорцию, что и final
-  // (или как можно ближе). Тогда апскейл lowRes → final будет равномерным
-  // (x_factor ≈ y_factor) — без искажения. Pass 1 будет МЕНЬШЕ final
-  // (быстрее генерация), но с той же пропорцией.
-  //
-  // Алгоритм: ищем lowResMP в диапазоне [0.05, 0.5] (или ниже, если userMP < 0.05)
-  // так, чтобы minimize |x_factor - y_factor|, где:
-  //   x_factor = final.genW / lowRes.w
-  //   y_factor = final.genH / lowRes.h
-  //
-  // Ограничения:
-  //  - lowRes НИ ПО ОДНОЙ ОСИ не должен превышать final (иначе ValueError)
-  //  - если x_factor и y_factor оба < 1.25 — pass 1 = final (правка 439 аналог)
-  //
-  // В singleCanvas (flf/draft) lowRes = ceil32(targetDimensions) или
-  // selectResolution(aspect, finalRes) — апскейлер early-return.
-   // Пропорция pass 1 та же, что у final, но масштаб раньше равнялся ползунку:
-   // 0.2 MP при цели 8 MP = стретч x6.3. С правки 1092 у pass 1 есть нижняя
-   // граница, с 1209 — линейно x1.5.
-  // (правка 810) Канва pass 1 — общий расчёт (workflow/метаданные), включая
-  // ограничение масштаба при обходе 3D-апскейлера.
-  const lowRes = computePass1Canvas(
-    aspect,
-    final,
-    lowResMP,
-    p.targetDimensions,
-    singleCanvas,
-    pass1EnforcesFloor(p),
-  )
+  const { final, lowRes } = generationCanvases(p)
   const needsCrop = final.genW !== final.outW || final.genH !== final.outH
   // (правка 146) Главный H3-узел зависит от режима: референсы →
   // MiniMaxH3ReferenceToVideo (как раньше), t2v/flf → MiniMaxH3ImageToVideo
@@ -1561,7 +1468,9 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       ref_image_size: p.refImageSize || 'match', // (правка 58) match | max — из доп. настроек
       clip: ['46:15', 0],
       vae: ['46:3', 0],
-      audio_vae: ['46:4', 0],
+      // (правка 1433) В фото-режиме H3 получает пустой аудио-поток; аудио-VAE
+      // ему не нужен и не должен загружаться ради несоздаваемого звука.
+      ...(!photo ? { audio_vae: ['46:4', 0] } : {}),
       ...refImageLinks,
       ...refVideoLinks,
       ...refAudioLinks,
@@ -1616,7 +1525,7 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // гайд-аудио в аудио-стрим латента (маска 0 на этих рядах) — сэмплер pass 1
   // обязан получить обновлённый латент, иначе фикс тряски не работает.
   let latentGuideSrc: [string, number] = ['46:11', 1]
-  if ((mode !== 'ref' || p.audioGuide === true) && refAudioCount > 0) {
+  if (!photo && (mode !== 'ref' || p.audioGuide === true) && refAudioCount > 0) {
     for (let i = 0; i < refAudioCount; i++) {
       const gid = AUDIO_GUIDE_NODE_IDS[i]
       audioGuideNodes[gid] = {
@@ -1649,16 +1558,26 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // шума; в гибридном режиме сохраняем контекст первого прохода до апскейла.
   const photoNodes: Record<string, unknown> = {}
   const passes = photo ? photoPasses(p.photoQuality) : null
+  // (правка 1433) Фото не генерирует звук: сразу после H3 аудио-поток
+  // становится пустым — в PackedLayout это ноль аудио-токенов.
+  if (photo) {
+    photoNodes.photo_noaudio = {
+      inputs: { av_latent: latentGuideSrc },
+      class_type: 'MiniMaxH3DropAudio',
+      _meta: { title: 'Фото: без аудио-потока' },
+    }
+    latentGuideSrc = ['photo_noaudio', 0]
+  }
   if (passes && passes.first < PHOTO_FRAMES) {
     photoNodes.photo_split = { class_type: 'LTXVSeparateAVLatent', inputs: { av_latent: latentGuideSrc } }
     photoNodes.photo_join = {
       class_type: 'LTXVConcatAVLatent',
-      inputs: trimPhotoAV(photoNodes, 'photo_first', passes.first, ['photo_split', 0], ['photo_split', 1]),
+      inputs: trimPhotoAV(photoNodes, 'photo_first', passes.first, ['photo_split', 0], ['photo_split', 1], true),
     }
     latentGuideSrc = ['photo_join', 0]
   }
   const secondPassAV = passes && !draft && passes.second < passes.first
-    ? trimPhotoAV(photoNodes, 'photo_second', passes.second, ['46:26', 0], ['46:35', 1])
+    ? trimPhotoAV(photoNodes, 'photo_second', passes.second, ['46:26', 0], ['46:35', 1], true)
     : null
 
   // ─── Model optimization chain (optional nodes) ───
@@ -1672,19 +1591,18 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   const lowVram = !noSplit && p.lowVramAttention !== false
   // (правка 1088) Bounded attention — обёртка над уже пропатченным forward:
   // на длинной последовательности режет QKV/attention/out_proj по токенам,
-  // на короткой отдаёт управление LowVRAM. В этом режиме FFN обязан быть
-  // порезан, иначе его пик (4,3 ГБ на 1080p) съедает выигрыш.
+  // на короткой отдаёт управление LowVRAM. Сервер учитывает и отключённый FFN.
   const boundedAttn = !noSplit && p.boundedAttention === true
-  // (правка 1095) Размеры кусков подбираем по канве: head_chunks, token_chunk и
-  // число FFN-чанков — бесплатные по качеству рычаги (математика не меняется),
-  // а FFN-чанки поднимаем автоматически, если транзиент FFN больше ~1.4 ГБ.
+  // При наличии серверного плана его параметры имеют приоритет над
+  // подбором по канве, который остаётся для графов без generationChunks.
   // Порядок chain: LowVRAM (головы) → Bounded (токены) → ChunkFF.
   const chainVramGb = typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null
   // (правка 1131) Временные окна: длинный клип на слабой карте идёт не одним
   // проходом, а окнами 17n+5 кадров. С «Зациклено» несовместимо (там своя
   // обёртка латента). Размеры кусков считаем по ОКНУ, иначе шаблон резал бы
   // FFN по длине всего клипа и делал лишние чанки.
-  const contextWindow = p.contextWindow && p.contextWindow.length > 0 && p.loop !== true
+  const contextWindow = !noSplit && !photo && !flfSinglePass && p.loop !== true
+    && p.contextWindow && p.contextWindow.length > 0
     ? p.contextWindow
     : null
   const chainFrames = contextWindow ? contextWindow.length : framesForDuration(p.duration ?? 5)
@@ -1705,12 +1623,13 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   // (правка 1131) На 8–12 ГБ число групп голов и чанков FFN подбирается по
   // объёму карты (математика та же, меньше транзиентов). Пользовательское
   // значение >0 по-прежнему главнее.
-  const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
+  const planned = p.generationChunks
+  const headChunks = planned?.headChunks ?? (p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
-  const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
-  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
-  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
+    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull))
+  const tokenChunk = planned?.tokenChunk ?? boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || (!planned && boundedAttn))
+  const ffChunks = planned?.ffChunks ?? autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
     // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
     p.vramFitsFull === true ? 1.4 : undefined)
   const modelNodes: Record<string, unknown> = {}
@@ -1734,8 +1653,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
   if (chunkFF) {
     modelNodes['46:40'] = {
       inputs: {
-        chunks: boundedAttn ? Math.max(8, ffChunks) : ffChunks,
-        seq_threshold: Math.max(0, Math.round(p.chunkFFThreshold ?? 4096)),
+        chunks: !planned && boundedAttn ? Math.max(8, ffChunks) : ffChunks,
+        seq_threshold: planned?.threshold ?? h3FFThreshold(p.chunkFFThreshold),
         model: modelSrc,
       },
       class_type: 'MiniMaxChunkFeedForward',
@@ -1855,11 +1774,15 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       class_type: 'VAELoader',
       _meta: { title: 'VAE (video)' },
     },
-    '46:4': {
-      inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' },
-      class_type: 'VAELoader',
-      _meta: { title: 'VAE (audio)' },
-    },
+    // (правка 1433) В фото-режиме аудио-поток пустой, поэтому и аудио-VAE
+    // в графе не нужен (иначе он загружался бы впустую).
+    ...(!photo ? {
+      '46:4': {
+        inputs: { vae_name: 'minimax_h3_audio_vae_fp32.safetensors' },
+        class_type: 'VAELoader',
+        _meta: { title: 'VAE (audio)' },
+      },
+    } : {}),
 
     // ═══════════════════════════════════════════════
     //  MODEL OPTIMIZATION CHAIN (optional nodes)
@@ -2408,37 +2331,8 @@ export function buildMiniMaxH3Workflow(p: MiniMaxH3Params): Record<string, unkno
       },
     }),
 
-    // ═══════════════════════════════════════════════
-    //  SAVE AV LATENT (правка 375) — латент-пайплайн «драфт → рефайн»
-    // ═══════════════════════════════════════════════
-    // Сохраняем ТОТ ЖЕ выход сэмплера, что уходит в decode/mp4 ('46:25'/'46:14'):
-    // draft → единственный проход '46:21', full → Pass 2 '46:16' (выход 0 =
-    // финальный латент полной лестницы, заканчивающейся на σ=0). Связка с mp4
-    // — НЕ по совпадению счётчиков (они у нод независимые), а по фактическому
-    // пути из ui.latents: status-роут при финализации меты пишет его в сайдкар
-    // как latent_file (pending-meta.ts). Рефайн при наличии латента стартует
-    // с него напрямую, минуя h264-декод + повторный VAEEncode (lossless-путь).
-    // Файл: output/<подпапка>/latents/Minimax_Studio_XXXXX_.latent (~1–10 МБ).
-    // (правка 829) «Зациклено» латент НЕ сохраняем: в нём 17k+5 кадров (цикл +
-    // 5 кадров хвоста модели), а в mp4 — ровно 17k. Рефайн с такого латента
-    // сделал бы ролик на 5 кадров длиннее mp4, поэтому для цикла пусть идёт
-    // обычный путь через mp4 (кадры совпадают).
-    // (правка 1181) В «Изображениях» латент НЕ сохраняем вовсе: рефайн умеет
-    // работать только с роликом (mp4 + его сайдкар), а сохранённый латент остался
-    // бы мусором рядом с картинкой, который не за кем подчистить.
-    ...(!loopOn && !photo ? {
-    '46:49': {
-      inputs: {
-        samples: ['h3_rst_dec', 0],
-        filename_prefix: p.outputSubfolder
-          ? `${p.outputSubfolder}/latents/Minimax_Studio`
-          : 'latents/Minimax_Studio',
-        vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-      },
-      class_type: 'MiniMaxStudioSaveAVLatent',
-      _meta: { title: 'Save AV Latent (для lossless-рефайна)' },
-    },
-    } : {}),
+    // (правка 1435) Сохранение сырых AV-латентов удалено из программы:
+    // никаких latents/ рядом с mp4 больше нет. Refine всегда идёт от mp4.
 
     // ─── Reference image nodes (правка 55: up to 9) ───
     ...refImageNodes,
@@ -2516,28 +2410,6 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
     : finalDimsFromMegapixels(p.aspectRatio || '16:9 (Widescreen)', finalRes)
   const needsCrop = final.genW !== final.outW || final.genH !== final.outH
 
-  // (правка 1044) Латент исходника мог быть сохранён на большей канве, чем
-  // итоговый mp4: генерация рисует ceil32-канву, а финальный точный кроп
-  // уменьшает картинку (например 704×288 latent → 672×288 mp4). Для extend
-  // пост-сборка должна резать исходник на ТУ ЖЕ канву, что и клипы, иначе
-  // LatentConcat падает «Expected size 44 but got 42».
-  const sourceLatentCrop = (() => {
-    const swPx = p.extendSourceLatentWidth
-    const shPx = p.extendSourceLatentHeight
-    if (!p.extendSourceLatentFile || !swPx || !shPx) return null
-    const sw = Math.max(1, Math.round(swPx / 16))
-    const sh = Math.max(1, Math.round(shPx / 16))
-    const tw = Math.max(1, Math.round(final.genW / 16))
-    const th = Math.max(1, Math.round(final.genH / 16))
-    if (sw < tw || sh < th) return null
-    return {
-      needed: sw !== tw || sh !== th,
-      sw, sh, tw, th,
-      dx: Math.floor((sw - tw) / 2),
-      dy: Math.floor((sh - th) / 2),
-    }
-  })()
-
   // (правка 423) Двухпроходный extend (опция, default OFF): pass 1 клипов
   // работает на low-res канве (lowResMP, как «full»-пайплайн генерации),
   // затем каждый клип апскейлится LatentUpscaler3D до размера исходника
@@ -2594,22 +2466,20 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   // цепочкой.
   const noSplit = p.h3Splitting === 'off'
   const lowVram = !noSplit && p.lowVramAttention !== false
-  // (правка 1089) Bounded attention и в продлении: pass 1 гоняет окна той же
-  // геометрии, что «Генерация», и на 8 ГБ упирался в тот же QKV-пик.
+  // В продлении план берёт самый длинный клип вместе с перекрытием.
   const boundedAttn = !noSplit && p.boundedAttention === true
-  // (правка 1095) Те же авторазмеры кусков, что и в «Генерации» (бесплатно по
-  // качеству): pass 2 продления идёт по финальной канве, pass 1 — по окнам.
   const chainVramGb = typeof p.vramTotalGb === 'number' ? p.vramTotalGb : null
   const transients = h3TransientGB(final.genW, final.genH, framesForDuration(p.duration ?? 5))
   // (правка 1131) На 8–12 ГБ число групп голов и чанков FFN подбирается по
   // объёму карты (математика та же, меньше транзиентов). Пользовательское
   // значение >0 по-прежнему главнее.
-  const headChunks = p.lowVramHeadChunks && p.lowVramHeadChunks > 0
+  const planned = p.generationChunks
+  const headChunks = planned?.headChunks ?? (p.lowVramHeadChunks && p.lowVramHeadChunks > 0
     ? Math.max(1, Math.min(56, Math.round(p.lowVramHeadChunks)))
-    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull)
-  const tokenChunk = boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
-  const chunkFF = !noSplit && (p.chunkFeedForward !== false || boundedAttn)
-  const ffChunks = autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
+    : autoHeadChunks(chainVramGb, transients.seq, p.vramFitsFull))
+  const tokenChunk = planned?.tokenChunk ?? boundedTokenChunk(chainVramGb, transients.seq, p.boundedTokenChunk)
+  const chunkFF = !noSplit && (p.chunkFeedForward !== false || (!planned && boundedAttn))
+  const ffChunks = planned?.ffChunks ?? autoChunkFFChunks(transients.ffnGb, p.chunkFFChunks, chainVramGb,
     // (правка 1312) в «быстром» профиле FFN не дробится сверх цели 1.4 ГБ
     p.vramFitsFull === true ? 1.4 : undefined)
   const modelNodes: Record<string, unknown> = {}
@@ -2634,8 +2504,8 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   if (chunkFF) {
     modelNodes['46:40'] = {
       inputs: {
-        chunks: boundedAttn ? Math.max(8, ffChunks) : ffChunks,
-        seq_threshold: Math.max(0, Math.round(p.chunkFFThreshold ?? 4096)),
+        chunks: !planned && boundedAttn ? Math.max(8, ffChunks) : ffChunks,
+        seq_threshold: planned?.threshold ?? h3FFThreshold(p.chunkFFThreshold),
         model: modelSrc,
       },
       class_type: 'MiniMaxChunkFeedForward',
@@ -2665,11 +2535,6 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   // Токены видео-латента: T = ((F − 5)/17)*5 + 2 (сетка 17k+5);
   // аудио-шаги: round(F × 5/3) (F кадров × 40 Гц / 24).
   const tok = (frames: number) => Math.round(((frames - 5) / 17) * 5 + 2)
-  const snapUp = (n: number) => {
-    let x = Math.max(5, Math.round(n))
-    while ((x - 5) % 17 !== 0) x += 1
-    return x
-  }
   // Перекрытие клипов i>0 (сетка 17k+5): preserved-голова латента.
   // (правка 419) Эталон «V2V Extend Any Video»: перекрытие сегмент-к-сегменту
   // = тому же 2-секундному окну контекста (56 кадров), что и стык с исходником.
@@ -2719,19 +2584,7 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   // (правка 1096) Голова контекста клипа: хвост исходника для клипа 0,
   // иначе 56 кадров хвоста предыдущего клипа.
   const clipOverlapFrames = (idx: number) => (idx === 0 ? tailFrames : CHAIN_OVERLAP_FRAMES)
-  // (правка 1096) НОВОЕ содержимое клипа в кадрах, уложенное в потолок ноды
-  // MiniMaxH3ReferenceToVideo (length ≤ 3600 кадров = 150 с при 24 fps). Без
-  // клампа 150-секундная карточка даёт length = голова 56 + 3600 = 3656 и
-  // ComfyUI отвергает весь граф на валидации. Шаг −17 держит сетку 17k+5.
-  const clipNewFrames = (idx: number) => {
-    const overlap = clipOverlapFrames(idx)
-    let x = framesForDuration(clips[idx].duration)
-    while (x > 5 && snapUp(overlap + x) > EXTEND_CLIP_MAX_FRAMES) x -= 17
-    return Math.max(5, x)
-  }
-  // Полная длина клипа idx в кадрах (сетка 17k+5) — та же формула, что в
-  // цикле ниже: нужна заранее для ext_lf (последний кадр клипа idx).
-  const clipTotalFrames = (idx: number) => snapUp(clipOverlapFrames(idx) + clipNewFrames(idx))
+  const clipTotalFrames = (idx: number) => extendTotalFrames(clips[idx].duration, clipOverlapFrames(idx))
 
   // Длительность для ноды расчёта кадров превью (как '17'+'46:19' вкладки
   // «Генерация»): берём самый длинный клип — превью анимируется по максимуму.
@@ -2756,16 +2609,7 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
   // затравка = последние 2 с, остальное модель знает только из референса.
   // (правка 254) Кламп к фактической длине исходника (ffprobe) со
   // выравниванием ВНИЗ по сетке 17n+5 — см. выше.
-  const tailFrames = (() => {
-    const planned = framesForDuration(2)
-    const cap =
-      p.extendSourceFrames && p.extendSourceFrames >= 5
-        ? Math.min(planned, p.extendSourceFrames)
-        : planned
-    let x = Math.max(5, Math.round(cap))
-    while ((x - 5) % 17 !== 0) x -= 1
-    return Math.max(5, x)
-  })()
+  const tailFrames = extendOverlapFrames(0, p.extendSourceFrames)
   // (правка 251) Геометрия стыка «исходник → клип 0»: preserved-голова
   // клипа 0 дублирует хвост исходника (17 кадров — исторический Trim 9 +
   // Fade 8 ffmpeg-склейки; клип 0 пишется в файл extclip_0 С головой,
@@ -3125,63 +2969,6 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
         _meta: { title: 'AV-латент хвоста (seed)' },
       },
 
-      // ─── (правка 420) ЛАТЕНТ ИСХОДНИКА ДЛЯ ПОСТ-СБОРКИ ИТОГА ───
-      // В генерацию НЕ подаётся (сид — пиксельный хвост выше, правки
-      // 409/419): этот латент нужен только ПОСЛЕ сэмплеров, чтобы собрать
-      // combined-латент таймлайна склейки для lossless-рефайна. Есть файл
-      // (резолвер роута, первозданный) — грузим его; нет — один VAE-энкод
-      // целого клина (extv_fres уже приведён к канве).
-      ...(p.extendSourceLatentFile ? {
-        'ext_srcload': {
-          inputs: { latent: p.extendSourceLatentFile },
-          class_type: 'MiniMaxStudioLoadAVLatent',
-          _meta: { title: 'Латент исходника (первозданный)' },
-        },
-        'ext_srclsep': {
-          inputs: { av_latent: ['ext_srcload', 0] },
-          class_type: 'LTXVSeparateAVLatent',
-          _meta: { title: 'Разделение латента исходника' },
-        },
-        ...(sourceLatentCrop?.needed ? {
-          'ext_srcfit_w': {
-            inputs: {
-              samples: ['ext_srclsep', 0],
-              dim: 'x',
-              index: sourceLatentCrop.dx,
-              amount: sourceLatentCrop.tw,
-            },
-            class_type: 'LatentCut',
-            _meta: { title: `Исходник: кроп ширины ${sourceLatentCrop.sw}→${sourceLatentCrop.tw}` },
-          },
-          'ext_srcfit': {
-            inputs: {
-              samples: ['ext_srcfit_w', 0],
-              dim: 'y',
-              index: sourceLatentCrop.dy,
-              amount: sourceLatentCrop.th,
-            },
-            class_type: 'LatentCut',
-            _meta: { title: `Исходник: кроп высоты ${sourceLatentCrop.sh}→${sourceLatentCrop.th}` },
-          },
-        } : {}),
-      } : {
-        'extv_fenc': {
-          inputs: {
-            pixels: ['extv_fres', 0],
-            vae: ['46:3', 0],
-          },
-          class_type: 'VAEEncode',
-          _meta: { title: 'VAE-кодирование исходника целиком (пост-сборка)' },
-        },
-        'extv_aful': {
-          inputs: {
-            audio: ['extv_asafe', 0],
-            vae: ['46:4', 0],
-          },
-          class_type: 'VAEEncodeAudio',
-          _meta: { title: 'VAE-кодирование аудио исходника целиком' },
-        },
-      }),
     } : {})),
 
     // ═══════════════════════════════════════════════
@@ -3835,136 +3622,9 @@ function buildExtendWorkflow(p: MiniMaxH3Params): Record<string, unknown> {
       return nodes
     })(),
 
-    // ═══════════════════════════════════════════════
-    //  (правки 383/384/385/414/416 — ОТКАЧЕНЫ правкой 417)
-    //  КОМБИНИРОВАННЫЙ ЛАТЕНТ ПРОДЛЕНИЯ УДАЛЁН.
-    // ═══════════════════════════════════════════════
-    // Здесь был латент-комбайн extend: срезы исходника (extcf_v/extcf_a,
-    // в т.ч. из первозданного латента ext_src_lsep), срезы клипов
-    // (extcc_*), конкат-цепочка (extcj_*, ext_comb), SaveAVLatent (46:49),
-    // сегментный декод (ext_csep/ext_seg_*/ext_sdec_*/ext_strim_*/ext_sbatch)
-    // и единый вывод Minimax_Studio_combined (ext_cout). Откат по решению
-    // пользователя после серии тестов: с пиксельной головой (409) модель
-    // реплела исходник с кадра 0, с латентной головой (416) — заморозка
-    // конца; сегментный декод с перекрытием (411) давал стыковые попы.
-    // Extend снова на проверенной схеме: клипы декодируются по отдельности
-    // в extclip_<i>.mp4 и склеиваются ffmpeg-ом (/api/comfy/concat).
-    // Латент-пайплайн остаётся у generate/refine/tile-upscale.
-    //
-    // ═══════════════════════════════════════════════
-    //  (правка 420) ПОСТ-СБОРКА COMBINED-ЛАТЕНТА (без участия модели)
-    // ═══════════════════════════════════════════════
-    // Отличие от откаченного комбайна 383–416: латент НЕ подаётся в
-    // сэмплер — он собирается ПОСЛЕ генерации чистыми срезами/конкатами и
-    // пишется файлом для lossless-рефайна/тайлового апскейла итога.
-    // Таймлайн ровно как у ffmpeg-склейки (правка 1101):
-    //   src[:F] ⊕ клип0[от tailFrames] ⊕ клипы i>0[от 56 кадра]
-    // Источник в склейке НЕ подрезается (sourceTrimSeconds = 0), а перекрытие
-    // шва (5 подрезки головы + 12 xfade = 17 кадров) съедает дублирующаяся
-    // голова клипа 0 — значит в латенте исходник идёт ЦЕЛИКОМ, а клип 0
-    // начинается с tailFrames.
-    // (правка 1104) Латент пишется ВСЕГДА, даже если таймлайн не на сетке
-    // 17k+5: сборка идёт по формуле «в меньшую сторону» — итоговый латент
-    // обрезается до ближайшей валидной длины сетки, а клиент так же обрезает
-    // конец видео (/api/comfy/concat, extendGridTrim). Потеря — до 16 кадров
-    // (0.67 с) хвоста продления, зато Refine получает валидный lossless-латент,
-    // а не сдвинутый off-grid (раньше такой латент вообще не писали).
-    ...((hasSeed && clips.length >= 1) ? (() => {
-      const nodes: Record<string, unknown> = {}
-      const srcF = Math.max(5, p.extendSourceFrames ?? tailFrames)
-      const snapDownGrid = (n: number) => 5 + 17 * Math.floor((Math.max(5, n) - 5) / 17)
-      // Куски клипов: клип 0 — с начала его НОВОГО содержимого (tailFrames),
-      // i>0 — с CHAIN_OVERLAP_FRAMES: ровно там, где заканчивается xfade.
-      const clipCut = (i: number) => (i === 0 ? tailFrames : CHAIN_OVERLAP_FRAMES)
-      const clipCutTok = (i: number) => tok(clipCut(i))
-      const clipCutA = (i: number) => Math.round((clipCut(i) * 5) / 3)
-      // Полная длина итогового видео по той же формуле, что даёт ffmpeg-склейка
-      // (одна длина клипа минус его срез начала на каждый клип).
-      let videoTotal = srcF
-      for (let i = 0; i < clips.length; i++) videoTotal += clipTotalFrames(i) - clipCut(i)
-      const gridTotal = snapDownGrid(videoTotal)
-      // Сколько кадров срежет клиент с конца видео (/api/comfy/concat,
-      // extendGridTrim) — та же величина, что и обрезка латента ниже.
-      const trimTailFrames = Math.max(0, videoTotal - gridTotal)
-      if (trimTailFrames > 0) {
-        console.log(`[extend] сетка H3: ${videoTotal} → ${gridTotal} кадров (хвост −${trimTailFrames})`)
-      }
-      const srcCutTok = tok(srcF)
-      const srcCutA = Math.round((srcF * 5) / 3)
-      if (gridTotal < 22) return {}
-      const srcV: [string, number] = p.extendSourceLatentFile
-        ? (sourceLatentCrop?.needed ? ['ext_srcfit', 0] : ['ext_srclsep', 0])
-        : ['extv_fenc', 0]
-      const srcA: [string, number] = p.extendSourceLatentFile ? ['ext_srclsep', 1] : ['extv_aful', 0]
 
-      nodes['ext_ljsrc_v'] = {
-        inputs: { samples: srcV, dim: 't', index: 0, amount: srcCutTok },
-        class_type: 'LatentCut',
-        _meta: { title: `Итог: исходник[:${srcF}] (видео)` },
-      }
-      nodes['ext_ljsrc_a'] = {
-        inputs: { samples: srcA, dim: 'x', index: 0, amount: srcCutA },
-        class_type: 'LatentCut',
-        _meta: { title: `Итог: исходник[:${srcF}] (аудио)` },
-      }
-      let vCur = 'ext_ljsrc_v'
-      let aCur = 'ext_ljsrc_a'
-      for (let i = 0; i < clips.length; i++) {
-        const cTok = clipCutTok(i)
-        const cA = clipCutA(i)
-        nodes[`ext_ljc_v_${i}`] = {
-          inputs: { samples: [twoPass ? `ext_ssep2_${i}` : `ext_ssep_${i}`, 0], dim: 't', index: cTok, amount: 4096 },
-          class_type: 'LatentCut',
-          _meta: { title: `Итог: клип ${i + 1}[от ${clipCut(i)} кадра] (видео)` },
-        }
-        nodes[`ext_ljc_a_${i}`] = {
-          inputs: { samples: [twoPass ? `ext_ssep2_${i}` : `ext_ssep_${i}`, 1], dim: 'x', index: cA, amount: 4096 },
-          class_type: 'LatentCut',
-          _meta: { title: `Итог: клип ${i + 1} (аудио)` },
-        }
-        nodes[`ext_lj_v_${i}`] = {
-          inputs: { samples1: [vCur, 0], samples2: [`ext_ljc_v_${i}`, 0], dim: 't' },
-          class_type: 'LatentConcat',
-          _meta: { title: `Итог: конкат видео ← клип ${i + 1}` },
-        }
-        nodes[`ext_lj_a_${i}`] = {
-          inputs: { samples1: [aCur, 0], samples2: [`ext_ljc_a_${i}`, 0], dim: 'x' },
-          class_type: 'LatentConcat',
-          _meta: { title: `Итог: конкат аудио ← клип ${i + 1}` },
-        }
-        vCur = `ext_lj_v_${i}`
-        aCur = `ext_lj_a_${i}`
-      }
-      // (правка 1104) Финальная обрезка до сетки 17k+5 «в меньшую сторону».
-      // Клиент режет те же trimTail кадров с конца видео — длины совпадают,
-      // поэтому Refine видит латент ровно на свой mp4.
-      nodes['ext_ljtrim_v'] = {
-        inputs: { samples: [vCur, 0], dim: 't', index: 0, amount: tok(gridTotal) },
-        class_type: 'LatentCut',
-        _meta: { title: `Итог: обрезка до сетки ${gridTotal} кадров (видео)` },
-      }
-      nodes['ext_ljtrim_a'] = {
-        inputs: { samples: [aCur, 0], dim: 'x', index: 0, amount: Math.round((gridTotal * 5) / 3) },
-        class_type: 'LatentCut',
-        _meta: { title: `Итог: обрезка аудио под ${gridTotal} кадров` },
-      }
-      nodes['ext_ljoin'] = {
-        inputs: { video_latent: ['ext_ljtrim_v', 0], audio_latent: ['ext_ljtrim_a', 0] },
-        class_type: 'LTXVConcatAVLatent',
-        _meta: { title: 'AV-латент итога продления' },
-      }
-      nodes['ext_lsave'] = {
-        inputs: {
-          samples: ['ext_ljoin', 0],
-          filename_prefix: p.outputSubfolder
-            ? `${p.outputSubfolder}/latents/Minimax_Studio_combined`
-            : 'latents/Minimax_Studio_combined',
-          vae_name: 'minimax_h3_video_vae_int8_convrot.safetensors',
-        },
-        class_type: 'MiniMaxStudioSaveAVLatent',
-        _meta: { title: 'Save AV Latent (итог продления → lossless-рефайн)' },
-      }
-      return nodes
-    })() : {}),
+    // (правка 1435) Сборка и сохранение combined-латента продления удалены:
+    // без lossless-Refine он не нужен, а хвост ролика больше не режется под сетку.
+
   }
 }

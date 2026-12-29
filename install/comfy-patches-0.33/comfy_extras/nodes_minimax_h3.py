@@ -975,6 +975,41 @@ class MiniMaxH3AudioSliceFrom(io.ComfyNode):
         return io.NodeOutput({"waveform": waveform, "sample_rate": sample_rate})
 
 
+class MiniMaxH3DropAudio(io.ComfyNode):
+    """(правка 1433) Оставить от AV-латента только видео-поток: аудио-латент нулевой длины.
+
+    H3 обучалась совместно, но фото-режиму звук не нужен. Пустой audio-латент
+    даёт в PackedLayout ноль аудио-токенов — они не участвуют в DiT, при этом
+    обёртки сэмплера и формат AV-латента остаются прежними.
+    """
+
+    @classmethod
+    def define_schema(cls):
+        return io.Schema(
+            node_id="MiniMaxH3DropAudio",
+            description="Drop the audio stream from a MiniMax H3 AV latent (empty audio, zero audio tokens).",
+            display_name="MiniMax H3 Drop Audio",
+            search_aliases=["drop audio", "no audio", "video only latent"],
+            category="latent/minimax",
+            inputs=[io.Latent.Input("av_latent")],
+            outputs=[io.Latent.Output(display_name="av_latent")],
+        )
+
+    @classmethod
+    def execute(cls, av_latent) -> io.NodeOutput:
+        samples = av_latent["samples"]
+        if not samples.is_nested:
+            raise ValueError("MiniMaxH3DropAudio expects a MiniMax H3 AV latent")
+        video, audio = samples.unbind()
+        out = av_latent.copy()
+        out["samples"] = comfy.nested_tensor.NestedTensor((video, audio.narrow(-1, 0, 0)))
+        masks = av_latent.get("noise_mask")
+        if masks is not None and getattr(masks, "is_nested", False):
+            vm, am = masks.unbind()
+            out["noise_mask"] = comfy.nested_tensor.NestedTensor((vm, am.narrow(-1, 0, 0)))
+        return io.NodeOutput(out)
+
+
 class MiniMaxH3Extension(ComfyExtension):
     async def get_node_list(self):
         return [
@@ -982,6 +1017,7 @@ class MiniMaxH3Extension(ComfyExtension):
             MiniMaxH3ImageToVideo,
             MiniMaxH3AddGuide,
             MiniMaxH3ReferenceToVideo,
+            MiniMaxH3DropAudio,
             MiniMaxH3SigmaShift,
             MiniMaxH3AudioOrSilent,
             MiniMaxH3AudioSliceFrom,

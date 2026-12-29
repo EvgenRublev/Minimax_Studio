@@ -40,11 +40,13 @@ import {
   buildReferenceSet,
   describeRefsChange,
   serializeRefSnapshot,
+  validRefVersion,
   type AssistantAssetEntry,
   type AssistantAssetSource,
   type AssistantRefEntry,
   type AssistantRefInput,
 } from './assistant-refs'
+import { referenceUploadFailures, waitForReferenceUploads } from './assistant-ref-uploads'
 // (правка 824) Разбор SSE-потока вынесен в чистый модуль (уровень B плана
 // отладки) — cycle читается и тестируется без сторов/React.
 import { consumeSse, type SseState } from './assistant-sse'
@@ -571,7 +573,7 @@ async function buildExtendSystemMessage(
     // Без этого промпты клипов писались вслепую — модель знала только имя файла.
     lines.push(
       videoVisionOn
-        ? 'Ты ВИДИШЬ это исходное видео: оно приложено первым референсом (<Video 1>) — описание содержимого и/или кадры. Опирайся на то, что в нём реально происходит (персонажи, локация, движение камеры, свет, звук), а не только на его промпт из метаданных. Метку <Video 1> в промпт клипа всё равно НЕ пиши — она подставляется автоматически.'
+        ? 'Исходное видео — первый референс (<Video 1>). По доступному описанию и/или кадрам определи, чем заканчивается ролик: персонажи, локация, движение камеры, свет. Звук ты не слышишь. Если описание и кадры недоступны, скажи об этом. Метку <Video 1> в промпт клипа НЕ пиши — она подставляется автоматически.'
         : 'ВНИМАНИЕ: видение видео у ассистента выключено — содержимое исходного ролика ты НЕ видишь. Не описывай кадры и движение как увиденное; опирайся только на метаданные ниже и явно говори, если для промпта не хватает знания картинки.',
     )
   } else {
@@ -611,7 +613,7 @@ async function buildExtendSystemMessage(
   // ── Мета исходника: промпт оригинала + история продлений ──
   // Читаем .meta.json сайдкар (как extend-view.tsx, правка 389): модель должна
   // продолжать ИМЕННО эту сцену, а не выдумывать содержимое исходника.
-  if (v.extendSourceName) {
+  if (v.extendSourceVideoPath && v.extendSourceName) {
     try {
       const metaPath = v.extendSourceSubfolder
         ? `${v.extendSourceSubfolder}/${v.extendSourceName}`
@@ -1016,10 +1018,8 @@ function numberSelectionHint(msgs: AssistantChatMessage[], n: number): string | 
  * (правка 168) Источник — ЖИВОЕ состояние вкладки «Генерация» (gen-store):
  * модель видит контекст генерации автоматически, без ручных действий —
  * в том числе рефы, добавленные пользователем посреди диалога.
- * - images  → sharp-resized 512px JPEG  ({"type":"image"})
- * - videos  → whole downscaled video + its audio track when includeAudio
- * - audios  → 16 kHz mono WAV           ({"type":"audio"})
- * The server prepares the media (see src/lib/llm-media.ts).
+ * Сервер описывает картинки и выборку видеокадров, для аудио передаёт
+ * только метку. Звуковые дорожки использует непосредственно H3.
  * (правка 427) В extend-чате источник — extendImageRefs вкладки «Продление».
  * (правка 502) В controlnet-чате — refImages вкладки «ControlNet»
  * (controlnet-target-store; пути — имена файлов в ComfyUI input/).
@@ -1096,7 +1096,7 @@ function collectRefInput(): AssistantRefInput {
  * (правка 427) extend-чат — картинки вкладки «Продление»; (правка 502)
  * controlnet-чат — картинки «ControlNet» (+ контрольное видео в direct).
  */
-function getReferences(chatMode: AssistantChatMode = 'generate'): AssistantRefEntry[] {
+export function getReferences(chatMode: AssistantChatMode = 'generate'): AssistantRefEntry[] {
   return buildReferenceSet(collectRefInput(), chatMode)
 }
 
@@ -1244,6 +1244,7 @@ export function runAssistantCompletion(
     // (правка 717) Текст ошибки запроса — попадёт в чат синтетической
     // репликой ассистента (вместо «осиротевшего» сообщения пользователя).
     let errorMessage: string | null = null
+    let refVersion: string | undefined
     let idleTimer: ReturnType<typeof setTimeout> | null = null
     // (правка 267) Таймаут ожидания ЗАГОЛОВКОВ ответа: fetch до res.headers не
     // имеет ни таймаута, ни abort — зависший POST (VRAM-арбитр ждёт минутами)
@@ -1265,12 +1266,14 @@ export function runAssistantCompletion(
       // (контексты вкладок «Генерация»/«Продление»/«ControlNet» не смешиваются).
       const chatMode: AssistantChatMode =
         useAssistantChats.getState().chats.find((c) => c.id === chatId)?.mode ?? 'generate'
+      // Зафиксировать и ошибки загрузок, завершившихся во время чтения конфига.
+      const initialFailures = referenceUploadFailures(chatMode)
+      await waitForReferenceUploads(chatMode, ac.signal, initialFailures)
       // (правка 168) Рефы для прикрепления — из ЖИВОГО gen-store: модель видит
       // контекст генерации автоматически, включая рефы, добавленные посреди
       // диалога. Никаких ручных привязок.
       // (правка 906) ЭТОТ ЖЕ массив уходит в системный промпт (ниже) и в
       // `references` — один снимок состояния на запрос.
-      const refs = getReferences(chatMode)
       // (правка 1178) Ассеты (RefMod) — тот же снимок в системный промпт и в
       // payload (`refModAssets`), что правка 823 сделала для референсов:
       // иначе модель перечисляет ассеты, которых в прогоне нет (или молчит про
@@ -1287,14 +1290,6 @@ export function runAssistantCompletion(
           await useRefModLibrary.getState().load(true)
         } catch { /* сервер списка недоступен — ассистент работает по id */ }
       }
-      const assets = getAttachedAssets(chatMode)
-      // (правка 906) Что модель видела в прошлый раз: если набор изменился
-      // (реф заменили/добавили/убрали), в системный промпт попадёт блок
-      // «РЕФЕРЕНСЫ ИЗМЕНИЛИСЬ» — иначе <Picture 2> молча меняет смысл.
-      const refSnapshot = serializeRefSnapshot(refs)
-      const prevRefSnapshot =
-        useAssistantChats.getState().chats.find((c) => c.id === chatId)?.refSnapshot ?? null
-      const refsChangeNote = describeRefsChange(prevRefSnapshot, refs)
       // (правка 108) Вложения чата — ОТДЕЛЬНО от рефов генерации: они существуют
       // ТОЛЬКО в чате и нужны ТОЛЬКО для LLM-описания/анализа. В references
       // (<Picture N>/<Video N>) они НЕ попадают — сервер получает их отдельным
@@ -1333,7 +1328,7 @@ export function runAssistantCompletion(
       })()
       // (правка 53) Свежее значение «видение видео» из конфига — системный
       // промпт должен совпадать с тем, что сервер реально прикрепит.
-      // Лёгкий локальный GET; при ошибке остаёмся по умолчанию (выкл).
+      // Лёгкий локальный GET; при ошибке остаёмся по умолчанию (вкл).
       let videoVisionOn = true
       try {
         const cfgRes = await fetch('/api/config', {
@@ -1375,7 +1370,22 @@ export function runAssistantCompletion(
           seen++
         }
       }
-      const systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs, assets, lastUserText)
+      // За время чтения метаданных «Продления» могли сменить исходник.
+      // Перед отправкой сверяем и список, и исход загрузок за всё ожидание.
+      await waitForReferenceUploads(chatMode, ac.signal, initialFailures)
+      const assets = getAttachedAssets(chatMode)
+      let refs: AssistantRefEntry[]
+      let refSnapshot: string
+      let systemContent: string
+      do {
+        refs = getReferences(chatMode)
+        refSnapshot = serializeRefSnapshot(refs)
+        systemContent = await buildSystemMessage(videoVisionOn, chatMode, ac.signal, refs, assets, lastUserText)
+        await waitForReferenceUploads(chatMode, ac.signal, initialFailures)
+      } while (refSnapshot !== serializeRefSnapshot(getReferences(chatMode)))
+      const chat = useAssistantChats.getState().chats.find(c => c.id === chatId)
+      const refsChangeNote = describeRefsChange(chat?.refSnapshot, refs)
+      const previousRefVersion = chat?.refVersion ?? history.findLast(m => m.role === 'assistant' && m.refVersion)?.refVersion
       const systemWithRefs = refsChangeNote ? `${systemContent}\n\n${refsChangeNote}` : systemContent
       const res = await fetch('/api/llm/chat', {
         method: 'POST',
@@ -1384,6 +1394,8 @@ export function runAssistantCompletion(
           // (правка 717) request_id — адрес прерывания: /abort с этим id
           // останавливает именно эту генерацию.
           request_id: requestId,
+          previousRefVersion,
+          newChatAttachment: !!attachments?.length,
           messages: [
             // (правка 168) Системный промпт строится по ЖИВОМУ состоянию
             // вкладки «Генерация» (режим, рефы, кадры, длительность) — модель
@@ -1396,7 +1408,7 @@ export function runAssistantCompletion(
             // (правка 906) Тот же снимок рефов, что уходит в payload ниже.
             { role: 'system', content: systemWithRefs },
             // Replay the (capped) chat history so the model "remembers"
-            ...apiHistory,
+            ...apiHistory.map(({ role, content, refVersion }) => ({ role, content, refVersion })),
           ],
           // Send image references so the server can inject them as vision
           ...(refs.length > 0 ? { references: refs } : {}),
@@ -1433,7 +1445,9 @@ export function runAssistantCompletion(
       // который она реально видела. Со следующего хода сравнение с ним даёт
       // блок «референсы изменились». Пишем только здесь (а не до fetch):
       // при ошибке до старта стрима модель ничего не видела.
-      useAssistantChats.getState().setChatRefSnapshot(chatId, refSnapshot)
+      const version = res.headers.get('X-H3-Ref-Version')
+      refVersion = validRefVersion(version) ? version : undefined
+      if (activeAbort === ac) useAssistantChats.getState().setChatRefSnapshot(chatId, refSnapshot, refVersion)
       // (клиентский idle-watchdog) Half-open соединение (сон/гибернация ПК,
       // сдохший прокси) не разрешает reader.read() никогда — стрим висел
       // вечно, чат блокировался до перезагрузки страницы. Зеркалим серверный
@@ -1484,9 +1498,9 @@ export function runAssistantCompletion(
         // Обрыв уже начавшегося ответа — отдельный случай.
         let msg = err instanceof Error ? err.message : String(err)
         if (headerTimedOut) {
-          // (правка 267) Сервер принял запрос и не отдал заголовки 5 мин
+          // (правка 267) Сервер принял запрос и не отдал заголовки 10 мин
           // (зависший VRAM-арбитраж/сервер) — освобождаем чат и сервер.
-          msg = 'Ассистент не ответил за 5 минут (сервер занят или завис) — запрос прерван. Отправьте сообщение ещё раз.'
+          msg = 'Ассистент не ответил за 10 минут (сервер занят или завис) — запрос прерван. Отправьте сообщение ещё раз.'
         } else if (idleTimedOut) {
           msg = 'Ответ ассистента завис (нет данных 5 мин) — соединение прервано. Отправьте сообщение ещё раз.'
         } else if (streamStarted) {
@@ -1531,6 +1545,7 @@ export function runAssistantCompletion(
           // промпт до него / назвала поля по-русски — в чат попадает
           // нормализованный ответ, пригодный для кнопки «В промпт».
           content: normalizeAssistantFence(sse.text) + marker,
+          refVersion,
         })
       } else if (errorMessage) {
         // (правка 717) Ответа не было вовсе — оставляем в чате явную

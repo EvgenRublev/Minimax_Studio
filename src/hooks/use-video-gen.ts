@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef } from 'react'
 import { toast } from '@/lib/toast'
+import { askVramWarning } from '@/components/h3/vram-warning'
 import type { VideoGenerateParams } from '@/lib/comfy/video-config'
 import { useGenProgress, type GenPhase } from '@/lib/gen-progress-store'
 import { useGenQueue } from '@/lib/gen-queue-store'
@@ -257,23 +258,8 @@ export function useVideoGen() {
         ? outputs.filter((o) => /\.(png|jpe?g|webp)$/i.test(o.filename ?? ''))
         : []
       const list = photoImgs.length ? photoImgs : (vids.length ? vids : [outputs[0]])
-      // (правка 375) Латент-пайплайн: путь сохранённого AV-латента (выход
-      // ноды '46:49') уходит в сайдкар как latent_file — серверная финализация
-      // (pending-meta) пишет то же поле, здесь симметрично для клиентского пути.
-      // (правка 383, актуализировано правкой 417) Только для джобов с ОДНИМ
-      // видео: у extend латент не пишется вовсе (латент-пайплайн extend
-      // откачен), а страж «одно видео» защищает мультивыходные джобы от
-      // несоответствия «один латент — много файлов».
-      // (правка 420) У extend латент ТОЛЬКО один (combined, пост-сборка), но
-      // он соответствует ИТОГУ склейки, а не extclip-файлам — сюда не идёт;
-      // клиент прикладывает его к метe combined в вызове /api/comfy/concat.
-      const isExtendJob = params.generation_mode === 'extend'
-      const latentOut = vids.length === 1 && !isExtendJob
-        ? outputs.find((o) => o.filename?.match(/\.latent$/i))
-        : undefined
-      const latentFile = latentOut
-        ? `${latentOut.subfolder ? latentOut.subfolder + '/' : ''}${latentOut.filename}`
-        : null
+      // (правка 1435) Сырые AV-латенты больше не сохраняются → в сайдкар
+      // нечего и некуда писать latent_file.
       const seen = new Set<string>()
       let i = 0
       for (const o of list) {
@@ -294,7 +280,6 @@ export function useVideoGen() {
               // than a wrong number.
               ...(durationMs != null && { generation_time: Math.round(durationMs / 1000) }),
               ...(list.length > 1 && { output_index: i }),
-              ...(latentFile && { latent_file: latentFile }),
               job_id: promptId,
             },
           }),
@@ -831,10 +816,6 @@ export function useVideoGen() {
                         seamFadeSeconds: 12 / 24,
                         headTrims: [0, 5 / 24],
                         sourceTrimSeconds: 0,
-                        // (правка 1104) Обрезать конец ролика до сетки H3
-                        // (17k+5) — ровно та длина, до которой обрезан
-                        // combined-латент: Refine снова идёт lossless.
-                        extendGridTrim: true,
                         seamPolish: true,
                         outName: 'Minimax_Studio_combined',
                         // (правка 364) Итоговый склеенный файл — в ту же
@@ -851,31 +832,6 @@ export function useVideoGen() {
                           source_video: _genParamsEarly.extend_source_video
                             ? { name: _genParamsEarly.extend_source_video }
                             : null,
-                          // (правка 420) latent_file у combined-меты extend —
-                          // ВЕРНУЛСЯ в новом качестве: воркфлоу пост-сборкой
-                          // (после сэмплеров, модель не участвует) сохраняет
-                          // combined-латент того же таймлайна, что ffmpeg-склейка
-                          // (перекрытие шва 17 кадров съедается Trim 9 + xfade 8).
-                          // Рефайн/тайловый апскейл итога стартуют lossless.
-                          ...(() => {
-                            // (правка 553) Ищем в s.outputs — ИСХОДНОМ ответе
-                            // ComfyUI. Для extend переменная outputs выше была
-                            // полностью перезаписана списком видеоклипов
-                            // (extclip_*.mp4 из /api/comfy/files?type=video),
-                            // куда .latent-файл combined не попадает — find
-                            // всегда возвращал undefined, latent_file никогда
-                            // не записывался в мету итога, и lossless-рефайн
-                            // продлённого видео шёл по mp4-пути с повторным
-                            // VAEEncode — ровно то, что правка 420 исключала.
-                            const lo = (s.outputs ?? []).find((o: { filename?: string }) => o.filename?.match(/\.latent$/i))
-                            return lo
-                              ? {
-                                latent_file: `${lo.subfolder ? lo.subfolder + '/' : ''}${lo.filename}`,
-                                // кадры/разрешение для резолвера — фактические итога:
-                                // probe-поля допишет concat-роут (ffprobe combined).
-                              }
-                              : {}
-                          })(),
                           // (правка 264) Время генерации ИТОГОВОГО файла продления:
                           // серверное execution_ms ComfyUI (то же значение, что
                           // уходит в .meta.json отдельных клипов) — бейдж превью
@@ -1076,32 +1032,31 @@ export function useVideoGen() {
    */
   const generate = useCallback(
     async (params: VideoGenerateParams) => {
-      const queueId = queue.enqueue(
-        'video',
-        // (правка 1181) картинка — тот же тракт и та же очередь, но подпись
-        // карточки должна говорить «Изображение», а не «Видео».
-        params.photoMode === true
-          ? `${tt('Изображение')}: ${params.prompt?.slice(0, 50) || ''}`
-          : params.prompt?.slice(0, 50) || tt('Видео'),
-        // (правка 1202) пропорция канвы этой задачи — из снимка параметров
-        // клика, поэтому живая карточка не поедет, если соотношение сторон
-        // поменяют уже во время генерации.
-        params.previewAspect,
-      )
+      // Фото и продление передают лишь часть рычагов. Снимок на момент клика;
+      // разрешение на окна не наследуем и не читаем из старого задания.
+      const settings = useGenStore.getState().video
+      params = {
+        ...params,
+        h3Splitting: params.h3Splitting ?? settings.h3Splitting,
+        lowVramAttention: params.lowVramAttention ?? settings.lowVramAttention,
+        lowVramHeadChunks: params.lowVramHeadChunks ?? settings.lowVramHeadChunks,
+        chunkFeedForward: params.chunkFeedForward ?? settings.chunkFeedForward,
+        chunkFFThreshold: params.chunkFFThreshold ?? settings.chunkFFThreshold,
+        chunkFFChunks: params.chunkFFChunks ?? settings.chunkFFChunks,
+        boundedAttention: params.boundedAttention ?? settings.boundedAttention,
+        boundedTokenChunk: params.boundedTokenChunk ?? settings.boundedTokenChunk,
+      }
+      let queueId: string | undefined
 
       // (правка 331) clientToken для inflight-восстановления: если страницу
       // перезагрузят, пока POST /generate в полёте, сервер всё равно поставит
       // задачу и журналирует token → prompt_id; rehydrate-эффект найдёт его
       // через GET /api/comfy/inflight вместо «Отправка прервана».
-      // (правка 1236) Токен можно передать СВОИМ: тогда вызывающий (например,
-      // «Перегенерация» с Доски) находит элемент очереди сразу, не дожидаясь
-      // resolve() — enqueue синхронный, а generate() ещё ждёт свой ход в шлюзе.
       const clientToken =
         (typeof params.clientToken === 'string' && params.clientToken)
         || (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
           ? crypto.randomUUID()
           : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`)
-      queue.setClientToken(queueId, clientToken)
 
       // (правка 1201) СНИМОК выбора ассетов на момент нажатия «Генерировать».
       // generate() ждёт свой ход в общей очереди (acquireComfyTurn), а
@@ -1134,33 +1089,6 @@ export function useVideoGen() {
       const extendSourceFallback = genMode === 'extend'
         ? useGenStore.getState().video.extendSourceVideoPath
         : ''
-
-      // (единая очередь) Ждём свой ход ДО отправки в ComfyUI. Пока ждём,
-      // элемент висит «В очереди»; после хода шлюз сам ставит 'submitting'.
-      // Если элемент отменили/удалили в ожидании — просто выходим.
-      const granted = await acquireComfyTurn(queueId)
-      if (!granted || !isComfyTurnActive(queueId)) {
-        // (правка 1315) Раньше это был ТИХИЙ выход: пользователь жал «Генерировать»,
-        // карточка исчезала, а почему — ни в логе, ни в интерфейсе. Теперь строка
-        // есть: без неё жалоба «ничего не происходит» нерасплетается.
-        const left = useGenQueue.getState().items.find((i) => i.id === queueId)
-        console.warn(
-          `[comfy-turn] задача ${queueId} снята до отправки в ComfyUI: ` +
-          `ход=${granted ? 'дан' : 'не дан'}, статус=${left ? left.status : 'элемент удалён из очереди'}`,
-        )
-        return
-      }
-
-      // Немедленно показываем «Отправка…» на чистой карточке — БЕЗ данных
-      // прошлой задачи. Шлюз уже гарантирует, что другая видео-генерация
-      // сейчас не выполняется; более поздние видео в статусе 'queued' не
-      // должны блокировать сброс карточки для только что получившей ход.
-      const hasActiveInQueue = useGenQueue.getState().items.some(
-        (i) => i.type === 'video' && i.status === 'running' && i.id !== queueId
-      )
-      if (!hasActiveInQueue) {
-        useGenProgress.getState().beginVideoSubmit()
-      }
 
       try {
         // Build MiniMaxH3Params from VideoGenerateParams
@@ -1308,9 +1236,9 @@ export function useVideoGen() {
         // (правка 1181) «Изображения» — служебная длительность: 22 кадра =
         // 22/24 с (правка 1186), картинка = ПЕРВЫЙ кадр этого клипа.
         // (правка 1201) photoMode снят выше — до ожидания очереди.
-        const duration = photoMode ? PHOTO_DURATION_SECONDS : Math.max(1, (params.videoLength ?? 60) / fps)
+        let duration = photoMode ? PHOTO_DURATION_SECONDS : Math.max(1, (params.videoLength ?? 60) / fps)
         // Actual frame count the server will produce (node 46:19) — for metadata.
-        const videoLengthFrames = framesForDuration(duration, fps)
+        let videoLengthFrames = framesForDuration(duration, fps)
 
         // Final resolution: explicit override (>0) > quality-derived > default
         // (правка 1164) Свободный MP-путь зажимается потолком по объёму VRAM —
@@ -1319,7 +1247,7 @@ export function useVideoGen() {
         // воркфлоу (например, значение 8.3 Мп, сохранённое с карты 24 ГБ, на
         // машине со 12 ГБ). Пресетные размеры (qualityFinalRes) не трогаем:
         // они едут через targetDimensions, а не через MP.
-        const finalResolution = (params.finalResolution && params.finalResolution > 0)
+        let finalResolution = (params.finalResolution && params.finalResolution > 0)
           ? Math.min(getFreeResolutionCapMp(), params.finalResolution)
           : qualityFinalRes ?? 0.7
         // (правка 124) Точные размеры — только для известного пресета и без
@@ -1333,7 +1261,7 @@ export function useVideoGen() {
         // targetDimensions (MP × пропорция кадра), поэтому freeMode (расчёт по
         // квантованному aspect) для flf не применяется.
         const freeMode = genMode !== 'flf' && (params.finalResolution ?? 0) > 0
-        const targetDimensions = presetDims && !freeMode
+        let targetDimensions = presetDims && !freeMode
           ? { width: presetDims.w, height: presetDims.h }
           : undefined
 
@@ -1429,8 +1357,7 @@ export function useVideoGen() {
           chunkFeedForward: params.chunkFeedForward !== false,
           chunkFFChunks: params.chunkFFChunks ?? 2,
           chunkFFThreshold: params.chunkFFThreshold ?? 4096,
-          // (правка 1089) bounded attention: пользовательская настройка; сервер
-          // решает по ней + VRAM (auto = вкл. на картах <12 ГБ).
+          // В «Авто» сервер проверяет Bounded по бюджету обоих проходов.
           boundedAttentionMode: params.boundedAttention ?? 'auto', // (правка 1131)
           // (правка 1095) размеры кусков attention-цепочки (head_chunks и
           // token_chunk; 0 = авторазмер по VRAM, который знает только сервер).
@@ -1438,7 +1365,7 @@ export function useVideoGen() {
           boundedTokenChunk: params.boundedTokenChunk ?? 0,
           // (правка 1131) авто-временные окна: длинный клип сам режется на окна,
           // если прогноз пика VRAM выше бюджета карты.
-          autoContextWindows: params.autoContextWindows !== false,
+          autoContextWindows: params.autoContextWindows === true,
           // (правка 1313) «не дробить ничего» — сервер снимает узлы LowVRAM /
           // Bounded / ChunkFF и авто-окна целиком
           h3Splitting: params.h3Splitting === 'off' ? 'off' : 'auto',
@@ -1468,6 +1395,74 @@ export function useVideoGen() {
           extendClipSteps: genMode === 'extend' ? params.extendClipSteps : undefined,
         }
 
+        // До enqueue: ожидание решения пользователя не блокирует чужие задания.
+        const preflight = await fetch('/api/comfy/generate', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...body, checkVramOnly: true }), signal: AbortSignal.timeout(120_000),
+        })
+        const check = await preflight.json()
+        if (!preflight.ok || !check.vramPlan) throw new Error(check.error || 'VRAM check: HTTP ' + preflight.status)
+        let confirmation = {}
+        if (check.vramPlan.overBudget) {
+          const choice = await askVramWarning({ vramPlan: check.vramPlan, suggestions: check.suggestions,
+            prompt: params.prompt, photo: photoMode, extend: genMode === 'extend',
+            seconds: genMode === 'extend' ? Math.max(...(body.extendClips ?? []).map(c => c.duration)) : duration })
+          if (choice === 'cancel') return
+          if (choice === 'original') {
+            confirmation = { acceptVramRisk: true, confirmedPlan: JSON.stringify(check.vramPlan) }
+          } else if (genMode === 'extend') {
+            body.extendClips = body.extendClips?.map(c => ({ ...c, duration: Math.min(c.duration, choice.seconds) }))
+            body.duration = duration = choice.seconds
+            videoLengthFrames = framesForDuration(duration, fps)
+            params = { ...params, extendClips: body.extendClips }
+          } else {
+            duration = body.duration = choice.seconds
+            videoLengthFrames = framesForDuration(duration, fps)
+            if (choice.width !== check.vramPlan.width || choice.height !== check.vramPlan.height) {
+              targetDimensions = body.targetDimensions = { width: choice.width, height: choice.height }
+              finalResolution = body.finalResolution = choice.width * choice.height / 1e6
+            }
+          }
+        }
+        queueId = queue.enqueue(
+          'video',
+          // (правка 1181) картинка — тот же тракт и та же очередь, но подпись
+          // карточки должна говорить «Изображение», а не «Видео».
+          params.photoMode === true
+            ? `${tt('Изображение')}: ${params.prompt?.slice(0, 50) || ''}`
+            : params.prompt?.slice(0, 50) || tt('Видео'),
+          // (правка 1202) пропорция канвы этой задачи — из снимка параметров
+          // клика, поэтому живая карточка не поедет, если соотношение сторон
+          // поменяют уже во время генерации.
+          params.previewAspect,
+        )
+        queue.setClientToken(queueId, clientToken)
+        // (единая очередь) Ждём свой ход ДО отправки в ComfyUI. Пока ждём,
+        // элемент висит «В очереди»; после хода шлюз сам ставит 'submitting'.
+        // Если элемент отменили/удалили в ожидании — просто выходим.
+        const granted = await acquireComfyTurn(queueId)
+        if (!granted || !isComfyTurnActive(queueId)) {
+          // (правка 1315) Раньше это был ТИХИЙ выход: пользователь жал «Генерировать»,
+          // карточка исчезала, а почему — ни в логе, ни в интерфейсе. Теперь строка
+          // есть: без неё жалоба «ничего не происходит» нерасплетается.
+          const left = useGenQueue.getState().items.find((i) => i.id === queueId)
+          console.warn(
+            `[comfy-turn] задача ${queueId} снята до отправки в ComfyUI: ` +
+            `ход=${granted ? 'дан' : 'не дан'}, статус=${left ? left.status : 'элемент удалён из очереди'}`,
+          )
+          return
+        }
+
+        // Немедленно показываем «Отправка…» на чистой карточке — БЕЗ данных
+        // прошлой задачи. Шлюз уже гарантирует, что другая видео-генерация
+        // сейчас не выполняется; более поздние видео в статусе 'queued' не
+        // должны блокировать сброс карточки для только что получившей ход.
+        const hasActiveInQueue = useGenQueue.getState().items.some(
+          (i) => i.type === 'video' && i.status === 'running' && i.id !== queueId
+        )
+        if (!hasActiveInQueue) {
+          useGenProgress.getState().beginVideoSubmit()
+        }
         const myEpoch = interruptEpoch
         // (правка 141, фикс Phase 4) Таймаут 120 с: сервер может ждать
         // освобождения mutex (фоновая выгрузка, выгрузка LLM) + upload
@@ -1477,7 +1472,7 @@ export function useVideoGen() {
         const res = await fetch('/api/comfy/generate', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(body),
+          body: JSON.stringify({ ...body, ...confirmation }),
           signal: AbortSignal.timeout(120_000),
         })
 
@@ -1549,8 +1544,8 @@ export function useVideoGen() {
           finalResMP: finalResolution,
           singleCanvas: genMode === 'flf' || draft,
         })
-        const metaOutW = finalDims.outW
-        const metaOutH = finalDims.outH
+        const metaOutW = data.vramPlan?.width ?? finalDims.outW
+        const metaOutH = data.vramPlan?.height ?? finalDims.outH
 
         // Store params for metadata saving.
         // Reference paths go through staged_transfers so the sidecar records
@@ -1603,7 +1598,7 @@ export function useVideoGen() {
             first_frame_height: params.firstFrameHeight ?? null,
             // (правка 158) Итоговый номинал flf (WxH из flfNominalDimensions) —
             // «Повторить» восстанавливает ТОЧНО эти размеры, а не UI-пресет.
-            flf_resolution: flfFinalResolution(params) ?? null,
+            flf_resolution: targetDimensions ? targetDimensions.width + 'x' + targetDimensions.height : flfFinalResolution(params) ?? null,
           }),
           // Папка вывода этой задачи — для fallback-поиска выходного файла
           // (фильтр по своей подпапке, чтобы не украсть чужой файл)
@@ -1647,11 +1642,11 @@ export function useVideoGen() {
             const p1 = computePass1Canvas(
               aspectRatio,
               finalDims,
-            clampLowResMP(params.lowResMP ?? 0.2, finalResolution),
-            targetDimensions,
-            genMode === 'flf' || draft,
-            pass1EnforcesFloor({ lowResMP: params.lowResMP ?? 0.2, photoMode }),
-          )
+              clampLowResMP(params.lowResMP ?? 0.2, finalResolution),
+              targetDimensions,
+              genMode === 'flf' || draft,
+              pass1EnforcesFloor({ lowResMP: params.lowResMP ?? 0.2, photoMode }),
+            )
             return Math.round(((p1.w * p1.h) / (1024 * 1024)) * 1000) / 1000
           })(),
           video_length: genMode !== 'extend' && params.loop === true
@@ -1702,7 +1697,7 @@ export function useVideoGen() {
           // (правка 1095) размеры кусков attention-цепочки — для «Повторить».
           low_vram_head_chunks: params.lowVramHeadChunks ?? 0,
           bounded_token_chunk: params.boundedTokenChunk ?? 0,
-          auto_context_windows: params.autoContextWindows !== false, // (правка 1131)
+          auto_context_windows: params.autoContextWindows === true, // (правка 1438)
           latent_upscaler_3d: params.latentUpscaler3D !== false, // (правка 806)
           // (правка 1262) чем апскейлили латент и с какой резкостью — чтобы
           // «Повторить» и перегенерация с Доски собрали ТОТ ЖЕ тракт
@@ -1771,10 +1766,11 @@ export function useVideoGen() {
           ? 'ComfyUI не запущен или не отвечает. Запустите start.bat и подождите, пока ComfyUI запустится (30-90 секунд).'
           : errMsg
         console.error(`[gen] generate() CAUGHT: type=${isTimeout ? 'timeout' : isNetwork ? 'network' : 'other'}`, err, `| displayMsg: ${displayMsg}`)
-        queue.setStatus(queueId, 'error', displayMsg)
+        if (queueId) queue.setStatus(queueId, 'error', displayMsg)
         // Явный тост: 409 от vram-arbiter (ассистент занят VRAM) и другие
         // ошибки отправки должны быть видны сразу, а не только в очереди задач
         toast.error(tt("Генерация не отправлена"), { description: displayMsg, duration: 8000 })
+        if (!queueId) return
         const cur = useGenProgress.getState().video
         if (cur.phase === 'idle' || cur.phase === 'done' || cur.phase === 'error' || cur.phase === 'submitting') {
           useGenProgress.getState().setVideoPhase('error')

@@ -25,7 +25,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { HintIcon } from '@/components/h3/settings-ui'
 import { Label } from '@/components/ui/label'
 import {
@@ -81,6 +81,7 @@ export function FpsView() {
 
   const params = useFpsTarget((s) => s.params)
   const patchParams = useFpsTarget((s) => s.patchParams)
+  const resetParams = useFpsTarget((s) => s.resetParams)
 
   const [dragOver, setDragOver] = useState(false)
   const [uploadingSrc, setUploadingSrc] = useState(false)
@@ -234,7 +235,18 @@ export function FpsView() {
           mode="fps"
           icon={GaugeIcon}
           title={'FPS'}
-          actions={<HintIcon text={t("Повышение плавности: между кадрами видео вставляются промежуточные. Скорость воспроизведения и звук не меняются.")} />}
+          actions={
+            <>
+              <HintIcon text={t("Повышение плавности: между кадрами видео вставляются промежуточные. Скорость воспроизведения и звук не меняются.")} />
+              <ResetPanelButton
+                label={t("Сбросить настройки панели")}
+                onClick={() => {
+                  resetParams()
+                  toast.success(t("Настройки сброшены к значениям по умолчанию"))
+                }}
+              />
+            </>
+          }
         />
 
 

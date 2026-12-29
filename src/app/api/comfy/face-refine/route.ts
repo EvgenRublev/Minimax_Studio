@@ -415,13 +415,8 @@ export async function POST(req: NextRequest) {
       body.fallback === true && detectors.fallbackDetector ? detectors.fallbackDetector : 'none'
     const fallbackUnavailable = body.fallback === true && !detectors.fallbackDetector
 
-    // (правка 1162) Face Refine идёт на базовой модели без LoRA: узел fr_lora
-    // условный (p.lora не передаётся), поэтому в графе его нет.
-    // (правка 1427) На 32-ГБ машине после H3 уже занято ~18 ГБ: ветка .latent
-    // (ресайз всего итога 2520x1080 на ceil32-канву — ещё ~2.4 ГБ RAM) валит
-    // следующий шаг. На машинах < 48 ГБ RAM её не строим; mp4 и Face Refine
-    // работают, на 64-ГБ конфигурациях всё по-прежнему.
-    const saveLatent = !(os.totalmem() > 0 && os.totalmem() < 48 * 1024 ** 3)
+    // (правка 1435) Сырые .latent удалены из программы: Face Refine больше
+    // не кодирует итог обратно в латент и не тратит на это RAM.
     const workflow = buildFaceRefineWorkflow({
       // (правки 1382, 1383) подготовленный вход (сетка H3, 24 fps), если он нужен
       sourceVideo: workName,
@@ -464,12 +459,7 @@ export async function POST(req: NextRequest) {
       refImageSize: body.refImageSize,
       // (правка 889) аудио-гайд: дорожка исходника как гайд мимики (см. шаблон).
       audioGuide: body.audioGuide === true,
-      // Размеры/длина исходника — для .latent-сайдкара итога (ceil32-канва,
-      // тишина нужной длины у беззвучных): повторный рефайн этого видео
-      // пойдёт по lossless-латентному пути.
-      width: probe.width,
-      height: probe.height,
-      saveLatent,
+      // Длина исходника — для тишины нужной длины в аудио-гайде беззвучных.
       frames: workFrames,
       // (правка 1125) сколько кадров оставить после stitch: вход мог быть
       // добит клоном хвоста до сетки H3, лишнее отрезаем в графе

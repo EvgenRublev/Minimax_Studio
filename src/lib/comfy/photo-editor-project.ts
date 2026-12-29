@@ -38,6 +38,9 @@ export const BLEND_MODE_VALUES: readonly BlendMode[] = [
 
 /** Метаданные слоя — в React-состоянии (пиксели — вне состояния, в ref). */
 export interface LayerMeta {
+  /** Clockwise quarter turns about the centre of the unrotated layer. */
+  turns?: number
+  locked?: boolean
   id: string
   name: string
   visible: boolean
@@ -133,6 +136,22 @@ const num = (v: unknown, fallback: number): number =>
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v))
 
+export function layerTransform(meta: LayerMeta, w: number, h: number) {
+  const q = meta.turns ?? 0
+  const s = meta.scale
+  const a = [1,0,-1,0][q] * s
+  const b = [0,1,0,-1][q] * s
+  const cx = meta.offsetX + w*s/2, cy = meta.offsetY + h*s/2
+  const e = cx - a*w/2 + b*h/2, f = cy - b*w/2 - a*h/2
+  const width = (q%2 ? h : w)*s, height = (q%2 ? w : h)*s
+  return {
+    matrix: [a,b,-b,a,e,f] as const,
+    bounds: {left:cx-width/2, top:cy-height/2, right:cx+width/2, bottom:cy+height/2, width,height},
+    project: (x:number,y:number) => ({x:a*x-b*y+e, y:b*x+a*y+f}),
+    inverse: (x:number,y:number) => ({x:(a*(x-e)+b*(y-f))/(s*s), y:(a*(y-f)-b*(x-e))/(s*s)}),
+  }
+}
+
 /** Разбор одного слоя из записи; битая запись → null (слой отбрасывается). */
 export function normalizeLayer(raw: unknown): LayerMeta | null {
   if (!raw || typeof raw !== 'object') return null
@@ -152,6 +171,8 @@ export function normalizeLayer(raw: unknown): LayerMeta | null {
     id,
     name,
     visible: m.visible !== false,
+    ...(m.locked === true ? { locked: true } : {}),
+    turns: ((Math.trunc(num(m.turns, 0)) % 4) + 4) % 4,
     opacity: clamp(num(m.opacity, 100), 0, 100),
     blendMode: blend,
     offsetX: num(m.offsetX, 0),
@@ -295,18 +316,55 @@ function openProjectDb(): Promise<IDBDatabase | null> {
   return projectDbPromise
 }
 
-async function idbGetProject(): Promise<string | null> {
+async function idbGetProject(key = PROJECT_DB_KEY): Promise<string | null> {
   const db = await openProjectDb()
   if (!db) return null
   return new Promise((resolve) => {
     try {
-      const req = db.transaction(PROJECT_DB_STORE, 'readonly').objectStore(PROJECT_DB_STORE).get(PROJECT_DB_KEY)
+      const req = db.transaction(PROJECT_DB_STORE, 'readonly').objectStore(PROJECT_DB_STORE).get(key)
       req.onsuccess = () => resolve(typeof req.result === 'string' ? req.result : null)
       req.onerror = () => resolve(null)
     } catch {
       resolve(null)
     }
   })
+}
+
+export interface RecentProject { key: string; name: string; thumb: string; time: number }
+const recentKey = 'recent-index'
+
+export async function recentProjects(): Promise<RecentProject[]> {
+  try {
+    const list = JSON.parse(await idbGetProject(recentKey) || '[]')
+    return Array.isArray(list) ? list.filter(r => typeof r?.key === 'string' && r.key.startsWith('recent:')).slice(0,3) : []
+  } catch { return [] }
+}
+
+export async function openRecent(key: string) {
+  return key.startsWith('recent:') ? parseProject(await idbGetProject(key)) : null
+}
+
+/** Keep the index and its bounded set of snapshots in the same transaction. */
+export function updateRecent(entry: RecentProject, project?: EditorProject) {
+  return enqueueProjectWrite(async () => {
+    const db = await openProjectDb()
+    if (!db || !entry.key.startsWith('recent:')) return false
+    const prev = await recentProjects()
+    const rest = prev.filter(r => r.key !== entry.key)
+    const next = project ? [entry,...rest].slice(0,3) : rest
+    const json = project && JSON.stringify(project)
+    return new Promise<boolean>((resolve) => {
+      const tx = db.transaction(PROJECT_DB_STORE, 'readwrite')
+      const store = tx.objectStore(PROJECT_DB_STORE)
+      tx.oncomplete = () => resolve(true)
+      tx.onabort = () => resolve(false)
+      try {
+        for (const r of prev) if (!next.some(n => n.key===r.key)) store.delete(r.key)
+        if (json) store.put(json, entry.key)
+        store.put(JSON.stringify(next), recentKey)
+      } catch { tx.abort() }
+    })
+  }).catch(() => false)
 }
 
 async function idbPutProject(json: string): Promise<boolean> {

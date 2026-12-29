@@ -211,10 +211,14 @@ export function AppTopBar({
   // отступ на generate/extend/controlnet/photo — теперь это и подвкладки «Видео»
   const effectiveTab = activeTab === 'video' && videoSub ? videoSub : activeTab
   return (
-    <header className="relative z-40 flex h-14 w-full shrink-0 items-center border-b border-border bg-[var(--surface-1)]">
+    /* (правка 1437) Та же внешняя рамка/скругление, что у сайдбара и панелей:
+       верхняя панель отделена от кромки окна, а не приклеена к ней одной
+       нижней линией. overflow-hidden не ставим — меню уведомлений и очереди
+       раскрываются абсолютно поверх шапки и иначе обрезались бы. */
+    <header className="studio-top-bar relative z-40 ml-4 mr-2 mt-2 flex h-14 shrink-0 items-center rounded-xl border border-border bg-[var(--surface-1)]">
       {/* Слева — бренд, ширина совпадает с сайдбаром */}
       <div className="flex h-full w-[224px] shrink-0 items-center gap-2.5 px-3.5">
-        <div className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground">
+        <div className="studio-monogram flex h-6 w-6 shrink-0 items-center justify-center rounded-md bg-foreground">
           <span className="text-[10px] font-bold leading-none tracking-tight text-background">H3</span>
         </div>
         <div className="flex min-w-0 flex-col">

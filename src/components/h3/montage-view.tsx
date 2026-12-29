@@ -37,14 +37,14 @@
  * учитывает скорость клипа.
  */
 
+import './montage.css'
+import { StepBackIcon, StepForwardIcon, PanelRightIcon, LayoutGridIcon, ListIcon, UploadIcon, ChevronDownIcon } from 'lucide-react'
 import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from '@/lib/toast'
 import {
   ClapperboardIcon,
   CopyIcon,
   DownloadIcon,
-  EyeIcon,
-  EyeOffIcon,
   FilmIcon,
   FolderOpenIcon,
   FrameIcon,
@@ -80,7 +80,6 @@ import { cn } from '@/lib/utils'
 // (правка 1197) цветовой код вкладки + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
   Select,
@@ -100,7 +99,12 @@ import { collectGrainOverlays, grainOverlayOpacity, grainOverlaySoftOpacity, tim
 import { tempShifts } from '@/lib/montage-temp' // (правка 966)
 // (правка 1430) серверный документ монтажа: модель + синхронизация с MCP
 import { useMontageServerSync } from '@/lib/montage-sync'
-import type { MontageDoc } from '@/lib/montage-model'
+import {
+  type MontageDoc, type MontageFx as ShotFx, hasMontageCurves as hasCurves,
+  hasMontageFx as hasFx, hasMontageFxSettings, normalizeMontageCurve as normalizeCurvePts,
+} from '@/lib/montage-model'
+import { buildChannelTable } from '@/lib/montage-curves'
+import { MontageEffects } from './montage-effects'
 import { useVideoGallery } from './use-video-gallery'
 import { notifyGenerationDone } from '@/lib/sound' // (правка 1113)
 import type { VideoGalleryFile } from './video-gallery-grid'
@@ -204,93 +208,6 @@ type HistSnap = {
   audios: AudioClip[]
   layerTracks?: number
   audioTracks?: number
-}
-
-/** (правка 859, 861) 5 узловых точек 2D-кривой [x, y] (0..1):
- *  0: Чёрные (0,0), 1: Тени (0.25,0.25), 2: Средние (0.5,0.5), 3: Света (0.75,0.75), 4: Белые (1,1).
- *  Каждая точка двигается и вверх/вниз (Y), и влево/вправо (X), как в DaVinci Resolve. */
-type CurveNode = [number, number]
-/** (правка 1124) Кривая — УПОРЯДОЧЕННЫЙ по X список точек любой длины.
- *  Пустой список = прямая (identity), точек на графике нет. */
-type CurvePts = CurveNode[]
-
-type ShotCurves = {
-  master?: CurvePts
-  r?: CurvePts
-  g?: CurvePts
-  b?: CurvePts
-}
-
-/** (правка 884) ключи индивидуального байпаса каждого эффекта */
-type FxBypassKey = 'flip' | 'curves' | 'temp' | 'hue' | 'bright' | 'contrast' | 'sat' | 'dispersion' | 'grain'
-
-/** (правка 849, 859, 861, 884) картинные эффекты шота (совпадают с полем fx в /api/montage/render) */
-type ShotFx = {
-  flipH?: boolean
-  flipV?: boolean
-  /** яркость −0.5..0.5 */
-  bright?: number
-  /** контраст −0.5..0.5 */
-  contrast?: number
-  /** насыщенность 0..2 */
-  sat?: number
-  /** (правка 861) температура −100..100 (холоднее..теплее) */
-  temp?: number
-  /** (правка 861) сдвиг оттенка HUE −180..180° */
-  hue?: number
-  /** (правка 859, 861) 5-точечные 2D-кривые цвета (Мастер RGB и поканально R/G/B) */
-  curves?: ShotCurves
-  /** (правка 859, 861) радиальная хроматическая дисперсия (центр чистый, к краям до 20) */
-  dispersion?: number
-  /** (правка 884) радиальная маска чистого центра для дисперсии, 0..90% (по умолчанию 35%) */
-  dispersionMask?: number
-  /** (правка 859) киношный анимированный шум (зерно 35mm), 0..100% */
-  grain?: number
-  /** (правка 884) общий байпас всех эффектов клипа для сравнения До/После */
-  bypass?: boolean
-  /** (правка 884) индивидуальный байпас каждого эффекта отдельно */
-  bypassed?: Partial<Record<FxBypassKey, boolean>>
-}
-
-/**
- * (правка 1124) Нормализация: поддерживает новый список точек любой длины,
- * legacy-формат из 5 точек и совсем старый [y1,y2,y3]. Неявные концы (0,0) и
- * (1,1) отбрасываются — они и так есть у любой кривой, поэтому старые проекты
- * с нетронутой диагональю открываются БЕЗ точек на графике.
- */
-function normalizeCurvePts(raw?: unknown): CurvePts {
-  const clean = (arr: CurveNode[]): CurvePts =>
-    arr
-      .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
-      .map(([x, y]) => [clamp01(x), clamp01(y)] as CurveNode)
-      .sort((a, b) => a[0] - b[0])
-      .filter(([x, y], i, all) => {
-        // неявные концы кривой
-        if ((x <= 0.004 || x >= 0.996) && Math.abs(y - x) <= 0.004) return false
-        // точки, схлопнувшиеся по X
-        const prev = all[i - 1]
-        return !prev || x - prev[0] > 0.004
-      })
-
-  if (!Array.isArray(raw) || raw.length === 0) return []
-  // legacy [y1, y2, y3] на x = 0.25 / 0.5 / 0.75
-  if (raw.length === 3 && typeof raw[0] === 'number') {
-    return clean([
-      [0.25, clamp01(Number(raw[0]))],
-      [0.5, clamp01(Number(raw[1]))],
-      [0.75, clamp01(Number(raw[2]))],
-    ])
-  }
-  if (!Array.isArray(raw[0])) return []
-  const pts: CurveNode[] = []
-  for (let i = 0; i < raw.length; i++) {
-    const p = raw[i] as unknown
-    const def = i * 0.25
-    const x = Array.isArray(p) && Number.isFinite(p[0]) ? clamp01(Number(p[0])) : def
-    const y = Array.isArray(p) && Number.isFinite(p[1]) ? clamp01(Number(p[1])) : def
-    pts.push([x, y])
-  }
-  return clean(pts)
 }
 
 /** (правка 849) настройки секвенции (правка 846 бэкенда) */
@@ -457,120 +374,6 @@ function effRange(s: MontageShot): { start: number; end: number } {
   if (en && en > 0) end = Math.min(end, en)
   if (end <= start) end = full > 0 ? Math.min(full, start + 0.1) : start + 0.2
   return { start, end }
-}
-
-/** (правка 1124) отличается ли канал от прямой: любая точка вне диагонали y = x */
-function isCurveActive(raw?: unknown): boolean {
-  const pts = normalizeCurvePts(raw)
-  return pts.some(([x, y]) => Math.abs(y - x) > 0.004)
-}
-
-function hasCurves(c?: ShotCurves): boolean {
-  if (!c) return false
-  return isCurveActive(c.master) || isCurveActive(c.r) || isCurveActive(c.g) || isCurveActive(c.b)
-}
-
-/**
- * (правка 1124) Монотонная кубическая интерполяция (Фрич–Карлсон, как в
- * DaVinci Resolve) по ЛЮБОМУ числу узлов. Неявные концы (0,0)/(1,1) добавляются,
- * если своих точек в 0/1 нет; за крайними точками значение удерживается.
- */
-function evalCurve(raw: unknown, x: number): number {
-  if (!raw || !isCurveActive(raw)) return x
-  const pts = normalizeCurvePts(raw)
-  if (pts.length === 0) return x
-  const nodes: CurveNode[] = []
-  if (pts[0][0] > 0.002) nodes.push([0, 0])
-  nodes.push(...pts)
-  if (pts[pts.length - 1][0] < 0.998) nodes.push([1, 1])
-
-  const cx = Math.max(0, Math.min(1, x))
-  if (nodes.length === 1) return nodes[0][1]
-  if (cx <= nodes[0][0]) return nodes[0][1]
-  if (cx >= nodes[nodes.length - 1][0]) return nodes[nodes.length - 1][1]
-
-  const n = nodes.length
-  const xs = nodes.map((p) => p[0])
-  const ys = nodes.map((p) => p[1])
-  const dx: number[] = []
-  const m: number[] = []
-  for (let i = 0; i < n - 1; i++) {
-    const dxi = Math.max(0.001, xs[i + 1] - xs[i])
-    dx.push(dxi)
-    m.push((ys[i + 1] - ys[i]) / dxi)
-  }
-  const tangents: number[] = [m[0]]
-  for (let i = 1; i < n - 1; i++) {
-    if (m[i - 1] * m[i] <= 0) {
-      tangents.push(0)
-    } else {
-      const w1 = 2 * dx[i] + dx[i - 1]
-      const w2 = dx[i] + 2 * dx[i - 1]
-      tangents.push((w1 + w2) / (w1 / m[i - 1] + w2 / m[i]))
-    }
-  }
-  tangents.push(m[n - 2])
-
-  let k = 0
-  while (k < n - 2 && cx > xs[k + 1]) k++
-  const h = dx[k]
-  const t = (cx - xs[k]) / h
-  const t2 = t * t
-  const t3 = t2 * t
-  const h00 = 2 * t3 - 3 * t2 + 1
-  const h10 = t3 - 2 * t2 + t
-  const h01 = -2 * t3 + 3 * t2
-  const h11 = t3 - t2
-  const v = h00 * ys[k] + h10 * h * tangents[k] + h01 * ys[k + 1] + h11 * h * tangents[k + 1]
-  return Math.max(0, Math.min(1, v))
-}
-
-/** (правка 859, 861) строит строку из 17 значений 0..1 для SVG <feFuncR/G/B type="table"> с учётом температуры */
-function buildChannelTable(master?: CurvePts, ch?: CurvePts, tempShift = 0): string {
-  const out: string[] = []
-  // (правка 966) 65 узлов вместо 17: SVG-таблица линейно интерполируется между
-  // ними, и при редкой сетке температура в превью отличалась от ffmpeg до 2/255.
-  for (let i = 0; i <= 64; i++) {
-    const x = i / 64
-    let v = evalCurve(master, evalCurve(ch, x))
-    if (tempShift !== 0) {
-      // мягкий сдвиг баланса белого с сохранением 0 и 1 (колокол синуса/параболы)
-      v = Math.max(0, Math.min(1, v + tempShift * (0.35 + 0.65 * Math.sin(Math.PI * v))))
-    }
-    out.push(v.toFixed(3))
-  }
-  return out.join(' ')
-}
-
-/** (правка 859, 861) SVG path кривой канала на канве WxH для редактора кривых */
-function buildCurveSvgPath(pts: CurvePts | undefined, W: number, H: number): string {
-  const steps = 40
-  const parts: string[] = []
-  for (let i = 0; i <= steps; i++) {
-    const x = i / steps
-    const y = evalCurve(pts, x)
-    const px = (x * W).toFixed(1)
-    const py = ((1 - y) * H).toFixed(1)
-    parts.push(`${i === 0 ? 'M' : 'L'}${px},${py}`)
-  }
-  return parts.join(' ')
-}
-
-/** (правка 850, 859, 861) есть ли у шота хотя бы один активный эффект */
-function hasFx(fx?: ShotFx): boolean {
-  if (!fx) return false
-  return !!(
-    fx.flipH ||
-    fx.flipV ||
-    fx.bright ||
-    fx.contrast ||
-    (fx.sat !== undefined && fx.sat !== 1) ||
-    (fx.temp && Math.abs(fx.temp) >= 1) ||
-    (fx.hue && Math.abs(fx.hue) >= 1) ||
-    hasCurves(fx.curves) ||
-    (fx.dispersion && fx.dispersion > 0) ||
-    (fx.grain && fx.grain > 0)
-  )
 }
 
 /** (правка 859, 861, 884) глубокое клонирование объекта эффектов для копирования между клипами */
@@ -944,7 +747,7 @@ function makeStrip(url: string, r: { start: number; end: number }, w: number, h:
 export function MontageView() {
   const { t: tt } = useTranslation() // (правка 955)
 
-  const { files, folders, loading } = useVideoGallery()
+  const { files, folders, loading,load:reloadGallery } = useVideoGallery()
   const { bump } = useGalleryRefresh.getState()
 
   const [shots, setShots] = useState<MontageShot[]>([])
@@ -1034,6 +837,33 @@ export function MontageView() {
   const [seqOpen, setSeqOpen] = useState(false)
   /** (правка 859) вкладка правой панели: галерея | свойства | эффекты */
   const [rightTab, setRightTab] = useState<'gallery' | 'props' | 'fx'>('gallery')
+  const [inspectorHidden, setInspectorHidden] = useState(false)
+  const [inspectorWidth, setInspectorWidth] = useState(364)
+  const [galleryList, setGalleryList] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const videoInput = useRef<HTMLInputElement>(null)
+  const workspace = useRef<HTMLDivElement>(null)
+  const gallerySearch = useRef<HTMLInputElement>(null)
+  const [narrow, setNarrow] = useState(false)
+  useEffect(() => {
+    const el = workspace.current
+    if (!el) return
+    let wasNarrow = false
+    const observer = new ResizeObserver(([entry]) => {
+      const small = entry.contentRect.width < 880
+      setNarrow(small)
+      if (small && !wasNarrow) setInspectorHidden(true)
+      wasNarrow = small
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (!seqOpen) return
+    const escape = (e: KeyboardEvent) => { if (e.key === 'Escape') setSeqOpen(false) }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [seqOpen])
   /** (правка 874) видео-слои (дорожки V2+): поверх базы, трек выше — перекрывает */
   const [layers, setLayers] = useState<LayerClip[]>([])
   const layersRef = useRef<LayerClip[]>([])
@@ -1056,8 +886,6 @@ export function MontageView() {
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map())
   /** (правка 874) скрытый <input type=file> импорта звука */
   const audioFileInputRef = useRef<HTMLInputElement | null>(null)
-  /** (правка 859) редактируемый канал кривых цвета */
-  const [curveCh, setCurveCh] = useState<'master' | 'r' | 'g' | 'b'>('master')
   /** (правка 859) буфер скопированных эффектов для переноса на другие клипы */
   const [copiedFx, setCopiedFx] = useState<ShotFx | null>(null)
   /** (правка 860) стоит ли плейхед сейчас в пустом промежутке между клипами (чёрный кадр) */
@@ -1073,7 +901,6 @@ export function MontageView() {
   const [grainTile, setGrainTile] = useState('')
   const [radialDispMap, setRadialDispMap] = useState('')
   const grainOverlayRef = useRef<HTMLDivElement | null>(null)
-  const curveSvgRef = useRef<SVGSVGElement | null>(null)
   useEffect(() => {
     setGrainTile(createGrainTileDataUrl())
     setRadialDispMap(createRadialDispMapDataUrl())
@@ -1091,6 +918,14 @@ export function MontageView() {
   const suppressDrag = useRef(false)
   const trackRef = useRef<HTMLDivElement>(null)
   const scrollerRef = useRef<HTMLDivElement>(null)
+  const [rulerWidth, setRulerWidth] = useState(400)
+  useEffect(() => {
+    const el = scrollerRef.current
+    if (!el) return
+    const observer = new ResizeObserver(([entry]) => setRulerWidth(Math.floor(entry.contentRect.width)))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
   /** два <video> в превью: активный виден, резервный прогревается под следующий клип */
   const previewARef = useRef<HTMLVideoElement>(null)
   const previewBRef = useRef<HTMLVideoElement>(null)
@@ -1552,7 +1387,7 @@ export function MontageView() {
           duration: Number.isFinite(x.duration as number) ? Math.max(0, x.duration as number) : 0,
           hidden: x.hidden === true,
           // (правка 876) эффекты слоя: валидируем через cloneFx, мусор отбрасываем
-          fx: x.fx && typeof x.fx === 'object' && hasFx(x.fx as ShotFx) ? cloneFx(x.fx as ShotFx) : undefined,
+          fx: x.fx && typeof x.fx === 'object' && hasMontageFxSettings(x.fx as ShotFx) ? cloneFx(x.fx as ShotFx) : undefined,
           // (правка 877) звук слоя
           vol: Number.isFinite(x.vol as number) ? clamp01(x.vol as number) : undefined,
           fadeIn: Number.isFinite(x.fadeIn as number) ? Math.max(0, Math.min(30, x.fadeIn as number)) : undefined,
@@ -4270,10 +4105,10 @@ export function MontageView() {
     const targetSet = new Set(targetKeys)
     // (правка 876) ключи могут быть у клипов базы и у слоёв — обновляем и тех, и других
     setShots((prev) =>
-      prev.map((x) => (targetSet.has(x.key) ? { ...x, fx: hasFx(sourceFx) ? cloneFx(sourceFx) : undefined } : x)),
+      prev.map((x) => (targetSet.has(x.key) ? { ...x, fx: hasMontageFxSettings(sourceFx) ? cloneFx(sourceFx) : undefined } : x)),
     )
     setLayers((prev) =>
-      prev.map((x) => (targetSet.has(x.key) ? { ...x, fx: hasFx(sourceFx) ? cloneFx(sourceFx) : undefined } : x)),
+      prev.map((x) => (targetSet.has(x.key) ? { ...x, fx: hasMontageFxSettings(sourceFx) ? cloneFx(sourceFx) : undefined } : x)),
     )
     showToast(label)
   }, [pushHistory])
@@ -4346,13 +4181,16 @@ export function MontageView() {
         tag === 'TEXTAREA' ||
         (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(inputType)) ||
         !!el?.isContentEditable
-      if (isTextEntry) return
+      if (isTextEntry || el?.closest('.mt-sequence')) return
+      // В инспекторе эффектов Delete не должен удалять клип, стрелки управляют точкой и ползунками.
+      const inEffects = !!el?.closest('.mt-fx')
+      if (inEffects && ['Delete', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
       // (правка 865) пробел = play/pause ВСЕГДА, даже если фокус остался на
       // кнопке или ползунке после клика: раньше срабатывало родное действие
       // (кнопка нажималась заново, селект открывался), а воспроизведение нет.
       if (e.code === 'Space' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault()
-        if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+        if (!inEffects && document.activeElement instanceof HTMLElement) document.activeElement.blur()
         togglePlay()
         return
       }
@@ -4363,7 +4201,8 @@ export function MontageView() {
         }
         return
       }
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return
+      if (tag === 'INPUT' && !(inEffects && inputType === 'range' && (e.ctrlKey || e.metaKey))) return
+      if (tag === 'SELECT' || tag === 'TEXTAREA') return
       if ((e.ctrlKey || e.metaKey) && !e.altKey) {
         const k = e.key.toLowerCase()
         if (k === 'z' || k === 'я') {
@@ -5331,11 +5170,27 @@ export function MontageView() {
   const montageTarget = useMontageTarget((s) => s.target)
   useEffect(() => {
     if (!montageTarget || !hydrated.current) return
+    if (montageTarget.sequence?.length) {
+      if(useMontageTarget.getState().target!==montageTarget)return
+      useMontageTarget.getState().clear()
+      if(shotsRef.current.length+montageTarget.sequence.length>MAX_SHOTS){
+        showToast(`Максимум ${MAX_SHOTS} шотов на таймлайне`, 'error');return
+      }
+      const batch:MontageShot[]=montageTarget.sequence.map(({filename,subfolder,duration,label})=>({
+        key:newShotKey(),filename,subfolder,name:label||filename.replace(/\.[^.]+$/,''),
+        url:`/api/comfy/file?filename=${encodeURIComponent(filename)}&subfolder=${encodeURIComponent(subfolder)}&type=output`,
+        trimStart:'',trimEnd:duration?String(duration):'',duration:0,
+      }))
+      void reloadGallery(false,true)
+      pushHistory();stopSeq(true);setResult(null)
+      setShots(prev=>[...prev,...batch]);setSelectedKey(batch[0].key)
+      return
+    }
     const url = `/api/comfy/file?filename=${encodeURIComponent(montageTarget.filename)}&subfolder=${encodeURIComponent(montageTarget.subfolder)}&type=output`
     const f = { filename: montageTarget.filename, subfolder: montageTarget.subfolder, url } as VideoGalleryFile
     addShot(f, montageTarget.atPlayhead ? insertAtPlayheadIdx() : undefined)
     useMontageTarget.getState().clear()
-  }, [montageTarget, addShot, insertAtPlayheadIdx])
+  }, [montageTarget, addShot, insertAtPlayheadIdx,pushHistory,stopSeq,reloadGallery])
 
   // (правка 856) «В Refine» с клипа: источник — файл целиком (подрезка/скорость
   // не переносятся); цель кладём в RefineTargetStore + переключаем вкладку.
@@ -5453,6 +5308,7 @@ export function MontageView() {
   // Текстовые поля не трогаем — в них фокус нужен для ввода.
   const dropMouseFocus = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     const el = e.target as HTMLElement | null
+    if (el?.closest('.mt-fx')) return
     const ctl = el?.closest('button, input') as HTMLElement | null
     if (!ctl) return
     if (ctl instanceof HTMLInputElement) {
@@ -5472,7 +5328,7 @@ export function MontageView() {
   const rulerLabels = useMemo(() => {
     const labels: React.ReactElement[] = []
     const digits = rulerStep < 0.5 ? 2 : rulerStep < 1 ? 1 : 0
-    const end = tlEnd > 0 ? tlEnd : Math.min(10, 370 / pps)
+    const end = Math.max(tlEnd, (rulerWidth - 46) / pps)
     for (let i = 0; i * rulerStep <= end + 0.001; i++) {
       const t = +(i * rulerStep).toFixed(3)
       labels.push(
@@ -5483,33 +5339,50 @@ export function MontageView() {
       )
     }
     return labels
-  }, [tlEnd, pps, rulerStep, secondsLabel])
+  }, [tlEnd, pps, rulerStep, secondsLabel, rulerWidth])
 
   // (правка 720 v11) стеки истории живут в ref, а histTick заставляет
   // перерисовать состояние кнопок Отмены/Повтора
   const canUndo = histTick >= 0 && undoRef.current.length > 0
   const canRedo = histTick >= 0 && redoRef.current.length > 0
 
+  const showInspector = (tab: typeof rightTab) => {
+    setRightTab(tab)
+    setInspectorHidden(false)
+    if (tab === 'gallery') requestAnimationFrame(() => gallerySearch.current?.focus())
+  }
+  const openVideo = () => videoInput.current?.click()
+  const importButton = <button type="button" className="mt-import" title={tt('Импорт видео')} onClick={openVideo} disabled={importing}>
+    {importing ? <Loader2Icon className="animate-spin"/> : <UploadIcon/>}{importing ? tt('Загрузка…') : tt('Импорт видео')}
+  </button>
+  const fps = seqSet.fps || 24
+  const frameStep = (direction: number) => {
+    if (playing) stopSeq(false)
+    scrubBy(direction / fps)
+  }
   return (
     <div
-      className="flex h-full w-full min-w-0 bg-background text-foreground"
+      ref={workspace} data-narrow={narrow} className="mt-workspace flex h-full w-full min-w-0 bg-background text-foreground"
       // (правка 1197) цветовой код вкладки: из него красятся метка,
       // активные секции и рамки выделений
       style={colorVar(MODE_COLOR.montage)}
       onPointerUp={dropMouseFocus}
     >
+      <input ref={videoInput} hidden type="file" accept="video/*,.mkv,.mov,.avi,.m4v,.mts,.m2ts,.webm" onChange={async e => {
+        const file = e.target.files?.[0]
+        e.target.value = ''
+        if (!file || importing) return
+        setImporting(true)
+        try { await importAndAddVideo(file) } finally { setImporting(false) }
+      }}/>
       {/* центр: шапка + превью + транспорт + таймлайн */}
-      <section className="flex min-w-0 flex-1 flex-col">
+      <section className="mt-main flex min-w-0 flex-1 flex-col">
         {/* шапка: заголовок + настройки секвенции + сборка (правка 861: настройки таймлайна перенесены вниз к таймлайну) */}
-        <div className="flex flex-wrap items-center gap-2.5 border-b border-border bg-[var(--surface-1)] px-4 py-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-mode/15 text-mode ring-1 ring-mode/25">
-            <ScissorsIcon className="h-3.5 w-3.5 shrink-0" />
+        <div className="mt-header">
+          <div className="mt-title"><ClapperboardIcon/><h2>{tt('Монтаж')}</h2>
+            <span>{tt('Клипов')}: {shots.length + layers.length + audios.length}</span>
           </div>
-          <h2 className="text-sm font-semibold text-foreground">{tt("Монтаж")}</h2>
-          <Badge variant="secondary" className="font-mono text-[11px] font-normal tabular-nums text-muted-foreground">
-            {shots.length} {' '}{tt("шот")}{shots.length === 1 ? '' : shots.length >= 2 && shots.length <= 4 ? tt("а") : tt("ов")} · ≈ {tlEnd.toFixed(1)} {' '}{tt("с")}
-          </Badge>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="mt-output">
             {/* (правка 853) настройки секвенции — как проект/секвенция в Premiere */}
             <div className="relative">
               <button
@@ -5519,41 +5392,29 @@ export function MontageView() {
                     ? 'border-mode/60 bg-mode/15 text-foreground ring-1 ring-mode/30'
                     : 'border-border bg-[var(--surface-2)] text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
+                aria-expanded={seqOpen}
                 onClick={() => setSeqOpen((v) => !v)}
                 title={tt("Настройки секвенции: разрешение, частота кадров, вписывание, качество")}
               >
-                <ClapperboardIcon className="h-3.5 w-3.5 text-mode" />
+                <span className="mt-optional">{tt("Секвенция")}</span>
                 <span>{seqSet.w && seqSet.h ? `${seqSet.w}×${seqSet.h}` : tt("Авто")}</span>
                 <span className="text-muted-foreground">· {seqSet.fps ? `${seqSet.fps} fps` : '24 fps'}</span>
+                <ChevronDownIcon size={13}/>
               </button>
               {seqOpen && (
                 <>
                   {/* клик мимо — закрыть поповер */}
                   <div className="fixed inset-0 z-30" onClick={() => setSeqOpen(false)} />
-                  <div className="absolute right-0 top-full z-40 mt-1.5 w-64 space-y-2.5 rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-2xl">
-                    <div>
-                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Размер кадра")}</div>
-                      <div className="space-y-0.5">
-                        {SEQ_SIZES.map((s) => {
-                          const active = seqSet.w === s.w && seqSet.h === s.h
-                          return (
-                            <button
-                              key={tt(s.label)}
-                              className={cn(
-                                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
-                                active
-                                  ? 'bg-mode/15 font-medium text-mode'
-                                  : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
-                              )}
-                              onClick={() => setSeqSet((q) => ({ ...q, w: s.w, h: s.h }))}
-                            >
-                              <span>{tt(s.label)}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
+                  <div className="mt-sequence" role="dialog" aria-label={tt('Секвенция')}>
+                    <div><strong>{tt('Секвенция')}</strong><button onClick={() => setSeqOpen(false)} aria-label={tt('Закрыть')}><XIcon size={16}/></button></div>
+                    <label>{tt('Размер кадра')}
+                      <select value={SEQ_SIZES.findIndex(s => s.w===seqSet.w && s.h===seqSet.h)} onChange={e => {
+                        const {w,h}=SEQ_SIZES[Number(e.target.value)]
+                        setSeqSet(q => ({...q,w,h}))
+                      }}>
+                        {SEQ_SIZES.map((s,i) => <option key={i} value={i}>{tt(s.label)}</option>)}
+                      </select>
+                    </label>
                     <div>
                       <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Частота кадров")}</div>
                       <div className="grid grid-cols-4 gap-1">
@@ -5576,98 +5437,48 @@ export function MontageView() {
                         })}
                       </div>
                     </div>
-                    <div>
-                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Вписывание клипов")}</div>
-                      <div className="space-y-0.5">
+                    <label>{tt('Вписывание клипов')}
+                      <select value={seqSet.fit} onChange={e => {
+                        const next = e.target.value as typeof seqSet.fit
+                        setSeqSet(q => ({...q, fit:next}))
+                      }}>
                         {([
                           ['stretch', 'Растянуть по кадру'],
                           ['cover', 'Заполнить кадр (кроп)'],
                           ['contain', 'Вписать с полями'],
                           ['blur', 'Вписать, фон размытый'],
-                        ] as const).map(([k, label]) => {
-                          const active = seqSet.fit === k
-                          return (
-                            <button
-                              key={k}
-                              className={cn(
-                                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
-                                active
-                                  ? 'bg-mode/15 font-medium text-mode'
-                                  : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
-                              )}
-                              onClick={() => setSeqSet((q) => ({ ...q, fit: k }))}
-                            >
-                              <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                    <div>
-                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Качество кодирования")}</div>
-                      <div className="space-y-0.5">
+                        ] as const).map(([k,label]) => <option key={k} value={k}>{tt(label)}</option>)}
+                      </select>
+                    </label>
+                    <label>{tt('Качество кодирования')}
+                      <select value={seqSet.quality} onChange={e => {
+                        const next = e.target.value as typeof seqSet.quality
+                        setSeqSet(q => ({...q, quality:next}))
+                      }}>
                         {([
                           ['high', 'Высокое (CRF 18)'],
                           ['standard', 'Обычное (CRF 20)'],
                           ['fast', 'Черновик (быстро, CRF 28)'],
-                        ] as const).map(([k, label]) => {
-                          const active = seqSet.quality === k
-                          return (
-                            <button
-                              key={k}
-                              className={cn(
-                                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
-                                active
-                                  ? 'bg-mode/15 font-medium text-mode'
-                                  : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
-                              )}
-                              onClick={() => setSeqSet((q) => ({ ...q, quality: k }))}
-                            >
-                              <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                      {/* (правка 1235) подсказка про зерно: без неё «высокое
-                          качество» выглядит обманом — при шуме рендер намеренно
-                          берёт другой профиль кодирования */}
+                        ] as const).map(([k,label]) => <option key={k} value={k}>{tt(label)}</option>)}
+                      </select>
+                    </label>
+                    <label>{tt('Кодирование')}
+                      <select value={seqSet.codec ?? 'auto'} onChange={e => {
+                        const next = e.target.value as typeof seqSet.codec
+                        setSeqSet(q => ({...q, codec:next}))
+                      }}>
+                        {([
+                          ['auto', 'Авто (видеокарта, если есть)'],
+                          ['cpu', 'Процессор (x264)'],
+                          ['gpu', 'Видеокарта (NVENC)'],
+                        ] as const).map(([k,label]) => <option key={k} value={k}>{tt(label)}</option>)}
+                      </select>
+                    </label>
                       {hasGrainFx ? (
                         <div className="mt-1.5 text-[10px] leading-snug text-muted-foreground">
                           {tt("На таймлайне есть киношный шум: он накладывается уже на кадр нужного размера и только по яркости — как в превью. Файл с зерном весит заметно больше — так и должно быть; видеокарта держит зерно чуть хуже процессора.")}
                         </div>
                       ) : null}
-                    </div>
-                    {/* (правка 882) кодировщик результата: NVENC быстрее libx264 в разы,
-                        но требует видеокарту NVIDIA; auto сам определит и откатится на CPU */}
-                    <div>
-                      <div className="mb-1.5 text-[10px] font-semibold text-muted-foreground">{tt("Кодирование")}</div>
-                      <div className="space-y-0.5">
-                        {([
-                          ['auto', 'Авто (видеокарта, если есть)'],
-                          ['cpu', 'Процессор (x264)'],
-                          ['gpu', 'Видеокарта (NVENC)'],
-                        ] as const).map(([k, label]) => {
-                          const active = (seqSet.codec ?? 'auto') === k
-                          return (
-                            <button
-                              key={k}
-                              className={cn(
-                                'flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left transition-colors',
-                                active
-                                  ? 'bg-mode/15 font-medium text-mode'
-                                  : 'text-foreground/80 hover:bg-[var(--surface-2)] hover:text-foreground',
-                              )}
-                              onClick={() => setSeqSet((q) => ({ ...q, codec: k }))}
-                            >
-                              <span>{label}</span>
-                              {active && <span className="h-1.5 w-1.5 rounded-full bg-mode/15" />}
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
                   </div>
                 </>
               )}
@@ -5709,6 +5520,7 @@ export function MontageView() {
                 </>
               )}
             </Button>
+            <button className="mt-icon" aria-expanded={!inspectorHidden} title={tt('Боковая панель')} onClick={() => setInspectorHidden(v => !v)}><PanelRightIcon/></button>
           </div>
         </div>
 
@@ -5720,7 +5532,7 @@ export function MontageView() {
           ref={previewBoxRef}
           className={cn('montage-preview relative min-h-[120px] flex-1 overflow-hidden bg-black', isFs && 'fixed inset-0 z-[9999]')}
         >
-          {/* (правка 859, 861) живые SVG-фильтры для каждого буфера: 5-точечные кривые цвета RGB,
+          {/* (правка 859, 861) живые SVG-фильтры для каждого буфера: кривые цвета RGB,
               температура и радиальная дисперсия (центр кадра чистый, к краям нарастает) */}
           <svg width="0" height="0" className="pointer-events-none absolute opacity-0" aria-hidden>
             <defs>
@@ -5936,22 +5748,14 @@ export function MontageView() {
             </div>
           )}
           {!previewSrc && !layers.length && !audios.length && (
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3 text-muted-foreground">
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-border bg-[var(--surface-1)]/80 shadow-inner">
-                <FilmIcon className="h-6 w-6 text-mode/70" />
-              </div>
-              <div className="text-center">
-                <div className="text-xs font-medium text-foreground/80">
-                  {shots.length
-                    ? tt("Выберите клип на таймлайне или нажмите «Играть»")
-                    : tt("Таймлайн пуст")}
-                </div>
-                <div className="mt-0.5 text-[11px] text-muted-foreground">
-                  {shots.length
-                    ? tt("Пробел — старт/пауза · S — разрез · Колесо мыши — масштаб")
-                    : tt("Перетащите видео из галереи справа на любую дорожку")}
-                </div>
-              </div>
+            <div className="mt-empty">
+              <div className="mt-film"><FilmIcon/></div>
+              <strong>{shots.length ? tt('Выберите клип на таймлайне или нажмите «Играть»') : tt('Начните монтаж')}</strong>
+              {!shots.length && !isFs && <div className="mt-empty-actions">
+                {importButton}
+                <button onClick={() => showInspector('gallery')}><FolderOpenIcon/>{tt('Из галереи')}</button>
+              </div>}
+              <span>{shots.length ? tt('Пробел — старт/пауза · S — разрез · Колесо мыши — масштаб') : tt('Или перетащите видео на дорожку V1')}</span>
             </div>
           )}
           {result && (
@@ -5995,6 +5799,101 @@ export function MontageView() {
           </div>
         </div>
 
+        <div className="mt-transport">
+            <span
+              ref={timecodeRef}
+              className="mt-clock"
+            >
+              {/* (правка 1406) текст таймкода пишут только ref-спаны и
+                  syncPlayheadDOM — React больше не патчит текстовые узлы,
+                  которые им подменили (зависавший таймкод после скраба) */}
+              <span ref={tcCurRef} />
+              {' / '}
+              <span ref={tcTotRef} />
+            </span>
+            <div className="mt-playback">
+              <button
+                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
+                onClick={() => seekTo(0)}
+                disabled={tlEnd <= 0}
+                title={tt("В начало")}
+              >
+                <SkipBackIcon className="h-3.5 w-3.5" />
+              </button>
+              <button className="mt-icon" title={tt('Предыдущий кадр')} disabled={tlEnd<=0} onClick={() => frameStep(-1)}><StepBackIcon/></button>
+              <button
+                className="mt-play flex h-7 w-8 items-center justify-center rounded-md bg-[var(--primary)] text-primary-foreground shadow-sm transition-colors hover:brightness-95 disabled:pointer-events-none disabled:opacity-40"
+                onClick={togglePlay}
+                disabled={tlEnd <= 0}
+                title={tt("Играть / пауза (пробел)")}
+              >
+                {playing ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5 fill-current" />}
+              </button>
+              <button className="mt-icon" title={tt('Следующий кадр')} disabled={tlEnd<=0} onClick={() => frameStep(1)}><StepForwardIcon/></button>
+              <button
+                className={cn(
+                  'rounded-md p-1.5 transition-colors',
+                  loop
+                    ? 'bg-mode/20 text-mode'
+                    : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
+                )}
+                aria-pressed={loop}
+                onClick={() => setLoop((v) => !v)}
+                title={tt("Повтор всей последовательности (луп)")}
+              >
+                <RepeatIcon className="h-3.5 w-3.5" />
+              </button>
+              <button
+                className={cn(
+                  'rounded-md p-1.5 transition-colors',
+                  loopClip
+                    ? 'bg-mode/20 text-mode'
+                    : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
+                )}
+                aria-pressed={loopClip}
+                onClick={() => setLoopClip((v) => !v)}
+                title={tt("Повторять текущий клип (не переходя дальше по таймлайну)")}
+              >
+                <Repeat1Icon className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          <div className="mt-monitor">
+            <div className="mt-volume">
+              <button
+                className={cn(
+                  'rounded p-1 transition-colors hover:bg-[var(--surface-3)]',
+                  muted ? 'text-muted-foreground/50' : 'text-muted-foreground hover:text-foreground',
+                )}
+                onClick={() => setMuted((v) => !v)}
+                title={muted ? tt("Включить звук превью") : tt("Выключить звук превью")}
+              >
+                {muted ? <VolumeXIcon className="h-3.5 w-3.5" /> : <Volume2Icon className="h-3.5 w-3.5" />}
+              </button>
+              <div
+                className="w-20"
+                title={tt("Громкость превью — только для прослушивания, на готовое видео не влияет")}
+              >
+                <Slider
+                  min={0}
+                  max={100}
+                  step={1}
+                  value={[Math.round(masterVol * 100)]}
+                  onValueChange={([v]) => setMasterVol(v / 100)}
+                />
+              </div>
+              <span className="w-8 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
+                {Math.round(masterVol * 100)}%
+              </span>
+            </div>
+            <button
+              className="rounded-lg border border-border bg-[var(--surface-2)] p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground"
+              onClick={toggleFullscreen}
+              title={isFs ? tt("Выйти из полноэкранного режима (F)") : tt("Просмотр на весь экран (F)")}
+            >
+              {isFs ? <MinimizeIcon className="h-3.5 w-3.5" /> : <MaximizeIcon className="h-3.5 w-3.5" />}
+            </button>
+          </div>
+        </div>
         {/* граница между превью и таймлайном — тянем вверх/вниз */}
         <div
           className="group flex h-2 shrink-0 cursor-ns-resize items-center justify-center border-t border-border bg-[var(--surface-1)] transition-colors hover:bg-mode/15"
@@ -6005,9 +5904,9 @@ export function MontageView() {
         </div>
 
         {/* (правка 861) транспорт + настройки таймлайна: прямо над самим таймлайном */}
-        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-[var(--surface-1)] px-3 py-1.5">
+        <div className="mt-editbar">
           {/* слева: история, разрез, магнит, дорожки, очистка таймлайна */}
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="mt-edit-tools">
             <div className="flex items-center rounded-lg border border-border bg-[var(--surface-2)] p-0.5">
               <button
                 className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
@@ -6035,6 +5934,7 @@ export function MontageView() {
                 title={tt("Разрезать клип на плейхеде (S): режет все дорожки под плейхедом")}
               >
                 <ScissorsIcon className="h-3.5 w-3.5" />
+                <span className="mt-optional">{tt('Разрезать')}</span>
               </button>
               <button
                 className={cn(
@@ -6043,14 +5943,17 @@ export function MontageView() {
                     ? 'bg-mode/20 text-mode'
                     : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
                 )}
+                aria-pressed={snap}
                 onClick={() => setSnap((v) => !v)}
                 title={tt("Магнит: прилипание к краям клипов и плейхеду")}
               >
                 <MagnetIcon className="h-3.5 w-3.5" />
+                <span className="mt-optional">{tt('Магнит')}</span>
               </button>
             </div>
 
             {/* (правка 874, 883) создание и удаление видеодорожек (V+ / V−) и аудиодорожек (A+ / A−) */}
+            <div className="mt-media">{importButton}
             <div className="flex items-center rounded-lg border border-border bg-[var(--surface-2)] p-0.5">
               <button
                 className="rounded-md px-1.5 py-1 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground"
@@ -6112,7 +6015,9 @@ export function MontageView() {
                 title={tt("Импорт аудиофайла с диска на аудиодорожку (встаёт по плейхеду)")}
               >
                 <MusicIcon className="h-3.5 w-3.5" />
+                <span>{tt('Аудио')}</span>
               </button>
+            </div>
             </div>
             <input
               ref={audioFileInputRef}
@@ -6127,8 +6032,9 @@ export function MontageView() {
             />
             {(shots.length > 0 || layers.length > 0 || audios.length > 0 || layerRows.length > 0 || audioRows.length > 0) && (
               <button
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
+                className="mt-clear inline-flex h-7 items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 text-xs text-muted-foreground transition-colors hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive"
                 onClick={() => {
+                  if ((shots.length || layers.length || audios.length) && !window.confirm(tt('Очистить все дорожки? Это действие можно отменить.'))) return
                   // (правка 880) очищаем все дорожки одинаково: видеоряды и аудиоряды
                   pushHistory()
                   // (правка 1406) resetHead=true: плейхед и таймкод встают в ноль,
@@ -6147,98 +6053,12 @@ export function MontageView() {
                 title={tt("Очистить все дорожки таймлайна")}
               >
                 <TrashIcon className="h-3 w-3" />
-                <span>{tt("Очистить")}</span>
+
               </button>
             )}
           </div>
 
-          {/* по центру: транспорт воспроизведения и общая громкость */}
-          <div className="flex items-center gap-2">
-            <div className="flex items-center gap-1 rounded-lg border border-border bg-[var(--surface-2)] p-0.5">
-              <button
-                className="rounded-md p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground disabled:pointer-events-none disabled:opacity-35"
-                onClick={() => seekTo(0)}
-                disabled={tlEnd <= 0}
-                title={tt("В начало")}
-              >
-                <SkipBackIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                className="flex h-7 w-8 items-center justify-center rounded-md bg-[var(--primary)] text-primary-foreground shadow-sm transition-colors hover:brightness-95 disabled:pointer-events-none disabled:opacity-40"
-                onClick={togglePlay}
-                disabled={tlEnd <= 0}
-                title={tt("Играть / пауза (пробел)")}
-              >
-                {playing ? <PauseIcon className="h-3.5 w-3.5" /> : <PlayIcon className="h-3.5 w-3.5 fill-current" />}
-              </button>
-              <button
-                className={cn(
-                  'rounded-md p-1.5 transition-colors',
-                  loop
-                    ? 'bg-mode/20 text-mode'
-                    : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
-                )}
-                onClick={() => setLoop((v) => !v)}
-                title={tt("Повтор всей последовательности (луп)")}
-              >
-                <RepeatIcon className="h-3.5 w-3.5" />
-              </button>
-              <button
-                className={cn(
-                  'rounded-md p-1.5 transition-colors',
-                  loopClip
-                    ? 'bg-mode/20 text-mode'
-                    : 'text-muted-foreground hover:bg-[var(--surface-3)] hover:text-foreground',
-                )}
-                onClick={() => setLoopClip((v) => !v)}
-                title={tt("Повторять текущий клип (не переходя дальше по таймлайну)")}
-              >
-                <Repeat1Icon className="h-3.5 w-3.5" />
-              </button>
-            </div>
-
-            <div className="flex h-8 items-center gap-2 rounded-lg border border-border bg-[var(--surface-2)] px-2">
-              <button
-                className={cn(
-                  'rounded p-1 transition-colors hover:bg-[var(--surface-3)]',
-                  muted ? 'text-muted-foreground/50' : 'text-muted-foreground hover:text-foreground',
-                )}
-                onClick={() => setMuted((v) => !v)}
-                title={muted ? tt("Включить звук превью") : tt("Выключить звук превью")}
-              >
-                {muted ? <VolumeXIcon className="h-3.5 w-3.5" /> : <Volume2Icon className="h-3.5 w-3.5" />}
-              </button>
-              <div
-                className="w-20"
-                title={tt("Громкость превью — только для прослушивания, на готовое видео не влияет")}
-              >
-                <Slider
-                  min={0}
-                  max={100}
-                  step={1}
-                  value={[Math.round(masterVol * 100)]}
-                  onValueChange={([v]) => setMasterVol(v / 100)}
-                />
-              </div>
-              <span className="w-8 text-right font-mono text-[10px] tabular-nums text-muted-foreground">
-                {Math.round(masterVol * 100)}%
-              </span>
-            </div>
-
-            <span
-              ref={timecodeRef}
-              className="rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-1 font-mono text-xs tabular-nums text-foreground/90"
-            >
-              {/* (правка 1406) текст таймкода пишут только ref-спаны и
-                  syncPlayheadDOM — React больше не патчит текстовые узлы,
-                  которые им подменили (зависавший таймкод после скраба) */}
-              <span ref={tcCurRef} />
-              {' / '}
-              <span ref={tcTotRef} />
-            </span>
-          </div>
-
-          {/* справа: масштаб таймлайна + полный экран */}
+          {/* Масштаб монтажной шкалы */}
           <div className="flex items-center gap-1.5 text-xs">
             <div className="flex items-center rounded-lg border border-border bg-[var(--surface-2)] p-0.5">
               <button
@@ -6270,13 +6090,7 @@ export function MontageView() {
                 <FrameIcon className="h-3.5 w-3.5" />
               </button>
             </div>
-            <button
-              className="rounded-lg border border-border bg-[var(--surface-2)] p-1.5 text-muted-foreground transition-colors hover:bg-[var(--surface-3)] hover:text-foreground"
-              onClick={toggleFullscreen}
-              title={isFs ? tt("Выйти из полноэкранного режима (F)") : tt("Просмотр на весь экран (F)")}
-            >
-              {isFs ? <MinimizeIcon className="h-3.5 w-3.5" /> : <MaximizeIcon className="h-3.5 w-3.5" />}
-            </button>
+
           </div>
         </div>
 
@@ -6286,8 +6100,8 @@ export function MontageView() {
             контейнер может сжиматься и листается по вертикали. */}
         <div
           ref={scrollerRef}
-          className="min-h-0 shrink-0 overflow-x-auto overflow-y-auto border-t border-border bg-[var(--surface-0)] px-3 py-2.5"
-          style={{ height: tlH, maxHeight: 'max(96px, calc(100% - 250px))' }}
+          className="mt-timeline min-h-0 overflow-x-auto overflow-y-auto border-t border-border bg-[var(--surface-0)] px-3 py-2.5"
+          style={{ height: tlH, minHeight: 88 }}
           onContextMenu={onTimelineContextMenu}
           onDragOver={(e) => {
             const el = e.target as HTMLElement | null
@@ -6311,15 +6125,15 @@ export function MontageView() {
               }
               return
             }
-            if (!d) return
+            if (!d && !Array.from(e.dataTransfer.types).includes('Files')) return
             e.preventDefault()
-            e.dataTransfer.dropEffect = d.kind === 'gallery' ? 'copy' : 'move'
+            e.dataTransfer.dropEffect = !d || d.kind === 'gallery' ? 'copy' : 'move'
             setDropIdx(computeDropIdx(e.clientX))
           }}
           onDragLeave={() => setDropIdx(null)}
           onDrop={onTimelineDrop}
         >
-          <div className="relative" style={{ width: `${Math.max(400, (tlEnd + 5) * pps)}px` }}>
+          <div className="relative" style={{ minWidth: '100%', width: `${Math.max(400, (tlEnd + 5) * pps)}px` }}>
             {/* линейка времени — (правка 1406) посекундная разметка: мелкие
                 штрихи на каждую секунду, средние на rulerStep/5, крупные с
                 подписью. Sticky: при прокрутке вниз по дорожкам шкала остаётся
@@ -6388,6 +6202,8 @@ export function MontageView() {
                       <div
                         key={l.key}
                         data-layer-key={l.key}
+                      data-selected={isSel}
+                      onDoubleClick={() => { selectClip('layer',l.key); showInspector('props') }}
                         onPointerDown={(e) => startFreeClipDrag(e, 'layer', l)}
                         onContextMenu={onClipContextMenu}
                         className={cn(
@@ -6524,6 +6340,8 @@ export function MontageView() {
                   <div
                     key={row.shot.key}
                     data-clip={row.shot.key}
+                      data-selected={isSel}
+                      onDoubleClick={() => { selectClip('shot',row.shot.key); showInspector('props') }}
                     onPointerDown={(e) => startClipDrag(e, row)}
                     onContextMenu={onClipContextMenu}
                     className={cn(
@@ -6665,6 +6483,8 @@ export function MontageView() {
                       <div
                         key={a.key}
                         data-audio-key={a.key}
+                      data-selected={isSel}
+                      onDoubleClick={() => { selectClip('audio',a.key); showInspector('props') }}
                         onPointerDown={(e) => startFreeClipDrag(e, 'audio', a)}
                         onContextMenu={onClipContextMenu}
                         className={cn(
@@ -6712,7 +6532,7 @@ export function MontageView() {
                 (правка 1406) z выше sticky-линейки, чтобы флажок и линия
                 оставались видимыми при прокрутке дорожек. */}
             {tlEnd > 0 && (
-              <div ref={playheadRef} className="pointer-events-none absolute inset-y-0 z-40" style={{ left: `${playT * pps}px` }}>
+              <div ref={playheadRef} className="mt-head pointer-events-none absolute inset-y-0 z-40" style={{ left: `${playT * pps}px` }}>
                 <div className="absolute inset-y-0 w-0.5 -translate-x-1/2 bg-destructive shadow-[0_0_8px_rgba(244,63,94,0.7)]" />
                 <div
                   onPointerDown={startScrub}
@@ -6726,10 +6546,14 @@ export function MontageView() {
       </section>
 
       {/* (правка 859) правая панель: 3 вкладки — Галерея | Свойства | Эффекты */}
-      <aside className="flex w-[390px] shrink-0 flex-col border-l border-border bg-[var(--surface-1)] text-foreground">
+      {narrow && !inspectorHidden && <button className="mt-shade" aria-label={tt('Закрыть')} onClick={() => setInspectorHidden(true)}/>}
+      <aside className="mt-inspector" hidden={inspectorHidden} style={{width:inspectorWidth}}>
+        <div className="mt-grip" title={tt('Ширина панели')} onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)} onPointerMove={e => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId)) setInspectorWidth(Math.min(510,Math.max(318,e.currentTarget.parentElement!.getBoundingClientRect().right-e.clientX)))
+        }}/>
         {/* переключатель вкладок */}
-        <div className="border-b border-border p-2">
-          <div className="grid grid-cols-3 gap-0.5 rounded-lg border border-border bg-[var(--surface-2)] p-0.5">
+        <div className="mt-tabs">
+          <div>
             {([
               ['gallery', 'Галерея', FilmIcon],
               ['props', 'Свойства', SlidersHorizontalIcon],
@@ -6737,6 +6561,7 @@ export function MontageView() {
             ] as const).map(([id, label, Icon]) => (
               <button
                 key={id}
+                aria-pressed={rightTab === id}
                 onClick={() => setRightTab(id)}
                 className={cn(
                   'relative inline-flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-[11px] font-medium transition-colors',
@@ -6753,12 +6578,17 @@ export function MontageView() {
               </button>
             ))}
           </div>
+          <button className="mt-icon" title={tt('Скрыть панель')} onClick={() => setInspectorHidden(true)}><XIcon/></button>
         </div>
 
         {/* ВКЛАДКА 1: ГАЛЕРЕЯ */}
         {rightTab === 'gallery' && (
           <>
-            <div className="space-y-2 border-b border-border p-2.5">
+            <div className="mt-browser">
+              <div className="mt-gallery-heading"><strong>{tt('Видео')} · {videoFiles.length}</strong>
+                <button className="mt-icon" title={tt('Сетка')} aria-pressed={!galleryList} onClick={() => setGalleryList(false)}><LayoutGridIcon/></button>
+                <button className="mt-icon" title={tt('Список')} aria-pressed={galleryList} onClick={() => setGalleryList(true)}><ListIcon/></button>
+              </div>
               <div className="flex items-center gap-1.5">
                 <div className="relative min-w-0 flex-1">
                   <FolderOpenIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -6784,6 +6614,7 @@ export function MontageView() {
                 <div className="relative min-w-0 flex-1">
                   <SearchIcon className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                   <input
+                    ref={gallerySearch} aria-label={tt('Поиск…')}
                     className="h-8 w-full rounded-lg border border-border bg-[var(--surface-2)] pl-7 pr-7 text-xs text-foreground outline-none transition-colors placeholder:text-muted-foreground focus:border-mode/40"
                     value={search}
                     placeholder={tt("Поиск…")}
@@ -6824,11 +6655,13 @@ export function MontageView() {
                   <div className="text-[11px] opacity-70">{tt("Измените папку или поисковый запрос")}</div>
                 </div>
               )}
-              <div className="grid grid-cols-2 gap-2">
+              <div className="mt-clips" data-list={galleryList}>
                 {videoFiles.map((f) => (
                   <div
                     key={`${f.subfolder}/${f.filename}`}
                     draggable
+                    tabIndex={0}
+                    onKeyDown={e => { if (e.target===e.currentTarget && e.key==='Enter') {e.stopPropagation();addShot(f)} }}
                     onDragStart={(e) => {
                       dragRef.current = { kind: 'gallery', file: f }
                       e.dataTransfer.effectAllowed = 'copy'
@@ -6850,7 +6683,7 @@ export function MontageView() {
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-8 bg-gradient-to-t from-black/70 to-transparent opacity-0 transition-opacity group-hover:opacity-100" />
                       <button
                         onClick={(e) => { e.stopPropagation(); addShot(f, insertAtPlayheadIdx()) }}
-                        className="absolute right-1.5 top-1.5 hidden rounded-md bg-black/75 p-1 text-primary-foreground/90 backdrop-blur-sm transition-colors hover:bg-[var(--primary)] hover:text-primary-foreground group-hover:block"
+                        className="absolute right-1.5 top-1.5 inline-flex rounded-md bg-black/75 p-1 text-white backdrop-blur-sm transition-colors hover:bg-[var(--primary)] hover:text-primary-foreground group-hover:block"
                         title={tt("Вставить в таймлайн на месте плейхеда")}
                       >
                         <PlusIcon className="h-3.5 w-3.5" />
@@ -6868,7 +6701,7 @@ export function MontageView() {
 
         {/* ВКЛАДКА 2: СВОЙСТВА КЛИПА (правка 874: плюс свойства слоёв и аудио) */}
         {rightTab === 'props' && (
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+          <div className="mt-fields min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
             {selectedLayer ? (
               <div className="space-y-3">
                 <div className="rounded-lg border border-[var(--primary)]/40 bg-[var(--surface-2)] p-2.5">
@@ -7405,7 +7238,7 @@ export function MontageView() {
 
         {/* ВКЛАДКА 3: ЭФФЕКТЫ (Кривые цвета, Насыщенность, Яркость, Контраст, Дисперсия, Киношный шум + Копирование) */}
         {rightTab === 'fx' && (
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 text-xs">
+          <div className="mt-fields mt-fx min-h-0 flex-1 overflow-y-auto text-xs">
             {!fxTarget ? (
               <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
                 <div>{tt("Выберите клип на базовой дорожке или слой V2+, чтобы настроить его эффекты")}</div>
@@ -7420,595 +7253,21 @@ export function MontageView() {
               </div>
             ) : (
               <>
-                {/* (правка 884) шапка выбранного клипа + общий байпас (До/После) + сброс */}
-                {(() => {
-                  const isAllBypassed = !!fxTarget.fx?.bypass
-                  const isByp = (k: FxBypassKey) => !!fxTarget.fx?.bypassed?.[k]
-                  const toggleOneBypass = (k: FxBypassKey) => {
-                    pushHistory()
-                    updateSelectedFx((cur) => {
-                      const nextMap = { ...(cur.bypassed || {}) }
-                      if (nextMap[k]) delete nextMap[k]
-                      else nextMap[k] = true
-                      return {
-                        ...cur,
-                        bypassed: Object.keys(nextMap).length ? nextMap : undefined,
-                      }
-                    })
-                  }
-                  const renderBypassBtn = (k: FxBypassKey, titleLabel: string) => {
-                    const off = isAllBypassed || isByp(k)
-                    return (
-                      <button
-                        type="button"
-                        data-fx-bypass={k}
-                        onClick={() => toggleOneBypass(k)}
-                        className={cn(
-                          'inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[10px] font-medium transition-colors',
-                          isByp(k)
-                            ? 'border-warning/50 bg-warning/15 text-warning'
-                            : off
-                              ? 'border-border bg-[var(--surface-1)] text-muted-foreground'
-                              : 'border-mode/40 bg-[var(--primary)]/20 text-foreground/90 hover:border-mode/40',
-                        )}
-                        title={
-                          isByp(k)
-                            ? tt("Включить эффект «{{p1}}» (сейчас в байпасе — До)", { p1: titleLabel })
-                            : tt("Байпас эффекта «{{p1}}» (сравнить До/После)", { p1: titleLabel })
-                        }
-                      >
-                        {isByp(k) ? <EyeOffIcon className="h-3 w-3" /> : <EyeIcon className="h-3 w-3" />}
-                        <span>{isByp(k) ? tt("До") : tt("Вкл")}</span>
-                      </button>
-                    )
-                  }
-                  return (
-                    <>
-                      <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-[var(--surface-2)] px-2.5 py-2">
-                        <div className="min-w-0">
-                          <div className="truncate font-medium text-foreground">
-                            {fxTarget.name}
-                            {/* (правка 876) подпись дорожки: слой V2+ или базовая V1 */}
-                            {'track' in fxTarget ? (
-                              <span className="ml-1.5 font-mono text-[10px] text-mode">{tt("слой V")}{fxTarget.track + 1}</span>
-                            ) : null}
-                          </div>
-                          <div className="text-[10px] text-muted-foreground">
-                            {!hasFx(fxTarget.fx)
-                              ? tt("Без эффектов")
-                              : isAllBypassed
-                                ? tt("Общий байпас включён — показан исходник (До)")
-                                : hasActiveFx(fxTarget.fx)
-                                  ? tt("Эффекты активны (После)")
-                                  : tt("Все настроенные эффекты в байпасе (До)")}
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            type="button"
-                            data-fx-bypass="all"
-                            onClick={() => {
-                              pushHistory()
-                              updateSelectedFx((cur) => ({ ...cur, bypass: !cur.bypass }))
-                            }}
-                            className={cn(
-                              'inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] font-medium transition-colors',
-                              isAllBypassed
-                                ? 'border-warning/60 bg-warning/20 text-warning'
-                                : 'border-mode/50 bg-[var(--primary)]/25 text-primary-foreground hover:bg-[var(--primary)]/40',
-                            )}
-                            title={tt("Общий байпас всех эффектов клипа: сравнить До / После одним кликом")}
-                          >
-                            {isAllBypassed ? <EyeOffIcon className="h-3.5 w-3.5" /> : <EyeIcon className="h-3.5 w-3.5" />}
-                            <span>{isAllBypassed ? tt("До (Байпас)") : tt("До / После")}</span>
-                          </button>
-                          {hasFx(fxTarget.fx) && (
-                            <button
-                              onClick={resetSelectedFx}
-                              className="shrink-0 rounded border border-border bg-[var(--surface-1)] px-2 py-1 text-[11px] text-foreground/80 hover:border-destructive/50 hover:text-destructive"
-                            >
-                              {tt("Сбросить")}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                <MontageEffects
+                  clipKey={fxTarget.key}
+                  name={fxTarget.name}
+                  track={'track' in fxTarget ? fxTarget.track + 1 : 1}
+                  fx={fxTarget.fx}
+                  active={hasActiveFx(fxTarget.fx)}
+                  update={updateSelectedFx}
+                  remember={pushHistory}
+                  reset={resetSelectedFx}
+                />
 
-                      {/* 1. КРИВЫЕ ЦВЕТА (RGB Curves, правка 861: 5 узлов [x,y] с 2D-перетаскиванием как в DaVinci Resolve) */}
-                      {(() => {
-                        const curCurves = fxTarget.fx?.curves || {}
-                        const activePts: CurvePts = normalizeCurvePts(curCurves[curveCh])
-                        const strokeColor =
-                          curveCh === 'r' ? '#f87171' : curveCh === 'g' ? '#4ade80' : curveCh === 'b' ? '#60a5fa' : '#A78BFA'
-                        const setChannelPts = (pts: CurvePts | undefined) => {
-                          updateSelectedFx((cur) => {
-                            const nextCurves: ShotCurves = { ...(cur.curves || {}) }
-                            if (!pts || !isCurveActive(pts)) delete nextCurves[curveCh]
-                            else nextCurves[curveCh] = pts
-                            return { ...cur, curves: hasCurves(nextCurves) ? nextCurves : undefined }
-                          })
-                        }
-                        // (правка 1124) координаты курсора → нормированные 0..1 через CTM
-                        const VIEW_W = 200
-                        const VIEW_H = 140
-                        const toNorm = (clientX: number, clientY: number): [number, number] => {
-                          const svg = curveSvgRef.current
-                          if (!svg) return [0.5, 0.5]
-                          const m = svg.getScreenCTM()
-                          if (!m) return [0.5, 0.5]
-                          const p = new DOMPoint(clientX, clientY).matrixTransform(m.inverse())
-                          return [
-                            Math.max(0, Math.min(1, p.x / VIEW_W)),
-                            Math.max(0, Math.min(1, 1 - p.y / VIEW_H)),
-                          ]
-                        }
-                        /** (правка 1124) ЛКМ по пустому месту графика — добавить точку */
-                        const addPointAt = (ev: React.PointerEvent) => {
-                          if (ev.button !== 0) return
-                          const target = ev.target as Element | null
-                          if (target?.closest('[data-curve-handle]')) return
-                          ev.preventDefault()
-                          ev.stopPropagation()
-                          const [nx, ny] = toNorm(ev.clientX, ev.clientY)
-                          // не плодим точки ближе 2% по X друг к другу
-                          if (activePts.some(([x]) => Math.abs(x - nx) < 0.02)) return
-                          pushHistory()
-                          const next = [...activePts, [+nx.toFixed(3), +ny.toFixed(3)] as CurveNode]
-                            .sort((a, b) => a[0] - b[0])
-                          setChannelPts(next)
-                        }
-                        const startPointDrag = (idx: number, ev: React.PointerEvent) => {
-                          ev.preventDefault()
-                          ev.stopPropagation()
-                          pushHistory()
-                          const basePts = activePts.map(([x, y]) => [x, y] as CurveNode) as CurvePts
-                          const start = toNorm(ev.clientX, ev.clientY)
-                          const startNode = basePts[idx]
-                          if (!startNode) return
-                          const minX = idx === 0 ? 0 : +(basePts[idx - 1][0] + 0.03).toFixed(3)
-                          const maxX = idx === basePts.length - 1 ? 1 : +(basePts[idx + 1][0] - 0.03).toFixed(3)
-                          const onMove = (me: PointerEvent) => {
-                            const cur = toNorm(me.clientX, me.clientY)
-                            // тянем ОТНОСИТЕЛЬНО точки захвата: клик по ручке не сдвигает её рывком
-                            const nx = Math.max(minX, Math.min(maxX, startNode[0] + (cur[0] - start[0])))
-                            const ny = Math.max(0, Math.min(1, startNode[1] + (cur[1] - start[1])))
-                            const next = basePts.map(([x, y], i) =>
-                              i === idx ? ([+nx.toFixed(3), +ny.toFixed(3)] as CurveNode) : ([x, y] as CurveNode),
-                            ) as CurvePts
-                            setChannelPts(next)
-                          }
-                          const onUp = () => {
-                            window.removeEventListener('pointermove', onMove)
-                            window.removeEventListener('pointerup', onUp)
-                          }
-                          window.addEventListener('pointermove', onMove)
-                          window.addEventListener('pointerup', onUp)
-                        }
-                        return (
-                          <div className={cn('space-y-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5', (isAllBypassed || isByp('curves')) && 'opacity-65')}>
-                            <div className="flex items-center justify-between gap-1">
-                              <div className="flex items-center gap-1.5">
-                                {renderBypassBtn('curves', 'Кривые цвета')}
-                                <span className="text-[11px] font-medium text-foreground/90">{tt("Кривые цвета")}</span>
-                              </div>
-                              <button
-                                onClick={() => { pushHistory(); setChannelPts(undefined) }}
-                                className="text-[10px] text-muted-foreground hover:text-mode"
-                                title={tt("Сбросить выбранный канал кривой")}
-                              >
-                                {tt("Сброс канала")}
-                              </button>
-                            </div>
-                            {/* переключатель канала RGB / R / G / B */}
-                            <div className="grid grid-cols-4 gap-1">
-                              {([
-                                ['master', 'RGB', 'text-foreground/90'],
-                                ['r', 'R (Красн)', 'text-destructive'],
-                                ['g', 'G (Зел)', 'text-success'],
-                                ['b', 'B (Син)', 'text-mode'],
-                              ] as const).map(([ch, label, col]) => (
-                                <button
-                                  key={ch}
-                                  onClick={() => setCurveCh(ch)}
-                                  className={cn(
-                                    'rounded border py-1 text-[10px] font-medium transition-colors',
-                                    curveCh === ch
-                                      ? 'border-mode/40 bg-[var(--primary)]/25 ' + col
-                                      : 'border-border bg-[var(--surface-1)] text-muted-foreground hover:text-foreground/90',
-                                  )}
-                                >
-                                  {label}
-                                  {isCurveActive(curCurves[ch]) && ' •'}
-                                </button>
-                              ))}
-                            </div>
-                            {/* интерактивный график 2D-кривой (5 узлов двигаются в любые стороны) */}
-                            <div className="relative overflow-hidden rounded border border-border bg-black/70">
-                              <svg
-                                ref={curveSvgRef}
-                                viewBox="0 0 200 140"
-                                className="block h-[140px] w-full select-none"
-                                onPointerDown={addPointAt}
-                              >
-                                {/* сетка 4x4 */}
-                                {[1, 2, 3].map((g) => (
-                                  <g key={g} stroke="rgba(255,255,255,0.08)" strokeWidth="1">
-                                    <line x1={g * 50} y1={0} x2={g * 50} y2={140} />
-                                    <line x1={0} y1={g * 35} x2={200} y2={g * 35} />
-                                  </g>
-                                ))}
-                                {/* базовая диагональ */}
-                                <line x1={0} y1={140} x2={200} y2={0} stroke="rgba(255,255,255,0.18)" strokeDasharray="3 3" strokeWidth="1" />
-                                {/* фоновые неактивные каналы */}
-                                {(['master', 'r', 'g', 'b'] as const).map((ch) => {
-                                  if (ch === curveCh || !isCurveActive(curCurves[ch])) return null
-                                  const c = ch === 'r' ? '#f87171' : ch === 'g' ? '#4ade80' : ch === 'b' ? '#60a5fa' : '#a78bfa'
-                                  return (
-                                    <path
-                                      key={ch}
-                                      d={buildCurveSvgPath(normalizeCurvePts(curCurves[ch]), 200, 140)}
-                                      fill="none"
-                                      stroke={c}
-                                      strokeOpacity={0.35}
-                                      strokeWidth="1.5"
-                                    />
-                                  )
-                                })}
-                                {/* активная кривая */}
-                                <path
-                                  d={buildCurveSvgPath(activePts, 200, 140)}
-                                  fill="none"
-                                  stroke={strokeColor}
-                                  strokeWidth="2.2"
-                                />
-                                {/* (правка 1124) точки кривой: ЛКМ по графику добавляет,
-                                    ПКМ по точке — удаляет; сами точки перетаскиваются */}
-                                {activePts.map(([pxNorm, pyNorm], idx) => {
-                                  const cx = Math.max(5, Math.min(195, pxNorm * 200))
-                                  const cy = Math.max(5, Math.min(135, (1 - pyNorm) * 140))
-                                  return (
-                                    <circle
-                                      key={idx}
-                                      data-curve-handle={idx}
-                                      cx={cx}
-                                      cy={cy}
-                                      r={5.2}
-                                      fill="#18181b"
-                                      stroke={strokeColor}
-                                      strokeWidth="2.2"
-                                      className="cursor-move"
-                                      onPointerDown={(ev) => startPointDrag(idx, ev)}
-                                      onContextMenu={(ev) => {
-                                        ev.preventDefault()
-                                        ev.stopPropagation()
-                                        pushHistory()
-                                        setChannelPts(activePts.filter((_, i) => i !== idx))
-                                      }}
-                                    >
-                                      <title>{tt("X={{p1}}%, Y={{p2}}% — тяните, ПКМ — удалить точку", { p1: Math.round(pxNorm * 100), p2: Math.round(pyNorm * 100) })}</title>
-                                    </circle>
-                                  )
-                                })}
-                              </svg>
-                              <div className="pointer-events-none px-1.5 pb-1 text-[9px] text-muted-foreground">
-                                {activePts.length === 0
-                                  ? tt("Прямая. ЛКМ по графику — добавить точку, ПКМ по точке — удалить")
-                                  : tt("{{p1}} точ. · ЛКМ — добавить, ПКМ по точке — удалить", { p1: activePts.length })}
-                              </div>
-                            </div>
-                            {/* пресеты кривых */}
-                            <div className="flex flex-wrap gap-1 pt-0.5">
-                              {([
-                                [
-                                  'S-контраст',
-                                  { master: [[0, 0], [0.25, 0.18], [0.5, 0.5], [0.75, 0.82], [1, 1]] as CurvePts },
-                                ],
-                                [
-                                  'Мягкие тени',
-                                  { master: [[0, 0.06], [0.25, 0.3], [0.5, 0.52], [0.75, 0.76], [1, 0.96]] as CurvePts },
-                                ],
-                                [
-                                  'Тёплое кино',
-                                  {
-                                    master: [[0, 0.02], [0.25, 0.22], [0.5, 0.5], [0.75, 0.8], [1, 0.98]] as CurvePts,
-                                    r: [[0, 0], [0.25, 0.27], [0.5, 0.54], [0.75, 0.79], [1, 1]] as CurvePts,
-                                    b: [[0, 0.03], [0.25, 0.22], [0.5, 0.46], [0.75, 0.71], [1, 0.94]] as CurvePts,
-                                  },
-                                ],
-                                [
-                                  'Холодный циан',
-                                  {
-                                    master: [[0, 0], [0.25, 0.21], [0.5, 0.5], [0.75, 0.81], [1, 1]] as CurvePts,
-                                    r: [[0, 0], [0.25, 0.21], [0.5, 0.46], [0.75, 0.72], [1, 0.95]] as CurvePts,
-                                    b: [[0, 0.03], [0.25, 0.28], [0.5, 0.54], [0.75, 0.8], [1, 1]] as CurvePts,
-                                  },
-                                ],
-                              ] as const).map(([name, preset]) => (
-                                <button
-                                  key={name}
-                                  onClick={() => {
-                                    pushHistory()
-                                    updateSelectedFx((cur) => ({ ...cur, curves: preset }))
-                                  }}
-                                  className="rounded border border-border bg-[var(--surface-1)] px-2 py-0.5 text-[10px] text-foreground/80 hover:border-mode/40 hover:text-white"
-                                >
-                                  {name}
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )
-                      })()}
-
-                      {/* 2. ЦВЕТ И ТОН: ТЕМПЕРАТУРА, ОТТЕНОК (HUE), ЯРКОСТЬ, КОНТРАСТ, НАСЫЩЕННОСТЬ + ИНДИВИДУАЛЬНЫЙ БАЙПАС */}
-                      <div className="space-y-2.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-medium text-foreground/90">{tt("Цвет и тон")}</span>
-                          <button
-                            onClick={() => {
-                              pushHistory()
-                              updateSelectedFx({
-                                temp: undefined,
-                                hue: undefined,
-                                bright: undefined,
-                                contrast: undefined,
-                                sat: undefined,
-                              })
-                            }}
-                            className="text-[10px] text-muted-foreground hover:text-mode"
-                            title={tt("Сбросить температуру, оттенок, яркость, контраст и насыщенность")}
-                          >
-                            {tt("Сброс")}
-                          </button>
-                        </div>
-                        {/* Температура (-100 .. +100) */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('temp')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('temp', 'Температура')}
-                              <span className="text-foreground/80" title={tt("Цветовая температура: влево — холоднее (синий), вправо — теплее (янтарный)")}>
-                                {tt("Температура")}
-                              </span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ temp: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — сбросить в 0")}
-                            >
-                              {Math.round(fxTarget.fx?.temp ?? 0) > 0 ? `+${Math.round(fxTarget.fx?.temp ?? 0)}` : `${Math.round(fxTarget.fx?.temp ?? 0)}`}
-                            </button>
-                          </div>
-                          <Slider
-                            min={-100}
-                            max={100}
-                            step={1}
-                            value={[Math.round(fxTarget.fx?.temp ?? 0)]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              updateSelectedFx({ temp: Math.abs(v) < 1 ? undefined : v })
-                            }}
-                          />
-                        </div>
-                        {/* Оттенок / HUE (-180° .. +180°) */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('hue')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('hue', 'Оттенок (HUE)')}
-                              <span className="text-foreground/80" title={tt("Сдвиг цветового тона по кругу (HUE)")}>
-                                {tt("Оттенок (HUE)")}
-                              </span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ hue: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — сбросить в 0°")}
-                            >
-                              {Math.round(fxTarget.fx?.hue ?? 0) > 0 ? `+${Math.round(fxTarget.fx?.hue ?? 0)}°` : `${Math.round(fxTarget.fx?.hue ?? 0)}°`}
-                            </button>
-                          </div>
-                          <Slider
-                            min={-180}
-                            max={180}
-                            step={1}
-                            value={[Math.round(fxTarget.fx?.hue ?? 0)]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              updateSelectedFx({ hue: Math.abs(v) < 1 ? undefined : v })
-                            }}
-                          />
-                        </div>
-                        {/* Яркость */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('bright')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('bright', 'Яркость')}
-                              <span className="text-foreground/80">{tt("Яркость")}</span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ bright: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — сбросить в 0")}
-                            >
-                              {Math.round((fxTarget.fx?.bright ?? 0) * 100) > 0 ? `+${Math.round((fxTarget.fx?.bright ?? 0) * 100)}%` : `${Math.round((fxTarget.fx?.bright ?? 0) * 100)}%`}
-                            </button>
-                          </div>
-                          <Slider
-                            min={-50}
-                            max={50}
-                            step={1}
-                            value={[Math.round((fxTarget.fx?.bright ?? 0) * 100)]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              const val = v / 100
-                              updateSelectedFx({ bright: Math.abs(val) < 0.005 ? undefined : val })
-                            }}
-                          />
-                        </div>
-                        {/* Контраст */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('contrast')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('contrast', 'Контраст')}
-                              <span className="text-foreground/80">{tt("Контраст")}</span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ contrast: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — сбросить в 0")}
-                            >
-                              {Math.round((fxTarget.fx?.contrast ?? 0) * 100) > 0 ? `+${Math.round((fxTarget.fx?.contrast ?? 0) * 100)}%` : `${Math.round((fxTarget.fx?.contrast ?? 0) * 100)}%`}
-                            </button>
-                          </div>
-                          <Slider
-                            min={-50}
-                            max={50}
-                            step={1}
-                            value={[Math.round((fxTarget.fx?.contrast ?? 0) * 100)]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              const val = v / 100
-                              updateSelectedFx({ contrast: Math.abs(val) < 0.005 ? undefined : val })
-                            }}
-                          />
-                        </div>
-                        {/* Насыщенность */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('sat')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('sat', 'Насыщенность')}
-                              <span className="text-foreground/80">{tt("Насыщенность")}</span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ sat: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — сбросить в 100%")}
-                            >
-                              {Math.round((fxTarget.fx?.sat ?? 1) * 100)}%
-                            </button>
-                          </div>
-                          <Slider
-                            min={0}
-                            max={200}
-                            step={1}
-                            value={[Math.round((fxTarget.fx?.sat ?? 1) * 100)]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              const sat = v / 100
-                              updateSelectedFx({ sat: Math.abs(sat - 1) < 0.005 ? undefined : sat })
-                            }}
-                          />
-                        </div>
-                      </div>
-
-                      {/* 3. ОПТИКА И ПЛЁНКА: РАДИАЛЬНАЯ ДИСПЕРСИЯ + МАСКА ЦЕНТРА + КИНОШНЫЙ ШУМ */}
-                      <div className="space-y-2.5 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-medium text-foreground/90">{tt("Оптика и плёнка")}</span>
-                          <button
-                            onClick={() => {
-                              pushHistory()
-                              updateSelectedFx({ dispersion: undefined, dispersionMask: undefined, grain: undefined })
-                            }}
-                            className="text-[10px] text-muted-foreground hover:text-mode"
-                            title={tt("Сбросить дисперсию, радиальную маску и киношный шум")}
-                          >
-                            {tt("Сброс")}
-                          </button>
-                        </div>
-                        {/* Дисперсия (радиальная: центр чистый, к краям нарастает) + радиальная маска центра */}
-                        <div className={cn('space-y-2', (isAllBypassed || isByp('dispersion')) && 'opacity-65')}>
-                          <div className="space-y-1">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <div className="flex items-center gap-1.5">
-                                {renderBypassBtn('dispersion', 'Дисперсия')}
-                                <span className="text-foreground/80" title={tt("Линзовая дисперсия как в DaVinci Resolve: центр кадра остаётся резким, а к краям и углам расходится спектр RGB")}>
-                                  {tt("Дисперсия (к краям)")}
-                                </span>
-                              </div>
-                              <button
-                                onClick={() => { pushHistory(); updateSelectedFx({ dispersion: undefined }) }}
-                                className="font-mono text-mode hover:underline"
-                                title={tt("Клик — выключить дисперсию")}
-                              >
-                                {fxTarget.fx?.dispersion ?? 0} {' '}{tt("пикс")}
-                              </button>
-                            </div>
-                            <Slider
-                              min={0}
-                              max={20}
-                              step={1}
-                              value={[fxTarget.fx?.dispersion ?? 0]}
-                              onPointerDown={pushHistory}
-                              onValueChange={([v]) => {
-                                updateSelectedFx({ dispersion: v <= 0 ? undefined : v })
-                              }}
-                            />
-                          </div>
-                          {/* (правка 884) Радиальная маска центра для дисперсии (0..90%, по умолчанию 35%) */}
-                          <div className="space-y-1 rounded border border-border/60 bg-[var(--surface-3)]/70 p-2">
-                            <div className="flex items-center justify-between text-[11px]">
-                              <span
-                                className="text-muted-foreground"
-                                title={tt("Радиус чистой зоны в центре кадра: 0% — дисперсия максимальной силы по всему кадру, 90% — эффект сильно приглушён и остаётся у самых краёв. Считается одинаково в превью и в финальном рендере")}
-                              >
-                                {tt("Радиальная маска центра")}
-                              </span>
-                              <button
-                                onClick={() => { pushHistory(); updateSelectedFx({ dispersionMask: undefined }) }}
-                                className="font-mono text-mode hover:underline"
-                                title={tt("Клик — сбросить маску центра в 35%")}
-                              >
-                                {Math.round(fxTarget.fx?.dispersionMask ?? 35)}%
-                              </button>
-                            </div>
-                            <Slider
-                              data-dispersion-mask="1"
-                              min={0}
-                              max={90}
-                              step={1}
-                              value={[Math.round(fxTarget.fx?.dispersionMask ?? 35)]}
-                              onPointerDown={pushHistory}
-                              onValueChange={([v]) => {
-                                updateSelectedFx({ dispersionMask: Math.abs(v - 35) < 1 ? undefined : v })
-                              }}
-                            />
-                          </div>
-                        </div>
-                        {/* Киношный анимированный шум */}
-                        <div className={cn('space-y-1', (isAllBypassed || isByp('grain')) && 'opacity-65')}>
-                          <div className="flex items-center justify-between text-[11px]">
-                            <div className="flex items-center gap-1.5">
-                              {renderBypassBtn('grain', 'Киношный шум')}
-                              <span className="text-foreground/80" title={tt("Живое анимированное зерно 35mm: в файле накладывается на кадр ПОСЛЕ подгонки под размер секвенции и только по яркости — как в превью")}>
-                                {tt("Киношный анимированный шум")}
-                              </span>
-                            </div>
-                            <button
-                              onClick={() => { pushHistory(); updateSelectedFx({ grain: undefined }) }}
-                              className="font-mono text-mode hover:underline"
-                              title={tt("Клик — выключить шум")}
-                            >
-                              {fxTarget.fx?.grain ?? 0}%
-                            </button>
-                          </div>
-                          <Slider
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={[fxTarget.fx?.grain ?? 0]}
-                            onPointerDown={pushHistory}
-                            onValueChange={([v]) => {
-                              updateSelectedFx({ grain: v <= 0 ? undefined : v })
-                            }}
-                          />
-                        </div>
-                      </div>
-                    </>
-                  )
-                })()}
-
+                <details className="mt-fold"><summary><ChevronDownIcon size={15}/>{tt('Перенос эффектов на другие клипы')}</summary>
                 {/* 4. КОПИРОВАНИЕ ЭФФЕКТОВ НА ДРУГИЕ КЛИПЫ */}
                 <div className="space-y-2 rounded-lg border border-border bg-[var(--surface-2)] p-2.5">
-                  <div className="text-[11px] font-medium text-foreground/90">{tt("Перенос эффектов на другие клипы")}</div>
+
                   <div className="grid grid-cols-2 gap-1.5">
                     <button
                       onClick={() => {
@@ -8050,6 +7309,7 @@ export function MontageView() {
                     </button>
                   )}
                 </div>
+                </details>
               </>
             )}
           </div>

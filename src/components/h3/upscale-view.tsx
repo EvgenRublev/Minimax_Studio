@@ -49,7 +49,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Pill, ViewHeader } from '@/components/h3/kit/view'
+import { Pill, ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
@@ -456,6 +456,17 @@ export function UpscaleView() {
     })
   }, [schema])
 
+  /** (правка 1436) Вернуть настройки DLSS к defaults схемы (файл и режим не трогаем). */
+  const handleResetPanel = () => {
+    if (!schema) return
+    const next: Record<string, Record<string, unknown>> = {}
+    for (const [key, f] of Object.entries(schema)) {
+      if (f?.defaults) next[key] = { ...f.defaults }
+    }
+    setOpts(next)
+    toast.success(tt("Настройки сброшены к значениям по умолчанию"))
+  }
+
   /**
    * После завершения job результат может задержаться на flush/encode —
    * несколько отложенных фоновых перезагрузок гарантируют появление
@@ -731,7 +742,16 @@ export function UpscaleView() {
           mode="upscale"
           icon={SparklesIcon}
           title={tt("Параметры")}
-          actions={<Pill>DLSS 5</Pill>}
+          actions={
+            <>
+              <Pill>DLSS 5</Pill>
+              <ResetPanelButton
+                label={tt("Сбросить настройки панели")}
+                onClick={handleResetPanel}
+                disabled={!schema}
+              />
+            </>
+          }
         />
 
           {/* Сервис — всегда виден, не сворачивается */}

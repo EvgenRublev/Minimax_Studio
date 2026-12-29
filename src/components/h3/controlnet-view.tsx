@@ -32,7 +32,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 
@@ -49,6 +49,7 @@ import { PromptQuality } from './prompt-quality'
 import { RefPreviewThumb } from './ref-preview-thumb'
 // (правка 908) Общий кроп картинок-референсов (загрузка PNG + поля оригинала).
 import { applyCropToRef, comfyInputUrl, cropOriginalSrc } from '@/lib/crop'
+import { beginReferenceUpload, beginSourceUpload, discardSourceUpload } from '@/lib/assistant-ref-uploads'
 import { VoiceInputButton } from './voice-input-button'
 import { EXAMPLES } from './learn/prompt-guide'
 import { usePromptHistory } from '@/lib/prompt-history-store'
@@ -105,6 +106,7 @@ export function ControlNetView() {
   // (правка 587) Отзыв предыдущего blob:-URL при замене/удалении источника
   // (паттерн refine-view, правка 345) — URL.createObjectURL утекал.
   const prevSourceUrlRef = useRef<string | null>(null)
+  const [uploadingSrc, setUploadingSrc] = useState(false)
   const setSourceSafe = useCallback(
     (next: ControlNetSource | null) => {
       const prev = prevSourceUrlRef.current
@@ -113,6 +115,8 @@ export function ControlNetView() {
       }
       prevSourceUrlRef.current = next?.url ?? null
       setSource(next)
+      discardSourceUpload('controlnet')
+      setUploadingSrc(false)
     },
     [setSource],
   )
@@ -121,6 +125,7 @@ export function ControlNetView() {
 
   const params = useControlNetTarget((s) => s.params)
   const patchParams = useControlNetTarget((s) => s.patchParams)
+  const resetParams = useControlNetTarget((s) => s.resetParams)
   // (правка 727) Папка результата — как на вкладке «Генерация».
   const outputFolder = useControlNetTarget((s) => s.outputFolder)
   const setOutputFolder = useControlNetTarget((s) => s.setOutputFolder)
@@ -150,7 +155,6 @@ export function ControlNetView() {
   const seed = useControlNetTarget((s) => s.seed)
   const setSeed = useControlNetTarget((s) => s.setSeed)
   const [dragOver, setDragOver] = useState(false)
-  const [uploadingSrc, setUploadingSrc] = useState(false)
 
   // (правка 498) Картинки-референсы (персонаж/локация/кадр) — как в режиме
   // «Референсы» генерации, только картинки, до 9. Не сбрасываются при смене
@@ -244,8 +248,10 @@ export function ControlNetView() {
 
   const uploadLocalFile = useCallback(async (file: File) => {
     setUploadingSrc(true)
+    const upload = beginSourceUpload('controlnet')
     try {
       const { path } = await uploadInputFile(file)
+      if (!upload.current()) return
       setSourceSafe({
         url: URL.createObjectURL(file),
         filename: file.name,
@@ -254,9 +260,10 @@ export function ControlNetView() {
       })
       toast.success(tt("Источник: {{p1}}", { p1: file.name }))
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : tt("Ошибка загрузки видео"))
-    } finally {
+      if (!upload.current()) return
+      upload.finish(false)
       setUploadingSrc(false)
+      toast.error(e instanceof Error ? e.message : tt("Ошибка загрузки видео"))
     }
   }, [setSourceSafe])
 
@@ -302,22 +309,30 @@ export function ControlNetView() {
     if (room <= 0) { toast.error(tt("Максимум 9 картинок-референсов")); return }
     if (images.length > room) toast.error(tt("Максимум 9 референсов — добавлено {{p1}}", { p1: room }))
     setUploadingRefs(true)
+    const finishUpload = beginReferenceUpload('controlnet')
+    let loaded = 0
     try {
       for (const raw of images.slice(0, room)) {
         try {
           const file = await downscaleRef(raw) // (правка 510)
           const { path } = await uploadInputFile(file)
+          if (useControlNetTarget.getState().refImages.length >= 9) {
+            toast.error(tt("Максимум 9 картинок-референсов"))
+            break
+          }
           useControlNetTarget.getState().addRefImages([{
             id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
             path,
             name: file.name,
             previewUrl: `/api/comfy/file?filename=${encodeURIComponent(path)}&type=input&width=200`,
           }])
+          loaded++
         } catch (e) {
           toast.error(e instanceof Error ? e.message : tt("Ошибка загрузки референса"))
         }
       }
     } finally {
+      finishUpload(loaded === images.length)
       setUploadingRefs(false)
     }
   }, [downscaleRef])
@@ -519,7 +534,19 @@ export function ControlNetView() {
           mode="controlnet"
           icon={WaypointsIcon}
           title={'ControlNet'}
-          actions={<HintIcon text={tt("Генерация видео, следующего движению контрольного ролика (3D-болванка, превиз или референс) покадрово.")} />}
+          actions={
+            <>
+              <HintIcon text={tt("Генерация видео, следующего движению контрольного ролика (3D-болванка, превиз или референс) покадрово.")} />
+              <ResetPanelButton
+                label={tt("Сбросить настройки панели")}
+                onClick={() => {
+                  resetParams()
+                  setSeed(-1)
+                  toast.success(tt("Настройки сброшены к значениям по умолчанию"))
+                }}
+              />
+            </>
+          }
         />
 
 
@@ -743,8 +770,7 @@ export function ControlNetView() {
                       originalSrc={cropOriginalSrc(r)}
                       onCrop={(rect, blob) =>
                         applyCropToRef(r, rect, blob, (p) =>
-                          patchRefImage(r.id, { ...p, previewUrl: comfyInputUrl(p.path, 200) }),
-                        )
+                          patchRefImage(r.id, { ...p, previewUrl: comfyInputUrl(p.path, 200) }), 'controlnet')
                       }
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}

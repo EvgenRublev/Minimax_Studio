@@ -2,7 +2,8 @@
 /**
  * (правки 1380–1387) Регресс-тест контрактов цепочек генерации:
  * ControlNet-длина, папки результата, Face Refine 24 fps/сетка, seed,
- * фото-Refine без Audio Guide, loop+latent и VRAM-план с RefMod.
+ * фото-Refine без Audio Guide, цикл Refine и VRAM-план с RefMod; сырых
+ * .latent-узлов (SaveAVLatent/LoadAVLatent) в графах больше нет.
  *
  * Компилирует настоящие TS-шаблоны через swc, графы не отправляет,
  * ComfyUI/GPU/веса не нужны.
@@ -90,26 +91,19 @@ check(typeof cnDuration === 'number' && Math.abs(cnDuration - cn120 / 24) < 1e-9
 check(h3.framesForDuration(cnDuration) === cn120,
   'H3 округляет длину ControlNet ровно в те же кадры')
 
-/* ── Refine: seed 0, loop+latent, фото без Audio Guide ── */
+/* ── Refine: seed 0, цикл, фото без Audio Guide ── */
 const refineBase = {
   sourceVideo: 'v.mp4', sourceWidth: 480, sourceHeight: 854, sourceFrames: 241,
   targetShortSide: 'same', latentUpscalerBackend: '2d', outputSubfolder: '',
 }
 const rSeed0 = refine.buildRefineWorkflow({ ...refineBase, seed: 0 })
 check(rSeed0['46:31'].inputs.noise_seed === 0, 'Refine: seed=0 попадает в RandomNoise')
-const rLoopLatent = refine.buildRefineWorkflow({
-  ...refineBase, loop: true, sourceLatent: 'v.latent', sourceFrames: 241,
-})
-check(linksValid(rLoopLatent), 'Refine: loop+sourceLatent не оставляет висячих ссылок')
-const rAudioReplaced = refine.buildRefineWorkflow({
-  ...refineBase, sourceLatent: 'v.latent', sourceFrames: 241, sourceAudioReplaced: true,
-})
-const rAudioReplacedOut = Object.values(rAudioReplaced).find((n) => n.class_type === 'VHS_VideoCombine')
-check(rAudioReplaced.r_mp4audio?.class_type === 'VHS_LoadAudio'
-  && rAudioReplaced.r_mp4audio.inputs?.audio_file === 'input/v.mp4'
-  && rAudioReplacedOut?.inputs?.audio?.[0] === 'r_mp4audio'
-  && linksValid(rAudioReplaced),
-  'Refine + audio_replaced_from: выход берёт заменённый звук из mp4, видео — из латента')
+const rLoop = refine.buildRefineWorkflow({ ...refineBase, loop: true })
+check(linksValid(rLoop), 'Refine: цикл не оставляет висячих ссылок')
+const hasLatentNode = (wf) => Object.values(wf).some((n) =>
+  /SaveAVLatent|LoadAVLatent/.test(String(n?.class_type ?? '')))
+check(!hasLatentNode(rSeed0) && !hasLatentNode(rLoop),
+  'Refine: граф больше не строит Save/Load AV Latent (сырые .latent удалены)')
 const rPhoto = refine.buildRefineWorkflow({
   ...refineBase, sourceVideo: 'p.png', photoMode: true, sourceImage: 'p.png', sourceFrames: 22,
 })
@@ -137,9 +131,9 @@ check(!faceNoLivePreview.fr_preview,
   'Face Refine: live-preview ModelPreviewOverrideKJ отключается (access violation в tiny VAE)')
 check(faceNoSeed.fr_stitch.inputs.in_place === true,
   'Face Refine: H3FaceStitch пишет в base_images без полного клона (in_place)')
-const faceNoLatent = face.buildFaceRefineWorkflow({ ...faceBase, seed: 0, saveLatent: false })
-check(!faceNoLatent.fr_ls_res,
-  'Face Refine: ветка .latent (ресайз + VAEEncode) отключается на 32-ГБ машине')
+const faceDefault = face.buildFaceRefineWorkflow({ ...faceBase, seed: 0 })
+check(!faceDefault.fr_ls_res && !hasLatentNode(faceDefault),
+  'Face Refine: граф больше не сохраняет .latent (ветка VAEEncode удалена)')
 
 /* ── Tile seed и FPS без потолка 240 ── */
 const tileBase = {
@@ -163,6 +157,20 @@ check(planRefs.overBudget && planRefs.overBudget === planNoRefs.overBudget,
   'VRAM-план: искусственный тяжёлый случай остаётся overBudget')
 check(planRefs.peakGb > planNoRefs.peakGb,
   'VRAM-план: в аварийной ветке токены RefMod увеличивают прогноз пика')
+const planWindowsDefault = vramPlan.planH3Vram({ ...vramCommon, autoWindow: undefined })
+check(planNoRefs.window !== null && planWindowsDefault.window === null,
+  'VRAM-план: без явного autoWindow=true авто-временные окна выключены (правка 1438)')
+
+// (правка 1444) Старая работа не разрешает окна в обход настроек машины.
+const board = loadTs(path.join(ROOT, 'src/lib/board-regen.ts')).exports
+for (const stored of [undefined, false, true]) {
+  for (const current of [undefined, false, true]) {
+    const mapped = board.mapSidecarToRegenParams({ prompt: 't', params: { auto_context_windows: stored } },
+      { mods: [], presetResolutions: new Set(), autoContextWindows: current })
+    check(mapped.ok && mapped.params.autoContextWindows === (current === true),
+      `Доска: окна из настроек (${current}), прежний сайдкар (${stored}) не переопределяет выбор`)
+  }
+}
 
 /* ── (правка 1419) Pass 1 без окон при окнах у Pass 2 ── */
 const pass1Ctx = {
@@ -172,6 +180,10 @@ const pass1Ctx = {
   contextWindow: { length: 192, overlap: 56 },
 }
 const gWinOnly = h3.buildMiniMaxH3Workflow(pass1Ctx)
+for (const extra of [{ h3Splitting: 'off' }, { mode: 'flf', firstFrame: 'f.png' }, { loop: true }, { photoMode: true }]) {
+  const graph = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, ...extra })
+  check(!graph['46:70'] && linksValid(graph), `Старое окно игнорируется: ${JSON.stringify(extra)}`)
+}
 const gPass1Free = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true })
 const gPass1FreeNoPrev = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true, previewEnabled: false })
 const gPass1FreeRefiner = h3.buildMiniMaxH3Workflow({ ...pass1Ctx, pass1NoWindow: true, refinerLoraStrength: 1 })
@@ -213,8 +225,9 @@ const refineRoute = read('src/app/api/comfy/refine/route.ts')
 const faceRoute = read('src/app/api/comfy/face-refine/route.ts')
 const generateRoute = read('src/app/api/comfy/generate/route.ts')
 const controlnetRoute = read('src/app/api/comfy/controlnet/route.ts')
-check(generateRoute.includes('pass1NoWindow = pass1Fits') && generateRoute.includes('estimateH3Peak(')
-  && generateRoute.includes('computePass1Canvas('),
+const generationPlan = read('src/lib/comfy/h3-generation-plan.ts')
+check(generateRoute.includes('pass1NoWindow = vramPlan.pass1NoWindow') && generationPlan.includes('estimateH3Peak(')
+  && generationPlan.includes('generationCanvases(p)') && generateRoute.includes('body.generationChunks = vramPlan.chunks'),
   'generate/route: считает прогноз Pass 1 по низкой канве и ставит pass1NoWindow')
 check(!fpsRoute.includes("outputSubfolder: ''") && count(fpsRoute, 'outputSubfolder: outSub') >= 2,
   'FPS: обе ветки источника передают выбранную папку')

@@ -103,6 +103,8 @@ interface RefineTargetState {
   setSource: (s: RefineSource | null) => void
   params: RefineUiParams
   patchParams: (p: Partial<RefineUiParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник/промпт не трогаем). */
+  resetParams: () => void
   /** (правка 1058) Точечно обновить ручки тайлового режима. */
   patchTesseraParams: (p: Partial<TesseraTileParams>) => void
   /** (правка 1058) Вернуть ручки к рецепту 1057. */
@@ -152,6 +154,9 @@ export const useRefineTarget = create<RefineTargetState>((set, get) => ({
   },
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({
+    params: { ...DEFAULT_PARAMS, tesseraParams: { ...DEFAULT_PARAMS.tesseraParams } },
+  })),
   // (правка 1058) Ручки тайлов — отдельным объектом; «Сбросить» — к рецепту.
   patchTesseraParams: (p) => set((s) => ({
     params: { ...s.params, tesseraParams: { ...s.params.tesseraParams, ...p } },

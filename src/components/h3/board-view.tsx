@@ -33,24 +33,24 @@ import { uploadInputFile } from '@/lib/upload'
 import { BoardCanvas } from './board/board-canvas'
 import { BoardRail } from './board/board-rail'
 import { BoardToolbar } from './board/board-toolbar'
+import { Workspace } from './board/workspace'
 
 export function BoardView() {
   const { t: tt } = useTranslation()
   const container = useBoardStore((s) => s.container)
-  const viewport = useBoardStore((s) => s.viewport)
   const items = useBoardStore((s) => s.items)
 
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const videoInputRef = useRef<HTMLInputElement | null>(null)
+  const initialFit = useRef(false)
 
   useEffect(() => {
     // доска встретит пользователя вписанным содержимым, если на ней уже что-то
     // лежит из прошлой сессии, а окно изменилось
-    if (Object.keys(items).length > 0 && container.w > 0 && container.h > 0 && viewport.zoom === 1 && viewport.x === 0 && viewport.y === 0) {
-      useBoardStore.getState().fitToContent()
-    }
-    // только на первый монтаж: дальше пользователю не мешаем
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (initialFit.current || !container.w || !container.h)return
+    initialFit.current=true
+    const {items,viewport,fitToContent}=useBoardStore.getState()
+    if (Object.keys(items).length > 0 && viewport.zoom === 1 && viewport.x === 0 && viewport.y === 0)fitToContent()
   }, [container.w, container.h])
 
   const addMedia = useCallback(
@@ -66,12 +66,18 @@ export function BoardView() {
   /** Файлы из Проводника: грузим в ComfyUI input/ и кладём на доску в точку drop'а. */
   const addFiles = useCallback(
     async (files: File[], at?: BoardPoint) => {
+      const {projectId,viewport}=useBoardStore.getState()
       let ok = 0
       for (const file of files) {
         if (mediaKindOf(file.name) === null) continue
         try {
           const { path } = await uploadInputFile(file)
-          addMedia({ filename: path, subfolder: '', source: 'input' }, at)
+          if(useBoardStore.getState().projectId!==projectId){
+            toast.error(tt('Загрузка на доску прервана при смене проекта'))
+            return
+          }
+          const offset=ok*28/viewport.zoom
+          addMedia({ filename: path, subfolder: '', source: 'input' }, at && {x:at.x+offset,y:at.y+offset})
           ok += 1
         } catch (e) {
           toast.error(`${tt('Не удалось добавить файл')}: ${file.name}`, {
@@ -99,18 +105,11 @@ export function BoardView() {
   )
 
   return (
-    <div className="flex-1 flex min-h-0" style={colorVar(MODE_COLOR.board)}>
-      <div className="flex-1 flex flex-col min-w-0">
-        <div className="flex-1 flex min-h-0">
-          {/* обёртка канваса — relative: плавающий тулбар центрируется над самим
-              холстом, а не над холстом вместе с рейкой источников */}
-          <div className="relative flex-1 min-w-0 min-h-0 flex">
+    <div className="flex-1 flex min-h-0 min-w-0" style={colorVar(MODE_COLOR.board)}>
+      <Workspace rail={<BoardRail onAdd={(media) => addMedia(media)} onPickFiles={pickFiles} />}>
             <BoardCanvas onDropMedia={(media, at) => addMedia(media, at)} onDropFiles={(files, at) => void addFiles(files, at)} />
             <BoardToolbar onPickFiles={pickFiles} itemCount={Object.keys(items).length} />
-          </div>
-          <BoardRail onAdd={(media) => addMedia(media)} onPickFiles={pickFiles} />
-        </div>
-      </div>
+      </Workspace>
 
       <input
         ref={imageInputRef}

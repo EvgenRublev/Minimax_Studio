@@ -670,6 +670,8 @@ export function getOverallProgress(promptId: string): number | null {
     for (const node of entry.nodes) {
       // Псевдо-узел 'preview' получает стадию из previewStage (по исполняемому
       // сэмплеру в момент KJ-события); реальные сэмплеры — в порядке наблюдения.
+      // У Tessera KJ показывает шаг одного тайла, а t_ref — всего прохода.
+      if (node === PREVIEW_PSEUDO && entry.nodeStage?.t_ref !== undefined) continue
       const idx = node === PREVIEW_PSEUDO ? entry.previewStage : obsStageOf(entry, node)
       if (idx === null || idx !== cur) continue
       const np = entry.byNode[node]
@@ -781,6 +783,7 @@ export function getStageInfo(
     for (const node of entry.nodes) {
       // Псевдо-узел 'preview' — стадия из previewStage; реальные — порядок
       // наблюдения (см. getOverallProgress).
+      if (node === PREVIEW_PSEUDO && entry.nodeStage?.t_ref !== undefined) continue
       const idx = node === PREVIEW_PSEUDO ? entry.previewStage : obsStageOf(entry, node)
       if (idx === null || idx !== cur) continue
       const np = entry.byNode[node]

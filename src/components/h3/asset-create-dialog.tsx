@@ -68,7 +68,8 @@ interface ExistingSource {
  * был собран (исходники из рецепта + настройки извлечения), а кнопка запуска
  * пишет новый файл поверх старого id, чтобы ссылки на ассет не рвались.
  */
-export function AssetCreateDialog({ open, onOpenChange, editAsset, folder }: {
+export function AssetCreateDialog({ open, onOpenChange, editAsset, folder, initialFile }: {
+  initialFile?: File
   open: boolean
   onOpenChange: (v: boolean) => void
   editAsset?: RefModAssetView | null
@@ -230,6 +231,14 @@ export function AssetCreateDialog({ open, onOpenChange, editAsset, folder }: {
     }
   }, [t, title, existing])
 
+  const seeded = useRef<File | null>(null)
+  useEffect(() => {
+    if (!open) { seeded.current = null; return }
+    if (initialFile && seeded.current !== initialFile) {
+      seeded.current = initialFile
+      addFiles([initialFile])
+    }
+  }, [initialFile, open, addFiles])
   usePasteImageFiles((pasted) => addFiles(pasted), open)
 
   const removeFile = (idx: number) => setFiles((prev) => {

@@ -38,12 +38,13 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Pill, ViewHeader } from '@/components/h3/kit/view'
-import { useGenStore, type VideoRefItem } from '@/lib/gen-store'
+import { Pill, ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
+import { DEFAULT_VIDEO_STATE, useGenStore, type VideoRefItem } from '@/lib/gen-store'
 import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS } from '@/lib/comfy/minimax-h3-template' // (правка 1096)
 import { useVideoGen } from '@/hooks/use-video-gen'
 import { useGenProgress } from '@/lib/gen-progress-store'
 import { uploadInputFile } from '@/lib/upload'
+import { beginReferenceUpload, beginSourceUpload, discardSourceUpload } from '@/lib/assistant-ref-uploads'
 import { lockExtendPrompt } from '@/lib/comfy/extend-prompt'
 import { SeedBlock } from './video-shared'
 import { GenerationStatus } from './generation-status'
@@ -87,6 +88,18 @@ export function ExtendView() {
   const outputFolder = useOutputFolderStore((s) => s.folders.extend) // (правка 997)
   const setOutputFolder = useOutputFolderStore((s) => s.setFolder)
   const patchVideo = useGenStore((s) => s.patchVideo)
+  const handleResetPanel = () => {
+    // Только настройки этой панели: исходник, клипы и референсы не трогаем.
+    patchVideo({
+      extendClipSteps: DEFAULT_VIDEO_STATE.extendClipSteps,
+      firstSamplerSteps: DEFAULT_VIDEO_STATE.firstSamplerSteps,
+      pass1Sampler: DEFAULT_VIDEO_STATE.pass1Sampler,
+      pass1Scheduler: DEFAULT_VIDEO_STATE.pass1Scheduler,
+      referenceDetail: DEFAULT_VIDEO_STATE.referenceDetail,
+      seed: DEFAULT_VIDEO_STATE.seed,
+    })
+    toast.success(t("Настройки сброшены к значениям по умолчанию"))
+  }
 
   const isGenerating = phase === 'submitting' || phase === 'queued' || phase === 'running'
   // (правка 341) isStreamActive() в теле рендера нереактивен: кнопка
@@ -185,7 +198,8 @@ export function ExtendView() {
   const [autoClipSteps, setAutoClipSteps] = useState<number | null>(null)
   useEffect(() => {
     const name = video.extendSourceName
-    if (!name) { setAutoClipSteps(null); return }
+    setAutoClipSteps(null)
+    if (!name) return
     const sub = video.extendSourceSubfolder ? video.extendSourceSubfolder + '/' : ''
     let cancelled = false
     fetch(`/api/comfy/meta?path=${encodeURIComponent(sub + name)}`)
@@ -273,6 +287,8 @@ export function ExtendView() {
       return
     }
     setUploadingRefs(true)
+    const finishUpload = beginReferenceUpload('extend')
+    let loaded = false
     try {
       const items: VideoRefItem[] = []
       for (const file of images.slice(0, available)) {
@@ -289,10 +305,15 @@ export function ExtendView() {
         })
       }
       const prev = useGenStore.getState().video.extendImageRefs
-      patchVideo({ extendImageRefs: [...prev, ...items] })
+      const dropped = items.splice(Math.max(0, 9 - prev.length))
+      for (const item of dropped) if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+      if (dropped.length) toast.error(t("Максимум 9 картинок-рефов для продления"))
+      if (items.length) patchVideo({ extendImageRefs: [...prev, ...items] })
+      loaded = items.length === images.length
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("Ошибка загрузки"))
     } finally {
+      finishUpload(loaded)
       setUploadingRefs(false)
     }
   }, [patchVideo])
@@ -301,6 +322,17 @@ export function ExtendView() {
   usePasteImageFiles(addExtendImageFiles)
 
   const [uploadingVideo, setUploadingVideo] = useState(false)
+
+  const clearSource = useCallback(() => {
+    setSourceVideo(prev => {
+      if (prev?.previewUrl.startsWith('blob:')) URL.revokeObjectURL(prev.previewUrl)
+      return null
+    })
+    patchVideo({
+      extendSourceVideoPath: '', extendSourceDuration: 0, extendSourceSubfolder: null, extendSourceName: null,
+      extendImageRefs: useGenStore.getState().video.extendImageRefs.filter(r => !r.fromMeta),
+    })
+  }, [patchVideo])
 
   const handleVideoSelect = useCallback(async (file: File) => {
     if (detectKind(file.name) !== 'video') {
@@ -318,6 +350,8 @@ export function ExtendView() {
     // (правка 164) Сразу загружаем видео в ComfyUI input/ (или staged) —
     // без этого нода LoadVideo не найдёт файл и видео не будет учитываться.
     setUploadingVideo(true)
+    const upload = beginSourceUpload('extend')
+    let loaded = false
     try {
       // (правка 291) /api/comfy/upload возвращает durationSec (ffprobe на сервере)
       // для видео-файлов — храним в store, badges/карточки клипов сразу
@@ -330,6 +364,7 @@ export function ExtendView() {
         throw new Error(`Upload failed (${res.status}): ${text.slice(0, 200)}`)
       }
       const data = await res.json() as { name?: string; durationSec?: number; staged?: boolean }
+      if (!upload.current()) return
       if (!data.name) throw new Error('Upload: no name in response')
       const duration = typeof data.durationSec === 'number' && data.durationSec > 0 ? data.durationSec : 0
       // (правка 363) Файл с диска — не из галереи: папка результата = outputFolder
@@ -343,6 +378,7 @@ export function ExtendView() {
         extendSourceName: null,
         ...(keptRefs.length !== prevRefs.length ? { extendImageRefs: keptRefs } : {}),
       })
+      loaded = true
       if (duration > 0) {
         toast.success(t("Исходник: {{p1}} ({{p2}} с)", { p1: file.name, p2: duration.toFixed(1) }))
       } else {
@@ -351,19 +387,20 @@ export function ExtendView() {
       // (правка 343) Файл уже на сервере — blob-превью больше не нужно,
       // отзываем и переключаемся на серверный URL (если имя совпало с
       // именем файла, эффект синхронизации сам бы blob не отозвал).
-      try { URL.revokeObjectURL(blobUrl) } catch { /* уже отозван */ }
       setSourceVideo({ name: data.name, previewUrl: `/api/comfy/file?filename=${encodeURIComponent(data.name)}&type=input` })
     } catch (e) {
       // (правка 344) Ошибка загрузки — сбрасываем превью, не оставляем
       // карточку «как будто видео выбрано»: generate всё равно упал бы
       // на отсутствии файла в input/.
-      try { URL.revokeObjectURL(blobUrl) } catch { /* уже отозван */ }
-      setSourceVideo(null)
+      if (!upload.current()) return
+      clearSource()
       toast.error(e instanceof Error ? e.message : t("Ошибка загрузки видео"))
     } finally {
-      setUploadingVideo(false)
+      URL.revokeObjectURL(blobUrl)
+      if (upload.current()) setUploadingVideo(false)
+      upload.finish(loaded)
     }
-  }, [patchVideo])
+  }, [patchVideo, clearSource])
 
   // (правка 265, фикс) Импорт видео из галереи (DnD карточки) в ComfyUI input/.
   // Нода продления (VHS_LoadVideo) и проба размеров/кадров в /api/comfy/generate
@@ -377,6 +414,8 @@ export function ExtendView() {
     // Превью из общей папки output — /api/comfy/file (type=output) стримит локально.
     setSourceVideo({ name: filename, previewUrl: `/api/comfy/file?filename=${encodeURIComponent(filename)}&subfolder=${encodeURIComponent(subfolder || '')}` })
     setUploadingVideo(true)
+    const upload = beginSourceUpload('extend')
+    let loaded = false
     try {
       const r = await fetch('/api/extend/import', {
         method: 'POST',
@@ -384,6 +423,7 @@ export function ExtendView() {
         body: JSON.stringify({ filename, subfolder: subfolder || '' }),
       })
       const d = (await r.json().catch(() => ({}))) as { ok?: boolean; name?: string; path?: string; error?: string; durationSec?: number }
+      if (!upload.current()) return
       if (!r.ok || !d.ok || !d.name) {
         throw new Error(d.error ?? `import → ${r.status}`)
       }
@@ -398,7 +438,10 @@ export function ExtendView() {
         extendSourceDuration: dur,
         extendSourceSubfolder: subfolder || '',
         extendSourceName: filename,
+        // Снимаем наследованные картинки и при 404/ошибке чтения метаданных.
+        extendImageRefs: useGenStore.getState().video.extendImageRefs.filter(r => !r.fromMeta),
       })
+      loaded = true
       // (правка 389) Наследуем картинки-рефы ОРИГИНАЛА из его .meta.json —
       // раньше при «Продлить»/DnD из галереи референсы источника (в т.ч. у
       // драфтов, pipeline='draft') терялись: клипы генерились без якорей
@@ -409,6 +452,7 @@ export function ExtendView() {
       try {
         const metaPath = subfolder ? `${subfolder}/${filename}` : filename
         const mr = await fetch(`/api/comfy/meta?path=${encodeURIComponent(metaPath)}`)
+        if (!upload.current() || useGenStore.getState().video.extendSourceVideoPath !== d.name) return
         if (mr.ok) {
           const meta = (await mr.json()) as {
             references?: Array<{ type?: string; path?: string; role?: string }>
@@ -416,6 +460,7 @@ export function ExtendView() {
             generation_mode?: string
             first_frame?: string | null
           }
+          if (!upload.current() || useGenStore.getState().video.extendSourceVideoPath !== d.name) return
           const list = Array.isArray(meta.references) ? meta.references
             : Array.isArray(meta.minimax_h3_references) ? meta.minimax_h3_references
             : []
@@ -473,21 +518,18 @@ export function ExtendView() {
           }
         }
       } catch { /* нет сайдкара/сеть — продление просто без наследованных рефов */ }
-      toast.success(dur > 0 ? t("Исходное видео: {{p1}} ({{p2}} с)", { p1: filename, p2: dur.toFixed(1) }) : t("Исходное видео: {{p1}}", { p1: filename }))
+      if (upload.current()) toast.success(dur > 0 ? t("Исходное видео: {{p1}} ({{p2}} с)", { p1: filename, p2: dur.toFixed(1) }) : t("Исходное видео: {{p1}}", { p1: filename }))
     } catch (e) {
       // (правка 344) Ошибка импорта — сбрасываем превью и путь в store,
       // чтобы карточка не выглядела «выбранной» при отсутствующем файле.
-      setSourceVideo(null)
-      patchVideo({ extendSourceVideoPath: '', extendSourceDuration: 0, extendSourceSubfolder: null, extendSourceName: null })
-      // (правка 1102) Исходника нет — унаследованные от него рефы тоже снимаем.
-      const refsNow = useGenStore.getState().video.extendImageRefs
-      const refsKept = refsNow.filter((r) => !r.fromMeta)
-      if (refsKept.length !== refsNow.length) patchVideo({ extendImageRefs: refsKept })
+      if (!upload.current()) return
+      clearSource()
       toast.error(e instanceof Error ? e.message : t("Ошибка импорта видео из галереи"))
     } finally {
-      setUploadingVideo(false)
+      if (upload.current()) setUploadingVideo(false)
+      upload.finish(loaded)
     }
-  }, [patchVideo])
+  }, [patchVideo, clearSource])
 
   // (правка 370) Цель «Продлить» из галереи: клик по пункту меню в
   // video-gallery-grid кладёт {filename, subfolder} в ExtendTargetStore и шлёт
@@ -698,7 +740,12 @@ export function ExtendView() {
           mode="extend"
           icon={SparklesIcon}
           title={t("Параметры продления")}
-          actions={<Pill>{'MiniMax H3'}</Pill>}
+          actions={
+            <>
+              <Pill>{'MiniMax H3'}</Pill>
+              <ResetPanelButton label={t("Сбросить настройки панели")} onClick={handleResetPanel} />
+            </>
+          }
         />
         <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
 
@@ -792,19 +839,9 @@ export function ExtendView() {
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation()
-                      // (правка 343) blob-превью при удалении отзываем — иначе утечка
-                      setSourceVideo((prev) => {
-                        if (prev?.previewUrl.startsWith('blob:')) {
-                          try { URL.revokeObjectURL(prev.previewUrl) } catch { /* уже отозван */ }
-                        }
-                        return null
-                      })
-                      patchVideo({ extendSourceVideoPath: '', extendSourceSubfolder: null }) // (правка 363)
-                      // (правка 1102) Исходник убран — его унаследованные рефы
-                      // тоже больше не нужны.
-                      const refsNow = useGenStore.getState().video.extendImageRefs
-                      const refsKept = refsNow.filter((r) => !r.fromMeta)
-                      if (refsKept.length !== refsNow.length) patchVideo({ extendImageRefs: refsKept })
+                      discardSourceUpload('extend')
+                      setUploadingVideo(false)
+                      clearSource()
                     }}
                     className="text-[10px] text-muted-foreground hover:text-destructive shrink-0"
                   >
@@ -913,7 +950,7 @@ export function ExtendView() {
                           patchVideo({
                             extendImageRefs: refs.map((r) => (r.id === ref.id ? { ...r, ...patch } : r)),
                           })
-                        })
+                        }, 'extend')
                       }
                     >
                       {/* eslint-disable-next-line @next/next/no-img-element */}

@@ -11,8 +11,9 @@
  */
 import { z } from 'zod'
 import { EXTEND_CLIP_MAX_SECONDS, EXTEND_CLIP_MIN_SECONDS, MIN_FIRST_PASS_STEPS, PASS1_SCHEDULERS, VALID_KSAMPLERS } from '../comfy/minimax-h3-template'
-import { PHOTO_LENGTHS, PHOTO_PRESETS, REFINE_PHOTO_PRESETS } from '../comfy/photo-quality'
+import { DEFAULT_PHOTO_QUALITY, PHOTO_LENGTHS, PHOTO_PRESETS, REFINE_PHOTO_PRESETS } from '../comfy/photo-quality'
 import { lockExtendPrompt } from '../comfy/extend-prompt'
+import { REFINE_CHUNKS_SIGMA, REFINE_PASS2_SIGMA } from '../comfy/refine-sigmas'
 
 type Payload = Record<string, unknown>
 
@@ -173,8 +174,10 @@ function applySharedTunables(body: Payload, t: McpSharedTunables): void {
 /* ───────────────────────── Генерация видео и изображений ───────────────────────── */
 
 const generationOnlyShape = {
+  accept_vram_risk: z.boolean().optional()
+    .describe('Только после предупреждения о нехватке видеопамяти и явного согласия пользователя на риск: запустить это задание без изменения параметров. Не включает временные окна.'),
   auto_context_windows: z.boolean().optional()
-    .describe('Авто-временные окна: длинный клип, не влезающий в VRAM, считается окнами. По умолчанию включено'),
+    .describe('Авто-временные окна: длинный клип, не влезающий в VRAM, считается окнами. По умолчанию выключено'),
   free_resolution_mp: z.number().min(0.1).max(8.3).optional()
     .describe('Свободное разрешение, мегапикселей 0.1–8.3 (до 8.3 на карте ≥16 ГБ): включает свободный режим вместо пресета resolution; формат берётся из aspect. Не задано — обычный пресет resolution'),
   low_res_mp: z.number().min(0.1).max(8.3).optional()
@@ -202,6 +205,7 @@ export type McpGenerationTunables = z.infer<typeof generationTunablesObject>
 /** Перенести ползунки/галочки генерации в camelCase-тело /api/comfy/generate. */
 export function applyGenerationTunables(body: Payload, t: McpGenerationTunables): void {
   applySharedTunables(body, t)
+  if (t.accept_vram_risk === true) body.acceptVramRisk = true
   if (t.auto_context_windows !== undefined) body.autoContextWindows = t.auto_context_windows
   if (t.free_resolution_mp !== undefined) body.finalResolution = t.free_resolution_mp
   if (t.low_res_mp !== undefined) body.lowResMP = t.low_res_mp
@@ -226,6 +230,7 @@ const extendClipSchema = z.object({
 
 const extendTunablesShape = {
   ...attentionShape,
+  accept_vram_risk: generationOnlyShape.accept_vram_risk,
   output_subfolder: sharedShape.output_subfolder,
   reference_detail: sharedShape.reference_detail,
   low_res_mp: generationOnlyShape.low_res_mp,
@@ -286,6 +291,7 @@ export function inheritedExtendRefsFromMeta(meta: unknown): string[] {
 /** Перенести ползунки/галочки продления в тело /api/comfy/generate. */
 export function applyExtendTunables(body: Payload, t: McpExtendInput): void {
   applySharedTunables(body, t)
+  if (t.accept_vram_risk === true) body.acceptVramRisk = true
   if (t.low_res_mp !== undefined) body.lowResMP = t.low_res_mp
   if (t.first_sampler_steps !== undefined) body.firstSamplerSteps = t.first_sampler_steps
   if (t.sigma_variant !== undefined) body.sigmaVariant = t.sigma_variant
@@ -348,7 +354,7 @@ const tesseraParamsSchema = z.object({
   seamOverlap: z.number().int().min(0).max(128).optional()
     .describe('Ширина полосы шва, px, кратно 32, 0–128; не больше contextBorder−32 (по умолчанию 32)'),
   temporalTile: z.enum(['auto', '73', '124', '192', 'off']).optional()
-    .describe('Временное окно: auto, 73 / 124 / 192 кадра или off — весь клип одним окном'),
+    .describe('Временное окно: auto, 73 / 124 / 192 кадра или off — весь клип. Лимит при VRAM <10 ГБ — 56 кадров, при 10–12 ГБ — 73 кадра, включая off.'),
   temporalOverlap: z.number().int().min(0).max(16).optional()
     .describe('Сколько латент-кадров чанк наследует из предыдущего, 0–16 (по умолчанию 4)'),
   composite: z.enum(['latent', 'pixel']).optional()
@@ -383,7 +389,7 @@ export const refineTunablesShape = {
   steps: z.number().int().min(2).max(7).default(3)
     .describe('«Проход (шаги)» — длина сигма-лестницы Refine: 2–7 (по умолчанию 3; 2 — лёгкий ×2-рецепт)'),
   sigma_start: z.number().min(0.3).max(0.95).optional()
-    .describe('«Влияние Refine» — σ_start лестницы 0.30–0.95 (шаг 0.05; по умолчанию 0.9035 — пресет Pass 2; для «Частями» soft-пресет 0.70)'),
+    .describe('«Влияние Refine» — σ_start лестницы 0.30–0.95. По умолчанию для видео: «Целиком» 0.9035, «Частями» 0.70. При 2 шагах действует фиксированный denoise 0.2, σ_start не применяется.'),
   refiner_detail: z.number().min(0).max(2).optional()
     .describe('«Детализация» — сила refiner-LoRA Open-Regenerate 2K 0–2 (в UI 0–200%), по умолчанию 0'),
   seed: z.number().int().min(-1).max(2147483647).optional()
@@ -459,6 +465,7 @@ export function buildRefineBody(input: McpRefineInput, ctx: RefineBodyContext): 
   }
   if (!ctx.photo) {
     body.windowed = input.mode === 'chunks'
+    if (input.steps !== 2) body.sigmaStart = input.sigma_start ?? (body.windowed ? REFINE_CHUNKS_SIGMA : REFINE_PASS2_SIGMA)
     if (input.mode === 'chunks' && input.tessera === true) {
       body.tessera = true
       if (input.tessera_params) body.tesseraParams = input.tessera_params
@@ -530,7 +537,7 @@ export const MCP_GENERATION_DEFAULTS = {
     chunk_ff_chunks: 2,
     chunk_ff_threshold: 4096,
     bounded_attention: 'auto',
-    auto_context_windows: true,
+    auto_context_windows: false,
     sparse_attention: false,
     sparse_tau: 1.3,
     sparse_start_percent: 20,
@@ -554,13 +561,14 @@ export const MCP_GENERATION_DEFAULTS = {
     sigma_variant: '5step',
     refiner_detail: 0,
     low_res_mp: 0.6,
-    photo_quality: '1-1',
+    photo_quality: DEFAULT_PHOTO_QUALITY,
   },
   refine: {
     target: 'same',
     target_mp: 2.0,
     steps: 3,
-    sigma_start: 0.9035,
+    sigma_start: REFINE_PASS2_SIGMA,
+    chunks_sigma_start: REFINE_CHUNKS_SIGMA,
     refiner_detail: 0,
     mode: 'whole',
     chunk_seconds: 5,

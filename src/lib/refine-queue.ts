@@ -426,6 +426,10 @@ async function runTask(id: string, task: RefineTask): Promise<void> {
         const pr = await fetch(`/api/comfy/progress?prompt_id=${encodeURIComponent(promptId)}`)
         if (pr.ok) {
           const pd = await pr.json()
+          // Сотни шагов могут укладываться в один округлённый процент.
+          if (Number.isFinite(pd.lastEventMs) && pd.lastEventMs >= 0) {
+            lastAdvance = Math.max(lastAdvance, Date.now() - pd.lastEventMs)
+          }
           if (pd.progress && typeof pd.progress.percent === 'number') {
             q().setProgress(id, pd.progress.percent, 100)
             // (правка 952) процент сдвинулся — задача жива, отсчёт сторожа заново.
@@ -676,10 +680,14 @@ async function recoverOrphanRefineItem(item: QueueItem): Promise<void> {
       }
       if (s.status === 'running' || s.status === 'queued') {
         unknownStreak = 0
+        if (s.status === 'queued') lastAdvance = Date.now()
         try {
           const pr = await fetch(`/api/comfy/progress?prompt_id=${encodeURIComponent(promptId)}`)
           if (pr.ok) {
             const pd = await pr.json()
+            if (Number.isFinite(pd.lastEventMs) && pd.lastEventMs >= 0) {
+              lastAdvance = Math.max(lastAdvance, Date.now() - pd.lastEventMs)
+            }
             if (pd.progress && typeof pd.progress.percent === 'number') {
               q().setProgress(item.id, pd.progress.percent, 100)
               if (pd.progress.percent !== lastPct) {

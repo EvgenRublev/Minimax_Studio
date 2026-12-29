@@ -566,8 +566,8 @@ export function MockSettingsOpt() {
   return (
     <div className="w-[300px] rounded-lg border border-border bg-[var(--surface-1)] p-2.5 space-y-1">
       <p className="text-[10px] font-semibold text-foreground mb-1">{tt("Оптимизация")}</p>
-      <div className="flex gap-1.5 pb-1.5 border-b border-border/50">
-        {['Слабые (8–12 ГБ)', 'Средние (16–24 ГБ)', 'Мощные (24+ ГБ)'].map((p, i) => (
+      <div className="grid grid-cols-3 gap-1.5 pb-1.5 border-b border-border/50">
+        {['8 ГБ', '10 ГБ', '12 ГБ', 'Средние (16–24 ГБ)', 'Мощные (24+ ГБ)'].map((p, i) => (
           <span
             key={p}
             className={cn(

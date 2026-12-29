@@ -114,8 +114,7 @@ install.bat
   Выбор субъекта — **кликом по лицу в кадре исходника**, правилом (самое
   крупное/левое/центр…) или **по фото конкретного человека** (сопоставление
   лиц, insightface). Живое превью генерации; на кадрах без лица работает
-  детектор человека («далёкие планы»). Результат сохраняет AV-латент для
-  lossless-рефайна
+  детектор человека («далёкие планы»). Результат сохраняется обычным mp4.
 - **ControlNet (движение)** — генерация видео по карте движения из исходника
   (depth-препроцессор), для управления траекторией и хореографией сцены
 - **Портативность** — один bat-файл, никаких установок
@@ -421,7 +420,6 @@ Layout повторяет вкладку «Генерация»: слева — 
 | `MiniMaxH3ReferenceToVideo`                   | Основной H3 узел               |
 | `MiniMaxH3AddGuide`                           | Подача аудио-референсов в t2v/flf (Audio Guide) |
 | `MiniMaxH3AudioOrSilent` / `MiniMaxH3AudioSliceFrom` | Аудио исходника (или тишина) и срез хвоста — в патче ядра `comfy-patches` |
-| `MiniMaxStudioSaveAVLatent` / `MiniMaxStudioLoadAVLatent` | Сохранение/загрузка AV-латента для lossless-рефайна (`custom nodes/minimax_studio_av_latent/`) |
 | `MiniMaxStudioAudioTrim` / `MiniMaxStudioAudioGain` | Обрезка/громкость аудио-референсов (`custom nodes/minimax_studio_audio_trim/`) |
 | `MiniMaxStudioExtendKeyframes` / `MiniMaxStudioLatentLock` | Якорь хвоста и жёсткий лок перекрытия в продлении (`custom nodes/minimax_studio_extend/`) |
 | `MiniMaxH3SigmaShift`                         | Сдвиг сигма-распределения      |
@@ -546,4 +544,3 @@ Copyright (C) 2026 Evgen Rublev.
 распространяется под GPL-3.0; они остаются под GPL-3.0. Сторонние
 библиотеки (Next.js, React, Electron, ComfyUI и другие) сохраняют свои
 лицензии.
-

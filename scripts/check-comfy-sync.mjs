@@ -561,11 +561,12 @@ expect(/--disable-fast-disk/.test(bat) && /compareVersions\(v,'0\.34\.0'\)/.test
   expect(pe1345.indexOf("backgroundSize: '50px 50px'") > 0
     && pe1345.indexOf("backgroundSize: '50px 50px'") < pe1345.indexOf('ref={mainCanvasRef}'),
     'photo-editor: сетка — первый ребёнок холста, ПОЗАДИ всех слоёв')
-  expect(/tt\('Эффекты'\)/.test(pe1345) && /rounded-lg border border-border px-2 py-1/.test(pe1345),
-    'photo-editor: поворот/зеркало/резкость/коррекция — одна группа «Эффекты»')
-  expect(/setSharpOpen\(true\)/.test(pe1345) && /sharpAmount/.test(pe1345)
-    && /type="range"\s*min=\{0\}\s*max=\{200\}/.test(pe1345),
-    'photo-editor: резкость — диалог с ползунком силы 0–200 % и живым превью')
+  expect(['onClick={rotateCanvas}', 'onClick={mirrorCanvas}', "showEffect('sharp')", "showEffect('light')"].every(s => pe1345.includes(s)),
+    'photo-editor: поворот и зеркало на панели изображения, резкость и коррекция в инструментах')
+  expect(/setSharpOpen\(kind === 'sharp'\)/.test(pe1345) && /sharpPreviewRef/.test(pe1345)
+    && /<Dial [^>]*min=\{0\} max=\{200\} value=\{sharpAmount\}/.test(pe1345)
+    && /type="range" min=\{min\} max=\{max\}/.test(read('src/components/h3/editor-controls.tsx')),
+    'photo-editor: боковая панель резкости с ползунком 0–200 % и живым превью')
   expect(/snapshotDocument/.test(pe1345) && /kind === 'document'/.test(pe1345)
     && /restoreDocument/.test(pe1345)
     && !/undoStackRef\.current = \[\]\s*redoStackRef\.current = \[\]\s*setCropRect/.test(pe1345),
@@ -1309,7 +1310,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const gStore = read('src/lib/gen-store.ts')
     const genView = read('src/components/h3/generate-view.tsx')
     expect(/presetMotion: PRESET_NONE/.test(gStore) && /presetMotion/.test(genView)
-      && /version: 19,/.test(gStore),
+      && /version: 20,/.test(gStore),
       'presets: gen-store держит пресеты «Генерации» с дефолтом «не применять» (версия персиста актуальна)')
     expect(/promptPresets:/.test(genView) && /v\.mode !== 'extend'/.test(genView),
       "presets: submit «Генерации» шлёт promptPresets и НЕ шлёт их в extend")
@@ -1471,12 +1472,12 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       && /activeLayerId/.test(peNew),
       'photo-editor: undo покрывает слои (meta-снимки) и структурные операции (снимок документа)')
     expect(/isCanvasEmpty\(\)/.test(peNew)
-      && /Текущая работа будет потеряна/.test(peNew),
+      && /Текущий проект останется/.test(peNew) && /await archiveCurrent\(\)/.test(peNew),
       'photo-editor: «Новый холст» спрашивает подтверждение при непустом документе')
     expect(/const modalOpen = newDialogOpen \|\| sizeDialogOpen/.test(peNew)
       && /if \(textOverlay \|\| modalOpen\) return/.test(peNew),
       'photo-editor: глобальные хоткеи выключены при открытых диалогах')
-    expect(/renderPreviewLayers\(/.test(peNew) && /activeFilter: isAdjustmentNeutral/.test(peNew)
+    expect(/renderPreviewLayers\(/.test(peNew) && /c\.filter = adjFilter/.test(peNew) && /activeLayerId, activePixels: temp/.test(peNew)
       && /activePixels/.test(peNew),
       'photo-editor: превью коррекции/резкости меняет только активный слой')
     expect(/mainStart/.test(peNew) && /brushSize \* layerScale/.test(peNew)
@@ -2439,21 +2440,38 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         return node?.class_type === 'LatentCut' && node.inputs.samples[0] === src && node.inputs.samples[1] === port
           && node.inputs.dim === dim && node.inputs.index === 0 && node.inputs.amount === count
       }
+      // (правка 1433) Аудио-поток фото уже пустой (MiniMaxH3DropAudio): его не режут,
+      // передают исходный zero-length audio-латент без LatentCut.
+      const emptyAudio = (inputs, a) => inputs.audio_latent?.[0] === a && inputs.audio_latent?.[1] === 1
       const pair = (inputs, v, a, n) => isCut(inputs.video_latent, v, 0, 't', lengths.indexOf(n) + 1)
-        && isCut(inputs.audio_latent, a, 1, 'x', Math.round(n * 40 / 24))
+        && emptyAudio(inputs, a)
       const p1 = g['46:21'].inputs.latent_image[0]
       const p2 = g[g['46:16'].inputs.latent_image[0]].inputs
-      return (first === 22 ? p1 === '46:11' : g.photo_split?.inputs.av_latent[0] === '46:11'
-        && pair(g[p1].inputs, 'photo_split', 'photo_split', first))
-        && (second === first ? p2.video_latent[0] === '46:26' && p2.audio_latent[0] === '46:35'
+      return g.photo_noaudio?.class_type === 'MiniMaxH3DropAudio'
+        && g.photo_noaudio.inputs.av_latent[0] === '46:11' && g.photo_noaudio.inputs.av_latent[1] === 1
+        && (first === 22 ? p1 === 'photo_noaudio' : g.photo_split?.inputs.av_latent[0] === 'photo_noaudio'
+          && pair(g[p1].inputs, 'photo_split', 'photo_split', first))
+        && (second === first ? p2.video_latent[0] === '46:26' && p2.video_latent[1] === 0
+          && p2.audio_latent[0] === '46:35' && p2.audio_latent[1] === 1
           : pair(p2, '46:26', '46:35', second))
     }
-    expect([undefined, 'custom:5-13', 'custom:0-0', 'custom:17-8'].every(q => matchesPasses(photoGraph(q), 1, 1)),
-      'photo: без настройки и при ошибке используется Турбо (1 → 1)')
+expect([undefined, 'custom:5-13', 'custom:0-0', 'custom:17-8'].every(q => matchesPasses(photoGraph(q), 22, 22)),
+'photo: без настройки и при ошибке используется новый заводской Максимальный (22 → 22)')
+expect(/export const DEFAULT_PHOTO_QUALITY = '22-22'/.test(read('src/lib/comfy/photo-quality.ts'))
+  && /export const DEFAULT_REFINE_PHOTO_QUALITY = '1'/.test(read('src/lib/comfy/photo-quality.ts')),
+  'photo: заводское качество генерации — 22→22, Refine фото не затронут (правка 1441)')
     expect([[1,1],[5,5],[9,9],[22,9],[22,22]].every(([a,b]) => matchesPasses(photoGraph(`${a}-${b}`), a, b)),
       'photo: все пять пресетов управляют длинами проходов')
     expect(lengths.every(a => lengths.filter(b => b <= a).every(b => ['ref', 't2v'].every(mode =>
       matchesPasses(photoGraph(`custom:${a}-${b}`, mode), a, b)))), 'photo: 28 пар длин AV в режимах текста и референсов')
+    const photoRefGraph = photoGraph('22-22', 'ref')
+    expect(photoRefGraph['46:11'].inputs.audio_vae === undefined && photoRefGraph['46:4'] === undefined
+      && !Object.values(photoRefGraph).some(n => n.class_type !== 'MiniMaxH3DropAudio'
+        && /Audio|AddGuide/.test(n.class_type)),
+      'photo: H3 получает беззвучный AV-латент через MiniMaxH3DropAudio; audio-VAE и аудио-ноды в граф не ставятся')
+    expect(!Object.values(photoGraph('1-1', 'ref')).some(n => n.class_type === 'LatentCut' && n.inputs.dim === 'x')
+      && /class MiniMaxH3DropAudio\(io\.ComfyNode\)/.test(read('install/comfy-patches/comfy_extras/nodes_minimax_h3.py')),
+      'photo: пустой аудио-латент не режется LatentCut (amount >= 1), нода MiniMaxH3DropAudio есть в патче')
     expect(!Object.values(photoGraph('1-1', 't2v', false)).some(n => n.class_type === 'LatentCut'),
       'photo: настройка качества не обрезает видео')
     expect(tpl.PHOTO_FRAMES % 17 === 5 && frames === tpl.PHOTO_FRAMES,
@@ -2875,7 +2893,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
       'src/app/api/comfy/face-refine/route.ts',
       'src/app/api/comfy/tile-upscale/route.ts',
     ]) {
-      expect(/fitsWithoutBounded/.test(read(rel)),
+      expect(rel.endsWith('/generate/route.ts')
+        ? /planGeneration\(body, budget\)/.test(read(rel)) && /body\.boundedAttention = vramPlan\.bounded/.test(read(rel))
+        : /fitsWithoutBounded/.test(read(rel)),
         `autotune: ${rel} больше не сверяет bounded-решение с бюджетом — регресс скорости на 8–12 ГБ вернётся`)
     }
     for (const rel of ['src/lib/comfy/minimax-h3-template.ts', 'src/lib/comfy/refine-template.ts']) {
@@ -3389,9 +3409,18 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const bottomAt = page.indexOf('<AppBottomBar />')
     expect(mainOpen >= 0 && mainClose > mainOpen && bottomAt > mainClose,
       'page: AppBottomBar — после main, на всю ширину окна (MINIMAL); сайдбар заканчивается выше')
-    const headerBody = topbar.slice(topbar.indexOf('export function AppTopBar'), topbar.indexOf('export function AppBottomBar'))
-    expect(!/<GenerationInfo \/>/.test(headerBody),
-      'app-top-bar: в шапке больше нет GenerationInfo — иначе прогресс займёт место подвкладок')
+const headerBody = topbar.slice(topbar.indexOf('export function AppTopBar'), topbar.indexOf('export function AppBottomBar'))
+// (правка 1437) Верхняя панель — такая же ограниченная рамка-панель, как
+// сайдбар/main, а не полоса во всю ширину с одной нижней линией. Без
+// overflow-hidden: меню уведомлений/очереди — absolute поверх шапки.
+expect(
+  /<header className="[^"]*ml-4 mr-2 mt-2[^"]*rounded-xl border border-border[^"]*bg-\[var\(--surface-1\)\][^"]*">/.test(headerBody)
+  && !/flex h-14 w-full shrink-0 items-center border-b border-border/.test(headerBody)
+  && !/<header className="[^"]*overflow-hidden/.test(headerBody),
+  'app-top-bar: верхняя панель в общей внешней рамке, без обрезки выпадающих меню',
+)
+expect(!/<GenerationInfo \/>/.test(headerBody),
+  'app-top-bar: в шапке больше нет GenerationInfo — иначе прогресс займёт место подвкладок')
     expect(/const effectiveTab = activeTab === 'video' && videoSub \? videoSub : activeTab/.test(topbar)
       && /<QueueIndicator activeTab=\{effectiveTab\} embedded \/>/.test(topbar),
       'app-top-bar: очередь получает «эффективный» режим, иначе отступ ассистента сломается')
@@ -3601,42 +3630,63 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
          ЭКРАНЕ: раньше borderWidth/strokeWidth были в world-px, при отдалении
          рамка становилась волосяной и пропадала (тот же класс, что у рамки
          выделения до правки 1255). */
-      expect(/borderWidth: strokeW/.test(bItem1298)
-        && /const strokeW = Math\.max\(1, boardUiPx\(item\.strokeWidth, zoom, uiScale\)\)/.test(bItem1298)
-        && /strokeWidth=\{lineW\}/.test(bItem1298)
-        && /const lineW = boardUiPx\(Math\.max\(1, item\.strokeWidth \+ \(selected \? 1\.5 : 0\)\), zoom, uiScale\)/.test(bItem1298),
-        'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
-    }
+expect(/borderWidth: strokeW/.test(bItem1298)
+&& /const strokeW = Math\.max\(1, boardUiPx\(item\.strokeWidth, zoom, uiScale\)\)/.test(bItem1298)
+&& /strokeWidth=\{lineW\}/.test(bItem1298)
+&& /const lineW = boardUiPx\(Math\.max\(1, item\.strokeWidth \+ \(selected \? 1\.5 : 0\)\), zoom, uiScale\)/.test(bItem1298),
+'board-item: рамка фигуры/штрих стрелки снова масштабируются вместе с зумом — при отдалении исчезают (правка 1299)')
+/* ── правка 1439: заливка и прозрачность фигуры доступны руками, не только MCP.
+   В toolbar выделенной фигуры — кнопка заливки и ползунок прозрачности;
+   opacity хранится 0–100, старые доски получают 100 в normalize. ── */
+expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
+  && read('src/lib/board-doc.ts').includes('opacity: Math.round(num(r.opacity, 100, 0, 100))')
+  && read('src/lib/board-ops.ts').includes('opacity: s.opacity ?? 100')
+  && /filled=\{item\.type === 'shape' \? item\.filled : undefined\}/.test(bItem1298)
+  && /opacity=\{item\.type === 'shape' \? \(item\.opacity \?\? 100\) : undefined\}/.test(bItem1298)
+  && bItem1298.includes('PaintBucketIcon') && bItem1298.includes("tt('Заливка фигуры')")
+  && bItem1298.includes("tt('Прозрачность фигуры')")
+  && /className="ui-icon-seg__item"[\s\S]{0,180}data-nogesture[\s\S]{0,180}aria-pressed=\{filled\}/.test(bItem1298)
+  && bItem1298.includes('opacity: Math.max(0, Math.min(100, item.opacity ?? 100)) / 100'),
+  'board-item: у фигуры нет ручных контролов заливки/прозрачности (правка 1439)')
+}
 
-    /* ── правка 1300: обрезка сохраняет сырой латент, если границы снапятся
-       на сетку VAE (старт кратно 17 кадров, длина 17m+5, токены 5j / 5m+2) ── */
+    /* ── правка 1434 + 1435: обрезка идёт точно по кадрам; сырые .latent
+       полностью удалены из программы (никаких SaveAVLatent / latent_file /
+       lossless-веток). ── */
     {
       const trimRoute = read('src/app/api/comfy/trim/route.ts')
-      const latSlice = read('src/lib/latent-slice.ts')
-      expect(/from '@\/lib\/latent-slice'/.test(trimRoute)
-        && /latent_file: latentDstRel/.test(trimRoute)
-        && /'-frames:v', String\(latentPlan\.frames\)/.test(trimRoute),
-        'trim: роут больше не привязывает срезанный .latent к обрезке — lossless-рефайн обрезков снова невозможен (правка 1300)')
-      expect(/tokenStart: 5 \* j,/.test(latSlice) && /tokens: 5 \* m \+ 2,/.test(latSlice)
-        && /startFrame = 17 \* j/.test(latSlice) && /frames = 17 \* m \+ 5/.test(latSlice),
-        'latent-slice: фазовое правило сетки (5j токенов ↔ 17j кадров) повреждено — срезы разъедутся с mp4 (правка 1300)')
-      const relm = read('scripts/release.mjs')
-      expect(/latent-slice-test\.mjs/.test(relm),
-        'release: офлайн-тест нарезки латента выпал из шагов verify (правка 1300)')
-
-      /* (правка 1325) Раскладка AV-латента. У живого файла audio_samples —
-       * [1,32,2,603]: шаги на последней оси, а «рядов» 64. Считать их по dims
-       * ПОСЛЕ оси (там пусто) даёт ряд в 4 байта и 64 рядов, файл получается
-       * несогласованным с шапкой, и LosslessRefine падает
-       * «invalid shape, data type, or offset for tensor». */
-      expect(/prodFrom\(aShape, 0, aSi\)/.test(latSlice) && /prodFrom\(vShape, 0, vTi\)/.test(latSlice),
-        'latent-slice: «ряды» тензора снова считаются не по тем осям — срезанный .latent станет нечитаемым для safetensors (правка 1325)')
-      expect(/vPlanes \* vPlane !== vBytes \|\| aRows \* aLine !== aBytes/.test(latSlice)
-        && /aTotal !== aOut \|\| vTotal !== vOut/.test(latSlice),
-        'latent-slice: пропала сверка раскладки и байтов по факту — несогласованный файл уйдёт в рефайн молча')
-      const sliceTest = read('scripts/latent-slice-test.mjs')
-      expect(/shape: \[1, 4, 2, A2\]/.test(sliceTest) && /конец данных = конец файла/.test(sliceTest),
-        'latent-slice-test: раскладка реального AV-латента (аудио [1,32,2,шаги]) больше не проверяется — баг вернётся')
+      const trimLib = read('src/lib/trim-frames.ts')
+      const trimDialog = read('src/components/h3/video-trim-dialog.tsx')
+      expect(/exactTrimFilters\(exact\)/.test(trimRoute)
+        && /trim=start_frame=\$\{plan\.startFrame\}:end_frame=\$\{plan\.endFrame\}/.test(trimLib)
+        && /atrim=start=\$\{plan\.startSec\.toFixed\(6\)\}:end=\$\{plan\.endSec\.toFixed\(6\)\}/.test(trimLib),
+        'trim: точный рез по номерам кадров выпал — снова режутся округлённые секунды (правка 1434)')
+      expect(/startFrame,/.test(trimDialog) && /endFrame,/.test(trimDialog)
+        && /plan: true/.test(trimDialog)
+        && !/setTrimEnd\(\s*pe\s*\)/.test(trimDialog) && !/setTrimStart\(\s*ps\s*\)/.test(trimDialog),
+        'video-trim-dialog: маркер снова переставляет границы по ответу плана — «убегает» с выбранного кадра (правка 1434)')
+      expect(/trim-frames-test\.mjs/.test(read('scripts/release.mjs')),
+        'release: офлайн-тест точной кадровой обрезки выпал из шагов verify (правка 1434)')
+      expect((read('src/app/api/comfy/refine/route.ts').match(/sourceFrames:\s*probe\.frames/g) || []).length >= 4,
+        'refine/route: sourceFrames потерян в mp4-ветке — padOn отключится, и «Целый» Refine снова обрежет хвост (правка 1435)')
+      const saveNodes = /MiniMaxStudioSaveAVLatent|MiniMaxStudioLoadAVLatent|latents\/Minimax/.test(
+        read('src/lib/comfy/minimax-h3-template.ts')
+        + read('src/lib/comfy/refine-template.ts')
+        + read('src/lib/comfy/tile-upscale-template.ts')
+        + read('src/lib/comfy/face-refine-template.ts'))
+      expect(!saveNodes,
+        'latent: в шаблоны вернулись узлы сохранения/загрузки сырого .latent — сохранение отключали навсегда (правка 1435)')
+      expect(!read('src/lib/comfy/refine-template.ts').includes('MiniMaxStudioLoadAVLatent')
+        && !read('src/lib/comfy/tile-upscale-template.ts').includes('MiniMaxStudioLoadAVLatent')
+        && !/latent_file\s*:/.test(read('src/lib/pending-meta.ts'))
+        && !/sourceLatent/.test(read('src/app/api/comfy/refine/route.ts'))
+        && !/sourceLatent/.test(read('src/app/api/comfy/tile-upscale/route.ts'))
+        && !/latent_available/.test(read('src/components/h3/refine-view.tsx')),
+        'latent: роут/клиент снова пишут latent_file или читают латент — lossless-ветка вернулась (правка 1435)')
+      expect(!existsSync(join(ROOT, 'src/lib/latent-slice.ts'))
+        && !existsSync(join(ROOT, 'src/lib/latent-file.ts'))
+        && !existsSync(join(ROOT, 'scripts/latent-slice-test.mjs')),
+        'latent: удалённые модули нарезки/валидации латента и их тест снова в дереве (правка 1435)')
     }
 
     /* ── правка 1292: «Доска» не мыльнее галереи ──
@@ -3716,16 +3766,29 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
        Было: сетка 17k+5 округлялась ВНИЗ (67 кадров → 56), юзер получал
        2.33 с вместо 2.8 с. Стало: округление ВВЕРХ + доборка последними
        кадрами + обрезка выхода до фактической длины исходника. */
-    expect(/max\(5, a \+ \(1 \+ \(\(4 \+ \(a \* 16\)\) % 17\)\)\)/.test(refineTpl),
-      'refine-template: r_cap больше не округляет вверх до сетки 17k+5 — хвост снова обрежется')
+    const [refine1442] = await loadTs('src/lib/comfy/refine-template.ts')
+    const video1442 = { sourceVideo: 'a.mp4', sourceFrames: 240, sourceWidth: 640, sourceHeight: 352,
+      targetShortSide: 'x2', windowed: true, loop: true, seed: 1 }
+    const oldGraph = refine1442.buildRefineWorkflow({ ...video1442, streamVideo: false, tessera: true })
+    for (const previewEnabled of [false, true]) {
+      const g = refine1442.buildRefineWorkflow({ ...video1442, previewEnabled, chunkSeconds: 5 })
+      const model = g['46:29'].inputs.model[0]
+      expect(g['46:21'].class_type === 'SamplerCustomAdvanced' && g['46:21'].inputs.guider[0] === '46:29'
+        && (previewEnabled ? g[model].inputs.model[0] : model) === '46:70'
+        && g['46:70'].class_type === 'MiniMaxH3ContextWindows' && g['46:70'].inputs.context_overlap === 73
+        && g.r_rst.inputs.flow[0] === '46:21' && !g.t_ref,
+        `Refine «Частями»: сэмплер использует плотное перекрытие, превью=${previewEnabled} (правка 1448)`)
+    }
+    expect(oldGraph.t_res.inputs.image[0] === 'r_imgpad' && oldGraph.s_res.inputs.image[0] === 'r_imgpad'
+      && oldGraph.r_outtrim.inputs.length[0] === 'r_cnt', 'Refine: старое ядро обязано сохранить хвост обоих входов Tessera')
     expect(/min\(3592, max\(5, a - \(\(a - 5\) % 17\)\)\)/.test(refineTpl) && /min\(3592, max\(17, a - \(a % 17\)\)\)/.test(refineTpl),
       'refine-template: длина conditioning не ограничена потолком ноды (3600) — длинный исходник снова упадёт с link out of range')
-    expect(/&& srcFrames >= 40 && srcFrames <= 3575/.test(refineTpl),
-      'refine-template: доборка не ограничена краями (короткий клип / предел ноды) — разойдётся длина латента')
+    expect(oldGraph.r_tail.inputs.amount[0] === 'r_repeat' && oldGraph.r_imgpad.inputs.length[0] === 'r_cap',
+      'Refine: повтор короткого хвоста и срезка до сетки обязательны')
     for (const id of ['r_padn', 'r_pidx', 'r_padtake', 'r_imgpad', 'r_apdur', 'r_aptake', 'r_apadcat', 'r_outtrim'])
       expect(new RegExp(`'${id}': \\{`).test(refineTpl),
         `refine-template: узел доборки/обрезки '${id}' пропал из mp4-ветки`)
-    expect(/image1: \['r_img', 0\], image2: \['r_padtake', 0\]/.test(refineTpl),
+    expect(oldGraph.r_join.inputs.image1[0] === 'r_img' && oldGraph.r_join.inputs.image2[0] === 'r_tail',
       "refine-template: доборка не доклеивается к кадрам сетки ('r_imgpad')")
     expect(/images: padOn \? \['r_outtrim', 0\]/.test(refineTpl),
       'refine-template: выход больше не обрезается до кадров исходника — длина снова станет длиннее')
@@ -3733,12 +3796,29 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     // (у ComfyMathExpression выходы FLOAT/INT/BOOL = 0/1/2)
     expect(/duration: \['r_apdur', 0\]/.test(refineTpl),
       'refine-template: доборка звука ссылается на INT-сокет математической ноды — ComfyUI отклонит воркфлоу')
-    expect(/padOn = !photoMode && !latentMode && !tesseraOn && !loopOn/.test(refineTpl),
-      'refine-template: доборка не ограничена ветками, где она ломает геометрию (латент/тайлы/цикл/картинка)')
-    // арифметику проверяем исполнением, а не текстом
-    const capUp = (a) => Math.max(5, a + (1 + ((4 + (a * 16)) % 17)))
-    const gridBad = [5, 22, 39, 56, 67, 70, 73, 124, 719, 3592]
-      .filter((a) => !(capUp(a) > a && (capUp(a) - 5) % 17 === 0 && capUp(a) - a <= 17))
+    for (const tessera of [false, true]) {
+      for (const vramTotalGb of [8, 12, 24]) {
+        const g = refine1442.buildRefineWorkflow({ ...video1442, tessera, vramTotalGb, sourceFrames: 4320,
+          tesseraParams: { temporalTile: '192' } })
+        const save = g['45']
+        expect(g.r_src.class_type === 'MiniMaxStudioRefineEncode' && save.class_type === 'MiniMaxStudioRefineSave'
+          && save.inputs.frames.join() === 'r_src,3' && save.inputs.audio.join() === 'r_src,2'
+          && g.r_ag.inputs.audio.join() === 'r_aenc,0' && g.r_aenc.inputs.audio.join() === 'r_src,5'
+          && g.r_aenc.class_type === 'MiniMaxStudioRefineAudio' && g.r_aenc.inputs.grid.join() === 'r_src,4'
+          && g[tessera ? 't_cat' : 'r_cat'].inputs.audio_latent.join() === 'r_aenc,0'
+          && g['46:11r'].inputs.length === 5 && !g['46:60r'] && !g.r_img && !g.r_outtrim,
+          `Refine: поток видео, обрезка и звук, tessera=${tessera}, VRAM=${vramTotalGb}`)
+        expect(tessera ? (g.t_ref && g.t_plan.inputs.temporal_size === ({8:56,12:73,24:192})[vramTotalGb]
+          && g.t_ref.inputs.temporal_size === g.t_plan.inputs.temporal_size && !g.t_ref.inputs.pixel_out
+          && g.s_enc.class_type === 'MiniMaxStudioRefineEncode' && save.inputs.samples[0] === 't_ref')
+          : (g['46:70'] && save.inputs.samples[0] === 'r_rst'), 'Refine: выбранный режим и лимит окна на малой VRAM')
+        expect(Object.values(g).every(n => Object.values(n.inputs).every(v => !Array.isArray(v) || g[v[0]])),
+          'Refine: потоковый граф без оборванных ссылок')
+      }
+    }
+    const capUp = new Function('a', `const {max}=Math; return ${oldGraph.r_cap.inputs.expression}`)
+    const gridBad = Array.from({length:3592}, (_,i) => i+1)
+      .filter((a) => capUp(a) !== Math.max(22, 5 + 17 * Math.ceil((a - 5) / 17)))
     expect(gridBad.length === 0,
       `refine-template: формула сетки вверх даёт не 17k+5 на кадрах ${gridBad.join(', ')}`)
 
@@ -3885,8 +3965,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     const calls = (rr.match(/wholeModeLengthError\(probe\.frames\)/g) || []).length
     expect(calls >= 2,
       `refine/route: проверка длины стоит в ${calls} местах, а точек развилки «Целиком/Частями» две`)
-    expect(/if \(body\.mode !== 'chunks' && !body\.chunkJob\)/.test(rr),
-      'refine/route: проверка длины снята с режима «Частями» или с legacy-куска — они длинные ролики обрабатывают')
+    expect((rr.match(/if \(!byParts && !body\.chunkJob\)/g) || []).length === 2 && rr.includes('refineVideoProbe(source)')
+      && rr.includes("const byParts = windowed || body.mode === 'chunks'"),
+      'refine/route: потолок применяется только к целому клипу после пересчёта в 24 fps')
     expect(/Включи «Частями»/.test(rr),
       'refine/route: текст ошибки не подсказывает рабочий путь для длинного ролика')
     expect(/Whole-clip Refine supports up to/.test(read('src/lib/i18n/messages/en/extra.json')),
@@ -3942,13 +4023,13 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         for (const n of condLengths(wfP))
           if (!gridOK(n)) bad.push(`pixels cs=${cs} a=${a}: conditioning ${n} вне сетки`)
         // ── токен-ветка: lengths ВСЕГДА на сетке 17k+5 (главная страховка 1285) ──
-        for (const m1 of [{ sourceLatent: 'g.safetensors' }, { targetShortSide: 'x2' }]) {
+        for (const m1 of [{ targetShortSide: 'x2' }]) {
           const wt = plan(a, cs) // дефолт alignUp=false
           if (!wt.every((x) => gridOK(x.cap) && x.cap <= 3592 && x.pad === 0))
             bad.push(`tokens cs=${cs} a=${a}: окно не на сетке или pad≠0`)
           const wfT = build({ ...base, ...m1, sourceFrames: a, mode: 'chunks', chunkSeconds: cs })
           const off = condLengths(wfT).filter((n) => !gridOK(n))
-          if (off.length) bad.push(`tokens cs=${cs} a=${a} ${m1.sourceLatent ? 'latent' : 'x2'}: conditioning вне сетки: ${off.join(',')}`)
+          if (off.length) bad.push(`tokens cs=${cs} a=${a} x2: conditioning вне сетки: ${off.join(',')}`)
           if (!wfT['couttrim'] || !wfT['cfvt'] || !wfT['cfat'])
             bad.push(`tokens cs=${cs} a=${a}: нет страховочных обрезок (couttrim/cfvt/cfat)`)
           for (const [id, node] of Object.entries(wfT))
@@ -4089,9 +4170,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     expect(/noteFontSize\(item\.width\)/.test(itemSrc) && /width \/ 18/.test(itemSrc),
       'board-item: кегль заметки привязан к её ширине, а не жёсткие 13 px')
     // редактирование — по двойному клику, одиночный клик переносит элемент
-    expect(/readOnly=\{!editing\}/.test(itemSrc) && /onDoubleClick=\{\(\) => setEditing\(true\)\}/.test(itemSrc)
+    expect(/readOnly=\{!editing\}/.test(itemSrc) && /onDoubleClick=\{onDoubleClick\}/.test(itemSrc)
+      && /const onDoubleClick =[\s\S]{0,500}if\s*\(locked\)\s*return[\s\S]{0,160}item\.type === 'note' \|\| item\.type === 'text'[\s\S]{0,100}setEditing\(true\)/.test(itemSrc)
       && /if \(editing\) e\.stopPropagation\(\)/.test(itemSrc),
-      'board-item: текст/заметка редактируются двойным кликом, одинарный — перенос')
+      'board-item: двойной клик по незакреплённой надписи или заметке открывает редактор, одинарный — перенос')
     // рамка выделения и ручки контр-масштабируются
     expect(/\['--fx' as string\]: String\(uiFx\)/.test(itemSrc)
       && /const uiFx = boardUiFx\(zoom, uiScale\)/.test(itemSrc)
@@ -4809,7 +4891,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
        стрелки только внутри вставляемого набора и ставит набор в центр вида. */
     {
       const store = read('src/lib/board-store.ts')
-      expect(/copyItems: \(ids\)/.test(store) && /cutItems: \(ids\)/.test(store)
+      expect(/copyItems: \(ids,\s*exact\s*=\s*false\)/.test(store) && /cutItems: \(ids\)/.test(store)
         && /pasteItems: \(at\)/.test(store) && /clipboard: \[\]/.test(store),
         'board-store: экшены копирования/вырезания/вставки и буфер в сторе')
       const partialize = (store.match(/partialize: \(s\) => \(\{[\s\S]*?\}\)/) || [''])[0]
@@ -4817,8 +4899,10 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
         'board-store: буфер НЕ сохраняется между сессиями (partialize без clipboard)')
       expect(/JSON\.parse\(JSON\.stringify\(picked\)\)/.test(store),
         'board-store: в буфер кладётся ГЛУБОКИЙ снимок — перенос оригинала не двигает копию')
-      expect(/cutItems[\s\S]{0,160}copyItems\(ids\)[\s\S]{0,160}removeItems\(ids\)/.test(store),
-        'board-store: вырезание = снимок в буфер ДО удаления (иначе буфер пустой)')
+      const cut = store.slice(store.indexOf('cutItems: (ids) => {'),store.indexOf('pasteItems: (at) => {'))
+      expect(/const picked\s*=\s*copySet\(ids,\s*items\)\.filter\([^\n]*!isLocked\(/.test(cut)
+        && /copyItems\(picked,\s*true\)\s*get\(\)\.removeItems\(picked\)/.test(cut),
+        'board-store: вырезание = снимок незакреплённых объектов в буфер ДО удаления того же набора')
       expect(/fromId: it\.fromId \? byOld\.get\(it\.fromId\) \?\? null : it\.fromId/.test(store)
         && /toId: it\.toId \? byOld\.get\(it\.toId\) \?\? null : it\.toId/.test(store),
         'board-store: у вставленных стрелки связи только с вставленными же концами')
@@ -5006,10 +5090,21 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   const titlebar = read('src/components/h3/desktop-titlebar.tsx')
   expect(/import '@\/lib\/i18n'/.test(titlebar),
     'desktop-titlebar: импортирует @/lib/i18n (i18n готов до useTranslation)')
-  const store = read('src/lib/gen-store.ts')
-  expect(store.includes('lowVramHeadChunks: 0') && store.includes('boundedTokenChunk: 0') &&
-    store.includes("boundedAttention: 'auto'") && store.includes('autoContextWindows: true'),
-    'gen-store: дефолты (auto-группы / авто-кусок / bounded auto / авто-окна)')
+ const store = read('src/lib/gen-store.ts')
+ expect(store.includes('lowVramHeadChunks: 0') && store.includes('boundedTokenChunk: 0') &&
+   store.includes("boundedAttention: 'auto'") && store.includes('autoContextWindows: false'),
+   'gen-store: дефолты (auto-группы / авто-кусок / bounded auto / авто-окна выкл — 1438)')
+ expect(/if \(oldVersion < 20 && state\?\.video && state\.video\.autoContextWindows === true\)[\s\S]{0,180}autoContextWindows: false/.test(store),
+   'gen-store: миграция 20 гасит старый заводской default авто-окон')
+ const genRouteForWindows = read('src/app/api/comfy/generate/route.ts')
+ expect(genRouteForWindows.includes('body.autoContextWindows === true')
+   && !genRouteForWindows.includes('body.autoContextWindows !== false'),
+   'generate route: отсутствие autoContextWindows теперь = выключено')
+ const videoGenHook = read('src/hooks/use-video-gen.ts')
+ expect(videoGenHook.includes('params.autoContextWindows === true')
+   && !videoGenHook.includes('params.autoContextWindows !== false')
+   && read('src/lib/comfy/h3-vram-plan.ts').includes('input.autoWindow === true && input.noSplitting !== true'),
+   'авто-окна: хук и VRAM-план не включают их по omission (новый дефолт 1438)')
   // (правка 1095) auto на малых картах больше не ставит узел вслепую: роуты
   // передают длину последовательности, а порог живёт в gpu-vram.ts.
   const gv = read('src/lib/comfy/gpu-vram.ts')
@@ -5020,7 +5115,9 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'src/app/api/comfy/refine/route.ts',
     'src/app/api/comfy/controlnet/route.ts',
   ]) {
-    expect(read(r).includes('seqTokens:'),
+    expect(r.endsWith('/generate/route.ts')
+      ? read(r).includes('probeH3References(body, cfg.inputDir)') && read('src/lib/comfy/h3-generation-plan.ts').includes('const seqTokens =')
+      : read(r).includes('seqTokens:'),
       `${r}: роут считает seqTokens для авто-решения bounded (иначе на 480p узел тормозит впустую)`)
   }
 }
@@ -5033,7 +5130,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   const gen = read('src/lib/comfy/minimax-h3-template.ts')
   expect(/export const EXTEND_CLIP_MAX_SECONDS = 150/.test(gen) && /export const EXTEND_CLIP_MAX_FRAMES = 3592/.test(gen),
     'minimax-h3-template: EXTEND_CLIP_MAX_SECONDS/EXTEND_CLIP_MAX_FRAMES на месте')
-  expect(/const clipNewFrames = /.test(gen) && /snapUp\(overlap \+ x\) > EXTEND_CLIP_MAX_FRAMES/.test(gen),
+  expect(/const clipTotalFrames = .*extendTotalFrames\(/.test(gen) && /snapUp\(overlap \+ x\) > EXTEND_CLIP_MAX_FRAMES/.test(gen),
     'minimax-h3-template: содержимое клипа клампится потолком ноды (clipNewFrames)')
   expect(/const totalFrames = clipTotalFrames\(i\)/.test(gen),
     'minimax-h3-template: цикл цепочки берёт длину из clipTotalFrames, а не из duration')
@@ -5255,7 +5352,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: миграция 13 обязана ставить литерал 0.5, а не константу дефолта')
   expect(/if \(oldVersion < 15 && state\?\.video && state\.video\.refinerDetail === 0\.5\)/.test(genStore),
     'gen-store: нет миграции 15 (правка 1170) — кто-то останется с самовключённой «Детализацией» 50%')
-    expect(/version: 19,/.test(genStore), 'gen-store: версия стора не поднята до 19 (правки 1263/1274/1408)')
+  expect(/version: 20,/.test(genStore), 'gen-store: версия стора не поднята до 20 (правки 1263/1274/1408/1438)')
   // Ползунки — в основных параметрах, а не в «Дополнительных» (правка 1158):
   // ищем слайдер ДО переключателя showAdvanced.
   const tileView = read('src/components/h3/tile-upscale-view.tsx')
@@ -5518,8 +5615,8 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
   }
   expect((read('src/lib/comfy/minimax-h3-template.ts').match(/\.\.\.latentUpscalerNode\(\{/g) || []).length >= 2,
     'minimax-h3-template: апскейлер обязан строиться конструктором и в «Генерации», и в «Продлении»')
-  expect((read('src/lib/comfy/refine-template.ts').match(/\.\.\.latentUpscalerNode\(\{/g) || []).length >= 6,
-    'refine-template: конструктор апскейлера должен стоять во всех шести местах (целиком / «Частями» / тайлы)')
+  expect((read('src/lib/comfy/refine-template.ts').match(/\.\.\.latentUpscalerNode\(\{/g) || []).length >= 4,
+    'refine-template: конструктор апскейлера должен стоять во всех четырёх местах (целиком / «Частями» / тайлы; latent-ветка удалена 1435)')
   // Tile Upscale — ЧУЖОЙ узел (Ultimate/MultiScale, свой тракт), его не трогаем
   expect(/MMH3\w*Upscale\w*|MinimaxH3MultiScaleLatentUpscaler/.test(read('src/lib/comfy/tile-upscale-template.ts')),
     'tile-upscale-template: тайловый тракт обязан остаться на своей ноде (правка 1262 его не касается)')
@@ -5532,7 +5629,7 @@ expect(/^COMFY_ROOT=\.\/ComfyUI$/m.test(read('.env')),
     'gen-store: дефолт бэкенда апскейлера не из общего модуля (правка 1263 — заводской 2D)')
   expect(/latentUpscalerSharpness: SHARPNESS_DEFAULT/.test(store),
     'gen-store: дефолт резкости апскейлера не заводской')
-  expect(/version: 19,/.test(store), 'gen-store: версия персиста не поднята до 19 (правки 1263/1274/1408)')
+  expect(/version: 20,/.test(store), 'gen-store: версия персиста не поднята до 20 (правки 1263/1274/1408/1438)')
   expect(/if \(oldVersion < 17 && state\?\.video && state\.video\.latentUpscalerBackend === '3d'\)/.test(store),
     'gen-store: нет миграции 17 — старый персист с заводским 3D навсегда останется на 3D')
   expect(/result\.video\.latentUpscalerBackend !== '2d' && result\.video\.latentUpscalerBackend !== '3d'/.test(store),

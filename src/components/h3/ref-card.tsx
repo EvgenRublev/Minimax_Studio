@@ -57,6 +57,7 @@ const KIND_CHIP: Record<RefKind, { label: string; color: string; icon: typeof Im
 
 export function RefCard({
   item,
+  mode,
   index,
   total,
   /** номер референса внутри его типа: Picture/Video/Audio считаются отдельно */
@@ -67,6 +68,7 @@ export function RefCard({
   className,
 }: {
   item: RefCardData
+  mode: 'generate' | 'photo'
   index: number
   total: number
   typeNum: number
@@ -126,7 +128,7 @@ export function RefCard({
           originalSrc={item.kind === 'image' ? cropOriginalSrc(item) : undefined}
           onCrop={
             item.kind === 'image'
-              ? (rect, blob) => applyCropToRef(item, rect, blob, (patch) => onPatch(item.id, patch))
+              ? (rect, blob) => applyCropToRef(item, rect, blob, (patch) => onPatch(item.id, patch), mode)
               : undefined
           }
         >

@@ -18,14 +18,16 @@
  * размонтируется — поллинг и запись сайдкара живут, пока живёт приложение.
  *
  * Привязка карточки к задаче — по clientToken: элемент очереди появляется
- * синхронно в начале generate(), а ход в шлюзе задача может ждать minutes;
+ * после проверки памяти, а ход в шлюзе задача может ждать несколько минут;
  * токен переживает и перезагрузку страницы (оба стора персистны).
  */
 import { useEffect } from 'react'
 import { toast } from '@/lib/toast'
 import { useTranslation } from 'react-i18next'
+import { commitItems,rememberDraft } from '@/lib/board-workspace'
 import { useVideoGen } from '@/hooks/use-video-gen'
 import { useGenQueue, type QueueItem } from '@/lib/gen-queue-store'
+import { useGenStore } from '@/lib/gen-store'
 import { useBoardStore, type BoardItem, type BoardMediaItem } from '@/lib/board-store'
 import { mapSidecarToRegenParams, pickRegenOutput, type SidecarMeta } from '@/lib/board-regen'
 import { normalizeMetaMods } from '@/lib/refmod-selection-store'
@@ -74,17 +76,18 @@ export function BoardRegenBridge() {
   /* ── запуск: событие от кнопки карточки ── */
   useEffect(() => {
     const onStart = async (e: Event) => {
-      const detail = (e as CustomEvent<{ itemId?: string }>).detail
+      const detail = (e as CustomEvent<{ itemId?: string; animate?: SidecarMeta }>).detail
       const itemId = detail?.itemId
       if (!itemId) return
       const bs = useBoardStore.getState()
       const item = bs.items[itemId]
-      if (!isMedia(item) || item.media.source !== 'output' || item.regen) return
+      if (!item || !isMedia(item) || (!detail.animate && item.media.source !== 'output') || item.regen) return
 
       const media = item.media
       const path = `${media.subfolder ? media.subfolder + '/' : ''}${media.filename}`
       let meta: SidecarMeta
-      try {
+      if(detail.animate) meta=detail.animate
+      else try {
         const res = await fetch(`/api/comfy/meta?path=${encodeURIComponent(path)}`)
         if (!res.ok) {
           toast.error(tt('Перегенерация невозможна'), {
@@ -98,7 +101,10 @@ export function BoardRegenBridge() {
         return
       }
 
+      const { video } = useGenStore.getState()
       const mapped = mapSidecarToRegenParams(meta, {
+        autoContextWindows: video.autoContextWindows === true && video.h3Splitting !== 'off',
+        promptOverride:detail.animate?undefined:item.prompt,
         presetResolutions: PRESET_RESOLUTIONS,
         mods: normalizeMetaMods(meta.applied_refmods),
         cardAspect: item.height > 0 ? item.width / item.height : undefined,
@@ -139,11 +145,19 @@ export function BoardRegenBridge() {
         }
       }
 
-      const token = newToken()
+      const latest=useBoardStore.getState(),live=latest.items[itemId]
+      if(latest.projectId!==bs.projectId || !live || !isMedia(live) || live.regen || live.media!==item.media || (detail.animate&&!live.order))return
+      const token = (detail.animate?'animate:':'') + newToken()
       // отметку ставим ДО generate(): пока задача ждёт ход в шлюзе, карточка
       // уже показывает живой прогон, а не старый кадр
       useBoardStore.getState().patchItem(itemId, { regen: { token, startedAt: Date.now() } })
-      void generate({ ...mapped.params, clientToken: token } as VideoGenerateParams)
+      const queued = await generate({ ...mapped.params, clientToken: token } as VideoGenerateParams)
+      if (!queued) {
+        // Проверка памяти отменена до появления элемента очереди.
+        const state = useBoardStore.getState()
+        const current = state.items[itemId]
+        if (current && isMedia(current) && current.regen?.token === token) state.patchItem(itemId, { regen: null })
+      }
     }
     window.addEventListener('h3:board-regen', onStart as EventListener)
     return () => window.removeEventListener('h3:board-regen', onStart as EventListener)
@@ -165,14 +179,25 @@ export function BoardRegenBridge() {
         void fetch(`/api/comfy/status?prompt_id=${encodeURIComponent(promptId)}`)
           .then((r) => (r.ok ? r.json() : null))
           .then((s: { outputs?: unknown } | null) => {
-            const photo = targets[0].type === 'image'
+            const animate=token.startsWith('animate:')
+            const photo = !animate && targets[0].type === 'image'
             const out = pickRegenOutput(s?.outputs, photo)
             for (const t of targets) {
+              const current=useBoardStore.getState().items[t.id]
+              if(!current || !isMedia(current) || current.regen?.token!==token)continue
               if (out) {
+                const media={filename:out.filename,subfolder:out.subfolder,source:'output' as const,mtime:Date.now()/1000}
+                if(animate){
+                  commitItems([{...current,regen:null,order:undefined},
+                    {type:'video',id:newToken(),z:useBoardStore.getState().maxZ+1,createdAt:Date.now(),media,
+                      x:current.x,y:current.y+current.height+64,width:current.width,height:current.height,
+                      label:current.label,order:current.order,duration:current.duration,action:current.action,camera:current.camera,prompt:current.prompt}])
+                  continue
+                }
                 useBoardStore.getState().patchItem(t.id, {
                   // карточка остаётся на своём месте и в своём размере:
                   // меняется только ссылка на файл
-                  media: { ...t.media, filename: out.filename, subfolder: out.subfolder, source: 'output', mtime: Date.now() / 1000 },
+                  media,takes:[...rememberDraft(current),media],
                   regen: null,
                 })
               } else {
@@ -185,7 +210,12 @@ export function BoardRegenBridge() {
             })
           })
           .catch(() => {
-            for (const t of targets) useBoardStore.getState().patchItem(t.id, { regen: null })
+            const state=useBoardStore.getState()
+            if(state.projectId!==bs.projectId)return
+            for (const t of targets) {
+              const current=state.items[t.id]
+              if(current && isMedia(current) && current.regen?.token===token)state.patchItem(t.id, { regen: null })
+            }
           })
         return
       }

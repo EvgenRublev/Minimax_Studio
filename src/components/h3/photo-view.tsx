@@ -57,6 +57,7 @@ import { RefViewerDialog, type RefViewerData } from './ref-viewer-dialog'
 import { MentionTextarea, type MentionItem } from './mention-textarea'
 import { SettingSlider } from './setting-slider'
 import { PhotoAdvancedSettings } from './photo-advanced-settings'
+import { DEFAULT_PHOTO_QUALITY } from '@/lib/comfy/photo-quality'
 import { PromptClearButton, PromptEditButton, PromptEditorDialog, PromptFieldTools, PromptFixButton, PromptFixDialog } from './prompt-editor-dialog'
 import { PromptQuality } from './prompt-quality'
 import { VoiceInputButton } from './voice-input-button' // (правка 1181) диктовка в промпт — как у «Генерации»/ControlNet
@@ -76,6 +77,7 @@ import { addMediaToBoard } from '@/lib/board-send'
 // здесь нужен только адрес превью из input/
 import { comfyInputUrl } from '@/lib/crop'
 import { uploadInputFile } from '@/lib/upload'
+import { beginReferenceUpload } from '@/lib/assistant-ref-uploads'
 import { useGenStore } from '@/lib/gen-store'
 import { useGalleryRefresh } from '@/lib/gallery-refresh-store'
 import { usePromptHistory } from '@/lib/prompt-history-store'
@@ -93,7 +95,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Pill, ViewHeader } from '@/components/h3/kit/view'
+import { Pill, ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 // (правки 1193, 1228) режимы размера превью — те же три ступени, тот же ключ
 // хранилища и та же CSS-сетка, что у видеогалереи (правка 981): переключатель
 // один на все вкладки, а число колонок считает auto-fill.
@@ -149,6 +151,19 @@ export function PhotoView() {
   const presetCamera = usePhotoStore((s) => s.presetCamera)
   const refs = usePhotoStore((s) => s.refs)
   const store = usePhotoStore
+  const handleResetPanel = () => {
+    store.getState().resetPhotoPanelSettings()
+    // «Качество изображений» хранится в config.ini (его читает
+    // PhotoAdvancedSettings), а не в сторе — возвращаем заводское значение.
+    void fetch('/api/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ photo_quality: DEFAULT_PHOTO_QUALITY }),
+    }).then((res) => {
+      if (res.ok) window.dispatchEvent(new Event('h3:photo-quality-changed'))
+    }).catch(() => {})
+    toast.success(tt("Настройки сброшены к значениям по умолчанию"))
+  }
 
   const photos = usePhotoGallery((s) => s.photos)
   const galleryLoaded = usePhotoGallery((s) => s.loaded)
@@ -218,13 +233,19 @@ export function PhotoView() {
     const images = files.filter((f) => /^image\//.test(f.type) || /\.(png|jpe?g|webp|bmp)$/i.test(f.name))
     if (!images.length) return
     setUploading(true)
+    const finishUpload = beginReferenceUpload('photo')
+    let loaded = false
     try {
       for (const file of images) {
         if (usePhotoStore.getState().refs.length >= 9) {
           toast.error(tt('Можно не больше 9 картинок-референсов'))
-          break
+          return
         }
         const { path } = await uploadInputFile(file)
+        if (usePhotoStore.getState().refs.length >= 9) {
+          toast.error(tt('Можно не больше 9 картинок-референсов'))
+          return
+        }
         usePhotoStore.getState().addRef({
           id: newPhotoRefId(),
           name: file.name,
@@ -235,9 +256,11 @@ export function PhotoView() {
         // картинка есть — режим референсов имеет смысл всегда
         if (usePhotoStore.getState().mode !== 'ref') usePhotoStore.getState().setMode('ref')
       }
+      loaded = true
     } catch (e) {
       toast.error(e instanceof Error ? e.message : tt('Не удалось загрузить картинку'))
     } finally {
+      finishUpload(loaded)
       setUploading(false)
     }
   }, [tt])
@@ -508,7 +531,12 @@ export function PhotoView() {
           mode="photo"
           icon={ImageIcon}
           title={tt('Параметры')}
-          actions={<Pill>{'MiniMax H3'}</Pill>}
+          actions={
+            <>
+              <Pill>{'MiniMax H3'}</Pill>
+              <ResetPanelButton label={tt("Сбросить настройки панели")} onClick={handleResetPanel} />
+            </>
+          }
         />
         <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           {/* Режим: Текст / Референсы («Кадры» для картинок не делается —
@@ -714,6 +742,7 @@ export function PhotoView() {
                 {refs.map((r, i) => (
                   <RefCard
                     key={r.id}
+                    mode="photo"
                     item={{ ...r, kind: 'image' }}
                     index={i}
                     total={refs.length}
@@ -947,6 +976,7 @@ export function PhotoView() {
                 onSubmit={(req) => requestImprovePrompt(prompt, { mode: 'photo', fixRequest: req })}
               />
             </div>
+            <div className="winter-greeting" aria-hidden="true"><span>{tt('С Новым Годом!')}</span></div>
             <PromptQuality prompt={prompt} refsCount={mode === 'ref' ? refs.length : 0} />
           </div>
 

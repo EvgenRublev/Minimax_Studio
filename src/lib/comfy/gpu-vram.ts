@@ -18,6 +18,28 @@ const TTL_MS = 10 * 60_000
 const NULL_TTL_MS = 60_000
 let cache: { gb: number; at: number } | null = null
 let nullUntil = 0
+let comfyDevice: { index?: number; type?: string; name?: string } | undefined
+let capability: { device: string; ok: boolean; until: number } | undefined
+
+/** Та же граница для CUDA, что у _sdpa_fits_low_vram в ноде Bounded: SM 8.0+.
+ * Если установить совместимость не удалось, не обещаем экономию от узла. */
+export async function gpuSupportsBounded(): Promise<boolean> {
+  if (comfyDevice?.type && comfyDevice.type !== 'cuda') return false
+  const device = String(comfyDevice?.name ?? '')
+  if (capability?.device === device && capability.until > Date.now()) return capability.ok
+  let ok = false
+  try {
+    const { stdout } = await execFileAsync('nvidia-smi', [
+      '--query-gpu=name,compute_cap', '--format=csv,noheader,nounits',
+    ], { timeout: 3000, windowsHide: true })
+    const cards = stdout.trim().split(/\r?\n/).map(row => row.split(/,\s*/))
+    const card = cards.find(([name]) => name && device.includes(name.trim()))
+      ?? (device ? undefined : cards[comfyDevice?.index ?? 0])
+    ok = Number(card?.[1]) >= 8
+  } catch { /* старый драйвер без compute_cap */ }
+  capability = { device, ok, until: Date.now() + (ok ? TTL_MS : NULL_TTL_MS) }
+  return ok
+}
 
 /**
  * (правка 1131) Ручной объём VRAM для тестов на «слабой карте»: vram-hog.bat
@@ -104,7 +126,7 @@ export const BOUNDED_ATTN_MIN_SEQ_TOKENS = 20000
 export function resolveBoundedAttention(
   mode: BoundedAttentionMode | undefined,
   vramGb: number | null,
-  opts?: { vedaAttention?: boolean; genMP?: number; seqTokens?: number; fitsWithoutBounded?: boolean },
+  opts?: { vedaAttention?: boolean; genMP?: number; seqTokens?: number; fitsWithoutBounded?: boolean; byBudget?: boolean },
 ): boolean {
   const env = process.env.MINIMAX_BOUNDED_ATTN
   if (env === '1') return true
@@ -116,6 +138,9 @@ export function resolveBoundedAttention(
   // пика без поблочного attention влезает в бюджет задачи, узел не нужен —
   // он стоит лишних прогонов проекций и тормозит слабую карту на 480p.
   if (opts?.fitsWithoutBounded === true) return false
+  // Генерация проверяет оба прохода, включая точную канву и референсы.
+  // Прежние пороги по объёму карты нужны только для остальных режимов.
+  if (opts?.byBudget) return true
   if (vramGb !== null && vramGb > 0 && vramGb < 12) {
     // (правка 1095) 480p/короткие клипы: поблочный attention не окупается.
     return opts?.seqTokens === undefined || opts.seqTokens >= BOUNDED_ATTN_MIN_SEQ_TOKENS
@@ -128,8 +153,7 @@ export function resolveBoundedAttention(
 /** Нормализация поля из тела запроса: всё, кроме on/off, трактуем как auto. */
 export function normalizeBoundedAttentionMode(v: unknown): BoundedAttentionMode {
   // (правка 1131) Дефолт 'auto', а не 'off': главный рычаг памяти на картах
-  // 8–12 ГБ должен включаться сам. 'off' остаётся явным выбором пользователя,
-  // а на 16 ГБ+ авто всё равно узел не ставит (см. resolveBoundedAttention).
+  // 8–12 ГБ должен включаться сам. 'off' остаётся явным выбором пользователя.
   return v === 'on' || v === 'off' || v === 'auto' ? v : 'auto'
 }
 
@@ -138,6 +162,7 @@ async function fromComfy(): Promise<number | null> {
     const r = await fetch(`${COMFY_URL}/system_stats`, { signal: AbortSignal.timeout(6000) })
     if (!r.ok) return null
     const j = await r.json()
+    comfyDevice = j?.devices?.[0]
     const total = j?.devices?.[0]?.vram_total
     return typeof total === 'number' && total > 0 ? total / 1024 ** 3 : null
   } catch {

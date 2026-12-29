@@ -22,6 +22,8 @@ const RAIL_WIDTH_MIN = 292
 const RAIL_WIDTH_MAX = RAIL_WIDTH_DEFAULT * 2
 
 export interface BoardDoc {
+  projectId?:string
+  projectName?:string
   items: Record<string, BoardItem>
   maxZ: number
   viewport: BoardViewport
@@ -76,6 +78,8 @@ function normalizeBoardItem(raw: unknown): BoardItem | null {
   const r = raw as Record<string, unknown>
   if (typeof r.id !== 'string' || !r.id) return null
   const z = isNum(r.z) ? Math.round(r.z) : 1
+  const text=(v:unknown,n=300)=>typeof v==='string'?v.slice(0,n):undefined
+  const extra={label:text(r.label),locked:r.locked===true||undefined,group:text(r.group),parent:text(r.parent)}
   const createdAt = isNum(r.createdAt) ? r.createdAt : Date.now()
   const type = r.type
 
@@ -83,6 +87,7 @@ function normalizeBoardItem(raw: unknown): BoardItem | null {
     const fromId = typeof r.fromId === 'string' && r.fromId ? r.fromId : null
     const toId = typeof r.toId === 'string' && r.toId ? r.toId : null
     const arrow: BoardArrowItem = {
+      ...extra,curved:r.curved===true||undefined,
       id: r.id,
       type: 'arrow',
       x1: num(r.x1, 0, -1e7, 1e7),
@@ -103,6 +108,7 @@ function normalizeBoardItem(raw: unknown): BoardItem | null {
 
   if (type !== 'image' && type !== 'video' && type !== 'note' && type !== 'text' && type !== 'shape') return null
   const base = {
+    ...extra,area:type==='shape' && r.area===true||undefined,collapsed:type==='shape' && r.collapsed===true||undefined,
     id: r.id,
     x: num(r.x, 0, -1e7, 1e7),
     y: num(r.y, 0, -1e7, 1e7),
@@ -119,7 +125,14 @@ function normalizeBoardItem(raw: unknown): BoardItem | null {
       ...base,
       type,
       media,
-      label: typeof r.label === 'string' ? r.label.slice(0, 300) : undefined,
+      tag:r.tag?toneOf(r.tag):undefined,favorite:r.favorite===true||undefined,
+      takes:Array.isArray(r.takes)?r.takes.flatMap(entry=>{
+        const ref=normalizeMediaRef(entry)
+        return ref?[{...ref,draft:text(entry.draft,32000)}]:[]
+      }):undefined,
+      best:isNum(r.best)?Math.floor(r.best):undefined,order:isNum(r.order)?Math.max(1,Math.round(r.order)):undefined,
+      duration:isNum(r.duration)?num(r.duration,5,0.1,3600):undefined,
+      camera:text(r.camera,1000),action:text(r.action,4000),prompt:text(r.prompt,32000),
     }
     if (r.regen && typeof r.regen === 'object') {
       const rg = r.regen as Record<string, unknown>
@@ -161,6 +174,8 @@ function normalizeBoardItem(raw: unknown): BoardItem | null {
     tone: toneOf(r.tone, 'a'),
     strokeWidth: clampLineWidth(num(r.strokeWidth, 2, 1, 12)),
     filled: r.filled === true,
+    // (правка 1439) старые доски без поля → 100, вид не меняется.
+    opacity: Math.round(num(r.opacity, 100, 0, 100)),
   }
 }
 
@@ -195,6 +210,8 @@ export function normalizeBoardDoc(raw: unknown): BoardDoc {
     : []
   const railSort: RailSortMode = s.railSort === 'date' ? 'date' : 'folder'
   return {
+    projectId:typeof s.projectId==='string' && s.projectId?s.projectId.slice(0,100):'main',
+    projectName:typeof s.projectName==='string'?s.projectName.slice(0,100):'',
     items,
     maxZ: Math.max(1, maxZ),
     viewport: normalizeViewport(s.viewport),
@@ -214,6 +231,8 @@ export function boardDocJson(doc: BoardDoc): string {
 }
 
 export function boardDocFromPartial(src: {
+  projectId?:string
+  projectName?:string
   items: Record<string, BoardItem>
   maxZ: number
   viewport: BoardViewport
@@ -227,6 +246,7 @@ export function boardDocFromPartial(src: {
   selected: string[]
 }): BoardDoc {
   return normalizeBoardDoc({
+    projectId:src.projectId,projectName:src.projectName,
     items: src.items,
     maxZ: src.maxZ,
     viewport: src.viewport,

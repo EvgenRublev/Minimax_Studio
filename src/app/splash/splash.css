@@ -1,0 +1,186 @@
+/* The film stays full bleed. Only the edges carry text and decoration. */
+.h3-splash {
+  --splash-shade: 0 0 0;
+  --snow-width: 0px;
+  --lights-height: 0px;
+}
+.splash-canopy {
+  position: absolute;
+  z-index: 5;
+  inset: 0 0 auto;
+  height: calc(9rem + var(--lights-height));
+  pointer-events: none;
+  background: linear-gradient(rgb(var(--splash-shade) / .76), transparent);
+}
+.splash-monogram {
+  background: linear-gradient(135deg, var(--splash-a), var(--splash-b));
+  color: white;
+  box-shadow: 0 0 20px -6px var(--splash-glow);
+}
+.dark .splash-monogram { color: var(--primary-foreground); }
+.splash-info span { text-shadow: 0 1px 3px black, 0 0 8px black; }
+.splash-info button:not(:hover) {
+  background: rgb(var(--splash-shade) / .68);
+  border-color: #ffffff4d;
+  color: white;
+}
+.splash-foot {
+  padding-inline: max(16px, var(--snow-width));
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+.splash-foot::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -5rem 0 0;
+  background: linear-gradient(to top, rgb(var(--splash-shade) / .9), rgb(var(--splash-shade) / .67) calc(100% - 5rem), transparent);
+}
+.splash-foot > *, .splash-error p { max-inline-size: min(42rem, 100%); }
+.splash-line > span:first-child, .splash-line > span:last-child { flex: none; white-space: nowrap; }
+.splash-error {
+  max-height: 55vh;
+  overflow: auto;
+  pointer-events: auto;
+}
+.splash-error p + p { font-size: max(13px, .8125rem); line-height: 1.4; }
+.splash-shimmer {
+  left: 0;
+  animation: splash-slide 1.6s ease-in-out infinite alternate;
+}
+@keyframes splash-slide { to { transform: translateX(200%); } }
+.splash-winter, .splash-village, .splash-wish { display: none; }
+
+.new-year .h3-splash {
+  --splash-shade: 3 25 20;
+  --lights-height: clamp(22px, 2vw, 32px);
+  --snow-width: min(22vw, 26vh, 300px);
+}
+.new-year .splash-brand { padding-top: calc(var(--lights-height) + 10px); }
+.new-year .splash-info { top: calc(var(--lights-height) + 12px); color: #fff8e3; }
+.new-year .splash-author { top: calc(var(--lights-height) + 8px); }
+.new-year .splash-canopy {
+  background: var(--winter-lights) center top / calc(9 * var(--lights-height)) var(--lights-height) repeat-x,
+              linear-gradient(rgb(var(--splash-shade) / .95), rgb(var(--splash-shade) / .58) 44%, transparent);
+}
+.new-year .splash-monogram {
+  background: linear-gradient(135deg, var(--splash-a), var(--splash-c));
+  color: var(--primary-foreground);
+  box-shadow: 0 2px 18px #ffce6238;
+}
+.new-year .splash-credit-link {
+  background: rgb(var(--splash-shade) / .76);
+  color: var(--splash-a);
+  border-color: #ffda8266;
+}
+.new-year .splash-credit-link:is(:hover, :focus-visible) {
+  background: var(--surface-2);
+  border-color: var(--splash-c);
+}
+
+/* Two narrow, seamless strips. Nothing animates in the middle of the video. */
+.new-year .splash-winter {
+  display: block;
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  pointer-events: none;
+}
+.splash-winter::before, .splash-winter::after {
+  content: '';
+  position: absolute;
+  inset-block: -280px 0;
+  width: var(--snow-width);
+  background:
+    radial-gradient(circle at 11% 24%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 36% 32%, #fff9 1.5px, transparent 3px),
+    radial-gradient(circle at 73% 12%, #fff 1px, transparent 2px),
+    radial-gradient(circle at 52% 65%, #fff 1px, transparent 1.8px),
+    radial-gradient(circle at 18% 74%, #fffc 1.7px, transparent 2.8px),
+    radial-gradient(circle at 64% 48%, #fffc 1px, transparent 1.7px),
+    radial-gradient(circle at 81% 92%, #fff9 1.7px, transparent 3px),
+    radial-gradient(circle at 29% 90%, #fffc .8px, transparent 1.7px);
+  background-size: 100% 280px;
+  mask-image: linear-gradient(to right, #000, transparent);
+  animation: splash-snow 9s linear infinite;
+}
+.splash-winter::after {
+  right: 0;
+  scale: -1 1;
+  animation-duration: 12s;
+  animation-delay: -6s;
+}
+@keyframes splash-snow { to { transform: translateY(280px); } }
+
+.new-year .splash-village {
+  display: block;
+  position: absolute;
+  z-index: -1;
+  inset: auto 0 -1px;
+  max-inline-size: none;
+  height: calc(var(--snow-width) * .18);
+}
+.splash-village svg { width: 100%; height: 100%; }
+.splash-village::before, .splash-village::after {
+  content: '';
+  position: absolute;
+  bottom: calc(var(--snow-width) * -.055);
+  width: var(--snow-width);
+  aspect-ratio: 224 / 164;
+  background: url('../winter/forest.svg') center bottom / contain no-repeat;
+  mask-image: linear-gradient(to right, #000 79%, transparent);
+}
+.splash-village::before { left: 0; }
+.splash-village::after {
+  right: 0;
+  background-image: url('./cinema.svg');
+  mask-image: linear-gradient(to left, #000 84%, transparent);
+}
+.new-year .splash-foot {
+  padding-bottom: max(24px, calc(var(--snow-width) * .12));
+  color: var(--splash-a);
+}
+.new-year .splash-wish {
+  display: flex;
+  align-items: center;
+  gap: .55em;
+  color: var(--splash-a);
+  text-shadow: 0 2px 4px #031914, 0 0 20px #ffcb6959;
+  font: bold italic clamp(22px, 2.4vw, 38px)/1.2 Georgia, serif;
+}
+.splash-wish::before, .splash-wish::after {
+  content: '';
+  flex: none;
+  width: .56em;
+  height: .72em;
+  background: var(--splash-c);
+  clip-path: polygon(50% 0, 61% 39%, 100% 50%, 61% 61%, 50% 100%, 39% 61%, 0 50%, 39% 39%);
+}
+.new-year .splash-line { color: white; font-size: clamp(13px, 1vw, 16px); }
+.new-year .splash-track {
+  width: clamp(250px, 24vw, 380px);
+  height: 5px;
+  background: #fff1ce52;
+  box-shadow: 0 1px 4px #0008;
+}
+
+@media (max-width: 760px) {
+  .h3-splash .splash-brand { padding-left: 16px; }
+  .h3-splash .splash-info { right: 16px; }
+  .h3-splash .splash-info span { display: none; }
+  .h3-splash .splash-author { top: calc(var(--lights-height) + 64px); }
+  .h3-splash .splash-canopy { height: 220px; }
+  .new-year .h3-splash { --snow-width: min(16vw, 26vh); }
+}
+@media (max-width: 540px), (max-height: 460px) {
+  .new-year .splash-foot { padding: 8px 16px 24px; }
+  .new-year .splash-village::before, .new-year .splash-village::after { display: none; }
+}
+@media (max-height: 460px) {
+  .new-year .splash-wish { display: none; }
+  .splash-error { max-height: 42vh; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .splash-winter::before, .splash-winter::after { animation: none; }
+  .splash-shimmer { animation: none; transform: translateX(100%); }
+}

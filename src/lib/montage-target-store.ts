@@ -15,6 +15,7 @@
 import { create } from 'zustand'
 
 export interface MontageTarget {
+  sequence?: Array<{filename:string;subfolder:string;duration?:number;label?:string}>
   /** Имя файла в папке output ComfyUI. */
   filename: string
   /** Подпапка output (обычно '' — галерея листит корень). */

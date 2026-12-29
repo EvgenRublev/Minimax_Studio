@@ -53,23 +53,8 @@ export async function GET(req: NextRequest) {
     }
     const raw = fs.readFileSync(metaFile, 'utf-8')
     const data = JSON.parse(raw)
-    // (правка 377) Наличие латента для бейджа refine-view: путь сохранённого
-    // AV-латента в мете + файл на месте (внутри output/). Вычисляемое поле —
-    // в сайдкар не пишется.
-    const latentFile = typeof (data as { latent_file?: unknown }).latent_file === 'string'
-      ? (data as { latent_file: string }).latent_file
-      : null
-    let latentAvailable = false
-    if (latentFile) {
-      try {
-        const latentPath = path.resolve(outputRoot, latentFile)
-        latentAvailable =
-          latentPath !== outputRoot && latentPath.startsWith(outputRoot + path.sep)
-            ? fs.existsSync(latentPath)
-            : false
-      } catch { /* вне output/ — считаем отсутствующим */ }
-    }
-    return NextResponse.json({ ...data, latent_available: latentAvailable })
+    // (правка 1435) Поле latent_available удалено вместе с сырыми .latent.
+    return NextResponse.json(data)
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : 'Failed to read metadata' },

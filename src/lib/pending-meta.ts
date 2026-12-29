@@ -569,7 +569,7 @@ export function bodyToMetaParams(body: MiniMaxH3Params): Record<string, unknown>
     bounded_token_chunk: body.boundedTokenChunk ?? 0,
     // (правка 1131) Авто-окна: сохраняем и фактическое окно, выбранное планом, —
     // по сайдкару видно, почему прогон шёл окнами.
-    auto_context_windows: (body as { autoContextWindows?: boolean }).autoContextWindows !== false,
+    auto_context_windows: (body as { autoContextWindows?: boolean }).autoContextWindows === true,
     ...(body.contextWindow
       ? { context_window_frames: body.contextWindow.length, context_window_overlap: body.contextWindow.overlap }
       : {}),
@@ -728,8 +728,7 @@ export async function finalizePendingMeta(
 
     const primary =
       outputs.find((o) => o.filename?.match(/\.(mp4|webm|mov|m4v)$/i) && !/Minimax_Studio_cnref/i.test(o.filename ?? ''))
-      // (правка 1181) «Изображения»: главный выход — картинка с SaveImage,
-      // иначе outputs[0] вполне мог оказаться .latent-файлом.
+      // (правка 1181) «Изображения»: главный выход — картинка с SaveImage.
       || outputs.find((o) => o.filename?.match(/\.(png|jpe?g|webp)$/i))
       || outputs[0]
     if (!primary?.filename) return null
@@ -739,34 +738,14 @@ export async function finalizePendingMeta(
     // client badge: queued → from execution start, straight → from submit).
     const from = entry.saw_queued ? (entry.running_since ?? entry.started_at) : entry.started_at
     const durationMs = typeof execMs === 'number' && execMs > 0 ? execMs : Date.now() - from
-    // (правка 375) Латент-пайплайн: выход MiniMaxStudioSaveAVLatent ('46:49')
-    // приходит в outputs как {filename: *.latent, subfolder: '<sub>/latents'}.
-    // Пишем в сайдкар путь относительно output/ — рефайн по нему стартует
-    // с первозданного латента (lossless-ветка refine-роута).
-    // (правка 383 → актуализировано правкой 397, откат — правка 417)
-    // Страж «одно видео в джобе». После правки 417 extend снова отдаёт
-    // НЕСКОЛЬКО видео (поштучные extclip-файлы) и латента у него нет —
-    // страж автоматически отсекает latent_file у extend-джобов. Страж
-    // защищает от джобов с несколькими видеовыходами, где единый латент
-    // джоба не соответствовал бы каждому из файлов.
-    // (правка 420) У extend-джоба с ОДНИМ клипом латент есть (combined,
-    // пост-сборка), но он соответствует ИТОГУ склейки, а не extclip-файлу —
-    // extend исключён явно; latent_file итога клиент пишет в мету combined
-    // при вызове /api/comfy/concat.
-    const vids = outputs.filter((o) => o.filename?.match(/\.(mp4|webm|mov|m4v)$/i) && !/Minimax_Studio_cnref/i.test(o.filename ?? ''))
-    const latentOut = vids.length === 1 && entry.params.generation_mode !== 'extend'
-      ? outputs.find((o) => o.filename?.match(/\.latent$/i))
-      : undefined
-    const latentFile = latentOut
-      ? `${latentOut.subfolder ? latentOut.subfolder + '/' : ''}${latentOut.filename}`
-      : null
+    // (правка 1435) Сырые AV-латенты больше не сохраняются: latent_file в
+    // сайдкар не пишем, Refine всегда работает от mp4.
     const params: Record<string, unknown> = {
       ...entry.params,
       // (правка 715) Метка времени старта джоба — внутри params, иначе
       // writeMetaSidecar не видел её и чистил «чужие» сиблинги.
       started_at: entry.started_at,
       generation_time: Math.max(1, Math.round(durationMs / 1000)),
-      ...(latentFile && { latent_file: latentFile }),
     }
 
     // (правка 1181) «Изображения»: видеоцикл ниже заточен под mp4 (проба

@@ -1,18 +1,11 @@
 /**
- * (правка 1131) VRAM-план для H3: прогноз пика pass 2 и авто-решение, как
- * провести клип на карте 8–12 ГБ.
+ * Оценка пика и бюджета H3. Выбор параметров для генерации с правки 1446
+ * находится в h3-generation-plan.ts. Старый planH3Vram нужен для сравнения
+ * с исходной матрицей в scripts/attention-autotune-test.mjs.
  *
- * Зачем отдельно от шаблона: транзиенты attention и FFN зависят от ЧИСЛА
- * ТОКЕНОВ последовательности (S), а S — от канвы и латентной длины. Раньше
- * размеры кусков подбирались, но никто не проверял, влезает ли САМА
- * последовательность: на 1080p/10 с K/V — это 4.4 ГБ, и никакие чанки этого
- * не меняют. Здесь считается прогноз и, если клип не влезает, выбирается
- * временное окно, которое влезает.
- *
- * Оценка намеренно консервативна (лучше поставить окно на границе, чем
- * поймать OOM через 5 минут), но откалибрована по уже проверенным режимам:
- *   1080p/5 с bounded ≈ 5.8 ГБ — работает на 8 ГБ (правка 1088),
- *   1080p/10 с ≈ 10.2 ГБ — на 8 ГБ не работает ни с какими чанками.
+ * Временные буферы attention и FFN зависят от длины последовательности.
+ * K/V хранятся целиком даже при дроблении. Для временных окон решение
+ * проверяется отдельно и только при явном разрешении пользователя.
  *
  * Веса не входят в прогноз: DynamicVRAM стримит их с диска и вытесняет под
  * давлением, поэтому бюджет активаций = VRAM − reserve − headroom − буфер
@@ -52,17 +45,17 @@ const STREAM_OVERHEAD_GB = 1.0
  * с логом VRAMReset править здесь.
  */
 export const LORA_PATCH_GB_PER_LORA = 0.8
-/** Лор больше считать не имеет смысла: дальше бюджет упирается в MIN_BUDGET_GB. */
+/** Старое ограничение для режимов без строгой проверки перед запуском. */
 const LORA_PATCH_COUNT_CAP = 8
 /** x + промежуточный norm/mod + residual: не меньше двух копий [S, hidden]. */
 const RESID_FACTOR = 2.0
 /** Рабочая область SDPA/ядер attention и мелкие временные. */
 const ATTN_WORKSPACE_GB = 0.5
-/** Минимальный бюджет: ниже него не имеет смысла считать — всё равно не влезет. */
+/** Только для прежнего алгоритма. В генерации остаток может быть нулевым. */
 const MIN_BUDGET_GB = 2.5
 /** Запас на неточность оценки: 2% бюджета. На 12 ГБ это ~0.2 ГБ — ровно та
  *  разница, при которой «влезает по расчёту» ещё не значит «влезает на деле». */
-const FIT_RATIO = 0.98
+export const FIT_RATIO = 0.98
 /** Окна короче 2 с H3 почти не держит (меньше 56 кадров — вне обучения). */
 const MIN_WINDOW_SECONDS = 2
 /** Длиннее 8 с окно перестаёт экономить: на 8–12 ГБ пик уже за бюджетом. */
@@ -127,13 +120,16 @@ export function h3ActivationsBudgetGb(input: {
   reserveGb?: number
   headroomGb?: number
   loraPatches?: number
+  /** В проверке до запуска не завышаем остаток при большом резерве/числе LoRA. */
+  strict?: boolean
 }): number {
   const vramGb = typeof input.vramGb === 'number' && input.vramGb > 0 ? input.vramGb : 8
   const reserveGb = Math.max(0, Number(input.reserveGb) || 0)
   const headroomGb = Math.max(0, Number(input.headroomGb) || 0)
-  const loraPatches = Math.max(0, Math.min(LORA_PATCH_COUNT_CAP, Math.round(Number(input.loraPatches) || 0)))
+  const count = Math.max(0, Math.round(Number(input.loraPatches) || 0))
+  const loraPatches = input.strict ? count : Math.min(LORA_PATCH_COUNT_CAP, count)
   return Math.max(
-    MIN_BUDGET_GB,
+    input.strict ? 0 : MIN_BUDGET_GB,
     vramGb - reserveGb - headroomGb - STREAM_OVERHEAD_GB - loraPatches * LORA_PATCH_GB_PER_LORA,
   )
 }
@@ -152,8 +148,9 @@ export function estimateH3Peak(
   bounded: boolean,
   tokenChunk: number,
   ffChunks: number,
+  headChunks?: number,
 ): H3PeakEstimate {
-  return estimatePeak(seq, bounded, tokenChunk, ffChunks)
+  return estimatePeak(seq, bounded, tokenChunk, ffChunks, headChunks)
 }
 
 /** Пик активаций pass 2 для последовательности из `seq` токенов. */
@@ -162,6 +159,7 @@ function estimatePeak(
   bounded: boolean,
   tokenChunk: number,
   ffChunks: number,
+  headChunks = 4,
 ): H3PeakEstimate {
   const kvGb = (2 * seq * INNER * 2) / GIB
   const residGb = (seq * HIDDEN * 2 * RESID_FACTOR) / GIB
@@ -174,6 +172,11 @@ function estimatePeak(
   const ffnGb = ffnRawGb / Math.max(1, ffChunks)
   // bounded пишет out_proj сразу в [S, inner] — буфер нужен в обоих режимах.
   const outProjGb = (seq * INNER * 2) / GIB
+  // KJ делит только временные буферы ядра по самой большой группе из 56 голов.
+  // Эвристика: половина прежних 0.5 ГиБ фиксирована, половина — на 14 голов.
+  // Bounded вызывает SDPA сам, без группировки LowVRAM. QKV и K/V не делим.
+  const workspace = bounded ? ATTN_WORKSPACE_GB
+    : ATTN_WORKSPACE_GB * (1 + Math.ceil(56 / Math.max(1, headChunks)) / 14) / 2
   return {
     seq,
     kvGb,
@@ -181,7 +184,7 @@ function estimatePeak(
     attnProjectionGb,
     outProjGb,
     ffnGb,
-    peakGb: kvGb + residGb + attnProjectionGb + outProjGb + ffnGb + ATTN_WORKSPACE_GB,
+    peakGb: kvGb + residGb + attnProjectionGb + outProjGb + ffnGb + workspace,
   }
 }
 
@@ -215,7 +218,7 @@ export interface H3VramPlanInput {
    * где план обещал запас.
    */
   refTokens?: number
-  /** false — не предлагать временные окна (настройка пользователя). */
+  /** true — предлагать временные окна (настройка пользователя; default false). */
   autoWindow?: boolean
   /** (правка 1313) «не дробить ничего»: окна не предлагаются даже авто. */
   noSplitting?: boolean
@@ -294,7 +297,7 @@ export function planH3Vram(input: H3VramPlanInput): H3VramPlan {
   const safeBudgetGb = budgetGb * FIT_RATIO
   // (правка 1313) «не дробить ничего» отменяет и авто-временные окна: пользователь
   // хочет один проход без всяких ограничителей.
-  const autoWindowOn = input.autoWindow !== false && input.noSplitting !== true
+  const autoWindowOn = input.autoWindow === true && input.noSplitting !== true
 
   if (!fits(full.peakGb) && autoWindowOn) {
     // Идём от длинного окна к короткому: длинное = меньше швов и меньше

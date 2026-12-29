@@ -54,7 +54,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый цветовой код вкладок + примитивы каркаса
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { Pill, ViewHeader } from '@/components/h3/kit/view'
+import { Pill, ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { useGenStore, type VideoFrameSlot, type VideoRefItem } from '@/lib/gen-store'
 // (правка 1175) полоса «Ассеты (RefMod)» рядом с референсами
 import { RefModStrip } from '@/components/h3/refmod-strip'
@@ -194,6 +194,7 @@ function AudioRefsBlock({
  * уметь переписывать и вкладка «Изображения», а приватная копия в этой вкладке
  * делала невозможным общее поведение. */
 import { rewritePromptTags, tagsForRefs } from '@/lib/ref-tags'
+import { beginReferenceUpload, beginSourceUpload, discardSourceUpload } from '@/lib/assistant-ref-uploads'
 
 /** (правка 1408) Авто-значение Low-res показываем с точностью поля ввода;
  *  округляем вверх, чтобы не уйти ниже безопасного floor'а шаблона. */
@@ -216,6 +217,7 @@ export function GenerateView() {
   const removeRef = useGenStore((s) => s.removeVideoRef)
   const moveRef = useGenStore((s) => s.moveVideoRef)
   const patchVideo = useGenStore((s) => s.patchVideo)
+  const resetVideoPanelSettings = useGenStore((s) => s.resetVideoPanelSettings)
   const setPrompt = useGenStore((s) => s.setVideoPrompt)
   // (правка 146) слоты первого/последнего кадра (режим «Кадры»)
   const setVideoStartFrame = useGenStore((s) => s.setVideoStartFrame)
@@ -387,9 +389,10 @@ export function GenerateView() {
       if (!accepted.length) return
 
       setUploadingRefs(true)
+      const finishUpload = beginReferenceUpload('generate')
       const items: VideoRefItem[] = []
       let anyStaged = false
-      for (const file of accepted) {
+      const loadItem = async (file: File) => {
         try {
           const { path, staged, hasAudio, compressed } = await uploadInputFile(file)
           if (staged) anyStaged = true
@@ -422,22 +425,37 @@ export function GenerateView() {
           toast.error(err instanceof Error ? err.message : String(err))
         }
       }
-      setUploadingRefs(false)
-      if (items.length) {
-        // Повторная проверка ПЕРЕД вставкой: за время загрузки параллельный
-        // вызов мог уже занять лимиты — обрезаем, а не проталкиваем сверх.
-        const nowRefs = useGenStore.getState().video.refs
-        const room = Math.max(0, refLimits.total - nowRefs.length)
-        if (items.length > room) {
-          toast.error(tt("Максимум {{p1}} референсов всего", { p1: refLimits.total }))
-          items.length = room
+      let loaded = false
+      try {
+        for (const file of accepted) await loadItem(file)
+        if (items.length) {
+          // За время загрузки другая вставка могла занять оставшиеся места.
+          const nowRefs = useGenStore.getState().video.refs
+          const remaining = { ...refLimits }
+          for (const r of nowRefs) remaining[r.kind]--
+          remaining.total -= nowRefs.length
+          const kept = items.filter(item => {
+            if (remaining.total <= 0 || remaining[item.kind] <= 0) {
+              if (item.previewUrl) URL.revokeObjectURL(item.previewUrl)
+              return false
+            }
+            remaining.total--
+            remaining[item.kind]--
+            return true
+          })
+          if (kept.length < items.length) toast.error(tt('Для части файлов не осталось свободных мест в референсах'))
+          if (kept.length) addRefs(kept)
+          loaded = kept.length === files.length
         }
-        if (items.length) addRefs(items)
-      }
-      if (anyStaged) {
-        toast.info(tt("ComfyUI недоступен — референсы сохранены локально"), {
-          description: tt("Они будут автоматически отправлены в ComfyUI при генерации."),
-        })
+        if (anyStaged) {
+          toast.info(tt("ComfyUI недоступен — референсы сохранены локально"), {
+            description: tt("Они будут автоматически отправлены в ComfyUI при генерации."),
+          })
+        }
+        return loaded
+      } finally {
+        finishUpload(loaded)
+        setUploadingRefs(false)
       }
     },
     [addRefs, refLimits],
@@ -452,6 +470,8 @@ export function GenerateView() {
         toast.error(tt("Не удалось прочитать перетащенное видео"))
         return
       }
+      const finishImport = beginReferenceUpload('generate')
+      let loaded = false
       try {
         const q = new URLSearchParams({ filename })
         if (subfolder) q.set('subfolder', subfolder)
@@ -459,9 +479,11 @@ export function GenerateView() {
         if (!res.ok) throw new Error(`file → ${res.status}`)
         const blob = await res.blob()
         const file = new File([blob], filename, { type: blob.type || 'video/mp4' })
-        await addReferenceFiles([file])
+        loaded = await addReferenceFiles([file]) === true
       } catch (err) {
         toast.error(err instanceof Error ? err.message : String(err))
+      } finally {
+        finishImport(loaded)
       }
     },
     [addReferenceFiles],
@@ -476,8 +498,11 @@ export function GenerateView() {
       return
     }
     setUploadingRefs(true)
+    const upload = beginSourceUpload(slot)
+    let loaded = false
     try {
       const { path, staged } = await uploadInputFile(file)
+      if (!upload.current()) return
       // (правка 152) Получаем размеры изображения (для aspect ratio в режиме flf)
       const previewUrl = URL.createObjectURL(file)
       const dims = await new Promise<{ w: number; h: number } | null>((resolve) => {
@@ -486,6 +511,10 @@ export function GenerateView() {
         img.onerror = () => resolve(null)
         img.src = previewUrl
       })
+      if (!upload.current()) {
+        URL.revokeObjectURL(previewUrl)
+        return
+      }
       const item = {
         path,
         name: file.name,
@@ -495,15 +524,17 @@ export function GenerateView() {
       }
       if (slot === 'start') setVideoStartFrame(item)
       else setVideoEndFrame(item)
+      loaded = true
       if (staged) {
         toast.info(tt("ComfyUI недоступен — кадр сохранён локально"), {
           description: tt("Он будет автоматически отправлен в ComfyUI при генерации."),
         })
       }
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : String(err))
+      if (upload.current()) toast.error(err instanceof Error ? err.message : String(err))
     } finally {
-      setUploadingRefs(false)
+      if (upload.current()) setUploadingRefs(false)
+      upload.finish(loaded)
     }
   }, [setVideoStartFrame, setVideoEndFrame])
 
@@ -954,7 +985,7 @@ export function GenerateView() {
       boundedAttention: v.boundedAttention, // (правка 1089)
       lowVramHeadChunks: v.lowVramHeadChunks, // (правка 1131) 0 = авто по VRAM
       boundedTokenChunk: v.boundedTokenChunk,
-      autoContextWindows: v.autoContextWindows !== false, // (правка 1131)
+      autoContextWindows: v.autoContextWindows === true, // (правка 1438)
       // (правка 829) «Зациклено»: не в продлении — там шаблон собирает клипы.
       loop: v.mode !== 'extend' && v.loop === true,
       loopPadClips: v.loopPadClips,
@@ -1046,6 +1077,7 @@ export function GenerateView() {
     return (
       <RefCard
         key={ref.id}
+        mode="generate"
         item={ref}
         index={index}
         total={total}
@@ -1150,7 +1182,18 @@ export function GenerateView() {
           mode="generate"
           icon={SparklesIcon}
           title={tt("Параметры")}
-          actions={<Pill>{'MiniMax H3'}</Pill>}
+          actions={
+            <>
+              <Pill>{'MiniMax H3'}</Pill>
+              <ResetPanelButton
+                label={tt("Сбросить настройки панели")}
+                onClick={() => {
+                  resetVideoPanelSettings()
+                  toast.success(tt("Настройки сброшены к значениям по умолчанию"))
+                }}
+              />
+            </>
+          }
         />
         <div className="flex-1 overflow-y-auto px-8 py-5 ui-stack">
           {/* (правка 146) Режим генерации: текст / кадры / референсы */}
@@ -1480,16 +1523,19 @@ export function GenerateView() {
                             crop={slot.crop}
                             originalSrc={cropOriginalSrc(slot)}
                             onCrop={async (rect, blob) => {
-                              const dims = await readImageDims(blob)
-                              await applyCropToRef(slot, rect, blob, (patch) => {
+                              const dims = readImageDims(blob)
+                              await applyCropToRef(slot, rect, blob, async (patch) => {
+                                const size = await dims
+                                const current = useGenStore.getState().video
+                                if ((isStart ? current.startFrame : current.endFrame)?.path !== slot.path) return
                                 const next: VideoFrameSlot = {
                                   ...slot,
                                   ...patch,
-                                  ...(dims ? { width: dims.w, height: dims.h } : {}),
+                                  ...(size ? { width: size.w, height: size.h } : {}),
                                 }
                                 if (isStart) setVideoStartFrame(next)
                                 else setVideoEndFrame(next)
-                              })
+                              }, 'generate')
                             }}
                           >
                             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -1510,6 +1556,8 @@ export function GenerateView() {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation()
+                              discardSourceUpload(isStart ? 'start' : 'end')
+                              setUploadingRefs(false)
                               if (isStart) setVideoStartFrame(null)
                               else setVideoEndFrame(null)
                             }}
@@ -2294,6 +2342,7 @@ export function GenerateView() {
                 onSubmit={(req) => requestImprovePrompt(video.prompt, { mode: 'generate', fixRequest: req })}
               />
             </div>
+            <div className="winter-greeting" aria-hidden="true"><span>{tt('С Новым Годом!')}</span></div>
             {/* Live prompt quality hints (non-blocking) */}
             <PromptQuality prompt={video.prompt} refsCount={video.refs.length} />
 

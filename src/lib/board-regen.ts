@@ -77,7 +77,6 @@ export interface SidecarMeta {
   low_vram_head_chunks?: number
   bounded_token_chunk?: number
   bounded_attention_mode?: string
-  auto_context_windows?: boolean
   refiner_detail?: number
   output_subfolder?: string
   [key: string]: unknown
@@ -97,6 +96,8 @@ function normalizeSharpness(v: unknown): number {
 }
 
 export interface RegenMapOptions {
+  /** An explicit board edit takes precedence over legacy nested params.prompt. */
+  promptOverride?: string
   /** Номиналы пресетов разрешения — чтобы пресетный ролик повторялся через
    *  targetDimensions (точные размеры), а не через MP-путь. Совпадает с
    *  PRESET_RESOLUTIONS в restore-from-meta.ts. */
@@ -105,6 +106,8 @@ export interface RegenMapOptions {
   mods: Array<{ id: string; strength: number }>
   /** Пропорция карточки на доске — для живой карточки превью в галерее. */
   cardAspect?: number
+  /** (правка 1444) Разрешение на авто-окна из текущих настроек генерации. */
+  autoContextWindows?: boolean
 }
 
 export type RegenMapResult =
@@ -138,7 +141,7 @@ export function mapSidecarToRegenParams(
     modeRaw === 'ref' || modeRaw === 't2v' || modeRaw === 'flf' ? modeRaw : (modeRaw ? '' : 'ref')
   if (!mode) return { ok: false, reason: 'bad-mode' }
 
-  const prompt = typeof m.prompt === 'string' ? m.prompt.trim() : ''
+  const prompt = opts.promptOverride?.trim() ?? (typeof m.prompt === 'string' ? m.prompt.trim() : '')
   if (!prompt) return { ok: false, reason: 'no-prompt' }
 
   // Разрешение: flf берёт точный номинал из flf_resolution (правка 158),
@@ -240,7 +243,8 @@ export function mapSidecarToRegenParams(
     boundedAttention: m.bounded_attention_mode === 'on' || m.bounded_attention_mode === 'off'
       ? m.bounded_attention_mode
       : 'auto',
-    autoContextWindows: m.auto_context_windows !== false,
+    // (правка 1444) Как в галерее, старый сайдкар не включает авто-окна.
+    autoContextWindows: opts.autoContextWindows === true,
     refinerDetail: typeof m.refiner_detail === 'number' ? m.refiner_detail : undefined,
     /* (правка 1257) картинка пишется в ту же папку, что и видео — в папку
        оригинала, если она записана в сайдкаре. Раньше фото-тракт жёстко

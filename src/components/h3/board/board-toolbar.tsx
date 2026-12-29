@@ -66,7 +66,7 @@ export function BoardToolbar({
   const clearBoard = useBoardStore((s) => s.clearBoard)
 
   return (
-    <div className="board-toolbar" role="toolbar" aria-label={tt('Инструменты доски')}>
+    <><div className="board-toolbar" role="toolbar" aria-label={tt('Инструменты доски')}>
       {/* режим выделения: он же состояние по умолчанию. Без него человек не
           мог понять, как вернуться к курсору после инструмента (правка 1223) */}
       <button
@@ -113,10 +113,10 @@ export function BoardToolbar({
         title={tt('Добавить видео с ПК')}
         onClick={() => onPickFiles('video')}
       >
-        <VideoIcon className="h-4 w-4" />
+      <VideoIcon className="h-4 w-4" />
       </button>
-
-      <span className="board-toolbar__sep" aria-hidden="true" />
+      </div>
+      <div className="bw-zoom">
 
       <button
         type="button"
@@ -126,7 +126,7 @@ export function BoardToolbar({
       >
         <ZoomOutIcon className="h-4 w-4" />
       </button>
-      <span className="ui-num min-w-[42px] text-center text-[11px] text-muted-foreground">
+      <span className="ui-num min-w-[42px] text-center text-xs text-muted-foreground">
         {Math.round(clampZoom(zoom) * 100)}%
       </span>
       <button type="button" className="board-tool" title={tt('Приблизить') + ' (+)'} onClick={() => zoomStep(1.2)}>
@@ -157,16 +157,16 @@ export function BoardToolbar({
         className={cn('board-tool board-tool--danger')}
         title={itemCount ? tt('Очистить доску') : tt('Доска уже пуста')}
         disabled={!itemCount}
-        onClick={clearBoard}
+        onClick={()=>{if(window.confirm(tt('Очистить доску')+'?'))clearBoard()}}
       >
         <Trash2Icon className="h-4 w-4" />
       </button>
 
       {(drawTool || arrowFromId) && (
-        <span className="pl-1 text-[11px] text-muted-foreground">
-          {arrowFromId ? tt('кликните по второму элементу') : tt('протяните рамку')}
+        <span className="pl-1 text-xs text-muted-foreground">
+          {arrowFromId ? tt('кликните по второму элементу') : drawTool==='arrow'?tt('Выберите первый объект'):drawTool==='note'||drawTool==='text'?tt('Нажмите на холст'):tt('протяните рамку')}
         </span>
       )}
-    </div>
+    </div></>
   )
 }

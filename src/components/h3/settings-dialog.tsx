@@ -34,6 +34,7 @@ import {
   CpuIcon,
   MoonIcon,
   SunIcon,
+  SnowflakeIcon,
   CheckIcon,
   SlidersHorizontalIcon,
   BotIcon,
@@ -66,7 +67,7 @@ import { VoiceSettingsPanel } from './voice-settings-panel'
 // (правка 1080) карточка поколения ядра ComfyUI (откат 0.33 <-> актуальное 0.44)
 import { CoreChannelCard, useCoreVersion } from './core-channel-card' // (правка 1115)
 import { MODELS, MODEL_CATEGORIES, getManualRenameHint } from '@/lib/models-config'
-import { useGenStore, DEFAULT_VIDEO_STATE } from '@/lib/gen-store'
+import { useGenStore, DEFAULT_VIDEO_STATE, videoMemoryPreset, activeVideoMemoryPreset, MEMORY_PRESETS, type MemoryPreset } from '@/lib/gen-store'
 import { pushPrefs } from '@/lib/prefs-sync' // (правка 804)
 import { flushMirror } from '@/lib/settings-storage' // (правка 813)
 import { usePromptHistory } from '@/lib/prompt-history-store'
@@ -128,6 +129,10 @@ import { useTranslation } from 'react-i18next' // (правка 955)
 /* ─── Types ─── */
 
 type TabId = 'general' | 'appearance' | 'llm' | 'voice' | 'mcp' | 'optimization' | 'video' | 'links' | 'about' | 'reset'
+
+const MEMORY_LABELS: Record<MemoryPreset, string> = {
+  '8gb': '8 ГБ', '10gb': '10 ГБ', '12gb': '12 ГБ', medium: 'Средние (16–24 ГБ)', strong: 'Мощные (24+ ГБ)',
+}
 
 /**
  * (правка 1067) Навигация настроек: те же 9 пунктов, но сгруппированы и
@@ -243,8 +248,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   // (правка 490) Доп. запас свободной VRAM (--vram-headroom).
   // (правка 1141) 1 ГБ по умолчанию: без него полная VRAM вешает aimdo.
   const [vramHeadroom, setVramHeadroom] = useState(1)
-  /** (правка 1152) Объём VRAM карты — чтобы подсветить «Слабые» на 8–12 ГБ,
-   *  даже когда штатные значения совпадают со «Средними» математически. */
+  /** Фактический объём показываем независимо от выбранного пресета. */
   const [vramTotalGb, setVramTotalGb] = useState<number | null>(null)
   // (правка 1029) Принудительный --fast-disk; по умолчанию выкл (auto).
   const [fastDisk, setFastDisk] = useState(false)
@@ -334,39 +338,9 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
   const video = useGenStore((s) => s.video)
   const patchVideo = useGenStore((s) => s.patchVideo)
 
-  /**
-   * (правка 1131, 1139) Три пресета памяти — согласованный набор рычагов,
-   * вместо ручной сборки. Резерв/headroom живут в config.ini и действуют
-   * после перезапуска ComfyUI; остальное — сразу, без перезапуска.
-   *
-   *   • Слабые (8–12 ГБ): резерв 2 + headroom 1 (3 ГБ не отдаются моделям),
-   *     bounded auto, head_chunks авто, мелкие чанки FFN (мин. 4),
-   *     авто-окна включены. С правки 1312 «auto» означает не «всегда дробить»,
-   *     а «дробить по бюджету задачи»: see src/lib/comfy/h3-attention-autotune.ts.
-   *   • Средние (16–24 ГБ): резерв 2, те же авто-рычаги, но FFN-чанков
-   *     меньше (2): память уже позволяет.
-   *   • Мощные (24+ ГБ): резерв 4 (браузер/рабочий стол), без агрессивного
-   *     дробления — авто-размеры сами выберут 4 группы голов и 2 чанка.
-   */
-  const applyMemoryPreset = useCallback(async (kind: 'weak' | 'medium' | 'strong') => {
-    const preset = kind === 'weak'
-      ? { reserve: 2, headroom: 1, ff: 4 }
-      : kind === 'medium'
-        ? { reserve: 2, headroom: 1, ff: 2 }
-        : { reserve: 4, headroom: 1, ff: 2 }
-    patchVideo({
-      lowVramAttention: true,
-      chunkFeedForward: true,
-      lowVramHeadChunks: 0, // авто по VRAM
-      boundedTokenChunk: 0, // авто
-      chunkFFChunks: preset.ff,
-      boundedAttention: 'auto',
-      autoContextWindows: true,
-      // (правка 1313) пресет — согласованный набор, поэтому общий выключатель
-      // дробления тоже возвращается в «Авто»: иначе после «Не дробить ничего»
-      // пресет выглядел бы применённым, а защита бы не работала
-      h3Splitting: 'auto',
-    })
+  const applyMemoryPreset = useCallback(async (kind: MemoryPreset) => {
+    const preset = videoMemoryPreset(kind)
+    patchVideo(preset.video)
     flushMirror()
     try {
       const res = await fetch('/api/config', {
@@ -378,57 +352,16 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
       setReserveVram(preset.reserve)
       setDynamicVram(true)
       setVramHeadroom(preset.headroom)
-      const name = kind === 'weak' ? 'Слабые (8–12 ГБ)'
-        : kind === 'medium' ? 'Средние (16–24 ГБ)' : 'Мощные (24+ ГБ)'
+      const name = MEMORY_LABELS[kind]
       toast.success(tt("Пресет «{{p1}}» включён. Новые генерации — сразу; резерв VRAM — после перезапуска ComfyUI.", { p1: tt(name) }))
     } catch (err) {
       toast.error(tt("Настройки генерации применены, но сохранить резерв VRAM не удалось: {{p1}}", { p1: String(err) }))
     }
   }, [patchVideo, tt])
 
-  /**
-   * (правка 1150) Какой пресет действует СЕЙЧАС. Раньше три кнопки были
-   * «выстрелил и забыл»: после применения нельзя было понять, какой режим
-   * включён, и пользователь жал их повторно. Сравниваем ровно те рычаги,
-   * которые ставит пресет; ручные правки → «настроено вручную».
-   */
-  /** 8–12 ГБ карты: штатные значения (FFN 2 чанка) на них — это «Слабые». */
-  const weakCardByVram = vramTotalGb !== null && vramTotalGb <= 12.5
-  const memoryPresetMatches = useCallback((kind: 'weak' | 'medium' | 'strong'): boolean => {
-    const v = video
-    const shared =
-      v.lowVramAttention === true &&
-      v.chunkFeedForward === true &&
-      (v.lowVramHeadChunks ?? 0) === 0 &&
-      (v.boundedTokenChunk ?? 0) === 0 &&
-      (v.boundedAttention ?? 'auto') === 'auto' &&
-      v.autoContextWindows !== false &&
-      // (правка 1313) при «Не дробить ничего» набор рычагов пресета не действует
-      v.h3Splitting !== 'off'
-    // headroom намеренно не сравниваем: у старых установок он 0 (профиль
-    // 7.2.x), а пресеты ставят 1 — иначе у обновившихся всегда было бы
-    // «настроено вручную». Различаем пресеты по резерву и FFN-чанкам.
-    if (!shared) return false
-    const ff = v.chunkFFChunks ?? 2
-    if (kind === 'strong') return reserveVram >= 3 && ff <= 2
-    // (правка 1152) «Слабые» и «Средние» ставят одинаковые резерв/headroom и
-    // авто-размеры; отличаются только FFN-чанками (4 против 2). Штатный
-    // профиль (2 чанка) на 8–12 ГБ — это «Слабые»: так и подсвечиваем.
-    if (kind === 'weak') return reserveVram <= 2 && (ff >= 4 || (ff === 2 && weakCardByVram))
-    return reserveVram <= 2 && ff === 2 && !weakCardByVram
-  }, [video, reserveVram, weakCardByVram])
-
-  const activeMemoryPreset: 'weak' | 'medium' | 'strong' | null =
-    memoryPresetMatches('weak')
-      ? 'weak'
-      : memoryPresetMatches('medium')
-        ? 'medium'
-        : memoryPresetMatches('strong')
-          ? 'strong'
-          : null
-  const activeMemoryPresetTitle = activeMemoryPreset === 'weak'
-    ? 'Слабые'
-    : activeMemoryPreset === 'medium' ? 'Средние' : activeMemoryPreset === 'strong' ? 'Мощные' : ''
+  const activeMemoryPreset = activeVideoMemoryPreset(video, reserveVram, vramHeadroom, dynamicVram)
+  const automaticMemory = activeMemoryPreset === 'medium' && vramTotalGb !== null && vramTotalGb <= 12.5
+  const activeMemoryPresetTitle = activeMemoryPreset ? MEMORY_LABELS[activeMemoryPreset] : ''
 
   /** (правка 1133) Живое превью: сохраняем в config.ini сразу — сервер читает
    *  настройку на каждый запрос, так что она действует со следующей задачи,
@@ -602,8 +535,6 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
     }
   }, [])
 
-  // (правка 1152) Объём VRAM карты: нужен, чтобы подсветить «Слабые» на
-  // 8–12 ГБ, когда штатные значения совпадают со «Средними» математически.
   useEffect(() => {
     if (!open) return
     let alive = true
@@ -1476,31 +1407,29 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         {/* ─────────── Optimization ─────────── */}
         {tab === 'optimization' && (
           <div className="space-y-3">
-            {/* (правка 1139) Пресеты памяти — первое, что видит пользователь.
-                Остальные рычаги спрятаны в двух свёрнутых разделах ниже. */}
             <SettingsCard
               icon={<CpuIcon className="w-4 h-4" />}
               title={tt("Пресеты памяти")}
-              description={tt("Готовый набор рычагов под объём видеопамяти. Резерв применяется после перезапуска ComfyUI, остальное — сразу.")}
+              description={tt("Все пресеты выключают авто-временные окна. Дробление меняется сразу. Резерв, запас памяти и Dynamic VRAM применятся после перезапуска ComfyUI.")}
             >
               <div className="px-3.5 pt-3 text-[11px] text-muted-foreground">
                 {tt("Сейчас:")}{' '}
                 <span className={cn('font-medium', activeMemoryPreset ? 'text-mode' : 'text-foreground/90')}>
-                  {activeMemoryPreset ? tt(activeMemoryPresetTitle) : tt("настроено вручную")}
+                  {automaticMemory ? tt('Авто') : activeMemoryPreset ? tt(activeMemoryPresetTitle) : tt("настроено вручную")}
                 </span>
-                {activeMemoryPreset && vramTotalGb !== null && (
+                {vramTotalGb !== null && (
                   <span className="text-muted-foreground/70">
                     {' '}· {tt("карта {{p1}} ГБ", { p1: Math.round(vramTotalGb) })}
                   </span>
                 )}
               </div>
-              <div className="grid gap-2 px-3.5 py-3 sm:grid-cols-3">
-                {([
-                  ['weak', 'Слабые', '8–12 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, дробление = Авто (по бюджету задачи), FFN 4 чанка, авто-окна'],
-                  ['medium', 'Средние', '16–24 ГБ', 'Резерв 2 ГБ + headroom 1 ГБ, авто-размеры attention, FFN 2 чанка'],
-                  ['strong', 'Мощные', '24+ ГБ', 'Резерв 4 ГБ + headroom 1 ГБ, без мелкого дробления, FFN 2 чанка'],
-                ] as const).map(([kind, name, vram, hint]) => {
-                  const selected = activeMemoryPreset === kind
+              <div className="grid grid-cols-2 gap-2 px-3.5 py-3 sm:grid-cols-3">
+                {MEMORY_PRESETS.map(kind => {
+                  const selected = !automaticMemory && activeMemoryPreset === kind
+                  const { video: preset, reserve } = videoMemoryPreset(kind)
+                  const hint = preset.boundedTokenChunk
+                    ? tt('Bounded: {{p1}} токенов', { p1: preset.boundedTokenChunk })
+                    : tt('Резерв {{p1}} ГБ · Bounded авто', { p1: reserve })
                   return (
                     <button
                       key={kind}
@@ -1508,24 +1437,24 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                       onClick={() => { void applyMemoryPreset(kind) }}
                       aria-pressed={selected}
                       className={cn(
-                        'relative rounded-lg border p-2.5 text-left transition-colors',
+                        'min-w-0 rounded-lg border p-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-mode',
                         selected
                           ? 'border-mode/70 bg-mode/10 ring-1 ring-mode/30'
                           : 'border-border bg-[var(--surface-1)] hover:border-mode/40 hover:bg-mode/5',
                       )}
                     >
-                      {selected && (
-                        <span className="absolute right-2 top-2 inline-flex items-center gap-1 rounded-full bg-mode/20 px-1.5 py-0.5 text-[9px] font-medium text-mode">
-                          <CheckCircleIcon className="w-2.5 h-2.5" />{' '}{tt("Выбрано")}
-                        </span>
-                      )}
-                      <p className="pr-12 text-xs font-medium text-foreground">{tt(name)}</p>
-                      <p className="text-[10px] text-mode/90">{vram}</p>
-                      <p className="mt-1 text-[11px] leading-snug text-muted-foreground">{tt(hint)}</p>
+                      <span className="flex items-center justify-between gap-1 text-xs font-medium text-foreground">
+                        {tt(MEMORY_LABELS[kind])}
+                        {selected && <CheckCircleIcon aria-label={tt('Выбрано')} className="size-3.5 shrink-0 text-mode" />}
+                      </span>
+                      <span className="mt-1 block text-[11px] leading-snug text-muted-foreground">{hint}</span>
                     </button>
                   )
                 })}
               </div>
+              <p className="px-3.5 py-3 text-[11px] leading-relaxed text-muted-foreground">
+                {tt('FFN начинается с двух частей. Если памяти мало, студия увеличит дробление, затем проверит Bounded Attention. Для 8–12 ГБ резерв составляет 2 ГБ, запас — 1 ГБ.')}
+              </p>
             </SettingsCard>
 
             {/* (правка 1139) Всё, кроме ускорителей, — в свёрнутом разделе. */}
@@ -1685,7 +1614,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Low VRAM: групп голов")}
-                      labelTitle={tt("На сколько групп делить головы (head_chunks). Математика та же: головы независимы. Больше групп — меньше пик VRAM, но больше запусков ядра. 0 = авто по объёму карты: 16 групп на 8 ГБ, 8 на 12 ГБ, 6 на 16 ГБ, 4 на 24+. Вручную: 8–16 стоит попробовать на картах 8–12 ГБ.")}
+                      labelTitle={tt('0 = авто. При генерации студия проверяет 1, 2, 4, 8 и 16 групп по бюджету задачи. Чем больше групп, тем меньше временные буферы внимания и больше запусков ядра. Значение выше нуля фиксирует число групп.')}
                       value={typeof video.lowVramHeadChunks === 'number' ? video.lowVramHeadChunks : 0}
                       onChange={(v) => patchVideo({ lowVramHeadChunks: Math.round(v) })}
                       min={0}
@@ -1700,7 +1629,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               {/* Chunk FeedForward + settings */}
               <SettingsRow
                 label="Chunk FeedForward"
-                description={tt("FeedForward чанками на длинных последовательностях — экономит VRAM. Число чанков автоматически поднимается, если транзиент FFN больше ~1.4 ГБ (математика не меняется)")}
+                description={tt('Студия начинает с выбранного числа частей FFN. Если памяти мало, при генерации она проверяет до 8 частей, а перед переходом к окнам — до 32. Чем больше частей, тем меньше временный буфер и дольше обработка.')}
                 right={
                   <SettingsToggle
                     checked={video.chunkFeedForward && video.h3Splitting !== 'off'}
@@ -1764,7 +1693,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                   <div className="max-w-[440px] space-y-3 border-l-2 border-mode/20 pl-3">
                     <SettingSlider
                       label={tt("Bounded: кусок токенов")}
-                      labelTitle={tt("Сколько токенов обрабатывается за один проход Q/K/V и out_proj. 0 = авторазмер по VRAM карты: ~2–3k токена на 8–12 ГБ, 4–5k на 12–16 ГБ, до 12k на 24 ГБ. Крупнее кусок — меньше прогонов проекций и быстрее; меньше кусок — ниже пик. В тайловых режимах авто не применяется, там берётся 4096.")}
+                      labelTitle={tt('0 = авторазмер по видеопамяти. Меньше токенов в блоке — ниже пик памяти, больше блоков — дольше обработка. В генерации Bounded требует CUDA SM 8.0 или новее и не применяется вместе с Veda или CodecOPSD.')}
                       value={typeof video.boundedTokenChunk === 'number' ? video.boundedTokenChunk : 0}
                       onChange={(v) => patchVideo({ boundedTokenChunk: Math.round(v) })}
                       min={0}
@@ -1778,14 +1707,13 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
                 </div>
               )}
 
-              {/* (правка 1131) Авто-временные окна: главный способ провести
-                  длинный клип на слабой карте — пик зависит от окна, а не длины. */}
+              {/* (правка 1444) Временные окна — только по явному выбору. */}
               <SettingsRow
                 label={tt("Авто-временные окна")}
-                description={tt("Если клип не влезает в бюджет VRAM одним проходом, модель считает его окнами по 17n+5 кадров (слияние pyramid + FreeNoise, как в Refine «Частями»). Открывает 10+ секунд и 2K на 8–12 ГБ. Выключите, если нужен строго один проход.")}
+                description={tt("По умолчанию выключены. Если видеопамяти не хватает, сначала попробуйте уменьшить разрешение или длительность. При включении студия может разбить длинное видео на перекрывающиеся отрезки. Это снижает пик расхода памяти, но может замедлить генерацию и вызвать мерцание на стыках. На Refine «Частями» эта настройка не влияет.")}
                 right={
                   <SettingsToggle
-                    checked={video.autoContextWindows !== false && video.h3Splitting !== 'off'}
+                    checked={video.autoContextWindows === true && video.h3Splitting !== 'off'}
                     disabled={video.h3Splitting === 'off'}
                     onChange={(next) => patchVideo({ autoContextWindows: next })}
                     label={tt("Авто-временные окна")}
@@ -1883,7 +1811,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
               <SettingsCard
                 icon={<SparklesIcon className="w-4 h-4" />}
                 title={tt("Ускорение генерации")}
-                description={tt("Sparse attention ускоряет длинные последовательности; на коротких сценах включается сама. Sol-Attn и Veda взаимоисключающие.")}
+                description={tt("Разреженное внимание может ускорить длинные сцены. Sol-Attn пропускает короткие последовательности. Если включены оба режима, при генерации видео приоритет у Veda, когда она доступна.")}
               >
                 {/* (правка 168) Sparse Attention (Sol-Attn) */}
                 <SettingsRow
@@ -3029,7 +2957,7 @@ function ManualDownloadPanel() {
 
 /* ─── Theme Switcher ─── */
 
-/** (правка 1412) Образцы обеих тем видны независимо от текущей палитры. */
+/** Образцы тем видны независимо от текущей палитры. */
 function ThemeSwitcher() {
   const { t: tt } = useTranslation()
   const { theme, setTheme } = useTheme()
@@ -3040,11 +2968,12 @@ function ThemeSwitcher() {
   const options = [
     { id: 'dark', label: tt("Минимал"), Icon: MoonIcon },
     { id: 'light', label: tt("Светлая"), Icon: SunIcon },
+    { id: 'new-year', label: tt("Новогодняя"), Icon: SnowflakeIcon },
   ]
   return (
     <div role="group" aria-label={tt("Тема оформления")} className="theme-picker">
       {options.map(({ id, label, Icon }) => {
-        const active = mounted && (theme === 'light' ? 'light' : 'dark') === id
+        const active = mounted && theme === id
         return (
           <button key={id} type="button" aria-pressed={active} onClick={() => {
             if (active) return

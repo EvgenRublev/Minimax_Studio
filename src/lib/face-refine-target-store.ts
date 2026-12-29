@@ -137,6 +137,8 @@ interface FaceRefineState {
   setFacePoint: (p: FaceRefinePoint | null) => void
   params: FaceRefineUiParams
   patchParams: (p: Partial<FaceRefineUiParams>) => void
+  /** (правка 1436) Вернуть параметры панели к заводским (источник/лицо/рефы не трогаем). */
+  resetParams: () => void
 }
 
 export const useFaceRefineTarget = create<FaceRefineState>((set, get) => ({
@@ -157,4 +159,5 @@ export const useFaceRefineTarget = create<FaceRefineState>((set, get) => ({
   setFacePoint: (facePoint) => set({ facePoint }),
   params: DEFAULT_PARAMS,
   patchParams: (p) => set((s) => ({ params: { ...s.params, ...p } })),
+  resetParams: () => set(() => ({ params: { ...DEFAULT_PARAMS } })),
 }))

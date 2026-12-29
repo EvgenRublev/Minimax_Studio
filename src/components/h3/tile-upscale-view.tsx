@@ -23,7 +23,7 @@ import { cn } from '@/lib/utils'
 // (правка 1197) единый каркас вкладок: цветовой код + примитивы
 import { MODE_COLOR } from '@/lib/mode-colors'
 import { colorVar } from '@/components/h3/kit/mode'
-import { ViewHeader } from '@/components/h3/kit/view'
+import { ResetPanelButton, ViewHeader } from '@/components/h3/kit/view'
 import { Label } from '@/components/ui/label'
 import {
   Select,
@@ -73,6 +73,7 @@ export function TileUpscaleView() {
 
   const params = useTileUpscaleTarget((s) => s.params)
   const patchParams = useTileUpscaleTarget((s) => s.patchParams)
+  const resetParams = useTileUpscaleTarget((s) => s.resetParams)
 
   const [prompt, setPrompt] = useState('')
   // (правка 270) «Дополнительные параметры» — свёрнуты по умолчанию.
@@ -245,6 +246,15 @@ export function TileUpscaleView() {
           mode="tile-upscale"
           icon={Grid3x3Icon}
           title={'Tile Upscale'}
+          actions={
+            <ResetPanelButton
+              label={t("Сбросить настройки панели")}
+              onClick={() => {
+                resetParams()
+                toast.success(t("Настройки сброшены к значениям по умолчанию"))
+              }}
+            />
+          }
         />
 
 

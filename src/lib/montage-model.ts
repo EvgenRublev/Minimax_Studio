@@ -171,14 +171,16 @@ export function parseMontageSec(raw: string | number | null | undefined): number
   return Number.isFinite(n) && n >= 0 ? n : null
 }
 
-function normalizeCurvePtsLocal(raw?: unknown): MontageCurvePts {
+/** Поддерживает пары [вход, выход] и старые три значения яркости. */
+export function normalizeMontageCurve(raw?: unknown): MontageCurvePts {
   const clean = (arr: MontageCurveNode[]): MontageCurvePts =>
     arr
       .filter(([x, y]) => Number.isFinite(x) && Number.isFinite(y))
       .map(([x, y]) => [clamp01(x), clamp01(y)] as MontageCurveNode)
       .sort((a, b) => a[0] - b[0])
       .filter(([x, y], i, all) => {
-        if ((x <= 0.004 || x >= 0.996) && Math.abs(y - x) <= 0.004) return false
+        // Концы по умолчанию не храним. Сдвиг на одно деление (1/255) уже видим.
+        if ((x <= 0.004 || x >= 0.996) && Math.abs(y - x) < 0.0005) return false
         const prev = all[i - 1]
         return !prev || x - prev[0] > 0.004
       })
@@ -204,7 +206,7 @@ function normalizeCurvePtsLocal(raw?: unknown): MontageCurvePts {
 }
 
 export function isMontageCurveActive(raw?: unknown): boolean {
-  return normalizeCurvePtsLocal(raw).some(([x, y]) => Math.abs(y - x) > 0.004)
+  return normalizeMontageCurve(raw).some(([x, y]) => Math.abs(y - x) >= 0.0005)
 }
 
 export function hasMontageCurves(c?: MontageCurves): boolean {
@@ -228,6 +230,11 @@ export function hasMontageFx(fx?: MontageFx | null): boolean {
   )
 }
 
+/** Нейтральные опорные точки сохраняем в проекте без включения фильтра. */
+export function hasMontageFxSettings(fx?: MontageFx | null): boolean {
+  return hasMontageFx(fx) || !!(fx?.curves && Object.values(fx.curves).some(pts => normalizeMontageCurve(pts).length))
+}
+
 /** Провалидировать и почистить эффекты; пустой набор → undefined. */
 export function normalizeMontageFx(raw?: unknown): MontageFx | undefined {
   if (!raw || typeof raw !== 'object') return undefined
@@ -244,8 +251,8 @@ export function normalizeMontageFx(raw?: unknown): MontageFx | undefined {
     const c = r.curves as Record<string, unknown>
     const curves: MontageCurves = {}
     for (const ch of ['master', 'r', 'g', 'b'] as const) {
-      const pts = normalizeCurvePtsLocal(c[ch])
-      if (pts.length && isMontageCurveActive(pts)) curves[ch] = pts
+      const pts = normalizeMontageCurve(c[ch])
+      if (pts.length) curves[ch] = pts
     }
     if (curves.master || curves.r || curves.g || curves.b) fx.curves = curves
   }
@@ -261,7 +268,7 @@ export function normalizeMontageFx(raw?: unknown): MontageFx | undefined {
     }
     if (Object.keys(bypassed).length) fx.bypassed = bypassed
   }
-  return hasMontageFx(fx) ? fx : undefined
+  return hasMontageFxSettings(fx) ? fx : undefined
 }
 
 export function cloneMontageFx(fx?: MontageFx | null): MontageFx {

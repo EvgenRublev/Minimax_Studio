@@ -99,12 +99,23 @@ ok(mixed && mixed.layers[0].meta.blendMode === 'multiply' && mixed.layers[0].met
 // 5. Круговой проход: serialize → JSON → parse возвращает те же метаданные
 const layers = [
   { id: 'l1', name: 'Фон', visible: true, opacity: 100, blendMode: 'source-over', offsetX: 0, offsetY: 0, scale: 1 },
-  { id: 'l2', name: 'Слой 2', visible: false, opacity: 55, blendMode: 'screen', offsetX: -12, offsetY: 7.5, scale: 0.8 },
+  { id: 'l2', name: 'Слой 2', turns: 1, locked: true, visible: false, opacity: 55, blendMode: 'screen', offsetX: -12, offsetY: 7.5, scale: 0.8 },
 ]
 const project = pe.serializeProject(1280, 720, layers, (id) => PNG + id)
 ok(project && project.layers.length === 2 && project.w === 1280,
   'serializeProject: оба слоя и размер холста собраны')
 const round = pe.parseProject(JSON.stringify(project))
+ok(round.layers[0].meta.turns === 0 && round.layers[1].meta.turns === 1, 'Поворот хранится, старые проекты открываются без поворота')
+for (let i=0; i<=4; i++) {
+  const t = pe.layerTransform({...layers[1], turns:i%4},1280,720)
+  const center = t.project(640,360)
+  const point = t.project(108,92)
+  const back = t.inverse(point.x,point.y)
+  ok(center.x === 500 && center.y === 295.5 && t.bounds.width === (i%2?576:1024) && t.bounds.height === (i%2?1024:576), `Поворот ${i*90}°: центр и размер`)
+  ok(Math.abs(back.x-108)<1e-8 && Math.abs(back.y-92)<1e-8, `Поворот ${i*90}°: позиция кисти`)
+}
+ok(round && !round.layers[0].meta.locked && round.layers[1].meta.locked === true,
+  'round-trip: старый слой доступен, блокировка нового сохранена')
 ok(round && round.layers.length === 2
   && round.layers[1].meta.opacity === 55
   && round.layers[1].meta.offsetX === -12

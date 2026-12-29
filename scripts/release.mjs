@@ -145,9 +145,15 @@ if (!run('installer install-path test', process.execPath, ['scripts/installer-di
 // берётся из upscale/bin, ГПУ и модели не нужны.
 if (!run('audio swap length test', process.execPath, ['scripts/audio-swap-length-test.mjs'])) process.exit(1);
 
-// (правка 1300) Нарезка AV-латента при обрезке: сетка 17k+5 ↔ 5k+2, снап
-// границ и байтовый round-trip safetensors. GPU/ComfyUI не нужны.
-if (!run('latent slice trim test', process.execPath, ['scripts/latent-slice-test.mjs'])) process.exit(1);
+// (правка 1434) Точная обрезка по номерам кадров: маркер не снапится к сетке
+// латента, ffmpeg режет ровно [startFrame, endFrame) (сверка framemd5 кадров).
+// GPU/ComfyUI не нужны — маленький синтетический ролик.
+if (!run('trim frames exact test', process.execPath, ['scripts/trim-frames-test.mjs'])) process.exit(1);
+
+// (правка 1436) Сброс панели настроек: reset-методы сторов возвращают
+// заводские параметры, но сохраняют промпт/референсы/источник/папку; кнопка
+// есть в шапках всех 10 панелей. GPU/ComfyUI не нужны.
+if (!run('panel reset test', process.execPath, ['scripts/panel-reset-test.mjs'])) process.exit(1);
 
 // (правка 1309) Папки библиотеки «Ассеты»: id = путь, поэтому перенос обязан
 // везти за собой файл, запись data/refmods.json и не давать выйти за
@@ -208,8 +214,14 @@ if (!run('pack excludes test', process.execPath, ['scripts/pack-excludes-test.mj
 
 // (правки 1380–1387) Контракты генерации: ControlNet-сетка, папки для
 // inputSource, Face Refine 24 fps/сетка, seed, фото-Refine без Audio Guide,
-// loop+latent, FPS > 240 и VRAM-план с RefMod.
+// цикл Refine, FPS > 240 и VRAM-план с RefMod.
 if (!run('generation contracts test', process.execPath, ['scripts/generation-contracts-test.mjs'])) process.exit(1);
+if (!run('generation memory test', process.execPath, ['scripts/generation-memory-test.mjs'])) process.exit(1);
+
+// (правка 1440) Ассистент заново пересматривает изображение после замены
+// файла (даже при том же пути/размере): реальный contentTag/cacheKey,
+// мок LLM вместо модели, временный кэш. GPU/ComfyUI не нужны.
+if (!run('assistant ref refresh test', process.execPath, ['scripts/assistant-ref-refresh-test.mjs'])) process.exit(1);
 
 // (правка 1420) MCP: полные схемы генерации/изображений и Refine — ползунки и
 // галочки должны доезжать до полей /api/comfy/generate и /api/comfy/refine.

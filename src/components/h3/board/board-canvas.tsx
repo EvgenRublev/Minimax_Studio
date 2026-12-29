@@ -45,7 +45,7 @@ import {
   type BoardPoint,
   type BoardRect,
 } from '@/lib/board-geometry'
-import { itemBounds, sortedItemIds, useBoardStore, type BoardMediaRef } from '@/lib/board-store'
+import { itemBounds, sortedItemIds, useBoardStore, visibleOnBoard, type BoardMediaRef } from '@/lib/board-store'
 import { cn } from '@/lib/utils'
 import { pickMediaFiles, readDragMedia } from './board-media'
 import { toneStyle } from './board-tone'
@@ -218,7 +218,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
 
   /* culling: монтируем только попавшие в вид элементы */
   const visibleIds = useMemo(() => {
-    const ids = sortedItemIds(items)
+    const ids = sortedItemIds(items).filter(id=>visibleOnBoard(items[id],items))
     if (!(box.w > 0) || !(box.h > 0)) return ids
     const view = visibleWorldRect(box, viewport)
     return ids.filter((id) => {
@@ -287,23 +287,26 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
      pointerdown, иначе пан не работает поверх объектов — правка 1225) */
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
-      if (e.code !== 'Space') return
+      if (e.code !== 'Space' || e.defaultPrevented || document.querySelector('.bw-modal,.bw-menu')) return
       if (isTypingTarget(e.target)) return
       spaceRef.current = true
       useBoardStore.getState().setPanMode(true)
       e.preventDefault()
     }
-    const up = (e: KeyboardEvent) => {
-      if (e.code === 'Space') {
+    const up = (e: KeyboardEvent | Event) => {
+      if (spaceRef.current && (!('code' in e) || e.code === 'Space')) {
         spaceRef.current = false
         useBoardStore.getState().setPanMode(false)
       }
     }
     window.addEventListener('keydown', down)
     window.addEventListener('keyup', up)
+    window.addEventListener('blur', up)
     return () => {
       window.removeEventListener('keydown', down)
       window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', up)
+      if(spaceRef.current)useBoardStore.getState().setPanMode(false)
     }
   }, [])
 
@@ -312,6 +315,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
      заметки или надписи не удалялось ничего клавиатурой */
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || document.querySelector('.bw-modal,.bw-menu')) return
       if (isTypingTarget(e.target)) return
       const st = useBoardStore.getState()
       const mod = e.ctrlKey || e.metaKey
@@ -319,7 +323,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
       const center = { x: box.w / 2, y: box.h / 2 }
       if (mod && (key === 'a' || key === 'A' || key === 'ф' || key === 'Ф')) {
         e.preventDefault()
-        st.setSelection(Object.keys(st.items))
+        st.setSelection(Object.keys(st.items).filter(id=>visibleOnBoard(st.items[id],st.items)))
         return
       }
       if (mod && (key === 'd' || key === 'D' || key === 'в' || key === 'В')) {
@@ -351,6 +355,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
         st.pasteItems(screenToWorld(center, st.viewport))
         return
       }
+      if(mod || e.altKey)return
       if (key === 'Delete' || key === 'Backspace') {
         if (!st.selected.length) return
         e.preventDefault()
@@ -400,7 +405,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
         return
       }
       const tool = { n: 'note', t: 'text', r: 'rect', o: 'ellipse', a: 'arrow' } as const
-      const k = key.toLowerCase() as keyof typeof tool
+      const k = (e.code?.startsWith('Key')?e.code.slice(3):key).toLowerCase() as keyof typeof tool
       if (tool[k]) st.setDrawTool(tool[k])
     }
     window.addEventListener('keydown', onKey)
@@ -414,6 +419,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
      выше, поэтому здесь буфер доски пропускаем. */
   useEffect(() => {
     const onPaste = (e: ClipboardEvent) => {
+      if(document.querySelector('.bw-modal,.bw-menu'))return
       if (isTypingTarget(e.target)) return
       const st = useBoardStore.getState()
       if (st.clipboard.length) return
@@ -501,7 +507,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
         lastScreen: screen,
       }
       setMarquee({ x: screen.x, y: screen.y, w: 0, h: 0 })
-      if (!e.shiftKey) st.clearSelection()
+      if (!dragRef.current.additive) st.clearSelection()
     }
     capturePointer(el, e.pointerId)
   }
@@ -549,6 +555,8 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
       const worldRect = normalizeRect(a, b)
       const hit = Object.keys(st.items).filter((id) => {
         const it = st.items[id]
+        if(!visibleOnBoard(it,st.items))return false
+        if(it.area && it.type==='shape')return it.x>=worldRect.x && it.y>=worldRect.y && it.x+it.width<=worldRect.x+worldRect.w && it.y+(it.collapsed?42:it.height)<=worldRect.y+worldRect.h
         return it ? intersects(itemBounds(it), worldRect) : false
       })
       st.setSelection(drag.additive ? Array.from(new Set([...st.selected, ...hit])) : hit)
@@ -566,7 +574,7 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
   }
 
   const onDoubleClick = (e: React.MouseEvent) => {
-    if ((e.target as HTMLElement).closest('.board-item')) return
+    if ((e.target as HTMLElement).closest('.board-item,button')) return
     const st = useBoardStore.getState()
     const world = toWorld(e.clientX, e.clientY)
     if (st.drawTool === 'text') {
@@ -662,12 +670,10 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
 
       {empty ? (
         <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
-          <p className="ui-view-title">{tt('Доска пуста')}</p>
-          <p className="ui-hint max-w-[440px]">
-            {tt(
-              'Перетащите сюда картинку из галереи «Изображений», видео из галерей или файл с ПК. Двойной клик по пустому месту — заметка. Колесо — зум к курсору, средняя кнопка, Alt или пробел — пан.',
-            )}
-          </p>
+          <div className="bw-paper"><i/><i/><i/></div>
+          <p className="bw-welcome">{tt('С чего начнём сцену?')}</p>
+          <p className="ui-hint">{tt('Перетащите фото или видео сюда. Двойной клик добавит заметку.')}</p>
+          <button className="bw-primary pointer-events-auto" onPointerDown={e=>e.stopPropagation()} onClick={()=>window.dispatchEvent(new Event('h3:board-sources'))}>{tt('Открыть источники')}</button>
         </div>
       ) : null}
     </div>

@@ -73,6 +73,7 @@ export function useVideoGallery(opts?: {
    *   включается автоматически, пока активно hot-окно (hotUntilRef).
    */
   const load = useCallback(async (background = false, hot = false) => {
+    if(hot)hotUntilRef.current=Date.now()+8000
     const seq = ++loadSeq.current
     if (!background) setLoading(true)
     try {

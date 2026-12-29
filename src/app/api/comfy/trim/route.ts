@@ -6,12 +6,11 @@ import { promisify } from 'util'
 import { getAppConfig } from '@/lib/app-config'
 import { sanitizeFolderPath } from '@/lib/gallery-folders' // (правка 495)
 import { writeMetaSidecar } from '@/lib/pending-meta'
-import { probeVideoFile } from '@/lib/video-probe' // (правка 722) — фактическая геометрия обрезки
+import { probeVideoFile, type VideoProbe } from '@/lib/video-probe' // (правка 722) — фактическая геометрия обрезки
 import { resolveFfmpeg } from '@/lib/thumb'
 import { ffmpegVideoArgs } from '@/lib/video-format'
 import { getVideoFormatSettings } from '@/lib/video-format-server'
-import { validateLatentFile } from '@/lib/latent-file' // (правка 1300)
-import { planLatentTrim, sliceAvLatentSync, type LatentTrimPlan } from '@/lib/latent-slice' // (правка 1300)
+import { exactTrimFilters, exactTrimPlan } from '@/lib/trim-frames' // (правка 1434)
 import { st } from '@/lib/i18n/server'
 
 const execFileAsync = promisify(execFile)
@@ -19,11 +18,14 @@ const execFileAsync = promisify(execFile)
 /**
  * POST /api/comfy/trim
  *
- * Body: { filename: string, subfolder?: string, start: number, end: number }
+ * Body: { filename: string, subfolder?: string, startFrame: number, endFrame: number }
  *   - filename: имя файла в output/ (или subfolder/output/)
  *   - subfolder: подпапка в output/ (пусто для корня)
- *   - start: секунд с начала (>= 0)
- *   - end: секунд до конца (<= duration)
+ *   - startFrame: первый включённый кадр (>= 0)
+ *   - endFrame: исключительная граница после последнего включённого кадра
+ *   - start/end (секунды) ещё принимаются для старых вызовов и переводятся
+ *     в ближайшие номера кадров; диалог всегда шлёт startFrame/endFrame.
+ *   - plan: true — только вернуть точный кадровый план, ничего не писать.
  *
  * Результат: новый файл `<base>_trim_<start>-<end>.mp4` в той же папке.
  * Ответ: { filename, subfolder, url, duration }
@@ -38,21 +40,29 @@ export async function POST(req: NextRequest) {
       subfolder?: string
       start?: number
       end?: number
-      /** (правка 1424) только посчитать план резки (включая снап латента), не сохранять */
+      /** (правка 1434) точный диапазон в номерах кадров: [startFrame, endFrame) */
+      startFrame?: number
+      endFrame?: number
+      /** (правка 1434) только вернуть точный кадровый план, ничего не сохранять */
       plan?: boolean
     }
 
-    const { filename, subfolder = '', start = 0, end } = body
-    if (!filename || typeof start !== 'number' || typeof end !== 'number') {
-      return NextResponse.json({ error: 'filename, start, end are required' }, { status: 400 })
+    const { filename, subfolder = '', plan: planOnly = false } = body
+    if (!filename) {
+      return NextResponse.json({ error: 'filename is required' }, { status: 400 })
+    }
+    const hasFrameBounds = body.startFrame !== undefined || body.endFrame !== undefined
+    if (hasFrameBounds
+      && (!Number.isInteger(body.startFrame) || !Number.isInteger(body.endFrame))) {
+      return NextResponse.json({ error: 'startFrame/endFrame must be integers' }, { status: 400 })
     }
     // (правка 357) NaN/Infinity проходили typeof-проверку и уходили в
     // ffmpeg-аргументы/имя файла → 500 вместо понятного 400.
-    if (!Number.isFinite(start) || !Number.isFinite(end)) {
-      return NextResponse.json({ error: 'start/end must be finite numbers' }, { status: 400 })
+    if (body.start !== undefined && (typeof body.start !== 'number' || !Number.isFinite(body.start))) {
+      return NextResponse.json({ error: 'start must be a finite number' }, { status: 400 })
     }
-    if (start < 0 || end <= 0 || start >= end) {
-      return NextResponse.json({ error: 'Invalid range: need 0 <= start < end' }, { status: 400 })
+    if (body.end !== undefined && (typeof body.end !== 'number' || !Number.isFinite(body.end))) {
+      return NextResponse.json({ error: 'end must be a finite number' }, { status: 400 })
     }
 
     const { outputDir } = getAppConfig()
@@ -74,12 +84,60 @@ export async function POST(req: NextRequest) {
       )
     }
 
+    // (правка 1434) Кадры — источник истины. ffprobe даёт фактические
+    // fps/число кадров; секунды старого API переводим в ближайший кадр,
+    // а не передаём в ffmpeg как дробное время.
+    let srcProbe: VideoProbe | null = null
+    try {
+      srcProbe = await probeVideoFile(sourcePath)
+    } catch (err) {
+      console.error('[trim] probe error:', err instanceof Error ? err.message : String(err))
+      return NextResponse.json({ error: st("Не удалось определить число кадров видео") }, { status: 500 })
+    }
+    if (!srcProbe) {
+      return NextResponse.json({ error: st("Не удалось определить число кадров видео") }, { status: 500 })
+    }
+    const totalFrames = Math.round(srcProbe.frames || 0)
+    const fps = srcProbe.fps && srcProbe.fps > 0 ? srcProbe.fps : 24
+    if (totalFrames <= 0) {
+      return NextResponse.json({ error: st("Не удалось определить число кадров видео") }, { status: 500 })
+    }
+
+    let startFrame: number
+    let endFrame: number
+    if (hasFrameBounds) {
+      startFrame = body.startFrame as number
+      endFrame = body.endFrame as number
+    } else if (body.end !== undefined) {
+      const legacyStart = body.start ?? 0
+      if (legacyStart < 0 || body.end <= 0 || legacyStart >= body.end) {
+        return NextResponse.json({ error: 'Invalid range: need 0 <= start < end' }, { status: 400 })
+      }
+      startFrame = Math.max(0, Math.min(totalFrames, Math.round(legacyStart * fps)))
+      endFrame = Math.max(0, Math.min(totalFrames, Math.round(body.end * fps)))
+    } else if (planOnly) {
+      // (правка 1434) Запрос «какие у файла кадры?» без диапазона — отдаём весь ролик.
+      startFrame = 0
+      endFrame = totalFrames
+    } else {
+      return NextResponse.json({ error: 'filename, startFrame/endFrame are required' }, { status: 400 })
+    }
+
+    const exact = exactTrimPlan(startFrame, endFrame, fps)
+    if (!exact || endFrame > totalFrames) {
+      return NextResponse.json(
+        { error: `Invalid frame range: need 0 <= startFrame < endFrame <= ${totalFrames}` },
+        { status: 400 },
+      )
+    }
+    const { startSec, endSec, frames: trimFrames } = exact
+
     // Build output filename: <base>_trim_<start>-<end>.<ext>
     const ext = path.extname(safeName) || '.mp4'
     const baseNoExt = path.basename(safeName, ext)
     // Round to 1 decimal for clean names
-    const s = Math.round(start * 10) / 10
-    const e = Math.round(end * 10) / 10
+    const s = Math.round(startSec * 10) / 10
+    const e = Math.round(endSec * 10) / 10
     const outName = `${baseNoExt}_trim_${s}-${e}${ext}`
     const outPath = path.join(outputDir, safeSub, outName)
 
@@ -97,17 +155,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    /* ── правка 1300: «сырой» латент при обрезке ────────────────────────────
-       Если у исходника есть валидный .latent (пишется генерацией для
-       lossless-рефайна), обрезку можно сделать латент-сохраняющей: границы
-       реза снапятся на сетку VAE (старт кратно 17 кадров, длина 17m+5 —
-       см. latent-slice.ts) и mp4 режется ровно по тем же кадрам. Срезанный
-       .latent честно описывает новый файл → Refine обрезка идёт lossless.
-       Латента нет / границы далеко от сетки / срез не сошёлся — обычный trim
-       и latent_file из сайдкара сбрасывается (прежнее поведение, правка 722). */
+    // (правка 1435) Сырые .latent больше не сохраняются и не режутся:
+    // из сайдкара исходника берём только наследуемые поля (промпт, рефы…),
+    // а старые латент-поля ниже выбрасываем.
     let srcMeta: Record<string, unknown> = {}
-    let latentPlan: LatentTrimPlan | null = null
-    let latentSrcRel = ''
     try {
       const outputRoot0 = path.resolve(outputDir)
       const srcMetaFile = path.resolve(path.join(outputDir, safeSub, safeName + '.meta.json'))
@@ -116,42 +167,21 @@ export async function POST(req: NextRequest) {
           srcMeta = JSON.parse(await fs.readFile(srcMetaFile, 'utf-8')) as Record<string, unknown>
         } catch { /* битый сайдкар — пишем минимальный */ }
       }
-      if (typeof srcMeta.latent_file === 'string' && srcMeta.latent_file) {
-        const check = validateLatentFile(srcMeta.latent_file)
-        if (check.ok && check.dims && check.dims.tokens > 0) {
-          const srcProbe = await probeVideoFile(sourcePath)
-          if (srcProbe.frames > 0) {
-            const p = planLatentTrim({
-              srcFrames: srcProbe.frames,
-              latentTokens: check.dims.tokens,
-              audioSteps: check.dims.audioSteps,
-              fps: srcProbe.fps ?? 24,
-              startSec: start,
-              endSec: end,
-            })
-            if (p) {
-              latentPlan = p
-              latentSrcRel = srcMeta.latent_file
-            }
-          }
-        }
-      }
-    } catch { /* проба/лата недоступны — обычный trim */ }
+    } catch { /* битый/недоступный сайдкар — обычный trim */ }
 
-    // (правка 1424) Пробный запрос из диалога обрезки: сообщаем, какие
-    // границы и сколько кадров реально получится после снапа латента.
-    // Раньше UI показывал запрошенный конец, а сервер молча сдвигал его до
-    // ±9 кадров — в сохранённом файле оказывалось больше/меньше кадров.
+    // (правка 1434) Пробный запрос из диалога: отдаём фактические fps/кадры
+    // исходника и точный план выбранного диапазона. Границы не меняются:
+    // startFrame/endFrame — ровно то, что пришло в запросе.
     if (body.plan === true) {
-      const planStart = latentPlan ? latentPlan.startFrame / latentPlan.fps : start
-      const planEnd = latentPlan ? latentPlan.endFrame / latentPlan.fps : end
       return NextResponse.json({
         plan: true,
-        start: planStart,
-        end: planEnd,
-        frames: latentPlan ? latentPlan.frames : null,
-        snapped: !!latentPlan?.snapped,
-        latent: !!latentPlan,
+        start: startSec,
+        end: endSec,
+        startFrame,
+        endFrame,
+        frames: trimFrames,
+        totalFrames,
+        fps,
       })
     }
 
@@ -159,20 +189,22 @@ export async function POST(req: NextRequest) {
     const bin = await resolveFfmpeg()
     if (!bin) throw new Error('ffmpeg-not-available')
 
-    const duration = latentPlan ? latentPlan.frames / latentPlan.fps : end - start
+    const duration = trimFrames / fps
+    const filters = exactTrimFilters(exact)
 
     // (правка 306) Re-encode trim: -c copy даёт застывший кадр (нет I-frame на точке разреза).
     // Re-encode с veryfast — для 20s видео ~1 сек, результат корректный и играется сразу.
+    // (правка 1434) Кадры выбираем фильтром по номерам (start_frame/end_frame),
+    // а не секундами: -ss по дробному числу мог отдать соседний кадр. Звук
+    // режется по тем же границам. -frames:v — страховка ровно N видео-кадров.
     await execFileAsync(
       bin,
       [
         '-hide_banner', '-loglevel', 'error',
-        '-ss', latentPlan ? (latentPlan.startFrame / latentPlan.fps).toFixed(6) : String(start),
         '-i', sourcePath,
-        '-t', String(duration),
-        // (правка 1300) при снапе на сетку латента фиксируем точное число
-        // видео-кадров: сайдкар и срезанный .latent обязаны совпасть с mp4.
-        ...(latentPlan ? ['-frames:v', String(latentPlan.frames)] : []),
+        '-vf', filters.vf,
+        '-af', filters.af,
+        '-frames:v', String(trimFrames),
         // (правка 386) кодек/качество — из [video] настроек студии
         '-preset', 'veryfast', ...ffmpegVideoArgs(getVideoFormatSettings()),
         '-c:a', 'aac', '-b:a', '192k',
@@ -189,8 +221,9 @@ export async function POST(req: NextRequest) {
 
     const finalName = path.basename(finalOutPath)
 
-    // (правка 1300) План жив, только если ffmpeg реально выдал снапнутое
-    // число кадров: иначе срез латента разойдётся с mp4 (класс дефекта 1101).
+    // (правка 1434) Проверяем ФАКТ: в файле должно быть ровно столько кадров,
+    // сколько выбрано. Раньше ошибка числа кадров тихо превращалась в «другой»
+    // файл; теперь такой результат не отдаём пользователю вовсе.
     let probed: Record<string, unknown> = {}
     let outFrames = 0
     try {
@@ -204,66 +237,44 @@ export async function POST(req: NextRequest) {
           fps: pr.fps ?? 24,
         }
       }
-      if (latentPlan && outFrames !== latentPlan.frames) {
-        console.warn(`[trim] кадр не совпал с планом (${outFrames} ≠ ${latentPlan.frames}) — латент не сохраняем`)
-        latentPlan = null
-      }
     } catch { /* проба не критична — остаются унаследованные поля */ }
-
-    let latentDstRel = ''
-    if (latentPlan) {
-      const stem = path.basename(finalOutPath, ext)
-      const dir = latentSrcRel.includes('/') ? latentSrcRel.slice(0, latentSrcRel.lastIndexOf('/') + 1) : ''
-      latentDstRel = `${dir}${stem}.latent`
-      const r = sliceAvLatentSync(
-        path.resolve(outputDir, latentSrcRel),
-        path.resolve(outputDir, latentDstRel),
-        latentPlan,
-      )
-      if (!r.ok) {
-        console.warn(`[trim] нарезка латента не удалась: ${r.reason ?? ''}`)
-        latentDstRel = ''
-      }
+    if (outFrames > 0 && outFrames !== trimFrames) {
+      console.warn(`[trim] кадр не совпал с выбранным диапазоном (${outFrames} ≠ ${trimFrames}) — файл удалён`)
+      await fs.unlink(finalOutPath).catch(() => {})
+      throw new Error(st("Обрезка дала {{p1}} кадров вместо {{p2}}", { p1: outFrames, p2: trimFrames }))
     }
-
-    // (правка 307) Сайдкар результата: наследуем сайдкар исходника ЦЕЛИКОМ
+    // (правка 307) Сайдкар результата: наследуем сайдкар исходника
     // (промпт/цепочка, references, seed и пр.) и добавляем служебные поля
-    // обрезки. Нет сайдкара у исходника — пишем минимальный (сам факт trim).
-    //
-    // (правка 722) Геометрия — ФАКТИЧЕСКАЯ, а не унаследованная. Раньше
-    // обрезанный файл сохранял video_length/duration_seconds исходника
-    // (107 кадров вместо, скажем, 48) → метаданные врали о самом файле, а
-    // lossless-резолвер латента (resolveSourceLatent) сверял мету с пробой
-    // mp4 и получал расхождение. Теперь: probe обрезанного файла → точные
-    // кадры/длительность/разрешение.
-    //
-    // (правка 1300) Латент исходника к обрезанному файлу НЕ относится — НО
-    // если границы снапнулись на сетку VAE, рядом лежит честно нарезанный
-    // .latent: именно он попадает в сайдкар (lossless-рефайн обрезка
-    // работает). Без среза — прежнее поведение, latent_file выбрасывается.
+    // обрезки. (правка 722) Геометрия — ФАКТИЧЕСКАЯ: probe обрезанного
+    // файла → точные кадры/длительность/разрешение.
+    // (правка 1435) Старые латент-поля не наследуем: сырые .latent удалены
+    // из программы, и обрезок к ним больше не привязан.
     try {
-      const effStartSec = latentPlan ? latentPlan.startFrame / latentPlan.fps : start
-      const effEndSec = latentPlan ? latentPlan.endFrame / latentPlan.fps : end
-      const { latent_file: _dropLatent, ...srcMetaNoLatent } = srcMeta
+      const {
+        latent_file: _dropLatent,
+        latent_source: _dropLatentSource,
+        latent_trimmed: _dropLatentTrimmed,
+        ...srcMetaNoLatent
+      } = srcMeta
+      const round3 = (n: number) => Math.round(n * 1000) / 1000
 
       writeMetaSidecar(finalName, safeSub, {
         ...srcMetaNoLatent,
-        ...(latentDstRel ? { latent_file: latentDstRel } : {}),
         workflow: 'trim',
         // (правка 722) Метка «файл правили» — по ней галерея и любые
         // потребители метаданных отличают обрезку от исходной генерации.
         edited: true,
         source_video: { filename: safeName, subfolder: safeSub },
-        trim_start: s,
-        trim_end: e,
-        trim_duration: Math.round((effEndSec - effStartSec) * 100) / 100,
-        // (правка 1300) снап границ к сетке латента (секунды реального реза);
-        // latent_trimmed — только когда срезанный .latent реально записан.
-        ...(latentPlan ? {
-          trim_actual_start: Math.round(effStartSec * 1000) / 1000,
-          trim_actual_end: Math.round(effEndSec * 1000) / 1000,
-        } : {}),
-        ...(latentDstRel ? { latent_trimmed: true } : {}),
+        // (правка 1434) Точные границы реза: и секунды, и номера кадров.
+        trim_start: round3(startSec),
+        trim_end: round3(endSec),
+        trim_duration: round3(trimFrames / fps),
+        trim_start_frame: startFrame,
+        trim_end_frame: endFrame,
+        trim_frames: trimFrames,
+        trim_fps: fps,
+        trim_actual_start: round3(startSec),
+        trim_actual_end: round3(endSec),
         ...probed,
         job_id: `trim_${Date.now().toString(36)}`,
       })
@@ -277,10 +288,10 @@ export async function POST(req: NextRequest) {
       url,
       duration: Math.round(duration * 100) / 100,
       size: stat.size,
-      // (правка 1300) UI может показать, что границы чуть сдвинули к сетке
-      // латента и что lossless-рефайн обрезки доступен.
-      latent_preserved: !!latentDstRel,
-      snapped: !!latentPlan?.snapped,
+      frames: trimFrames,
+      startFrame,
+      endFrame,
+      fps,
     })
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err)
