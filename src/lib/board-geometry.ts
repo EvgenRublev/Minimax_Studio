@@ -41,13 +41,13 @@ export const BOARD_MIN_ZOOM = 0.1
 export const BOARD_MAX_ZOOM = 4
 
 /**
- * Сглаживание зума: за один кадр проходим 22 % остатка до цели. Без lerp
- * колесо мыши даёт «прыжки» по 10 %, а доска выглядит ломаной.
+ * За 1/60 секунды проходим 32 % остатка до цели. Скорость не должна
+ * зависеть от того, сколько кадров успевает нарисовать большая доска.
  */
-export const BOARD_ZOOM_LERP = 0.22
+export const BOARD_ZOOM_LERP = 0.32
 
-/** Stop-порог: дальше крутить rAF-петлю незачем. */
-export const BOARD_ZOOM_EPS = 0.001
+/** Допустимый остаток движения в CSS-пикселях на краях холста. */
+export const BOARD_ZOOM_EPS = 0.25
 
 /** Запас culling: элемент монтируется, ещё не дойдя до края окна. */
 export const BOARD_CULL_MARGIN = 64
@@ -91,17 +91,24 @@ export function panBy(vp: BoardViewport, dx: number, dy: number): BoardViewport 
   return { ...vp, x: vp.x + dx, y: vp.y + dy }
 }
 
-/** Один шаг lerp к цели; возвращает new viewport и долетели ли до цели. */
-export function stepViewport(cur: BoardViewport, target: BoardViewport): { vp: BoardViewport; done: boolean } {
-  const k = BOARD_ZOOM_LERP
+/** (1457) Одна и та же доля для x/y и zoom сохраняет точку под курсором.
+ * Оцениваем сдвиг видимых границ, а не смещение далёкого начала координат. */
+export function stepViewport(
+  cur: BoardViewport, target: BoardViewport, elapsedMs = 1000 / 60,
+  box: { w: number; h: number } = { w: 0, h: 0 },
+): { vp: BoardViewport; done: boolean } {
+  const dt = elapsedMs > 0 ? Math.min(64, elapsedMs) : 1000 / 60
+  const k = 1 - (1 - BOARD_ZOOM_LERP) ** (dt * 60 / 1000)
   const x = cur.x + (target.x - cur.x) * k
   const y = cur.y + (target.y - cur.y) * k
   const zoom = cur.zoom + (target.zoom - cur.zoom) * k
-  const done =
-    Math.abs(target.x - x) < BOARD_ZOOM_EPS &&
-    Math.abs(target.y - y) < BOARD_ZOOM_EPS &&
-    Math.abs(target.zoom - zoom) < 1e-4
-  return { vp: done ? { ...target } : { x, y, zoom }, done }
+  const ratio = target.zoom / zoom
+  const dx = target.x - x * ratio
+  const dy = target.y - y * ratio
+  const done = Math.max(Math.abs(dx), Math.abs(dy),
+    Math.abs(dx + (ratio - 1) * (box.w || 1200)),
+    Math.abs(dy + (ratio - 1) * (box.h || 800))) < BOARD_ZOOM_EPS
+  return { vp: done ? target : { x, y, zoom }, done }
 }
 
 /** Прямоугольник видимости в world-координатах (для culling). */

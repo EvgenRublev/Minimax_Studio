@@ -22,7 +22,7 @@
  *    только сам штрих: рамка bounding box иначе лежала бы поверх соседних
  *    элементов и не давала бы их выделить.
  */
-import { createContext, memo, useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, memo, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { LockIcon } from 'lucide-react'
 import { focusItems } from '@/lib/board-workspace'
@@ -68,6 +68,7 @@ import { boardMediaUrl } from './board-media'
 // (правка 1316) таблица «оригинал или превью и какой ширины» — в отдельном
 // импорт-фри модуле, его исполняет scripts/board-media-size-test.mjs
 import {
+  BOARD_VIDEO_PLAY_MIN_PX,
   getMediaSize,
   mediaSizeKey,
   noteMediaSize,
@@ -173,9 +174,22 @@ interface ItemProps {
   locked: boolean
   selected: boolean
   showBar: boolean
+  activeFrame: boolean
 }
 
-export const BoardItemView = memo(function BoardItemView({ item, locked, selected, showBar }: ItemProps) {
+// (1457) Наследуемые переменные на .board-world пересчитывали даже картинки
+// и текст у всех карточек при каждом изменении толщины одной рамки.
+function ItemControls({ children }: { children: ReactNode }) {
+  const uiFx = useBoardStore(s => boardUiFx(s.viewport.zoom, s.uiScale))
+  const frameWidth = useBoardStore(s => boardUiPx(2, s.viewport.zoom, s.uiScale))
+  return <div style={{
+    display: 'contents',
+    ['--fx' as string]: String(uiFx),
+    ['--frame-w' as string]: `${frameWidth}px`,
+  }}>{children}</div>
+}
+
+export const BoardItemView = memo(function BoardItemView({ item, locked, selected, showBar, activeFrame }: ItemProps) {
   const { t: tt } = useTranslation()
   const { id } = item
   // Методы стора стабильны, подписка для каждого метода на каждой карточке избыточна.
@@ -190,6 +204,8 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
      текстового поля не вызывался никогда, и в заметку нельзя было написать.
      Поэтому двойной клик слушает корень, а тела только рендерят переданный флаг. */
   const [editing, setEditing] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
   useEffect(() => {
     /* «только что созданный»: фокус поле берёт лишь у свежего элемента, иначе
        пустые заметки со старой доски перехватывали фокус при загрузке */
@@ -287,6 +303,8 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
      видео, сохранённые в output не из студии (экспорт монтажки, чужие ролики),
      повторить нельзя в принципе, и прежний «отказ» тостом только мешал. */
   const mediaItem = item.type === 'image' || item.type === 'video' ? item : null
+  const showActions = hovered || focused || showBar
+  const showStrip = mediaItem && (showActions || locked || activeFrame || (mediaItem.takes?.length ?? 0) > 1)
   const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen && hasSidecar
   /* (правка 1227) двойной клик ловит корень: из-за `setPointerCapture` событие
      приходит на захвативший элемент, а не на заметку/поле (см. useState выше) */
@@ -508,6 +526,13 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
       data-board-id={id}
       data-locked={locked}
       data-area={item.area}
+      tabIndex={isMedia ? 0 : undefined}
+      onPointerEnter={isMedia ? () => setHovered(true) : undefined}
+      onPointerLeave={isMedia ? () => setHovered(false) : undefined}
+      onFocus={isMedia ? () => setFocused(true) : undefined}
+      onBlur={isMedia ? e => {
+        if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false)
+      } : undefined}
       onContextMenu={e=>{if(!(e.target as HTMLElement).closest('textarea,input')){e.preventDefault();e.stopPropagation();boardCommand(id,'menu',e.clientX,e.clientY)}}}
       onDoubleClick={onDoubleClick}
       onPointerDown={isArrow ? undefined : onPointerDown}
@@ -537,9 +562,10 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
       )}
 
       {item.area && <div className="bw-area"><button data-nogesture title={item.collapsed?tt('Развернуть'):tt('Свернуть')} aria-expanded={!item.collapsed} onClick={()=>useBoardStore.getState().patchItem(id,{collapsed:!item.collapsed})}>{item.collapsed?'▸':'▾'}</button>{item.label}</div>}
-      {(item.type==='image'||item.type==='video') && <CardStrip item={item} locked={locked}/>}
+      {(showStrip || selected || locked) && <ItemControls>
+      {showStrip && <CardStrip item={mediaItem} locked={locked} active={activeFrame} showActions={showActions}/>}
       {locked&&!isMedia && <span className="bw-pin" style={{transform:'scale(var(--fx, 1))'}}><LockIcon/></span>}
-      {!isArrow ? <span className="board-frame" aria-hidden="true" /> : null}
+      {!isArrow && (selected || activeFrame) ? <span className="board-frame" aria-hidden="true" /> : null}
 
       {showBar ? (
         <div
@@ -622,6 +648,7 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
             />
           ))
         : null}
+      </ItemControls>}
     </div>
   )
 })
@@ -678,6 +705,10 @@ const MediaBody = memo(function MediaBody({
   const thumb = pick.original
     ? boardMediaUrl(item.media)
     : boardMediaUrl(item.media, pick.width)
+  // (1457) Мелкая карточка видео показывает постер, а не отдельный декодер.
+  // Выбранная карточка играет всегда — её контролы и превью важны пользователю.
+  const liveVideo = item.type === 'video'
+    && (selected || pick.onScreenPx / dpr >= BOARD_VIDEO_PLAY_MIN_PX)
 
   /* (правка 1223) Пропорция карточки берётся из постера: серверный ffmpeg-постер
      имеет настоящие размеры видео, и они известны РАНЬШЕ, чем дойдут метаданные
@@ -739,7 +770,7 @@ const MediaBody = memo(function MediaBody({
   }
   return (
     <div className="board-card">
-      {item.type === 'image' ? (
+      {item.type === 'image' || !liveVideo ? (
         <img
           className="board-card__media"
           src={thumb}

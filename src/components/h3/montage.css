@@ -18,6 +18,40 @@
 .mt-title>svg {width:19px;height:19px;color:var(--cut-accent);}
 .mt-title h2 {font-size:15px;font-weight:600;}
 .mt-title span {padding-left:12px;border-left:1px solid var(--border);font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted-foreground);}
+/* (правка 1458) файловые проекты монтажа */
+.mt-project {position:relative;display:flex;align-items:center;min-width:0;max-width:min(380px,44cqw);}
+.mt-project-trigger {display:flex;align-items:center;gap:7px;min-height:32px;max-width:100%;padding:5px 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface-2);color:var(--foreground);font-size:12px;}
+.mt-project-trigger>svg:first-child {width:15px;height:15px;color:var(--cut-accent);flex:none;}
+.mt-project-trigger>svg:last-child {width:13px;height:13px;color:var(--muted-foreground);flex:none;}
+.mt-project-name {max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.mt-project-save {font-size:10px;color:var(--muted-foreground);white-space:nowrap;}
+.mt-project-save.is-error {color:var(--warning);}
+.mt-project-menu {
+  position:absolute;top:calc(100% + 7px);left:0;z-index:56;width:min(390px,92cqw);max-height:min(560px,70vh);overflow:auto;
+  display:grid;gap:10px;padding:13px;background:var(--popover);color:var(--popover-foreground);border:1px solid var(--border);border-radius:12px;
+  box-shadow:0 18px 48px color-mix(in srgb,var(--foreground) 35%,transparent);
+}
+.mt-project-menu-head {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:14px;}
+.mt-project-file {display:flex;align-items:center;gap:6px;padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface-1);font-size:11px;color:var(--muted-foreground);}
+.mt-project-file>span {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mt-project-list {display:grid;gap:4px;max-height:220px;overflow:auto;}
+.mt-project-item {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;text-align:left;padding:8px 9px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--foreground);}
+.mt-project-item:hover {background:var(--surface-2);}
+.mt-project-item.is-active {border-color:var(--cut-accent);background:var(--cut-active);}
+.mt-project-item-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;}
+.mt-project-item-file {grid-column:1/-1;font-size:10px;color:var(--muted-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.mt-project-check {font-size:10px;color:var(--cut-accent);white-space:nowrap;}
+.mt-project-empty {padding:10px;font-size:12px;color:var(--muted-foreground);}
+.mt-project-actions {display:flex;flex-wrap:wrap;gap:5px;border-top:1px solid var(--border);padding-top:10px;}
+.mt-project-actions button,.mt-project-dialog button {display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 8px;border:1px solid var(--border);border-radius:6px;background:var(--surface-2);color:var(--foreground);font-size:11px;}
+.mt-project-actions button:hover,.mt-project-dialog button:hover {background:var(--surface-3);}
+.mt-project-actions svg,.mt-project-dialog svg {width:14px;height:14px;}
+.mt-project-actions .mt-project-delete,.mt-project-dialog .mt-project-delete {color:var(--warning);}
+.mt-project-dialog {display:grid;gap:8px;border-top:1px solid var(--border);padding-top:10px;}
+.mt-project-dialog label {font-size:11px;color:var(--muted-foreground);}
+.mt-project-dialog input {width:100%;min-width:0;padding:7px 9px;border:1px solid var(--border);border-radius:7px;background:var(--surface-1);color:var(--foreground);font-size:13px;}
+.mt-project-dialog p {font-size:12px;line-height:1.4;}
+.mt-project-dialog>div:last-child {display:flex;justify-content:flex-end;gap:6px;}
 .mt-output {margin-left:auto;flex-wrap:wrap;justify-content:flex-end;}
 .mt-output>button:not(.mt-icon),.mt-output>div>button:first-child {min-height:33px;font-size:12px;}
 .mt-workspace .mt-icon,.mt-workspace .mt-import,.mt-empty-actions button,.mt-playback button,.mt-edit-tools>div>button,.mt-media>div>button {
@@ -237,7 +271,8 @@
 .mt-workspace[data-narrow=true] .mt-inspector:not([hidden]) {position:absolute;inset:0 0 0 auto;z-index:70;max-width:95%;box-shadow:-8px 0 36px #0004;}
 .mt-shade {position:absolute;inset:0;background:#0005;z-index:65;}
 @container cut (max-width:890px) {
-  .mt-optional,.mt-title span {display:none;}
+  .mt-optional,.mt-title span,.mt-project-save {display:none;}
+  .mt-project-name {max-width:110px;}
   .mt-workspace .mt-editbar,.mt-workspace .mt-header,.mt-workspace .mt-transport {padding-inline:8px;gap:4px;}
   .mt-edit-tools>div+div,.mt-media>div {padding-left:2px;}
 }
@@ -247,6 +282,9 @@
   .mt-workspace .mt-title {display:none;}
   .mt-clock {font-size:0;gap:0;}
   .mt-clock span:first-child {font-size:14px;}
+  .mt-project {flex:1 1 100%;max-width:100%;}
+  .mt-project-trigger {width:100%;}
+  .mt-project-name {max-width:none;flex:1;}
   .mt-output {width:100%;justify-content:space-between;}
   .mt-output>div:first-child {position:static;}
   .mt-sequence {top:46px;left:8px;right:auto;}

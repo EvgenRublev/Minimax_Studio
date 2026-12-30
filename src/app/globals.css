@@ -1899,18 +1899,20 @@ body {
    Radix-попапы получают координаты уже в экранных пикселях и затем
    масштабируются второй раз — список уезжает влево/вверх. Компенсируем:
    обёртка снимает zoom для расчёта позиции, а контент масштабируется сам
-   с якорем к стороне открытия, чтобы остаться привязанным к триггеру. */
-html[style*="zoom"] [data-radix-popper-content-wrapper] {
+   с якорем к стороне открытия, чтобы остаться привязанным к триггеру.
+   (1457) Отдельный атрибут из applyUiScale: селектор по style заставлял
+   Chromium обходить всех потомков при каждом изменении transform Доски. */
+html[data-ui-zoom] [data-radix-popper-content-wrapper] {
   zoom: calc(1 / var(--ui-zoom, 1)) !important;
 }
-html[style*="zoom"] [data-radix-popper-content-wrapper] > * {
+html[data-ui-zoom] [data-radix-popper-content-wrapper] > * {
   scale: var(--ui-zoom, 1) !important;
   transform-origin: top left !important;
 }
-html[style*="zoom"] [data-radix-popper-content-wrapper] > [data-side="top"] {
+html[data-ui-zoom] [data-radix-popper-content-wrapper] > [data-side="top"] {
   transform-origin: bottom left !important;
 }
-html[style*="zoom"] [data-radix-popper-content-wrapper] > [data-side="left"] {
+html[data-ui-zoom] [data-radix-popper-content-wrapper] > [data-side="left"] {
   transform-origin: top right !important;
 }
 [data-slot="select-item"]:focus,

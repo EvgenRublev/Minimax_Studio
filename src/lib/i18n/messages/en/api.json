@@ -1,4 +1,5 @@
 {
+  "Не удалось изменить проекты монтажа": "Could not change montage projects",
   "Выберите один режим обработки звука для всего видео.": "Select a single audio mode for the entire video.",
   "Проверьте глубину перезаписи, сэмплер и число шагов.": "Check the rewrite strength, sampler and step count.",
   "Опишите, что должно звучать в ролике.": "Describe what the video should sound like.",

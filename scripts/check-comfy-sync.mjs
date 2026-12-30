@@ -4142,6 +4142,34 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
     const c2 = geo.worldToScreen(w0, geo.zoomAt(vp, 1.7, c))
     expect(Math.abs(c2.x - c.x) < 1e-6 && Math.abs(c2.y - c.y) < 1e-6,
       `board: зум держит мировую точку под курсором (сдвиг ${(c2.x - c.x).toFixed(3)}px)`)
+    // (1457) Одна и та же траектория на медленных и быстрых кадрах, даже
+    // когда пользователь далеко от начала координат. Последний шаг точный.
+    {
+      const box = { w: 1920, h: 1080 }
+      const start = { x: -1250000, y: 950000, zoom: .15 }
+      const anchor = geo.screenToWorld(c, start)
+      const end = geo.zoomAt(start, .36, c)
+      const advance = (v, dt) => geo.stepViewport(v, end, dt, box).vp
+      const a = advance(start, 1000 / 30)
+      const b = advance(advance(start, 1000 / 60), 1000 / 60)
+      expect(Math.abs(a.zoom - b.zoom) < 1e-9 && Math.hypot(a.x - b.x, a.y - b.y) < 1e-6,
+        'board: один длинный кадр зума равен двум коротким (1457)')
+      for (const fps of [30, 60, 144]) {
+        let v = start, n = 0, drift = 0
+        while (v !== end && n < fps) {
+          v = advance(v, 1000 / fps)
+          const p = geo.worldToScreen(anchor, v)
+          drift = Math.max(drift, Math.hypot(p.x - c.x, p.y - c.y))
+          n++
+        }
+        expect(v === end && n / fps < .42 && drift < 1e-5,
+          `board: при ${fps} Гц зум без дрейфа и длинного хвоста (${n} кадров, дрейф ${drift})`)
+      }
+      const pan = { ...start, x: start.x + 790 }
+      const near = { ...start, x: start.x + .2 }
+      expect(!geo.stepViewport(start, pan).done && geo.stepViewport(start, near).vp === near,
+        'board: панорамирование миникартой завершается точно в заданной точке (1457)')
+    }
     expect(geo.clampZoom(0.01) === geo.BOARD_MIN_ZOOM && geo.clampZoom(99) === geo.BOARD_MAX_ZOOM
       && geo.clampZoom(NaN) === 1,
       'board: масштаб зажат 10–400 %, мусор не проходит')
@@ -4170,8 +4198,9 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
     const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^'":])\/\/[^\n]*/g, '$1')
     const store = read('src/lib/board-store.ts')
     expect(/name: 'h3-board'/.test(store), 'board: persist-ключ студийной конвенции (h3-*), не comfy-board-v1 из демо')
-    expect(/stepViewport\(s\.viewport, s\.targetViewport\)/.test(store),
-      'board: плавный зум сглаживается в сторе, канвас крутит один шаг за кадр')
+    expect(store.includes('stepViewport(s.viewport, s.targetViewport, elapsedMs, s.container)')
+      && read('src/components/h3/board/board-canvas.tsx').includes('stepView(elapsed)'),
+      'board: сглаживание учитывает время между кадрами и размер холста (1457)')
     expect(/function reattachArrows/.test(store) && /moveBy: \(ids, dx, dy\)/.test(store),
       'board: при перемещении элементов концы привязанных стрелок пересчитываются')
     expect(/if \(\(it\.fromId && !fromId\) && \(it\.toId && !toId\)\) continue/.test(store),
@@ -4232,10 +4261,14 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       && /if \(editing\) e\.stopPropagation\(\)/.test(itemSrc),
       'board-item: двойной клик по незакреплённой надписи или заметке открывает редактор, одинарный — перенос')
     // рамка выделения и ручки контр-масштабируются
-    expect(/className="board-world"[\s\S]{0,250}\['--fx' as string\]: String\(uiFx\)/.test(canvasSrc)
-      && /const uiFx = boardUiFx\(zoom, uiScale\)/.test(canvasSrc)
-      && /useBoardStore\(\(s\) => s\.uiScale\)/.test(canvasSrc),
-      'board-canvas: слой мира публикует общий --fx для системной графики с учётом uiScale (1227, 1455)')
+    expect(/function ItemControls[\s\S]{0,180}boardUiFx\(s.viewport.zoom, s.uiScale\)/.test(itemSrc)
+      && /\['--fx' as string\]: String\(uiFx\)/.test(itemSrc)
+      && !/['"]--(fx|frame-w)['"]/.test(canvasSrc),
+      'board: контр-масштаб с учётом uiScale применяется только к инструментам, не ко всему миру (1227, 1457)')
+    const boardStyles = read('src/app/globals.css')
+    expect(!/html\[style\s*\*=/.test(boardStyles) && boardStyles.includes('html[data-ui-zoom] [data-radix-popper-content-wrapper]')
+      && read('src/lib/ui-scale.ts').includes("toggleAttribute('data-ui-zoom', pct !== 100)"),
+      'board: селектор Radix по style возвращает полный пересчёт стилей при панорамировании (1457)')
     /* (правка 1227) одного 1/zoom (правка 1225) оказалось мало: в веб-превью
        интерфейс рисуют CSS-`zoom` (0.8), а Chromium берёт толщину рамки квантом
        1/uiScale px, округляя вниз. Живой замер в превью при zoom 0.48 давал 0.48
@@ -4432,6 +4465,11 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       'board-video: пауза держится — состояние читается из события pause, а не из замыкания')
     expect(/<BoardVideoPlayer/.test(itemSrc) && !/<video[\s\S]{0,200}controls/.test(itemSrc),
       'board-item: видео на доске рисуется своим плеером')
+    expect(/export const BOARD_VIDEO_PLAY_MIN_PX = 128/.test(read('src/lib/board-media-size.ts'))
+      && /const liveVideo = item\.type === 'video'[\s\S]{0,140}pick\.onScreenPx \/ dpr >= BOARD_VIDEO_PLAY_MIN_PX/.test(itemSrc)
+      && /item\.type === 'image' \|\| !liveVideo \?/.test(itemSrc)
+      && /<BoardVideoPlayer[\s\S]{0,140}src=\{boardMediaUrl\(item\.media\)\}/.test(itemSrc),
+      'board-video: мелкая карточка в обзоре показывает постер, поток — с 128 экранных px или при выборе (1457)')
     expect(/\.board-player \{/.test(read('src/app/globals.css'))
       && /var\(--mode, var\(--primary\)\)/.test(read('src/app/globals.css')),
       'board: панель плеера и бегунок одеты в токены темы')
@@ -4482,7 +4520,8 @@ expect(bStore.includes('opacity: number') && bStore.includes('opacity: 100')
       expect(/\.board-handle \{[^}]*z-index: 4/.test(g1293),
         'board: ручки ресайза не выше рамки — рамка режет квадратики ручек (правка 1293)')
     }
-    expect(/className="board-world"[\s\S]{0,300}'--frame-w' as string\]: `\$\{boardUiPx\(2, zoom, uiScale \|\| 1\)\}px`/.test(canvasSrc),
+    expect(/const frameWidth = useBoardStore\(s => boardUiPx\(2, s\.viewport\.zoom, s\.uiScale\)\)/.test(itemSrc)
+      && itemSrc.includes("'--frame-w' as string]: `${frameWidth}px`") && itemSrc.includes('<ItemControls>'),
       'board-item: толщина рамки считается от экранных пикселей, а не от world-толщины')
     {
       const geo1255 = await import('../src/lib/board-geometry.ts')

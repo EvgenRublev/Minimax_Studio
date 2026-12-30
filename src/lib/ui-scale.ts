@@ -5,8 +5,7 @@
  * панели, отступы, px-ширины, шрифт. Старый root font-size увеличивал только
  * rem-значения, поэтому панели и кнопки визуально не менялись.
  *
- * В браузере (веб-превью) webFrame нет — там остаётся шрифтовой fallback,
- * чтобы настройка не ломала страницу.
+ * В браузере (веб-превью) используем CSS zoom с компенсацией для Radix.
  */
 export const UI_SCALE_KEY = 'h3-ui-scale'
 export const UI_SCALE_DEFAULT = 80
@@ -15,24 +14,28 @@ export function applyUiScale(pct: number): void {
   if (!Number.isFinite(pct) || pct <= 0) return
   const factor = pct / 100
   const bridge = typeof window !== 'undefined' ? window.h3desktop : undefined
+  const root = document.documentElement
   if (bridge?.setZoom) {
     bridge.setZoom(factor)
     // Убираем старый шрифтовой масштаб, иначе он сложится с zoom.
-    document.documentElement.style.fontSize = ''
-    document.documentElement.style.zoom = ''
-    document.documentElement.style.setProperty('--ui-zoom', '1')
+    root.style.fontSize = ''
+    root.style.zoom = ''
+    root.removeAttribute('data-ui-zoom')
+    root.style.setProperty('--ui-zoom', '1')
     return
   }
   // Fallback для браузера: CSS zoom масштабирует и блоки, и текст.
   try {
-    document.documentElement.style.zoom = pct === 100 ? '' : String(factor)
-    document.documentElement.style.fontSize = ''
+    root.style.zoom = pct === 100 ? '' : String(factor)
+    root.style.fontSize = ''
     // Компенсация для Radix-попапов: при CSS-zoom их координаты и размеры
     // иначе умножаются на масштаб ещё раз (см. globals.css).
-    document.documentElement.style.setProperty('--ui-zoom', String(factor))
+    root.style.setProperty('--ui-zoom', String(factor))
+    root.toggleAttribute('data-ui-zoom', pct !== 100)
   } catch {
-    document.documentElement.style.fontSize = pct === 100 ? '' : `${pct}%`
-    document.documentElement.style.zoom = ''
-    document.documentElement.style.setProperty('--ui-zoom', '1')
+    root.style.fontSize = pct === 100 ? '' : `${pct}%`
+    root.style.zoom = ''
+    root.removeAttribute('data-ui-zoom')
+    root.style.setProperty('--ui-zoom', '1')
   }
 }

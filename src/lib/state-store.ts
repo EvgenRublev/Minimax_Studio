@@ -4,14 +4,16 @@
  * Зачем: состояние «Доски» и «Монтажа» исторически жило только в localStorage
  * браузера/Electron. MCP-агенту из другого процесса туда не достать, а два
  * окна (Electron 127.0.0.1 и браузер localhost) имеют разные localStorage.
- * Поэтому документы дублируются на сервер в data/state/<doc>.json с номером
- * ревизии: UI и MCP-инструменты пишут через один API и видят изменения друг
- * друга. Запись атомарная (tmp + rename), изменения одного документа
- * сериализуются очередью, чтобы две одновременные записи не разошлись в
- * номере ревизии.
+ * Поэтому документы дублируются на сервер с номером ревизии: UI и MCP-инструменты
+ * пишут через один API и видят изменения друг друга. «Доска» лежит в
+ * data/state/board.json, а «Монтаж» с правки 1458 — в файлах data/montage/*.json
+ * (montage-projects.ts). Запись атомарная (tmp + rename), изменения одного
+ * документа сериализуются очередью, чтобы две одновременные записи не разошлись
+ * в номере ревизии.
  */
 import fs from 'node:fs'
 import path from 'node:path'
+import { readMontageState, readMontageStateMeta, writeMontageState } from './montage-projects'
 
 export const STATE_DOCS = ['montage', 'board'] as const
 export type StateDoc = (typeof STATE_DOCS)[number]
@@ -63,6 +65,8 @@ function parseSnapshot(raw: string, doc: StateDoc): StateSnapshot | null {
 
 /** Прочитать документ; null — файла нет или он битый. */
 export function readState(doc: StateDoc): StateSnapshot | null {
+  // «Монтаж» с правки 1458 — файлы проектов data/montage/*.json.
+  if (doc === 'montage') return readMontageState()
   try {
     const raw = fs.readFileSync(stateFile(doc), 'utf-8')
     return parseSnapshot(raw, doc)
@@ -73,6 +77,7 @@ export function readState(doc: StateDoc): StateSnapshot | null {
 
 /** Только номер ревизии и время — дешёвый опрос UI раз в пару секунд. */
 export function readStateMeta(doc: StateDoc): StateMeta | null {
+  if (doc === 'montage') return readMontageStateMeta()
   const snap = readState(doc)
   return snap ? { rev: snap.rev, updatedAt: snap.updatedAt } : null
 }
@@ -120,6 +125,8 @@ function writeAtomic(doc: StateDoc, json: string): void {
  * ревизию, чтобы не затереть параллельную правку пользователя).
  */
 export function writeState(doc: StateDoc, data: unknown, baseRev?: number): Promise<StateWriteResult> {
+  // Файловые проекты монтажа имеют собственную очередь и обнаружение внешних правок.
+  if (doc === 'montage') return writeMontageState(data, baseRev)
   return withDocLock<StateWriteResult>(doc, () => {
     const current = readState(doc)
     if (typeof baseRev === 'number' && Number.isFinite(baseRev)) {

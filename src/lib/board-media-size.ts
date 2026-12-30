@@ -38,6 +38,13 @@ export const BOARD_THUMB_OVERSAMPLE = 2
 export const BOARD_THUMB_MIN_W = 320
 export const BOARD_THUMB_MAX_W = 1920
 
+/**
+ * (1457) Минимальная экранная ширина карточки видео (CSS-px), при которой
+ * монтируется плеер и запускается поток. В отдалённом обзоре сотен карточек
+ * остаётся постер: сотни одновременных декодеров вешали панораму и зум.
+ */
+export const BOARD_VIDEO_PLAY_MIN_PX = 128
+
 /** Ключ медиа-ссылки для кэша настоящих размеров файла. */
 export function mediaSizeKey(m: { filename: string; subfolder?: string; source?: string }): string {
   return `${m.source || 'output'}|${m.subfolder || ''}|${m.filename}`

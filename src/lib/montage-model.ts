@@ -121,7 +121,7 @@ export const MONTAGE_LIMITS = {
   tracks: 12,
 } as const
 
-/** Документ монтажа на сервере (data/state/montage.json) = сохранённые параметры вкладки. */
+/** Документ монтажа в активном файловом проекте (data/montage/*.json) = сохранённые параметры вкладки. */
 export interface MontageDoc {
   shots: MontageShot[]
   layers: MontageLayerClip[]

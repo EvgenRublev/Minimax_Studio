@@ -835,6 +835,11 @@ export function MontageView() {
   const [seqSet, setSeqSet] = useState<SeqSettings>(DEFAULT_SEQ)
   /** (правка 853) открыт ли поповер настроек секвенции */
   const [seqOpen, setSeqOpen] = useState(false)
+  /** (правка 1458) файловые проекты монтажа: меню, создание/переименование/удаление */
+  const [projectsOpen, setProjectsOpen] = useState(false)
+  const [projectDialog, setProjectDialog] = useState<'none' | 'create' | 'rename' | 'delete'>('none')
+  const [projectName, setProjectName] = useState('')
+  const [projectBusy, setProjectBusy] = useState(false)
   /** (правка 859) вкладка правой панели: галерея | свойства | эффекты */
   const [rightTab, setRightTab] = useState<'gallery' | 'props' | 'fx'>('gallery')
   const [inspectorHidden, setInspectorHidden] = useState(false)
@@ -864,6 +869,14 @@ export function MontageView() {
     window.addEventListener('keydown', escape)
     return () => window.removeEventListener('keydown', escape)
   }, [seqOpen])
+  useEffect(() => {
+    if (!projectsOpen) return
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') { setProjectsOpen(false); setProjectDialog('none') }
+    }
+    window.addEventListener('keydown', escape)
+    return () => window.removeEventListener('keydown', escape)
+  }, [projectsOpen])
   /** (правка 874) видео-слои (дорожки V2+): поверх базы, трек выше — перекрывает */
   const [layers, setLayers] = useState<LayerClip[]>([])
   const layersRef = useRef<LayerClip[]>([])
@@ -1534,14 +1547,46 @@ export function MontageView() {
     loopClipRef.current = d.loopClip
   }, [])
 
-  // (правка 1430) синхронизация с data/state/montage.json (опрос ревизий, дебаунс-PUT)
+  // (правка 1458) файловые проекты монтажа: активный файл, список и действия с проектами
   const syncPayload = useMemo(
     () => ({
       shots, layers, audios, layerTracks, audioTracks, selectedKey, folderFilter, pps, loop, trackH, tlH, vScale, masterVol, muted, snap, loopClip, seq: seqSet,
     }),
     [shots, layers, audios, layerTracks, audioTracks, selectedKey, folderFilter, pps, loop, trackH, tlH, vScale, masterVol, muted, snap, loopClip, seqSet],
   )
-  useMontageServerSync(syncPayload, applyRemoteDoc)
+  const {
+    projects: montageProjects,
+    activeId: montageActiveId,
+    saveStatus: montageSaveStatus,
+    selectProject: selectMontageProject,
+    createProject: createMontageProject,
+    renameProject: renameMontageProject,
+    duplicateProject: duplicateMontageProject,
+    deleteProject: deleteMontageProject,
+  } = useMontageServerSync(syncPayload, applyRemoteDoc)
+  const activeMontageProject = montageProjects.find((p) => p.id === montageActiveId) ?? null
+
+  const runMontageProjectAction = useCallback(async (action: () => Promise<void>, done?: () => void) => {
+    setProjectBusy(true)
+    try {
+      await action()
+      done?.()
+    } catch (e) {
+      showToast(e instanceof Error ? e.message : String(e), 'error')
+    } finally {
+      setProjectBusy(false)
+    }
+  }, [])
+
+  const copyMontageProjectPath = useCallback(async () => {
+    if (!activeMontageProject) return
+    try {
+      await navigator.clipboard.writeText(activeMontageProject.file)
+      showToast(tt('Путь к файлу проекта скопирован'))
+    } catch {
+      showToast(tt('Не удалось скопировать путь к файлу'), 'error')
+    }
+  }, [activeMontageProject, tt])
 
   // (правка 858) если в сохранённом таймлайне остались шоты с duration === 0
   // (вкладку закрыли до завершения измерения), домеряем их при монтировании
@@ -2082,6 +2127,32 @@ export function MontageView() {
       setPlayT(seqTRef.current)
     }
   }, [resetStage, syncPlayheadDOM])
+
+  // (правка 1458) при переключении файла проекта история и плеер не должны
+  // переноситься на чужой таймлайн. Внешняя правка того же проекта историю не сбрасывает.
+  const projectSwitchResetRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (!montageActiveId) {
+      projectSwitchResetRef.current = null
+      return
+    }
+    if (projectSwitchResetRef.current === montageActiveId) return
+    projectSwitchResetRef.current = montageActiveId
+    undoRef.current = []
+    redoRef.current = []
+    setHistTick((v) => v + 1)
+    setSelExtra({ shot: [], layer: [], audio: [] })
+    setSelectedLayerKey(null)
+    setSelectedAudioKey(null)
+    durProbedRef.current.clear()
+    audioRepairRef.current.clear()
+    stopSeq(true)
+    setResult(null)
+    setPreviewSrc(null)
+    setCopiedFx(null)
+    setCtxMenu(null)
+    setDropIdx(null)
+  }, [montageActiveId, stopSeq])
 
   const playSeq = useCallback(() => {
     const sq = seqRef.current
@@ -4181,7 +4252,7 @@ export function MontageView() {
         tag === 'TEXTAREA' ||
         (tag === 'INPUT' && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(inputType)) ||
         !!el?.isContentEditable
-      if (isTextEntry || el?.closest('.mt-sequence')) return
+      if (isTextEntry || el?.closest('.mt-sequence, .mt-project-menu')) return
       // В инспекторе эффектов Delete не должен удалять клип, стрелки управляют точкой и ползунками.
       const inEffects = !!el?.closest('.mt-fx')
       if (inEffects && ['Delete', 'Backspace', 'ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) return
@@ -5381,6 +5452,118 @@ export function MontageView() {
         <div className="mt-header">
           <div className="mt-title"><ClapperboardIcon/><h2>{tt('Монтаж')}</h2>
             <span>{tt('Клипов')}: {shots.length + layers.length + audios.length}</span>
+          </div>
+          <div className="mt-project">
+            <button
+              type="button"
+              className="mt-project-trigger"
+              aria-expanded={projectsOpen}
+              disabled={projectBusy}
+              title={tt('Файловые проекты монтажа')}
+              onClick={() => {
+                const next = !projectsOpen
+                setProjectsOpen(next)
+                setProjectDialog('none')
+                if (next) setSeqOpen(false)
+              }}
+            >
+              <FolderOpenIcon/>
+              <span className="mt-project-name">{activeMontageProject?.name ?? tt('Проект')}</span>
+              <span className={cn('mt-project-save', montageSaveStatus === 'error' && 'is-error')}>
+                {montageSaveStatus === 'saving' ? tt('Сохранение…') : montageSaveStatus === 'error' ? tt('Не сохранено') : tt('Сохранено')}
+              </span>
+              <ChevronDownIcon/>
+            </button>
+            {projectsOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => { setProjectsOpen(false); setProjectDialog('none') }} />
+                <div className="mt-project-menu" role="dialog" aria-label={tt('Проекты монтажа')}>
+                  <div className="mt-project-menu-head">
+                    <strong>{tt('Проекты монтажа')}</strong>
+                    <button type="button" className="mt-icon" aria-label={tt('Закрыть')} onClick={() => { setProjectsOpen(false); setProjectDialog('none') }}><XIcon/></button>
+                  </div>
+                  {activeMontageProject && (
+                    <div className="mt-project-file">
+                      <span title={activeMontageProject.file}>{activeMontageProject.file}</span>
+                      <button type="button" className="mt-icon" title={tt('Скопировать путь к файлу')} onClick={copyMontageProjectPath}><CopyIcon/></button>
+                    </div>
+                  )}
+                  <div className="mt-project-list">
+                    {montageProjects.map((p) => (
+                      <button
+                        type="button"
+                        key={p.id}
+                        className={cn('mt-project-item', p.id === montageActiveId && 'is-active')}
+                        disabled={projectBusy}
+                        onClick={() => {
+                          if (p.id === montageActiveId) { setProjectsOpen(false); setProjectDialog('none'); return }
+                          void runMontageProjectAction(() => selectMontageProject(p.id), () => { setProjectsOpen(false); setProjectDialog('none') })
+                        }}
+                      >
+                        <span className="mt-project-item-name">{p.name}</span>
+                        {p.id === montageActiveId ? <span className="mt-project-check">{tt('Активен')}</span> : null}
+                        <span className="mt-project-item-file">{p.file}</span>
+                      </button>
+                    ))}
+                    {!montageProjects.length ? <div className="mt-project-empty">{tt('Файловых проектов пока нет')}</div> : null}
+                  </div>
+                  {projectDialog === 'none' ? (
+                    <div className="mt-project-actions">
+                      <button type="button" disabled={projectBusy} onClick={() => { setProjectDialog('create'); setProjectName('') }}><PlusIcon/>{tt('Создать')}</button>
+                      <button type="button" disabled={!activeMontageProject || projectBusy} onClick={() => { if (!activeMontageProject) return; setProjectDialog('rename'); setProjectName(activeMontageProject.name) }}>{tt('Переименовать')}</button>
+                      <button type="button" disabled={!activeMontageProject || projectBusy} onClick={() => { if (!activeMontageProject) return; void runMontageProjectAction(() => duplicateMontageProject(activeMontageProject.id), () => { setProjectsOpen(false); setProjectDialog('none') }) }}><CopyIcon/>{tt('Дублировать')}</button>
+                      <button type="button" className="mt-project-delete" disabled={!activeMontageProject || projectBusy} onClick={() => setProjectDialog('delete')}><TrashIcon/>{tt('Удалить')}</button>
+                    </div>
+                  ) : (
+                    <div className="mt-project-dialog">
+                      {projectDialog === 'delete' ? (
+                        <>
+                          <p>{tt('Удалить проект «{{name}}»? Файл будет удалён.', { name: activeMontageProject?.name ?? '' })}</p>
+                          <div>
+                            <button type="button" disabled={projectBusy} onClick={() => setProjectDialog('none')}>{tt('Отмена')}</button>
+                            <button type="button" className="mt-project-delete" disabled={projectBusy || !activeMontageProject} onClick={() => { if (!activeMontageProject) return; void runMontageProjectAction(() => deleteMontageProject(activeMontageProject.id), () => { setProjectsOpen(false); setProjectDialog('none') }) }}>{projectBusy ? <Loader2Icon className="animate-spin"/> : null}{tt('Удалить')}</button>
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <label>{projectDialog === 'create' ? tt('Название нового проекта') : tt('Новое название')}</label>
+                          <input
+                            autoFocus
+                            value={projectName}
+                            placeholder={tt('Новый проект')}
+                            onChange={(e) => setProjectName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key !== 'Enter' || projectBusy) return
+                              if (projectDialog === 'create') {
+                                void runMontageProjectAction(() => createMontageProject(projectName.trim() || undefined), () => { setProjectsOpen(false); setProjectDialog('none'); setProjectName('') })
+                              } else if (activeMontageProject && projectName.trim()) {
+                                void runMontageProjectAction(() => renameMontageProject(activeMontageProject.id, projectName.trim()), () => { setProjectsOpen(false); setProjectDialog('none'); setProjectName('') })
+                              }
+                            }}
+                          />
+                          <div>
+                            <button type="button" disabled={projectBusy} onClick={() => setProjectDialog('none')}>{tt('Отмена')}</button>
+                            <button
+                              type="button"
+                              disabled={projectBusy || (projectDialog === 'rename' && !projectName.trim())}
+                              onClick={() => {
+                                if (projectDialog === 'create') {
+                                  void runMontageProjectAction(() => createMontageProject(projectName.trim() || undefined), () => { setProjectsOpen(false); setProjectDialog('none'); setProjectName('') })
+                                } else if (activeMontageProject && projectName.trim()) {
+                                  void runMontageProjectAction(() => renameMontageProject(activeMontageProject.id, projectName.trim()), () => { setProjectsOpen(false); setProjectDialog('none'); setProjectName('') })
+                                }
+                              }}
+                            >
+                              {projectBusy ? <Loader2Icon className="animate-spin"/> : null}{tt('Сохранить')}
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
           <div className="mt-output">
             {/* (правка 853) настройки секвенции — как проект/секвенция в Premiere */}

@@ -324,7 +324,7 @@ interface BoardState {
   zoomStep: (factor: number) => void
   settleView: () => void
   /** один кадр плавного зума; true = долетели до цели, rAF-петлю можно гасить */
-  stepView: () => boolean
+  stepView: (elapsedMs?: number) => boolean
   fitToContent: (container?: { w: number; h: number }) => void
   resetView: () => void
   clearBoard: () => void
@@ -691,11 +691,11 @@ export const useBoardStore = create<BoardState>()(
         set((s) => (s.viewport === s.targetViewport ? s : { viewport: s.targetViewport })),
 
       // один кадр lerp к цели: канвас крутит это в rAF, пока не долетим
-      stepView: () => {
+      stepView: (elapsedMs) => {
         const s = get()
         if (s.viewport === s.targetViewport) return true
-        const { vp, done } = stepViewport(s.viewport, s.targetViewport)
-        set({ viewport: done ? s.targetViewport : vp })
+        const { vp, done } = stepViewport(s.viewport, s.targetViewport, elapsedMs, s.container)
+        set({ viewport: vp })
         return done
       },
 

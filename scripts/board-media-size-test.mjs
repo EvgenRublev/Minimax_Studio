@@ -76,6 +76,8 @@ const check = (cond, msg) => {
   const videoNoNat = pick({ kind: 'video', worldWidth: 1200, zoom: 4 })
   check(videoNoNat.width <= m.BOARD_THUMB_MAX_W,
     `без известных размеров запрос всё равно в потолке сервера (${videoNoNat.width} ≤ ${m.BOARD_THUMB_MAX_W})`)
+  check(m.BOARD_VIDEO_PLAY_MIN_PX === 128,
+    'порог живого видео в обзоре — 128 экранных px (1457)')
 }
 
 /* ── 2. фактор интерфейса и dpr участвуют ── */

@@ -95,6 +95,10 @@ dlssg-worker.exe
 /data/chat-attachments/
 /data/assistant-ref-cache/
 
+# файловые проекты «Монтажа» и серверные снимки интерфейсов — данные пользователя
+/data/montage/
+/data/state/
+
 # пользовательское состояние (история чатов, незавершённые генерации, настройки LoRA)
 /data/assistant-chats.json
 /data/inflight-generate.json

@@ -30,12 +30,11 @@
  * карточка получается меньше, чем задумано (правка 1223). В Electron масштаб
  * делает нативный zoom Chromium — там фактор равен 1, и всё остаётся как есть.
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   BOARD_GRID_STEP,
   boardUiFx,
-  boardUiPx,
   clampZoom,
   edgePoint,
   intersects,
@@ -52,6 +51,7 @@ import { cn } from '@/lib/utils'
 import { pickMediaFiles, readDragMedia } from './board-media'
 import { toneStyle } from './board-tone'
 import { BoardItemView, BoardPreviewZoom } from './board-item'
+import { ActiveFrame } from './card-strip'
 
 /**
  * (правка 1227) «Сейчас печатают в поле» — но НЕ если поле только для чтения.
@@ -156,9 +156,10 @@ function textBox(st: { container: { w: number }; viewport: { zoom: number } }) {
 // Один Set на выделение вместо selected.includes() во всех карточках на каждом set().
 const VisibleItems = memo(function VisibleItems({ ids, items }: { ids: string[]; items: Record<string, BoardItem> }) {
   const selected = useBoardStore((s) => s.selected)
+  const activeFrame = useContext(ActiveFrame)
   const selection = useMemo(() => new Set(selected), [selected])
   return ids.map((id) => (
-    <BoardItemView key={id} item={items[id]} locked={isLocked(items[id], items)}
+    <BoardItemView key={id} item={items[id]} locked={isLocked(items[id], items)} activeFrame={activeFrame === id}
       selected={selection.has(id)} showBar={selected.length === 1 && selected[0] === id} />
   ))
 }, (a, b) => a.items === b.items && a.ids.length === b.ids.length && a.ids.every((id, i) => id === b.ids[i]))
@@ -222,8 +223,12 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
   useEffect(() => {
     let raf: number | undefined
     let timer: number | undefined
-    const tick = () => {
-      raf = useBoardStore.getState().stepView() ? undefined : requestAnimationFrame(tick)
+    let lastFrame: number | undefined
+    const tick = (now: number) => {
+      const elapsed = lastFrame === undefined ? undefined : now - lastFrame
+      const done = useBoardStore.getState().stepView(elapsed)
+      lastFrame = done ? undefined : now
+      raf = done ? undefined : requestAnimationFrame(tick)
     }
     const start = () => {
       const { viewport, targetViewport } = useBoardStore.getState()
@@ -637,7 +642,6 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
 
   const empty = layout.length === 0
   const zoom = viewport.zoom
-  const uiFx = boardUiFx(zoom, uiScale)
   const arrowFrom = arrowFromId ? items[arrowFromId] : null
 
   return (
@@ -659,8 +663,6 @@ export function BoardCanvas({ onDropMedia, onDropFiles }: Props) {
     >
       <div className="board-world" style={{
         transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${zoom})`,
-        ['--fx' as string]: String(uiFx),
-        ['--frame-w' as string]: `${boardUiPx(2, zoom, uiScale || 1)}px`,
       }}>
         <BoardPreviewZoom.Provider value={preview}>
           <VisibleItems ids={visibleIds} items={items} />

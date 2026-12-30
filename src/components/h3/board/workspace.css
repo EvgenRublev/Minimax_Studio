@@ -49,12 +49,12 @@
 .bw-card-tools {position:absolute;left:0;top:0;transform-origin:top left;height:0;pointer-events:none;container:card / inline-size;}
 .bw-hover,.bw-takes {position:absolute;background:#101216df;color:#fff;border-radius:7px;font-size:11px;white-space:nowrap;}
 .bw-root .bw-hover {right:6px;top:6px;padding:2px;opacity:0;gap:0;}
-.board-item:hover .bw-hover,.bw-hover:focus-within {opacity:1;pointer-events:auto;}
+.board-item:is(:hover,:focus-visible) .bw-hover,.bw-hover:focus-within {opacity:1;pointer-events:auto;}
 .bw-root .bw-card-tools :is(button,a) {min-height:30px;min-width:30px;padding:5px;}
 .bw-card-tools :is(button,a):hover {background:#ffffff29;}
 .bw-root .bw-takes {left:6px;top:6px;gap:0;font-size:12px;pointer-events:auto;}
 .bw-card-tools .bw-pin {top:6px;right:6px;}
-.board-item:hover .bw-card-tools .bw-pin,.bw-card-tools:focus-within .bw-pin {visibility:hidden;}
+.board-item:is(:hover,:focus-visible) .bw-card-tools .bw-pin,.bw-card-tools:focus-within .bw-pin {visibility:hidden;}
 .bw-hover i {flex:none;width:8px;height:8px;margin-inline:6px;border-radius:50%;}
 .bw-root .bw-card-tools[data-current=true]+.board-frame {border-color:var(--mode);border-width:calc(3px * var(--fx,1));}
 @container card (max-width:270px){.bw-hover>:not(:last-child){display:none!important;}}
