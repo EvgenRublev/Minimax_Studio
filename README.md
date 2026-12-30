@@ -18,9 +18,13 @@
 
 ## Скриншоты
 
-| Главное окно | Генерация по референсу | Результат |
-| :---: | :---: | :---: |
-| [![Главное окно](screenshots/main-window.jpg)](screenshots/main-window.jpg) | [![Генерация по референсу](screenshots/reference-generation.jpg)](screenshots/reference-generation.jpg) | [![Результат](screenshots/result-lightbox.jpg)](screenshots/result-lightbox.jpg) |
+| Генерация | Монтаж |
+| :---: | :---: |
+| [![Генерация](screenshots/generation.jpg)](screenshots/generation.jpg) | [![Монтаж](screenshots/montage.jpg)](screenshots/montage.jpg) |
+| **Фоторедактор** | **Доска** |
+| [![Фоторедактор](screenshots/photo-editor.jpg)](screenshots/photo-editor.jpg) | [![Доска](screenshots/board.jpg)](screenshots/board.jpg) |
+| **Галерея** | |
+| [![Галерея](screenshots/gallery.jpg)](screenshots/gallery.jpg) | |
 
 ## Установка на новую машину
 
