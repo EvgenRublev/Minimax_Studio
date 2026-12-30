@@ -156,6 +156,7 @@ export function openAiSseToDelta(
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform(chunk, controller) {
+        let forwarded = false
         buf += decoder.decode(chunk, { stream: true })
         const events = buf.split('\n\n')
         buf = events.pop() ?? ''
@@ -165,6 +166,7 @@ export function openAiSseToDelta(
             const payload = line.slice(6)
             if (payload === '[DONE]') {
               emit(controller, { done: true })
+              forwarded = true
               continue
             }
             let parsed: {
@@ -181,6 +183,7 @@ export function openAiSseToDelta(
                 ? parsed.error
                 : parsed.error.message || 'LLM error'
               emit(controller, { error: msg, done: true })
+              forwarded = true
               continue
             }
             const delta = parsed.choices?.[0]?.delta
@@ -188,9 +191,16 @@ export function openAiSseToDelta(
             // быть не должно, но форк может прислать пустые куски.
             if (typeof delta?.content === 'string' && delta.content.length > 0) {
               emit(controller, { delta: delta.content })
+              forwarded = true
             }
           }
         }
+        // (правка 1461) Пока идёт долгий префилл, llama-server шлёт только
+        // SSE-комментарии-пинги. Раньше они молча терялись — сторож маршрута
+        // (5 мин) и клиента не видел жизни и рвал здоровый запрос. Пробрасываем
+        // их как `:hb`: consumeSse комментарии игнорирует в тексте, но любой
+        // пришедший байт перезаводит idle-таймеры.
+        if (!forwarded) controller.enqueue(encoder.encode(':hb\n\n'))
       },
       flush(controller) {
         // Стрим оборвался без [DONE] — закрываем наш протокол честно.

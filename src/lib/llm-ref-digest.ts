@@ -27,12 +27,19 @@ import { toOpenAiMessages } from './llm-bonsai'
 import { LLM_STOP_TOKENS } from './llm-audio-guard'
 import { sampleReferenceFrames } from './llm-media'
 import { samplingForModel } from './llm-sampling'
+import { consumeSse } from './assistant-sse'
 
 const CACHE_DIR = path.resolve(process.cwd(), 'data', 'assistant-ref-cache')
 const PROMPT_VERSION = 'ref-digest-v2'
 const MAX_DIGEST_CHARS = 2200
 const DIGEST_MAX_TOKENS = 420
+/** (правка 1460) Таймаут БЕЗДЕЙСТВИЯ для стримингового /chat: перезаводится
+ *  на каждый байт, включая `:hb` от llm_server раз в 15 с. */
 const DIGEST_TIMEOUT_MS = 90_000
+/** (правка 1461) Bonsai (llama-server) отвечает OpenAI-стримом. Пинг SSE
+ *  просим раз в 15 с (`sse_ping_interval` в теле), запас по бездействию —
+ *  шире: даже если сборка форка пинги не шлёт, долгий CPU-префилл не рвётся. */
+const BONSAI_DIGEST_IDLE_MS = 300_000
 /** (правка 906) Потолок индекса «путь → дайджест»: без него файл рос
  *  бесконечно (по записи на каждый когда-либо описанный реф). */
 const MAX_PATH_INDEX_ENTRIES = 400
@@ -327,25 +334,6 @@ async function prepareDigestMedia(
   }
 }
 
-function digestTextFromBonsai(data: unknown): string {
-  const obj = data as {
-    choices?: Array<{ message?: { content?: unknown } }>
-    error?: { message?: string } | string
-  } | null
-  const err = obj?.error
-  if (err) throw new Error(typeof err === 'string' ? err : err.message || 'LLM error')
-  const content = obj?.choices?.[0]?.message?.content
-  if (typeof content === 'string') return content
-  if (Array.isArray(content)) {
-    return content
-      .map((p) => (p && typeof p === 'object' && typeof (p as { text?: unknown }).text === 'string'
-        ? String((p as { text: string }).text)
-        : ''))
-      .join('')
-  }
-  return ''
-}
-
 async function callDigestLlm(opts: {
   backend: LlmBackend
   modelId: string
@@ -359,12 +347,24 @@ async function callDigestLlm(opts: {
     if (opts.signal.aborted) controller.abort()
     else opts.signal.addEventListener('abort', onAbort, { once: true })
   }
-  const timer = setTimeout(() => controller.abort(), DIGEST_TIMEOUT_MS)
+  /* (правки 1460, 1461) Дайджест идёт стримом на обоих бэкендах: префилл
+     картинки/видео может идти дольше 90 с, но сервер шлёт SSE-комментарии
+     (llm_server — `:hb` раз в 15 с, llama-server Bonsai — `sse_ping_interval`).
+     Раньше stream:false обрывался клиентом на 90-й секунде, а сервер
+     продолжал префилл и держал слот/блокировку — основной чат получал 409
+     «Ассистент уже генерирует другой ответ…». Теперь таймер — по бездействию
+     (любой байт, включая пинг, его перезаводит). */
+  let timer: ReturnType<typeof setTimeout> | null = null
+  const armIdle = (ms: number) => {
+    if (timer) clearTimeout(timer)
+    timer = setTimeout(() => controller.abort(), ms)
+  }
   const sampling = samplingForModel(opts.modelId)
 
   try {
     noteLlmActivity()
     if (opts.backend === 'bonsai') {
+      armIdle(BONSAI_DIGEST_IDLE_MS)
       const oaiMessages = await toOpenAiMessages(opts.messages)
       const res = await fetch(`http://127.0.0.1:${LLM_PORT}/v1/chat/completions`, {
         method: 'POST',
@@ -374,7 +374,11 @@ async function callDigestLlm(opts: {
           // (правка 1344) 2.5 думает до структурированного ответа — 420
           // токенов обрезали бы дайджест внутри reasoning; пол для 2.5 выше.
           max_tokens: opts.modelId === 'llm_assistant_bonsai25' ? 4096 : DIGEST_MAX_TOKENS,
-          stream: false,
+          stream: true,
+          // (правка 1461) llama-server шлёт SSE-комментарии-пинги во время
+          // долгого префилла (по умолчанию раз в 30 с); просим чаще, чтобы
+          // idle-таймер выше не срабатывал впустую.
+          sse_ping_interval: 15,
           chat_template_kwargs: { enable_thinking: false },
           // (правка 1344) Bonsai 2.5: reasoning_effort=medium — верхнеуровневое
           // поле OpenAI-тела (как в smoke-скрипте демо), без xhigh-думания.
@@ -389,10 +393,63 @@ async function callDigestLlm(opts: {
         }),
         signal: controller.signal,
       })
-      if (!res.ok) throw new Error(`HTTP ${res.status}`)
-      return digestTextFromBonsai(await res.json())
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+      // (правка 1461) Читаем OpenAI SSE сами: openAiSseToDelta глотает
+      // комментарии-пинги, а нам нужен ЛЮБОЙ байт как признак жизни сервера —
+      // иначе долгий префилл обрывался бы таймаутом.
+      const reader = res.body.getReader()
+      const decoder = new TextDecoder()
+      let buf = ''
+      let text = ''
+      let sawDone = false
+      try {
+        while (!sawDone) {
+          const { done, value } = await reader.read()
+          if (done) break
+          if (value && value.length > 0) {
+            noteLlmActivity()
+            armIdle(BONSAI_DIGEST_IDLE_MS)
+          }
+          buf = (buf + decoder.decode(value, { stream: true })).replace(/\r\n/g, '\n')
+          const events = buf.split('\n\n')
+          buf = events.pop() ?? ''
+          for (const ev of events) {
+            for (const line of ev.split('\n')) {
+              if (!line.startsWith('data: ')) continue
+              const payload = line.slice(6).trim()
+              if (payload === '[DONE]') {
+                sawDone = true
+                break
+              }
+              let parsed: {
+                choices?: Array<{ delta?: { content?: string } }>
+                error?: { message?: string } | string
+              }
+              try {
+                parsed = JSON.parse(payload)
+              } catch {
+                continue // битый/недокачанный чанк — ждём следующий
+              }
+              if (parsed.error) {
+                const msg = typeof parsed.error === 'string'
+                  ? parsed.error
+                  : parsed.error.message || 'LLM error'
+                throw new Error(msg)
+              }
+              const delta = parsed.choices?.[0]?.delta
+              // reasoning_content отбрасываем, как и в openAiSseToDelta.
+              if (typeof delta?.content === 'string') text += delta.content
+            }
+            if (sawDone) break
+          }
+        }
+      } finally {
+        void reader.cancel().catch(() => {})
+      }
+      return text
     }
 
+    armIdle(DIGEST_TIMEOUT_MS)
     const res = await fetch(`http://127.0.0.1:${LLM_PORT}/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -400,7 +457,7 @@ async function callDigestLlm(opts: {
         ...(opts.requestId ? { request_id: opts.requestId } : {}),
         messages: opts.messages,
         max_tokens: DIGEST_MAX_TOKENS,
-        stream: false,
+        stream: true,
         temperature: 0.15,
         top_p: sampling.top_p,
         top_k: sampling.top_k,
@@ -412,20 +469,19 @@ async function callDigestLlm(opts: {
       }),
       signal: controller.signal,
     })
-    if (!res.ok) throw new Error(`HTTP ${res.status}`)
-    const data = (await res.json().catch(() => null)) as {
-      ok?: boolean
-      text?: string
-      error?: string
-      finish_reason?: string
-    } | null
-    if (!data?.ok) throw new Error(data?.error || 'LLM returned no text')
-    // (правка 831) Прерванный дайджест («Стоп» во время анализа рефов) —
-    // не кэшируем пустой ответ и сразу прекращаем цепочку.
-    if (data.finish_reason === 'aborted') throw new Error('aborted')
-    return typeof data.text === 'string' ? data.text : ''
+    if (!res.ok || !res.body) {
+      throw new Error(res.status === 409 ? 'LLM busy (409)' : `HTTP ${res.status}`)
+    }
+    const state = { text: '', truncatedByLimit: false }
+    await consumeSse(res.body, state, {
+      onActivity: () => {
+        noteLlmActivity()
+        armIdle(DIGEST_TIMEOUT_MS)
+      },
+    })
+    return state.text
   } finally {
-    clearTimeout(timer)
+    if (timer) clearTimeout(timer)
     if (opts.signal) opts.signal.removeEventListener('abort', onAbort)
   }
 }

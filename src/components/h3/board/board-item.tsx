@@ -26,6 +26,7 @@ import { createContext, memo, useCallback, useContext, useEffect, useRef, useSta
 import { useTranslation } from 'react-i18next'
 import { LockIcon } from 'lucide-react'
 import { focusItems } from '@/lib/board-workspace'
+import { DEFAULT_STORY_SETTINGS } from '@/lib/board-story'
 import { CardStrip, boardCommand } from './card-strip'
 import {
   AlignCenterIcon,
@@ -191,6 +192,7 @@ function ItemControls({ children }: { children: ReactNode }) {
 
 export const BoardItemView = memo(function BoardItemView({ item, locked, selected, showBar, activeFrame }: ItemProps) {
   const { t: tt } = useTranslation()
+  const storySettings = useBoardStore((s) => s.storySettings ?? DEFAULT_STORY_SETTINGS)
   const { id } = item
   // Методы стора стабильны, подписка для каждого метода на каждой карточке избыточна.
   const { moveBy, setSnapGuides, patchItem, setSize, setSelection, completeArrow, beginArrow,
@@ -220,6 +222,9 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
     (naturalW: number, naturalH: number) => {
       const cur = useBoardStore.getState().items[id]
       if (!cur || !isBoxed(cur) || !(naturalW > 0) || !(naturalH > 0)) return
+      // Кадр раскадровки имеет фиксированные габариты сетки; автоматическая
+      // подгонка пропорции не должна сдвигать ряды и подписи.
+      if ((cur.type === 'image' || cur.type === 'video') && cur.order) return
       const want = naturalH / naturalW
       if (Math.abs(cur.height / cur.width - want) < 0.02) return
       setSize(id, cur.width, Math.max(MIN_SIZE, Math.round(cur.width * want)))
@@ -303,6 +308,11 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
      видео, сохранённые в output не из студии (экспорт монтажки, чужие ролики),
      повторить нельзя в принципе, и прежний «отказ» тостом только мешал. */
   const mediaItem = item.type === 'image' || item.type === 'video' ? item : null
+  const storyDescription = mediaItem
+    ? [mediaItem.camera, mediaItem.action, mediaItem.prompt]
+      .filter((value) => typeof value === 'string' && value.trim().length > 0)
+      .join(' · ')
+    : ''
   const showActions = hovered || focused || showBar
   const showStrip = mediaItem && (showActions || locked || activeFrame || (mediaItem.takes?.length ?? 0) > 1)
   const canRegen = !!mediaItem && mediaItem.media.source === 'output' && !mediaItem.regen && hasSidecar
@@ -560,6 +570,16 @@ export const BoardItemView = memo(function BoardItemView({ item, locked, selecte
       ) : (
         <MediaBody key={mediaSizeKey(item.media)} item={item} selected={selected} onNatural={applyNatural} />
       )}
+
+      {mediaItem && mediaItem.order && (storySettings.showCaptions || storySettings.showNumbers) ? (
+        <div className="bw-story-caption" aria-hidden="true">
+          {storySettings.showNumbers && <span className="bw-story-caption__number">{String(mediaItem.order).padStart(2, '0')}</span>}
+          {storySettings.showCaptions && <div className="bw-story-caption__text">
+            <span className="bw-story-caption__label">{mediaItem.label || mediaItem.media.filename}</span>
+            {storyDescription && <span className="bw-story-caption__description">{storyDescription}</span>}
+          </div>}
+        </div>
+      ) : null}
 
       {item.area && <div className="bw-area"><button data-nogesture title={item.collapsed?tt('Развернуть'):tt('Свернуть')} aria-expanded={!item.collapsed} onClick={()=>useBoardStore.getState().patchItem(id,{collapsed:!item.collapsed})}>{item.collapsed?'▸':'▾'}</button>{item.label}</div>}
       {(showStrip || selected || locked) && <ItemControls>

@@ -4,6 +4,7 @@ import {useTranslation} from 'react-i18next'
 import {ArrowDown,ArrowUp,Check,Lock,Unlock,Copy,Trash2,Star,Download,ChevronLeft,ChevronRight} from 'lucide-react'
 import {useBoardStore as board,isBoxed,isLocked,visibleOnBoard,type BoardItem,type BoardMediaItem} from '@/lib/board-store'
 import {arrangements,arrange,chooseTake,commitItems,focusItems,lockSelection,makeArea,mediaItem,separateTakes,storyboard,storyLabel,takesOf,takeIndex,titleOf,sequenceOrder} from '@/lib/board-workspace'
+import {layoutStoryboard,STORY_CAPTION_SPACE} from '@/lib/board-story'
 import {boardMediaUrl} from './board-media'
 import {BOARD_TONE_KEYS,BOARD_TONE_LABELS,toneValue} from './board-tone'
 import {animateFrames,exportFrames,reference,sendSequence} from './story-files'
@@ -101,6 +102,27 @@ function FrameDuration({frame}:{frame:BoardMediaItem}){
     }}/></label>
 }
 
+function StorySettings({frames}:{frames:BoardMediaItem[]}){
+  const {t}=useTranslation()
+  const settings=board(s=>s.storySettings)
+  const setSettings=board.getState().setStorySettings
+  return <details className="bw-story-settings">
+    <summary>{t('Настройки раскадровки')}</summary>
+    <div className="bw-story-settings__grid">
+      <label>{t('Столбцов')}<input type="number" min={1} max={12} step={1} value={settings.columns} onChange={e=>setSettings({columns:Number(e.target.value)})}/></label>
+      <label>{t('Ширина кадра')}<input type="number" min={120} max={1000} step={10} value={settings.cardWidth} onChange={e=>setSettings({cardWidth:Number(e.target.value)})}/></label>
+      <label>{t('Высота кадра')}<input type="number" min={80} max={800} step={10} value={settings.cardHeight} onChange={e=>setSettings({cardHeight:Number(e.target.value)})}/></label>
+      <label>{t('Отступ по X')}<input type="number" min={0} max={200} step={4} value={settings.gapX} onChange={e=>setSettings({gapX:Number(e.target.value)})}/></label>
+      <label>{t('Отступ по Y')}<input type="number" min={0} max={200} step={4} value={settings.gapY} onChange={e=>setSettings({gapY:Number(e.target.value)})}/></label>
+    </div>
+    <div className="bw-story-settings__checks">
+      <label><input type="checkbox" checked={settings.showCaptions} onChange={e=>setSettings({showCaptions:e.target.checked})}/>{t('Подписи')}</label>
+      <label><input type="checkbox" checked={settings.showNumbers} onChange={e=>setSettings({showNumbers:e.target.checked})}/>{t('Нумерация')}</label>
+    </div>
+    <button className="bw-primary" disabled={!frames.length} onClick={()=>commitItems(layoutStoryboard(frames,settings))}>{t('Перестроить раскадровку')}</button>
+  </details>
+}
+
 export function StoryPanel({frames,i,setPos,title,run,play}:{frames:BoardMediaItem[];i:number;setPos:(pos:number)=>void;title:string;run:Run;play:()=>void}){
   const {t}=useTranslation(),frame=frames[i]
   const strip=useRef<HTMLDivElement>(null)
@@ -110,11 +132,20 @@ export function StoryPanel({frames,i,setPos,title,run,play}:{frames:BoardMediaIt
     const el=strip.current?.children[i] as HTMLElement|undefined
     if(el)el.scrollIntoView({block:'nearest',inline:'nearest'})
   },[i,frame?.id,setPos])
-  if(!frame)return <p>{t('Выделите фото или видео и нажмите «Создать раскадровку» в свойствах.')}</p>
+  if(!frame)return <><p>{t('Выделите фото или видео и нажмите «Создать раскадровку» в свойствах.')}</p><StorySettings frames={frames}/></>
   const patch=(data:Partial<BoardMediaItem>)=>board.getState().patchItem(frame.id,data)
   const shift=(d:number)=>{
     const copy=frames.slice();copy.splice(i,1);copy.splice(i+d,0,frame)
-    commitItems(copy.map((it,n)=>({...it,order:n+1})));setPos(i+d)
+    commitItems(layoutStoryboard(copy,board.getState().storySettings));setPos(i+d)
+  }
+  const remove=()=>{
+    const current=board.getState().storySettings
+    const remaining=frames.filter((_,n)=>n!==i)
+    const next=layoutStoryboard(remaining,current)
+    const last=next[next.length-1]
+    const captionSpace=current.showCaptions||current.showNumbers?STORY_CAPTION_SPACE:0
+    const parked=last?{...frame,order:undefined,x:last.x,y:last.y+last.height+captionSpace+current.gapY}:{...frame,order:undefined}
+    commitItems([parked,...next])
   }
   const images=frames.filter(it=>it.type==='image'&&!it.regen)
   function animate(){
@@ -126,6 +157,7 @@ export function StoryPanel({frames,i,setPos,title,run,play}:{frames:BoardMediaIt
     <div className="bw-buttons"><button className="bw-icon" title={t('Раньше')} disabled={!i} onClick={()=>shift(-1)}><ChevronLeft/></button>
       <button onClick={play}>{t('Просмотр')} · {frames.reduce((sum,f)=>sum+(f.duration||5),0).toFixed(1)} {t('с')}</button>
       <button className="bw-icon" title={t('Позже')} disabled={i===frames.length-1} onClick={()=>shift(1)}><ChevronRight/></button></div>
+    <StorySettings frames={frames}/>
     <label>{t('Кадр')} {i+1}<input maxLength={300} value={frame.label||''} placeholder={frame.media.filename} onChange={e=>patch({label:e.target.value})}/></label>
     <FrameDuration key={frame.id} frame={frame}/>
     <label>{t('Камера')}<input maxLength={1000} value={frame.camera||''} onChange={e=>patch({camera:e.target.value})}/></label>
@@ -134,6 +166,6 @@ export function StoryPanel({frames,i,setPos,title,run,play}:{frames:BoardMediaIt
     <div className="bw-buttons"><button onClick={()=>run(()=>exportFrames(frames,title,false))}><ArrowDown/> PNG</button><button onClick={()=>run(()=>exportFrames(frames,title,true))}><ArrowDown/> PDF</button></div>
     {!!images.length && <button onClick={animate}>{t('Создать видео по кадрам')} · {images.length}</button>}
     <button className="bw-primary" onClick={()=>sendFrames(frames,run,t('Максимум 60 шотов на таймлайне'))}><ArrowUp/>{t('В монтаж')} · {frames.length}</button>
-    <button onClick={()=>commitItems(frames.map((it,n)=>({...it,order:n===i?undefined:n<i?n+1:n})))}>{t('Убрать из раскадровки')}</button>
+    <button onClick={remove}>{t('Убрать из раскадровки')}</button>
   </>
 }

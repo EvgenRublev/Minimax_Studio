@@ -19,6 +19,7 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { createBoardStorage } from './board-storage'
+import { DEFAULT_STORY_SETTINGS, normalizeStorySettings, type BoardStorySettings } from './board-story'
 import {
   BOARD_ARROW_PAD,
   clampLineWidth,
@@ -198,12 +199,15 @@ export interface BoardProject {
   items:Record<string,BoardItem>
   maxZ:number
   viewport:BoardViewport
+  storySettings?: BoardStorySettings
 }
 interface BoardState {
   projectName: string
   projectId: string
   modified: number
   projects: BoardProject[]
+  storySettings: BoardStorySettings
+  setStorySettings: (patch: Partial<BoardStorySettings>) => void
   remoteEpoch: number
   sizingEpoch: number
   items: Record<string, BoardItem>
@@ -345,6 +349,7 @@ const PASTE_CASCADE = 28
 function boardSnapshot(s: BoardState) {
   return {
     projects: s.projects, projectName: s.projectName, projectId: s.projectId, modified: s.modified,
+    storySettings: s.storySettings,
     items: s.items, maxZ: s.maxZ,
     viewport: s.viewport, targetViewport: s.viewport,
     showGrid: s.showGrid, shapeTone: s.shapeTone, lineWidth: s.lineWidth,
@@ -358,7 +363,9 @@ export const flushBoardStorage = localBoard.flush
 export const useBoardStore = create<BoardState>()(
   persist(
     (set, get) => ({
-      projectName:'', projectId:'main', modified:0, projects:[], remoteEpoch:0,sizingEpoch:0,
+      projectName:'', projectId:'main', modified:0, projects:[], storySettings:DEFAULT_STORY_SETTINGS,
+      setStorySettings:(patch)=>set((s)=>({storySettings:normalizeStorySettings({...s.storySettings,...patch})})),
+      remoteEpoch:0,sizingEpoch:0,
       items: {},
       maxZ: 1,
       selected: [],

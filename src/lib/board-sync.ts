@@ -25,6 +25,7 @@ function docFromStore(): BoardDoc {
   const s = useBoardStore.getState()
   return boardDocFromPartial({
     projectId:s.projectId,projectName:s.projectName,
+    storySettings:s.storySettings,
     items: s.items,
     maxZ: s.maxZ,
     viewport: s.viewport,
@@ -42,9 +43,9 @@ function docFromStore(): BoardDoc {
 function applyDoc(doc: BoardDoc): void {
   const s=useBoardStore.getState()
   const projectId=doc.projectId||'main'
-  const previous={projectId:s.projectId,projectName:s.projectName,items:s.items,maxZ:s.maxZ,viewport:s.viewport,modified:Date.now()}
+  const previous={projectId:s.projectId,projectName:s.projectName,items:s.items,maxZ:s.maxZ,viewport:s.viewport,modified:Date.now(),storySettings:s.storySettings}
   useBoardStore.setState({
-    remoteEpoch:s.remoteEpoch+1,projectId,projectName:doc.projectName||'',
+    remoteEpoch:s.remoteEpoch+1,projectId,projectName:doc.projectName||'',storySettings:doc.storySettings,
     projects:projectId===s.projectId?s.projects:[previous,...s.projects.filter(p=>p.projectId!==projectId)],
     items: doc.items,
     maxZ: doc.maxZ,

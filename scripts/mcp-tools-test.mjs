@@ -513,6 +513,9 @@ await testMcpMontage({ ROOT, cache, loadTs, check })
 const { testMontageProjects } = await import('./montage-projects-test.mjs')
 await testMontageProjects({ ROOT, cache, loadTs, check })
 
+const { testBoardStory } = await import('./board-story-test.mjs')
+testBoardStory({ ROOT, loadTs, check })
+
 console.log('')
 console.log(`[mcp-tools] PASS=${pass} FAIL=${fail}`)
 if (fail > 0) process.exit(1)

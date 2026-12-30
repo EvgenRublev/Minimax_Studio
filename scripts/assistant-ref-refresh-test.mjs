@@ -87,25 +87,43 @@ await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 240
 const sizeA = fs.statSync(file).size
 process.chdir(td) // CACHE_DIR = temp/data/assistant-ref-cache (load-time cwd)
 let llmCalls = 0
+let bonsaiDigestCalls = 0
 let modelMessages, focusText, onVision, rawPixel
 const realFetch = globalThis.fetch
 globalThis.fetch = async (url, opts) => {
+  if (String(url).endsWith('/v1/chat/completions')) {
+    const body = JSON.parse(opts.body)
+    bonsaiDigestCalls += 1
+    check(body.stream === true, 'Bonsai-дайджест запрошен стримом (OpenAI SSE)')
+    check(body.sse_ping_interval === 15, 'Bonsai-дайджест просит SSE-пинги раз в 15 с')
+    const sse = ': ping\n\ndata: {"choices":[{"delta":{"content":"BONSAI "}}]}\n\n' +
+      ': ping\n\ndata: {"choices":[{"delta":{"content":"GREEN"}}]}\n\ndata: [DONE]\n\n'
+    return new Response(sse, {
+      status: 200, headers: { 'content-type': 'text/event-stream' },
+    })
+  }
   if (String(url).endsWith('/chat')) {
     const body = JSON.parse(opts.body)
-    if (body.stream !== false) {
-      modelMessages = body.messages
-      const image = modelMessages.at(-1).content?.find?.(part => part.type === 'image')?.image
-      rawPixel = image && await sharp(image).resize(1, 1).raw().toBuffer()
-      return new Response('data: {"delta":"ok"}\n\ndata: {"done":true}\n\n')
+    // (правка 1460) Дайджест теперь тоже стриминговый: отличаем его от
+    // основного чата по лимиту max_tokens (420 у дайджеста, 2048 у чата).
+    if (body.max_tokens === 420) {
+      check(body.stream === true, 'дайджест запрошен стримом (heartbeat удержит долгий префилл)')
+      focusText = body.messages[1].content[0].text
+      llmCalls += 1
+      const pixels = await sharp(body.messages[1].content[1].image).resize(1, 1).raw().toBuffer()
+      onVision?.(focusText)
+      const text = pixels[0] > pixels[2] ? 'RED SQUARE — old digest' : 'BLUE CIRCLE — fresh digest'
+      const mid = Math.floor(text.length / 2)
+      const sse = `:hb\n\ndata: ${JSON.stringify({ delta: text.slice(0, mid) })}\n\n` +
+        `:hb\n\ndata: ${JSON.stringify({ delta: text.slice(mid) })}\n\ndata: {"done":true}\n\n`
+      return new Response(sse, {
+        status: 200, headers: { 'content-type': 'text/event-stream' },
+      })
     }
-    focusText = body.messages[1].content[0].text
-    llmCalls += 1
-    const pixels = await sharp(body.messages[1].content[1].image).resize(1, 1).raw().toBuffer()
-    onVision?.(focusText)
-    const text = pixels[0] > pixels[2] ? 'RED SQUARE — old digest' : 'BLUE CIRCLE — fresh digest'
-    return new Response(JSON.stringify({ ok: true, text }), {
-      status: 200, headers: { 'content-type': 'application/json' },
-    })
+    modelMessages = body.messages
+    const image = modelMessages.at(-1).content?.find?.(part => part.type === 'image')?.image
+    rawPixel = image && await sharp(image).resize(1, 1).raw().toBuffer()
+    return new Response('data: {"delta":"ok"}\n\ndata: {"done":true}\n\n')
   }
   throw new Error(`unexpected fetch in assistant-ref-refresh-test: ${String(url)}`)
 }
@@ -142,6 +160,31 @@ try {
   const againB = await digest.getReferenceDigest(input)
   check(againB.ok === true && againB.cached === true && againB.digest === after.digest && llmCalls === 2,
     'новый digest закэширован; старого digest на этом месте нет')
+
+  // (правка 1461) Bonsai-ветка дайджеста: OpenAI SSE с пингами и дельтами.
+  const bonsaiFile = path.join(td, 'bonsai-ref.png')
+  await sharp({ create: { width: 64, height: 64, channels: 3, background: { r: 30, g: 240, b: 30 } } })
+    .png().toFile(bonsaiFile)
+  const bonsai = await digest.getReferenceDigest({
+    ...input,
+    ref: { path: 'bonsai-ref.png', trigger: 'Picture B', kind: 'image', intent: 'identity' },
+    resolvedPath: bonsaiFile, backend: 'bonsai',
+  })
+  check(bonsai.ok === true && bonsai.digest === 'BONSAI GREEN' && bonsaiDigestCalls === 1,
+    'Bonsai: дайджест собирается из OpenAI SSE с пингами и дельтами')
+  const { openAiSseToDelta } = loadTs('src/lib/llm-bonsai.ts')
+  const enc = new TextEncoder()
+  const converted = openAiSseToDelta(new ReadableStream({
+    start(c) {
+      c.enqueue(enc.encode(': ping\n\ndata: {"choices":[{"delta":{"content":"A"}}]}\n\n'))
+      c.enqueue(enc.encode(': ping\n\n'))
+      c.enqueue(enc.encode('data: [DONE]\n\n'))
+      c.close()
+    },
+  }))
+  const convertedText = await new Response(converted).text()
+  check(convertedText.includes('"delta":"A"') && convertedText.includes(':hb\n\n'),
+    'Bonsai-адаптер пробрасывает пинг как :hb (сторож видит живой префилл)')
 
   const refs = loadTs('src/lib/assistant-refs.ts')
   const prevEntries = [{ trigger: 'Picture 1', path: 'old-upload.png', name: 'ref.png', kind: 'image' }]

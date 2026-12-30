@@ -59,6 +59,24 @@
 .bw-root .bw-card-tools[data-current=true]+.board-frame {border-color:var(--mode);border-width:calc(3px * var(--fx,1));}
 @container card (max-width:270px){.bw-hover>:not(:last-child){display:none!important;}}
 @container card (max-width:160px){.bw-root .bw-takes{display:none;}}
+/* (правка 1459) подпись реальной раскадровки под кадром */
+.bw-story-caption {
+  position:absolute;top:100%;left:0;width:100%;height:48px;box-sizing:border-box;
+  display:flex;align-items:center;gap:7px;padding:6px 8px;
+  border:1px solid var(--border);border-radius:6px;background:var(--surface-1);color:var(--foreground);
+  font-size:12px;line-height:1.2;pointer-events:none;
+}
+.bw-story-caption__number {flex:none;color:var(--mode);font-weight:700;font-variant-numeric:tabular-nums;}
+.bw-story-caption__text {display:grid;gap:2px;min-width:0;flex:1;}
+.bw-story-caption__label,.bw-story-caption__description {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+.bw-story-caption__description {color:var(--muted-foreground);font-size:11px;}
+.bw-story-settings {display:grid;gap:10px;padding:10px 0;border-top:1px solid var(--border);}
+.bw-story-settings summary {cursor:pointer;font-weight:600;color:var(--foreground);}
+.bw-story-settings__grid {display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+.bw-story-settings__grid label {display:grid;gap:4px;}
+.bw-story-settings__checks {display:flex;flex-wrap:wrap;gap:12px;}
+.bw-story-settings__checks label {display:flex;align-items:center;gap:6px;}
+.bw-story-settings input[type=checkbox] {width:auto;margin:0;padding:0;border:0;background:none;}
 .bw-ghost {position:absolute;z-index:3;pointer-events:none;border:2px dashed var(--mode);background:color-mix(in srgb,var(--mode) 17%,transparent);border-radius:8px;}
 .bw-paper {position:relative;width:126px;height:90px;margin-bottom:10px;}
 .bw-paper i {position:absolute;width:72px;height:82px;left:26px;top:4px;border:1px solid var(--border);border-radius:8px;box-shadow:var(--bw-shadow);background:var(--surface-2);}

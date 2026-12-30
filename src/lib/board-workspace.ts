@@ -1,10 +1,11 @@
 import { create } from 'zustand'
 import { fitViewport, unionBounds } from './board-geometry'
 import { flushBoardStorage, isLocked, itemBounds, reattachArrows, useBoardStore as board, type BoardItem, type BoardMediaItem } from './board-store'
+import { DEFAULT_STORY_SETTINGS, layoutStoryboard, normalizeStorySettings, STORY_CAPTION_SPACE, type BoardStorySettings } from './board-story'
 
 type State = ReturnType<typeof board.getState>
 type Snapshot = Pick<State, 'items' | 'selected' | 'maxZ'>
-export type Project = Pick<State, 'items' | 'maxZ' | 'viewport' | 'projectName' | 'projectId' | 'modified'>
+export type Project = Pick<State, 'items' | 'maxZ' | 'viewport' | 'projectName' | 'projectId' | 'modified'> & { storySettings?: BoardStorySettings }
 export type Box = Exclude<BoardItem, {type:'arrow'}>
 export const mediaItem = (it: BoardItem): it is BoardMediaItem => it.type === 'image' || it.type === 'video'
 export const titleOf = (it: BoardItem) => it.label || ('text' in it ? it.text : mediaItem(it) ? it.media.filename : '')
@@ -50,7 +51,12 @@ export function focusItems(items: BoardItem[]) {
     }
   }
   if(reveal.size)commitItems([...reveal].map(id=>({...all[id],collapsed:false})))
-  const b=unionBounds(items.map(itemBounds))
+  const settings=board.getState().storySettings
+  const captionSpace=settings.showCaptions||settings.showNumbers?STORY_CAPTION_SPACE:0
+  const b=unionBounds(items.map((it)=>{
+    const base=itemBounds(it)
+    return mediaItem(it)&&it.order?{...base,h:base.h+captionSpace}:base
+  }))
   const v=fitViewport({...b,w:Math.max(1,b.w),h:Math.max(1,b.h)},container)
   board.setState({targetViewport:v,selected:items.map(it=>it.id)})
 }
@@ -116,10 +122,12 @@ export function historyStep(redo=false){
 }
 
 export function switchProject(target?:Project,copy=false){
-  const {projectId,projectName,items,maxZ,viewport,projects}=board.getState()
-  const current={projectId,projectName,items,maxZ,viewport,modified:Date.now()}
-  const next=target || {...current,projectName:copy?projectName+' (2)':'',projectId:crypto.randomUUID(),
-    ...(!copy && {items:{},maxZ:1,viewport:{x:0,y:0,zoom:1}})}
+  const {projectId,projectName,items,maxZ,viewport,projects,storySettings}=board.getState()
+  const current={projectId,projectName,items,maxZ,viewport,modified:Date.now(),storySettings}
+  const next=target
+    ? {...target,storySettings:normalizeStorySettings(target.storySettings)}
+    : {...current,projectName:copy?projectName+' (2)':'',projectId:crypto.randomUUID(),
+      ...(!copy && {items:{},maxZ:1,viewport:{x:0,y:0,zoom:1},storySettings:DEFAULT_STORY_SETTINGS})}
   const saved=[current,...projects.filter(p=>p.projectId!==next.projectId)]
   // Keep the previous document intact if the browser storage is full.
   flushBoardStorage()
@@ -174,15 +182,16 @@ export function makeArea(list:Box[],label:string){
 }
 export function storyboard(list:BoardMediaItem[]){
   if(!list.length)return
-  const {items,projectId}=board.getState()
+  const {items,projectId,storySettings}=board.getState()
   const timeline=Object.values(items).filter(mediaItem).filter(it=>it.order).sort(ordered)
   const added=list.filter(it=>!it.order).sort(sequenceOrder)
-  const positions=new Map(arrange(added,'height').map(it=>[it.id,it]))
-  const frames=[...timeline,...added].map((it,i)=>({...it,...positions.get(it.id),order:i+1,duration:it.duration||5}))
+  if(!added.length)return
+  const frames=[...timeline,...added].map((it)=>({...it,duration:it.duration||5}))
+  const laidOut=layoutStoryboard(frames,storySettings)
   const ids=list.map(it=>it.id)
-  if(added.length)commitItems(frames,ids)
+  commitItems(laidOut,ids)
   requestAnimationFrame(()=>requestAnimationFrame(()=>{
     const state=board.getState()
-    if(state.projectId===projectId && ids.every(id=>state.selected.includes(id)))focusItems(ids.map(id=>state.items[id]).filter(Boolean))
+    if(state.projectId===projectId && ids.every(id=>state.selected.includes(id)))focusItems(laidOut)
   }))
 }

@@ -13,6 +13,7 @@ import type {
   RailSortMode,
 } from './board-store'
 import { clampLineWidth, clampZoom, type BoardViewport } from './board-geometry'
+import { normalizeStorySettings, type BoardStorySettings } from './board-story'
 
 /* Значения дублируют константы board-store намеренно: этот модуль грузится и
    на сервере (MCP-маршрут), а стор тянет zustand/persist и клиентское хранилище. */
@@ -24,6 +25,7 @@ const RAIL_WIDTH_MAX = RAIL_WIDTH_DEFAULT * 2
 export interface BoardDoc {
   projectId?:string
   projectName?:string
+  storySettings: BoardStorySettings
   items: Record<string, BoardItem>
   maxZ: number
   viewport: BoardViewport
@@ -212,6 +214,7 @@ export function normalizeBoardDoc(raw: unknown): BoardDoc {
   return {
     projectId:typeof s.projectId==='string' && s.projectId?s.projectId.slice(0,100):'main',
     projectName:typeof s.projectName==='string'?s.projectName.slice(0,100):'',
+    storySettings:normalizeStorySettings(s.storySettings),
     items,
     maxZ: Math.max(1, maxZ),
     viewport: normalizeViewport(s.viewport),
@@ -233,6 +236,7 @@ export function boardDocJson(doc: BoardDoc): string {
 export function boardDocFromPartial(src: {
   projectId?:string
   projectName?:string
+  storySettings?: BoardStorySettings
   items: Record<string, BoardItem>
   maxZ: number
   viewport: BoardViewport
@@ -247,6 +251,7 @@ export function boardDocFromPartial(src: {
 }): BoardDoc {
   return normalizeBoardDoc({
     projectId:src.projectId,projectName:src.projectName,
+    storySettings:src.storySettings,
     items: src.items,
     maxZ: src.maxZ,
     viewport: src.viewport,
