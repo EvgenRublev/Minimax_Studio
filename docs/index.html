@@ -8,7 +8,7 @@
   <link rel="canonical" href="https://evgenrublev.github.io/Minimax_Studio/">
   <meta property="og:title" content="MiniMax H3 Studio — видео со звуком на вашем ПК">
   <meta property="og:description" content="От первой раскадровки до готового ролика. Генерация, обработка и монтаж в одной программе для Windows.">
-  <meta property="og:image" content="https://evgenrublev.github.io/Minimax_Studio/assets/generation.jpg">
+  <meta property="og:image" content="https://evgenrublev.github.io/Minimax_Studio/assets/snowman.webp">
   <meta property="og:type" content="website">
   <title>MiniMax H3 Studio — локальная студия видео, изображений и монтажа</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23101114'/%3E%3Crect x='5' y='5' width='54' height='54' rx='11' fill='none' stroke='%23f0b35f' stroke-width='3'/%3E%3Ctext x='32' y='43' text-anchor='middle' font-family='Georgia,serif' font-size='28' fill='%23f0b35f'%3EH3%3C/text%3E%3C/svg%3E">
@@ -897,6 +897,150 @@
       .group-heading .group-num { font-size: clamp(1.65rem, 7vw, 2.2rem); }
       .group-heading > p { grid-column: 1 / -1; }
     }
+
+/* Cinema theme */
+:root{--bg:#090b0e;--bg-deep:#050709;--surface:#121519;--surface-raised:#191c20;--accent:#ffb75e;--accent-soft:#ffd599;--text:#fffaf2;--text-soft:#d3d5d9;--muted:#a6adb7;--line:#ffffff1a;--line-strong:#ffffff38;--max:1260px}
+body:before{background:radial-gradient(ellipse at 10% 40%,#14212866,transparent 58%),var(--bg)}
+.shell{width:min(88%,var(--max))}
+.site-header{background:#080b0ef5;padding:14px 0;border-color:#ffffff12}
+.brand{font-size:20px;letter-spacing:-.7px;gap:9px}
+.brand b,.symbol{color:var(--accent)}
+.symbol{display:flex}
+.symbol svg{width:37px;height:37px;stroke-width:2.4}
+.nav{gap:clamp(16px,2.4vw,40px)}
+.nav a{font-weight:500;transition:color .25s}
+.nav a:hover,.nav a.current{color:var(--accent)}
+.nav .repo{gap:10px;border:1px solid var(--line-strong);padding:0 18px;border-radius:30px;min-height:39px;color:white}
+.repo svg,.button-secondary svg{width:16px}
+.menu{display:none}
+.hero{padding:0;isolation:isolate;overflow:hidden;background:#05090a}
+.hero:before,.hero-media:after{display:none}
+.scenery,.scenery:after,.scene,.dust{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.scenery{z-index:-1;overflow:hidden}
+.scene{object-fit:cover;object-position:61% 40%;}
+
+.scenery:after{content:"";background:linear-gradient(90deg,#030708ee 0%,#030708b8 27%,transparent 66%),linear-gradient(0deg,var(--bg),transparent 25%)}
+.stage{position:relative;display:flex;align-items:center;min-height:clamp(555px,43vw,850px);padding:74px 0 84px}
+.hero-copy{margin:0;width:58%;max-width:none}
+.eyebrow,.section-kicker{font:600 12px/1.5 "Segoe UI",sans-serif;letter-spacing:.16em;color:var(--accent)}
+.eyebrow{margin-bottom:20px}
+.eyebrow:before{width:26px;height:1px}
+.eyebrow span{letter-spacing:.03em;text-transform:none;border:1px solid #ffc16a55;background:#ffb24412;padding:2px 9px;border-radius:18px}
+h1,h2,.group-num{font-family:"Segoe UI",Arial,sans-serif;font-weight:650;letter-spacing:-.054em}
+h1{font-size:clamp(48px,5.75vw,84px);line-height:1.04;margin-bottom:25px}
+h1 em{font:italic 1.07em/1.04 Georgia,serif;letter-spacing:-.055em;background:linear-gradient(110deg,#ffe4b2,#ffb355 80%);background-clip:text;color:transparent;padding-right:.09em}
+.hero-lead{font-size:clamp(16px,1.3vw,19px);max-width:min(94%,525px);color:#e0e0df;line-height:1.55;text-wrap:pretty}
+.hero-actions{gap:14px;margin-top:30px}
+.button{border-radius:40px;padding:15px 23px;font-size:15px;min-height:54px;transition:transform .25s,box-shadow .3s,border-color .25s}
+.button-primary{background:linear-gradient(110deg,#ffd08a,#ffac44);box-shadow:0 6px 32px #ff960f24}
+.button-primary:hover{box-shadow:0 6px 34px #ff960f55;transform:translateY(-3px)}
+.button-secondary{background:#15171885;backdrop-filter:blur(10px)}
+.hero-note{font-size:13px;color:#b1b5b9;margin-top:17px}
+.hero-note a{text-underline-offset:4px;text-decoration-color:#ffffff55}
+.facts{background:none;border-width:1px 0;border-radius:0;margin:0;padding:31px 0;gap:0}
+.fact{position:relative;background:none;padding:0 14px 0 60px;border-left:1px solid var(--line)}
+.fact:first-child{border:0;padding-left:44px}
+.fact svg{position:absolute;left:20px;top:3px;color:var(--accent);height:26px;width:26px}
+.fact:first-child svg{left:1px}
+.fact strong{font-size:16px}
+.fact span{display:block;line-height:1.45}
+.showcase{position:relative;padding:90px 0 32px;text-align:center}
+.showcase:before{position:absolute;content:"";inset:0 -10%;z-index:-1;background:radial-gradient(ellipse at 25% 63%,#00556955,transparent 55%),radial-gradient(ellipse at 73% 45%,#f4842536,transparent 49%)}
+.showcase h2{margin-bottom:32px}
+.hero-media{margin:auto;max-width:1020px;padding:10px;background:linear-gradient(135deg,#24282b,#101317);border-color:#ffffff2b}
+.switcher:not([hidden]){max-width:540px;margin:auto;padding:2px 0 12px}
+.hero-media .frame-caption{padding-inline:10px}
+.group,.group-tint{background:radial-gradient(ellipse 75% 440px at 90% 0,#22384755,transparent),#090b0e;padding-block:90px}
+.group:nth-of-type(even){background:radial-gradient(ellipse 70% 490px at 10% 0,#68381936,transparent),#0b0d10}
+.group-num{font-weight:300;letter-spacing:-.06em;font-size:clamp(2rem,4vw,3.6rem)}
+.group-heading{margin-bottom:42px}
+h2{font-size:clamp(2rem,3.6vw,3.35rem);line-height:1.1;text-wrap:balance}
+h3{letter-spacing:-.025em}
+.overview-grid,.mode-grid{gap:22px}
+.overview-num{display:flex;justify-content:space-between;align-items:center;font:500 14px Consolas,monospace}
+.overview-num svg{width:30px;height:30px}
+.overview-card,.mode-card,.requirements,.spotlight,.extra-band{background:linear-gradient(145deg,#191d22,#0f1115);box-shadow:inset 0 1px #ffffff06,0 16px 38px #0002}
+.overview-card{padding:27px;background:radial-gradient(380px circle at var(--x,-500px) var(--y,0),#fca33c20,transparent),linear-gradient(145deg,#191d22,#0f1115)}
+.overview-card:hover{border-color:#ffc36980;transform:translateY(-5px)}
+.overview-card h3,.mode-content h3{font-size:1.36rem}
+.overview-card h3{margin-top:24px}
+.mode-card:hover{border-color:#ffc36960}
+.mode-card .frame img,.hero-shot .frame img{transition:transform .6s ease}
+.mode-shot:hover .frame img{transform:scale(1.035)}
+.final-cta{isolation:isolate;position:relative;overflow:hidden;padding:clamp(26px,5vw,68px);min-height:310px;background:#070a10}
+.final-cta .sky{position:absolute;inset:0;z-index:-1;width:100%;height:100%;object-fit:cover;opacity:.7;mask-image:linear-gradient(90deg,transparent,#000)}
+.final-cta p{color:#e2e4e6}
+.lightbox[open]{animation:open .24s ease-out}
+.dust i{position:absolute;width:3px;height:3px;border-radius:50%;background:#fff;box-shadow:0 0 6px #fff9;opacity:0}
+@keyframes lift{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:none}}
+@keyframes open{from{opacity:0;transform:scale(.965)}to{opacity:1;transform:none}}
+@keyframes snowfall{0%,100%{opacity:0}30%,65%{opacity:.8}100%{transform:translate(-32px,135px)}}
+@media(prefers-reduced-motion:no-preference){
+ .hero-copy>*{animation:lift .7s ease-out backwards}
+ .hero-copy h1{animation-delay:.08s}
+ .hero-lead{animation-delay:.16s}
+ .hero-actions,.hero-note{animation-delay:.23s}
+ .dust i{animation:snowfall 4.8s ease-out both}
+ .reveal{animation:lift .62s cubic-bezier(.2,.7,.2,1) backwards}
+ .scene{animation:openScene 1.6s ease-out}
+ @keyframes openScene{from{transform:scale(1.035)}to{transform:none}}
+}
+@media(prefers-reduced-motion:reduce){.lightbox[open]{animation:none}}
+@media(max-width:1100px){
+ .shell{width:92%}.hero-copy{width:60%}.stage{min-height:510px;padding-block:65px}
+ .fact,.fact:first-child{padding-left:12px}.fact svg,.fact:first-child svg{position:static;margin-bottom:6px}
+ .hero-actions .button{padding:13px 15px;font-size:14px}
+ .nav{gap:15px}
+}
+@media(max-width:900px){
+ .site-header{position:relative;z-index:10}.header-row{align-items:center}
+ .menu{display:grid;place-items:center;width:42px;height:42px;color:white;background:#ffffff09;border:1px solid var(--line);border-radius:50%}
+ .nav{display:none;position:absolute;top:100%;left:0;width:100%;padding:12px 5% 22px;background:#0b0d10;box-shadow:0 20px 30px #0006}
+ .nav.open,.nav.open a{display:flex;flex-direction:column;align-items:stretch;gap:0}
+ .nav.open a{flex-direction:row;align-items:center;font-size:16px}
+ .nav.open .repo{justify-content:center;gap:8px;margin-top:10px}
+ .scene{object-position:55% center}
+ .hero-copy{width:65%}.hero-lead{max-width:410px}
+ .hero-actions{gap:8px}.hero-actions .button{padding-inline:12px}
+ .facts{grid-template-columns:repeat(2,1fr);row-gap:25px}
+ .fact:nth-child(odd){border:none}
+ .fact,.fact:first-child{padding-left:48px}
+ .fact svg,.fact:first-child svg{position:absolute;left:10px}
+}
+@media(max-width:740px){
+ .shell{width:90%}.site-header{padding:9px 0}.brand{font-size:18px}
+ .scenery{height:clamp(300px,78vw,415px)}
+ .scene{object-position:92% center}
+ .scenery:after{background:linear-gradient(0deg,var(--bg),transparent 38%)}
+ .stage{padding:clamp(281px,73vw,390px) 0 36px;min-height:0}
+ .hero{background:var(--bg)}
+ .hero-copy{width:100%}
+ h1{font-size:clamp(32px,10.3vw,61px);margin-bottom:16px}
+ .eyebrow{font-size:10px;margin-bottom:14px}
+ .hero-lead{max-width:530px;font-size:16px}
+ .hero-actions{margin-top:22px}.hero-actions .button{flex:auto}
+ .hero-note{font-size:12px}
+ .facts{padding:24px 0;gap:20px 10px}
+ .fact,.fact:first-child{padding:0;border:none}
+ .fact svg,.fact:first-child svg{position:static;width:22px}
+ .fact strong{font-size:14px}.fact span{font-size:12px}
+ .showcase,.group,.section{padding-block:52px}
+ .showcase{padding-bottom:0}
+ .hero-media{padding:5px}
+ .mode-grid,.overview-grid{gap:16px}
+ .group-heading{margin-bottom:24px}
+ .final-cta .sky{opacity:.35}
+}
+@media(max-width:475px){.hero-actions .button{width:100%;min-height:48px}}
+@media(max-width:360px){.switcher button{font-size:12px}.hero-media .frame-caption{font-size:11px}}
+.reading{position:fixed;inset:0 0 auto;z-index:15;height:2px;pointer-events:none;background:var(--accent);transform-origin:left;transform:scaleX(0)}
+.up{position:fixed;right:18px;bottom:20px;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;border:1px solid #ffc16a66;color:var(--accent);background:#101418e8;z-index:8;box-shadow:0 8px 22px #0005;transition:opacity .25s,transform .25s}
+.up:not(.visible){opacity:0;visibility:hidden;transform:translateY(12px)}
+.up:hover{background:#332412}
+@media(min-width:741px) and (max-width:1000px){.scenery:after{background:linear-gradient(90deg,#030708ef,#03070895 49%,transparent 80%),linear-gradient(0deg,var(--bg),transparent 25%)}}
+@media(max-width:740px){.up{right:10px;bottom:12px;width:38px;height:38px}}
+@media(min-width:2000px){.scenery{max-width:2200px;margin:auto;mask-image:linear-gradient(90deg,transparent,black 10% 90%,transparent)}}
+
   </style>
 </head>
 <body>
@@ -905,54 +1049,57 @@
   <header class="site-header">
     <div class="shell header-row">
       <a class="brand" href="#top" aria-label="MiniMax H3 Studio — в начало">
-        <span class="brand-mark" aria-hidden="true">H3</span>
-        <span>MiniMax H3 Studio<small>Локальная студия · Windows</small></span>
+        <span class="symbol"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10v4M7 6v12M11 3v18M15 5l7 7-7 7"/></svg></span><span>MiniMax <b>H3</b> Studio</span>
       </a>
-      <nav class="nav" aria-label="Основная навигация">
-        <a href="#features">Возможности</a>
+      <button class="menu" aria-expanded="false" aria-controls="primary" aria-label="Меню"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h18M3 16h18"/></svg></button><nav id="primary" class="nav" aria-label="Основная навигация">
+        <a href="#studio">Интерфейс</a><a href="#features">Возможности</a>
         <a href="#compare">Сравнение</a>
         <a href="#install">Установка</a>
         <a href="#faq">Вопросы</a>
-        <a href="https://github.com/EvgenRublev/Minimax_Studio">GitHub ↗</a>
+        <a href="https://github.com/EvgenRublev/Minimax_Studio" class="repo">GitHub <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </nav>
     </div>
   </header>
 
   <main id="main">
-    <section class="hero shell" id="top" aria-labelledby="hero-title">
-      <div class="hero-grid">
+    <section class="hero" id="top" aria-labelledby="hero-title">
+      <div class="scenery" aria-hidden="true"><img class="scene" src="assets/snowman.webp" alt="" fetchpriority="high"><div class="dust"></div></div>
+        <div class="shell stage">
         <div class="hero-copy">
-          <div class="eyebrow">MiniMax H3 · версия 7.4.20</div>
+          <div class="eyebrow">MiniMax H3 Studio <span>v7.4.20</span></div>
           <h1 id="hero-title">Видео со звуком<br><em>на вашем ПК</em></h1>
-          <p class="hero-lead">Опишите сцену или добавьте фото. MiniMax H3 создаст видео со звуком, а вы сможете продлить сцену и собрать ролик в том же окне. Всё работает локально, без подписки.</p>
+          <p class="hero-lead">Создавайте видео по тексту или фото, продлевайте сцены и монтируйте ролики в одном окне. Локально, без подписки.</p>
           <div class="hero-actions">
-            <a class="button button-primary" href="https://github.com/EvgenRublev/Minimax_Studio/releases/download/v7.4.17/Minimax_H3_Studio_7.4.17_setup.exe">Скачать для Windows <span aria-hidden="true">↓</span></a>
-            <a class="button button-secondary" href="#requirements-title">Требования к ПК</a>
+            <a class="button button-primary" href="https://github.com/EvgenRublev/Minimax_Studio/releases/download/v7.4.17/Minimax_H3_Studio_7.4.17_setup.exe"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></svg>Скачать для Windows</a>
+            <a class="button button-secondary" href="#requirements-title">Требования к ПК <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
           </div>
-          <p class="hero-note">Установщик 7.4.17 · 907 МБ. После запуска выберите «Проверить обновления», чтобы перейти на 7.4.20. Модели загружаются отдельно.</p>
+          <p class="hero-note">Установщик 7.4.17 · 907 МБ &nbsp; / &nbsp; <a href="#install">Обновление до 7.4.20</a></p>
         </div>
+        
+      
+        </div></section>
+        <div class="shell"><div class="facts" aria-label="Коротко о программе">
+        <div class="fact"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 3 6v6q1 7 9 10 8-3 9-10V6zM8 12l3 3 5-6"/></svg><strong>Полностью локально</strong><span>После установки и моделей интернет не нужен</span></div>
+        <div class="fact"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v13H3zM8 21h8m-4-4v4"/></svg><strong>Windows 10/11 x64</strong><span>Своё окно Electron, без браузера</span></div>
+        <div class="fact"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5h14v14H5zM9 9h6v6H9zM9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></svg><strong>NVIDIA GPU</strong><span>От 8 ГБ VRAM, рекомендуется 12+</span></div>
+        <div class="fact"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l-5 5 5 5M17 7l5 5-5 5M14 4l-4 16"/></svg><strong>GPL-3.0</strong><span>Открытый код, можно изучать и менять</span></div>
+      </div>
+    </div>
+      <section id="studio" class="shell showcase">
+        <div class="section-kicker">Интерфейс</div><h2>Внутри студии</h2>
         <figure class="hero-media">
           <div class="switcher" role="group" aria-label="Интерфейс студии" hidden>
             <button aria-pressed="true">Видео</button><button aria-pressed="false">Фото</button><button aria-pressed="false">Монтаж</button><button aria-pressed="false">Доска</button>
           </div>
           <a class="hero-shot" href="assets/generation.jpg" data-lightbox target="_blank" rel="noopener" aria-label="Открыть скриншот генерации в окне">
             <div class="frame">
-              <img src="assets/generation.jpg" alt="Вкладка «Генерация» MiniMax H3 Studio: параметры видео, референсы и галерея работ" width="2000" height="1088" fetchpriority="high" decoding="async">
+              <img src="assets/generation.jpg" alt="Вкладка «Генерация» MiniMax H3 Studio: параметры видео, референсы и галерея работ" width="2000" height="1088" loading="lazy" decoding="async">
             </div>
           </a>
           <figcaption class="frame-caption"><span aria-live="polite">Генерация видео</span><span>Увеличить ↗</span></figcaption>
         </figure>
-      </div>
-
-      <div class="facts" aria-label="Коротко о программе">
-        <div class="fact"><strong>Полностью локально</strong><span>После установки и моделей интернет не нужен</span></div>
-        <div class="fact"><strong>Windows 10/11 x64</strong><span>Своё окно Electron, без браузера</span></div>
-        <div class="fact"><strong>NVIDIA GPU</strong><span>От 8 ГБ VRAM, рекомендуется 12+</span></div>
-        <div class="fact"><strong>GPL-3.0</strong><span>Открытый код, можно изучать и менять</span></div>
-      </div>
-    </section>
-
-    <section class="section shell" id="features" aria-labelledby="features-title">
+      </section>
+      <section class="section shell" id="features" aria-labelledby="features-title">
       <div class="section-heading">
         <div>
           <div class="section-kicker">Возможности</div>
@@ -963,37 +1110,37 @@
 
       <div class="overview-grid" aria-label="Разделы возможностей">
         <a class="overview-card" href="#video">
-          <span class="overview-num">01</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM7 4v16M17 4v16M3 9h4m-4 6h4m10-6h4m-4 6h4"/></svg>01</span>
           <h3>Видео</h3>
           <p>Генерация, продление, Refine видео и звука, DLSS, ControlNet, Tile Upscale, FPS и Face Refine.</p>
           <span class="overview-more">8 подвкладок →</span>
         </a>
         <a class="overview-card" href="#photo">
-          <span class="overview-num">02</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h18v16H3zM3 17l6-6 4 4 3-3 5 5M15 8h1"/></svg>02</span>
           <h3>Изображения</h3>
           <p>Генерация и Refine картинок, фоторедактор со слоями, кистью, эффектами, сравнением «До / После» и экспортом PNG.</p>
           <span class="overview-more">3 инструмента →</span>
         </a>
         <a class="overview-card" href="#montage">
-          <span class="overview-num">03</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M2 8l10-6 10 6-10 6zM2 12l10 6 10-6M2 16l10 6 10-6"/></svg>03</span>
           <h3>Монтаж и Доска</h3>
           <p>Таймлайн с эффектами и сборкой MP4; холст для карточек, заметок и раскадровок с подписями.</p>
           <span class="overview-more">2 раздела →</span>
         </a>
         <a class="overview-card" href="#library">
-          <span class="overview-num">04</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4v16M9 4v16M14 5l6 14"/></svg>04</span>
           <h3>Библиотеки</h3>
           <p>Кинотека из четырёх фильмов, общая галерея с папками и сравнением A/B, Ассеты RefMod для референсов.</p>
-          <span class="overview-more">3 библиотеки · A/B →</span>
+          <span class="overview-more">3 библиотеки →</span>
         </a>
         <a class="overview-card" href="#assistant">
-          <span class="overview-num">05</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3Q10 12 2 13Q10 14 10 22Q11 14 19 13Q11 12 10 3ZM19 2v6m-3-3h6"/></svg>05</span>
           <h3>Ассистент и MCP</h3>
           <p>Локальные LLM Qwen3.5, Gemma 4 и Bonsai, голосовой ввод и MCP-сервер на 48 инструментов.</p>
           <span class="overview-more">5 моделей →</span>
         </a>
         <a class="overview-card" href="#system">
-          <span class="overview-num">06</span>
+          <span class="overview-num"><svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h6m4 0h8M3 17h10m4 0h4M9 5h4v4H9zM13 15h4v4h-4z"/></svg>06</span>
           <h3>Система и обучение</h3>
           <p>Очередь, VRAM-пресеты, уведомления, темы, язык ru/en, пресеты и обновления из приложения.</p>
           <span class="overview-more">Подробности →</span>
@@ -1576,7 +1723,7 @@
           <li><div><strong>Скачайте установщик</strong><p>Последний доступный файл: <a class="text-link" href="https://github.com/EvgenRublev/Minimax_Studio/releases/download/v7.4.17/Minimax_H3_Studio_7.4.17_setup.exe">Minimax_H3_Studio_7.4.17_setup.exe</a> (~907 МБ). Также есть <a class="text-link" href="https://github.com/EvgenRublev/Minimax_Studio/releases">Releases на GitHub</a>.</p></div></li>
           <li><div><strong>Запустите setup.exe</strong><p>Выберите папку — по умолчанию программа встанет в <code>%USERPROFILE%\Minimax Studio</code>.</p></div></li>
           <li><div><strong>Установите зависимости</strong><p>Оставьте галочку на финише. Окно установки скачает ComfyUI, Python, torch, пакеты и ноды — около 9 ГБ, 20–60 минут в зависимости от скорости интернета.</p></div></li>
-          <li><div><strong>Загрузите модели</strong><p>При первом запуске откройте «Настройки → Модели» и скачайте нужные файлы или нажмите «Скачать всё» для обязательного набора.</p></div></li>
+          <li><div><strong>Обновите студию и загрузите модели</strong><p>Выберите «Проверить обновления», затем «Скачать» и «Перезапустить и установить». После перезапуска откройте «Настройки → Модели» и скачайте нужные файлы или нажмите «Скачать всё» для обязательного набора.</p></div></li>
         </ol>
 
         <aside class="requirements" aria-labelledby="requirements-title">
@@ -1636,6 +1783,7 @@
 
     <div class="shell">
       <section class="final-cta" aria-labelledby="cta-title">
+        <img class="sky" src="assets/ocean.webp" alt="" loading="lazy">
         <div>
           <h2 id="cta-title">Готовы создать первый кадр?</h2>
           <p>Скачайте установщик из GitHub Releases. Полная инструкция, состав зависимостей и требования — в README проекта.</p>
@@ -1664,6 +1812,66 @@
     <img class="lightbox-image" id="lightbox-image" alt="">
   </dialog>
   <script>
+(() => {
+ const dust = document.querySelector('.dust');
+ const motion = matchMedia('(prefers-reduced-motion:no-preference)');
+ function particles(){
+   dust.replaceChildren();
+   if (!motion.matches) return;
+   for(let i=0;i<32;i++){
+     const dot=document.createElement('i');
+     dot.style.cssText='left:'+(40+Math.random()*59)+'%;top:'+(Math.random()*85)+'%;animation-delay:-'+Math.random()*3+'s';
+     dust.append(dot);
+   }
+ }
+ particles();
+
+ const menu=document.querySelector('.menu'),nav=document.querySelector('.nav');
+ function toggle(state){
+   nav.classList.toggle('open',state);
+   menu.setAttribute('aria-expanded',state);
+ }
+ menu.onclick=()=>toggle(!nav.classList.contains('open'));
+ document.addEventListener('click',e=>{if(!menu.contains(e.target))toggle(false)});
+ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&nav.classList.contains('open')){toggle(false);menu.focus()}});
+ document.querySelectorAll('.overview-card').forEach(card=>card.onpointermove=e=>{
+   const rect=card.getBoundingClientRect();
+   card.style.setProperty('--x',e.clientX-rect.left+'px');
+   card.style.setProperty('--y',e.clientY-rect.top+'px');
+ });
+ if('IntersectionObserver' in window){
+   const observer=new IntersectionObserver(entries=>{
+     for(const entry of entries) if(entry.isIntersecting){
+       entry.target.classList.add('reveal');
+       observer.unobserve(entry.target);
+     }
+   },{rootMargin:'0px 0px -24px'});
+   document.querySelectorAll('.group-heading,.mode-card,.section-heading,.hero-media,.final-cta,.spotlight,.steps li').forEach(el=>observer.observe(el));
+ }
+ const preview=document.querySelector('.hero-shot img');
+ preview.addEventListener('load',()=>{
+   if(motion.matches) preview.animate([{opacity:.55},{opacity:1}],{duration:380});
+ });
+})();
+(() => {
+ const progress=document.createElement('div'), up=document.createElement('a');
+ progress.className='reading';
+ up.className='up';
+ up.href='#top';
+ up.setAttribute('aria-label','В начало страницы');
+ up.innerHTML='<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M5 11l7-7 7 7M12 4v16"/></svg>';
+ document.body.append(progress,up);
+ function update(){
+   const range=document.documentElement.scrollHeight-innerHeight;
+   progress.style.transform='scaleX('+(range>0?Math.min(1,scrollY/range):0)+')';
+   up.classList.toggle('visible',scrollY>innerHeight);
+ }
+ addEventListener('scroll',update,{passive:true});
+ addEventListener('resize',update);
+ update();
+})();
+
+
     (() => {
       const dialog = document.getElementById('lightbox');
       const image = document.getElementById('lightbox-image');
