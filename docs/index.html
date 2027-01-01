@@ -749,7 +749,7 @@
       inset: 0;
       width: fit-content;
       max-width: calc(100vw - 24px);
-      max-height: 92dvh;
+      max-height: 95dvh;
       margin: auto;
       padding: 0;
       overflow: hidden;
@@ -763,8 +763,8 @@
     .lightbox-image {
       width: auto;
       height: auto;
-      max-width: min(1200px, 90vw);
-      max-height: 90dvh;
+      max-width: min(1380px, 94vw);
+      max-height: 93dvh;
       margin: auto;
       cursor: zoom-out;
     }
@@ -1041,6 +1041,33 @@ h3{letter-spacing:-.025em}
 @media(max-width:740px){.up{right:10px;bottom:12px;width:38px;height:38px}}
 @media(min-width:2000px){.scenery{max-width:2200px;margin:auto;mask-image:linear-gradient(90deg,transparent,black 10% 90%,transparent)}}
 
+    main {overflow-x:clip}
+    @media(min-width:901px) and (max-width:980px){
+      .header-row{column-gap:8px}.nav .give svg,.nav .repo svg{display:none}
+      .header-row .nav{gap:11px}.header-row .nav .repo{padding:0 9px}
+    }
+    .nav .give {color:var(--accent-soft);gap:7px}
+    .nav .give svg {width:17px}
+    .give:hover svg, .support a:hover svg {fill:currentColor}
+    .final-cta {margin-bottom:24px}
+    .support {
+      display:flex; align-items:center; justify-content:space-between; gap:30px;
+      padding:clamp(26px,5vw,68px); margin-bottom:72px;
+      background:radial-gradient(ellipse at 95% 100%,#e8882420,transparent 65%),linear-gradient(120deg,#17191e,#121317);
+      border:1px solid #ffc16a42; border-radius:var(--radius);
+    }
+    .support h2 {font-size:clamp(1.9rem,3vw,2.8rem); margin-bottom:15px}
+    .support p {margin:0; max-width:620px; color:var(--text-soft)}
+    .support-action {text-align:center;flex:none}
+    .support-action small {display:block;margin-top:8px;color:var(--muted)}
+    @media (min-width:901px) and (max-width:1160px){
+      .nav{gap:13px}.nav a{font-size:13px}.nav .repo{padding:0 12px}.brand{font-size:18px}
+    }
+    @media (max-width:900px){
+      .nav.open .give{gap:7px}
+      .support {flex-direction:column;align-items:flex-start;gap:22px;margin-bottom:44px}
+    }
+    @media (max-width:475px){.support-action{width:100%}.support .button{width:100%;padding-inline:10px}}
   </style>
 </head>
 <body>
@@ -1056,6 +1083,7 @@ h3{letter-spacing:-.025em}
         <a href="#compare">Сравнение</a>
         <a href="#install">Установка</a>
         <a href="#faq">Вопросы</a>
+        <a class="give" href="#support"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 21 3.8 13C-2 7.1 6.4-.2 12 6.1 17.6-.2 26 7.1 20.2 13Z"/></svg>Поддержать</a>
         <a href="https://github.com/EvgenRublev/Minimax_Studio" class="repo">GitHub <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 19 19 5M6 5h13v13"/></svg></a>
       </nav>
     </div>
@@ -1794,6 +1822,16 @@ h3{letter-spacing:-.025em}
         </div>
       </section>
     </div>
+    <section class="support shell" id="support" aria-labelledby="support-title">
+      <div>
+        <h2 id="support-title">Поддержать проект</h2>
+        <p>Я развиваю MiniMax H3 Studio в одиночку. Если студия помогла вам создать ролик или воплотить идею, вы можете поддержать разработку донатом. Спасибо, что пользуетесь студией!</p>
+      </div>
+      <div class="support-action">
+        <a class="button button-primary" href="https://spasibomir.ru/pay/35238" target="_blank" rel="noopener noreferrer"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 21 3.8 13C-2 7.1 6.4-.2 12 6.1 17.6-.2 26 7.1 20.2 13Z"/></svg>Оставить донат</a>
+        <small>Откроется spasibomir.ru ↗</small>
+      </div>
+    </section>
   </main>
 
   <footer class="footer">
